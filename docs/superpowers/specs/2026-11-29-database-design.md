@@ -155,7 +155,8 @@ returns nil and rolls back when `fn` returns an error or panics (the panic goes 
 context does not. An `InTx` inside `fn`'s context joins the outer transaction (no savepoints): only the
 outermost commits. `fn`'s error comes back unchanged (a domain fault stays a domain fault); a failure
 to begin or commit comes back already through `Wrap` (`"op", "database.InTx"`), because a use case
-calling `Atomic` has no `Wrap` to call. A rollback that fails after `fn`'s error is logged
+calling `Atomic` has no `Wrap` to call; a context that ended before the commit answers `ErrCanceled` or
+`ErrTimeout`, whatever `database/sql` returned for the transaction it had already rolled back. A rollback that fails after `fn`'s error is logged
 (`database.rollback.failed`, warn) and `fn`'s error is returned. `Atomic` is the same function under
 the name the domain's `Transactor` port uses; `*DB` satisfies that port.
 

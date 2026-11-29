@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/database/qb"
@@ -143,8 +145,7 @@ func TestInTx_NestedFails_OuterRollsBack(t *testing.T) {
 	db, state, _ := newFakeDB(t)
 
 	err := db.InTx(context.Background(), func(ctx context.Context) error {
-		_ = db.InTx(ctx, func(context.Context) error { return fault.New(errOrderNotFound) })
-		return fault.New(errOrderNotFound)
+		return db.InTx(ctx, func(context.Context) error { return fault.New(errOrderNotFound) })
 	})
 
 	if got := fault.CodeOf(err); got != errOrderNotFound {
@@ -156,7 +157,7 @@ func TestInTx_NestedFails_OuterRollsBack(t *testing.T) {
 }
 
 func TestInTx_CommitFails_WrappedFault(t *testing.T) {
-	db, state, _ := newFakeDB(t)
+	db, state, buf := newFakeDB(t)
 	state.commitErr = &engineError{kind: "busy"}
 
 	err := db.InTx(context.Background(), func(context.Context) error { return nil })
@@ -166,6 +167,9 @@ func TestInTx_CommitFails_WrappedFault(t *testing.T) {
 	}
 	if err != nil && !strings.Contains(err.Error(), "op=database.InTx") {
 		t.Errorf("InTx() error = %q, want the op pair", err)
+	}
+	if hasLog(buf, "database.rollback.failed", "WARN") {
+		t.Errorf("log = %s, want no rollback warning after a failed commit", buf)
 	}
 }
 
@@ -256,5 +260,55 @@ func TestAtomic_SatisfiesTransactor(t *testing.T) {
 	want := []string{"begin", "tx exec " + deleteOrder1, "commit"}
 	if got := state.logged(); !reflect.DeepEqual(got, want) {
 		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+// waitRollback blocks until database/sql has rolled the transaction back because its context ended,
+// so the test does not depend on how fast that goroutine runs.
+func waitRollback(t *testing.T, state *fakeState) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if slices.Contains(state.logged(), "rollback") {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("database/sql did not roll back the transaction of an ended context")
+}
+
+func TestInTx_ContextEndsBeforeCommit_CanceledOrTimeout(t *testing.T) {
+	tests := []struct {
+		name     string
+		giveCtx  func() (context.Context, context.CancelFunc)
+		giveStop bool // fn cancels the context itself; otherwise it waits for the deadline
+		wantCode fault.Code
+	}{
+		{"canceled", func() (context.Context, context.CancelFunc) {
+			return context.WithCancel(context.Background())
+		}, true, database.ErrCanceled},
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 50*time.Millisecond)
+		}, false, database.ErrTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, state, _ := newFakeDB(t)
+			ctx, cancel := tt.giveCtx()
+			defer cancel()
+
+			err := db.InTx(ctx, func(ctx context.Context) error {
+				if tt.giveStop {
+					cancel()
+				}
+				<-ctx.Done()
+				waitRollback(t, state)
+				return nil
+			})
+
+			if !fault.Is(err, tt.wantCode) {
+				t.Errorf("InTx() error = %v, want code %v", err, tt.wantCode)
+			}
+		})
 	}
 }

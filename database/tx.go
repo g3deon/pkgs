@@ -21,8 +21,12 @@ func (db *DB) txFrom(ctx context.Context) *sql.Tx {
 // when fn returns nil, and rolls back when fn returns an error or panics (the panic goes on).
 //
 // An InTx inside fn's context joins the outer transaction, with no savepoint: only the outermost
-// commits. fn's error comes back unchanged, so a domain fault stays one. A failure to begin or commit
-// comes back already wrapped, because a use case calling [DB.Atomic] has no Wrap to call.
+// commits, so an inner InTx whose error the outer fn swallows is committed with the rest. fn's error
+// comes back unchanged, so a domain fault stays one. A failure to begin or commit comes back already
+// wrapped, because a use case calling [DB.Atomic] has no Wrap to call; a context that ended before
+// the commit is ErrCanceled or ErrTimeout.
+//
+// A transaction is one connection: fn's context must not be used from several goroutines at once.
 func (db *DB) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	if db.txFrom(ctx) != nil {
 		return fn(ctx)
@@ -47,8 +51,12 @@ func (db *DB) InTx(ctx context.Context, fn func(ctx context.Context) error) erro
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		// Not done: Commit on a context that has ended fails before it closes the transaction, and the
-		// rollback above then closes it at once instead of leaving it to database/sql's goroutine.
+		// Not done: when ctx has ended, Commit returns ctx.Err() before it closes the transaction (the
+		// rollback above then closes it), or sql.ErrTxDone when database/sql's goroutine rolled it back
+		// first. Which one depends on timing, so both are reported as what ended the context.
+		if errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		return db.Wrap(err, "op", "database.InTx")
 	}
 	done = true

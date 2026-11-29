@@ -37,7 +37,7 @@ type runner interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func (db *DB) runner(ctx context.Context) runner {
+func (db *DB) on(ctx context.Context) runner {
 	if tx := db.txFrom(ctx); tx != nil {
 		return tx
 	}
@@ -67,7 +67,7 @@ func (db *DB) Exec(ctx context.Context, stmt *qb.Statement, args qb.M) (sql.Resu
 	if err != nil {
 		return nil, err
 	}
-	return db.runner(ctx).ExecContext(ctx, query, values...)
+	return db.on(ctx).ExecContext(ctx, query, values...)
 }
 
 // Query runs stmt like [DB.Exec] and returns its rows; the caller closes them.
@@ -76,7 +76,7 @@ func (db *DB) Query(ctx context.Context, stmt *qb.Statement, args qb.M) (*sql.Ro
 	if err != nil {
 		return nil, err
 	}
-	return db.runner(ctx).QueryContext(ctx, query, values...)
+	return db.on(ctx).QueryContext(ctx, query, values...)
 }
 
 // QueryRow runs stmt like [DB.Exec] and returns its first row. A missing argument is reported by Scan.
@@ -85,7 +85,7 @@ func (db *DB) QueryRow(ctx context.Context, stmt *qb.Statement, args qb.M) *Row 
 	if err != nil {
 		return &Row{err: err}
 	}
-	return &Row{row: db.runner(ctx).QueryRowContext(ctx, query, values...)}
+	return &Row{row: db.on(ctx).QueryRowContext(ctx, query, values...)}
 }
 
 // UpdateVersioned runs a statement built by qb's UpdateVersioned. When it changes no row the row was

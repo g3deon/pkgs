@@ -69,8 +69,9 @@ func TestNew_NilArgument_Panics(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
-					t.Error("did not panic")
+				got := recover()
+				if msg, ok := got.(string); !ok || !strings.HasPrefix(msg, "database: ") {
+					t.Errorf("panic = %#v, want a string starting with %q", got, "database: ")
 				}
 			}()
 			database.New(tt.giveSQL, tt.giveDialect, tt.giveLogger)
