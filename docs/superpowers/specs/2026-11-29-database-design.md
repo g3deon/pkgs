@@ -93,9 +93,10 @@ For `orders` (`id`, `user_id`, `status`, `version`; key `id`; index `user_id`), 
   `x::text` stay as written.
 - `qb` panics at program start, as `fault.Define` does, because statements are package-level
   variables and a mistake in them is a bug, not a runtime condition: `NewTable` on an empty name,
-  no columns, a repeated column, a key or index column not among the columns, an empty or repeated
-  index name, an identifier that is not `[a-z_][a-z0-9_]*`; `Get`, `Delete`, `UpdateVersioned` on a
-  table without a key; `UpdateVersioned` on a column that is not a column or is in the key;
+  no columns, a repeated column, a key or index column not among the columns or repeated within its
+  key or index, an index without columns, an empty or repeated index name, an identifier that is not
+  `[a-z_][a-z0-9_]*`; `Get`, `Delete`, `UpdateVersioned`, `SelectByIndexAll` on a table without a key
+  ("newest first" needs one); `UpdateVersioned` on a column that is not a column or is in the key;
   `SelectByIndexAll` on an unknown index; `Raw("")`; `Raw` with an unterminated `'`. `qb` cannot
   return `database` faults (`database` imports it), so panicking is also the only consistent choice.
 
@@ -154,7 +155,8 @@ returns nil and rolls back when `fn` returns an error or panics (the panic goes 
 context does not. An `InTx` inside `fn`'s context joins the outer transaction (no savepoints): only the
 outermost commits. `fn`'s error comes back unchanged (a domain fault stays a domain fault); a failure
 to begin or commit comes back already through `Wrap` (`"op", "database.InTx"`), because a use case
-calling `Atomic` has no `Wrap` to call. A rollback that fails after `fn`'s error is logged
+calling `Atomic` has no `Wrap` to call; a context that ended before the commit answers `ErrCanceled` or
+`ErrTimeout`, whatever `database/sql` returned for the transaction it had already rolled back. A rollback that fails after `fn`'s error is logged
 (`database.rollback.failed`, warn) and `fn`'s error is returned. `Atomic` is the same function under
 the name the domain's `Transactor` port uses; `*DB` satisfies that port.
 
@@ -197,7 +199,8 @@ func MigrationStatus(ctx context.Context, db *DB, migrations fs.FS) ([]Migration
 - Files are `NNNN_<name>.up.sql` at the root of `migrations` (the caller passes `fs.Sub` of its
   `embed.FS`), `NNNN` four digits from `0001`, `<name>` `[a-z0-9_]+`. Any other `.sql` file, a
   repeated version or an empty file is `ErrMigrationFiles` (`"file"`) before anything runs; files
-  not ending in `.sql` are ignored.
+  not ending in `.sql` are ignored, except one whose name is a migration's but for its case
+  (`0001_x.UP.SQL`), which is `ErrMigrationFiles` too.
 - `schema_migrations (version BIGINT PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL,
   applied_at TEXT NOT NULL)` is created if missing (SQL that SQLite and PostgreSQL both accept;
   `applied_at` RFC 3339 UTC text, so no engine's time type matters). The checksum is the SHA-256 of
@@ -212,7 +215,25 @@ func MigrationStatus(ctx context.Context, db *DB, migrations fs.FS) ([]Migration
   `Exec` (every candidate driver runs several statements in one `Exec`; the benchmark's gate checks
   it). A failure rolls that file back, keeps the ones before, and is `ErrMigrate` (`"version"`).
   Each applied file logs `database.migration.applied` (info, `version`, `name`, `took`) on the
-  `*DB`'s logger.
+  `*DB`'s logger. File and record errors go through `Wrap` before they become `ErrMigrate`, so a
+  timeout in the middle of a file is `ErrTimeout` as well. Two migrators at once are safe: the second
+  fails with `ErrMigrate` when it records a version the first recorded, so nothing is applied twice. `Migrate` and `MigrationStatus` called with the context of an `InTx`
+  are `ErrMigrate` (`"reason"`, `"inside a transaction"`) and read nothing: a file would join the
+  transaction and no guard could turn foreign keys off in it.
+- `MigrationGuard`: an optional interface a `Dialect` implements (`BeforeMigration(ctx, *sql.Conn)`,
+  `CheckMigration(ctx, *sql.Tx)`, `AfterMigration(ctx, *sql.Conn)`) when its engine needs the
+  connection around a migration. When it does, each file runs on one dedicated connection:
+  `BeforeMigration` outside any transaction, the transaction with the file and its record,
+  `CheckMigration` before the commit (an error rolls the file back and is `ErrMigrate`), the commit,
+  and `AfterMigration` whatever happened (a failure discards the connection and logs a warning,
+  `database.migration.restoreFailed` with `version`: the file is committed by then, so it is not an
+  error). Its errors and the check's go through `Wrap`, so a timeout there is `ErrTimeout` too. An engine without it
+  runs files on the pool. SQLite needs it: rebuilding a table other tables reference (create new,
+  copy, drop old, rename) with foreign keys on silently deletes the rows that `ON DELETE CASCADE`
+  on it, nulls those that `SET NULL`, and with no action cannot run; and `PRAGMA foreign_keys=OFF`
+  does nothing inside a transaction. Its guard is `PRAGMA foreign_keys=OFF` before,
+  `PRAGMA foreign_key_check` in the transaction (any row is `ErrMigrate` with the child `"table"`,
+  never a row's values), `PRAGMA foreign_keys=ON` after.
 - Migrations are functions of `database`, not a method on `*DB`, so the call reads as what it is and
   only `cmd/migrate` makes it; an API that calls it breaks the guide, as before.
 
@@ -234,9 +255,12 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
   makes transactions take the write lock when they begin (`BEGIN IMMEDIATE`), pings, and logs
   `database.opened` (info, `path`). Any failure is `ErrOpen` (`"path"`), with the database closed.
   An empty `Path` is `ErrOpen` without touching the disk.
-- The pool keeps `database/sql`'s defaults: under WAL reads run in parallel on several
-  connections, and writes queue for the one write lock through `busy_timeout` (no single-connection
-  pool, which would also serialize reads).
+- The pool keeps `database/sql`'s defaults except idle connections, which are `max(2, GOMAXPROCS)`:
+  under WAL reads run in parallel on several connections, and writes queue for the one write lock
+  through `busy_timeout` (no single-connection pool, which would also serialize reads). Every new
+  connection pays the pragma setup (about 230 microseconds), and the default of two idle ones would
+  close and reopen the rest under parallel reads.
+- The dialect implements `database.MigrationGuard` (see Migrations).
 - Why immediate transactions: in WAL, a transaction that reads and then writes fails at once with
   `SQLITE_BUSY` when another writer committed in between, and `busy_timeout` does not help. Taking
   the write lock at `BEGIN` makes concurrent transactions wait their turn instead.
@@ -295,27 +319,78 @@ The kinds give the statuses the guide names: 404, 409, 422, 409 (retry), 504, 50
 `database/sql` on a temporary file with the engine's settings (WAL, `synchronous=NORMAL`,
 `foreign_keys`, `busy_timeout`, immediate transactions):
 
-- **Gates** that rule a candidate out: (1) a program that opens, writes and reads
-  builds with `CGO_ENABLED=0` for `linux/amd64` and `linux/arm64`, and built that way for the host it
-  runs (a cgo driver may compile without cgo and fail only when it opens); (2) one `Exec` of a
-  three-statement script runs all three; (3) a unique violation exposes extended code 2067 (1555 on
-  a primary key) and a foreign-key violation 787; (4) 8 goroutines × 25 read-then-write immediate
-  transactions all commit and the counter ends at 200.
-- **Findings** the engine adapts to, recorded but not ruling out: the unique violation's message
-  (`UNIQUE constraint failed: t.c`, which the key is read from), and whether a `time.Time` round
-  trip in a `TIMESTAMP` column is `Equal` (if not, the column type that is).
+- **Gates** that rule a candidate out: (1) one `Exec` of a three-statement script runs all three;
+  (2) a unique violation exposes extended code 2067 (1555 on a primary key) and a foreign-key
+  violation 787; (3) 8 goroutines × 25 read-then-write immediate transactions all commit and the
+  counter ends at 200. (The pure-Go gate was dropped when the founder accepted cgo; it is now the
+  `pure_go` finding.)
+- **Findings** the engine adapts to, recorded but not ruling out: `pure_go` (a program that opens,
+  writes and reads builds for `linux/amd64` and `linux/arm64` with `CGO_ENABLED=0` and, built that
+  way for the host, runs: a cgo driver may compile without cgo and fail only when it opens), the
+  unique violation's message (`UNIQUE constraint failed: t.c`, which the key is read from), and
+  whether a `time.Time` round trip in a `TIMESTAMP` column is `Equal` (if not, the column type that is).
 - Gates and findings are reported as lines (`gate <driver> <name>: pass|FAIL <why>`), not as test
-  failures, so `mattn` failing gate (1) does not stop the run.
+  failures, so a failing check does not stop the run.
 - **Benchmarks:** `Insert` (one row, autocommit), `PointRead` (by primary key, also under
   `b.RunParallel`), `Tx` (read a row, update it, insert one, commit), `Open` (open and first query;
   reported, not scored).
 - **The winner** is the gate-passing candidate with the lowest geometric mean of `ns/op` over
   `Insert`, `PointRead`, `PointRead` parallel and `Tx` (median of `-count 5`). Candidates within 10%
   of each other tie, and the tie goes to fewer transitive modules in `go.sum`, then the smaller
-  `Open` time. The table and the choice are added to this section when the benchmark runs.
-- **cgo:** `mattn/go-sqlite3` needs cgo, so it fails gate (1): it is measured as a reference and
-  cannot win unless the founder accepts cgo — **the founder accepted it (2026-11-29): the pure-Go gate is dropped and the fastest driver wins**. Atta's server design (proposed, not
-  approved) already asks for a pure-Go driver so its binary needs no C compiler.
+  `Open` time.
+- **cgo:** the founder accepted cgo (2026-11-29): `mattn/go-sqlite3` competes on equal terms and
+  the fastest driver wins. Atta's server design (proposed, not approved) asked for a pure-Go driver
+  so its binary needs no C compiler; the result below overrides that.
+
+### Results (2026-11-29)
+
+`just bench sqlite` on an Apple M5 (10 cores), darwin/arm64, Go 1.26.0, Apple clang 21.0.0 (cgo for
+mattn), a temporary file per benchmark, `-count 5`. Versions: `modernc.org/sqlite` v1.63.0 (SQLite
+3.54.1), `github.com/ncruces/go-sqlite3` v0.38.1 (WebAssembly build of SQLite through a pure-Go
+runtime), `github.com/mattn/go-sqlite3` v1.14.53 (SQLite 3.54.1 compiled with cgo).
+
+Gates: all three candidates pass every gate. Findings:
+
+| Finding | modernc | ncruces | mattn |
+|---|---|---|---|
+| needs cgo (`pure_go`) | no: passes | no: passes | **yes**: the `CGO_ENABLED=0` build of the probe links a stub that fails at open ("requires cgo"); the engine, which reads the driver's `sqlite3.Error`, does not compile without cgo, and says so (a `!cgo` file) |
+| `unique_message` contains `UNIQUE constraint failed: t.c` | yes | yes | yes |
+| `time_round_trip` | no: a `time.Time` is stored as text the driver does not scan back into `time.Time`, in `TIMESTAMP`, `DATETIME` or `TEXT` (not tried with `_time_format`) | yes, `TIMESTAMP` | yes, `TIMESTAMP` |
+
+Median of five runs, `ns/op` · `B/op` · `allocs/op`:
+
+| Benchmark | modernc | ncruces | mattn |
+|---|---|---|---|
+| `Insert` | 8560 · 255 · 9 | 8146 · 463 · 8 | **7896** · 399 · 10 |
+| `PointRead` | 3211 · 647 · 23 | 2886 · 727 · 23 | **2454** · 831 · 27 |
+| `PointReadParallel` | 2555 · 701 · 24 | 3018 · 857 · 26 | **1856** · 876 · 29 |
+| `Tx` | 23043 · 1726 · 57 | 21419 · 2087 · 52 | **19722** · 2238 · 70 |
+| `Open` (not scored) | 245176 · 8730 · 158 | 271319 · 32656 · 604 | **233632** · 4114 · 92 |
+| geometric mean of the four scored | 6343 | 6244 | **5161** |
+
+**Winner: `github.com/mattn/go-sqlite3` v1.14.53.** It is fastest in every scored benchmark and its
+geometric mean is 17% below ncruces and 19% below modernc, outside the 10% tie band, so the
+`go.sum` and `Open` tie-breaks do not apply. ncruces and modernc are within 2% of each other.
+The costs, accepted by the founder: building needs a C compiler (`CGO_ENABLED=1`; cross-compiling
+to Linux from another system needs a C cross-toolchain such as zig cc), and it has the most allocations on
+`Tx` and `PointRead` (70 and 27 against 52-57 and 23).
+
+How `database/sqlite` opens it (Task 4), driver name `"sqlite3"`, one DSN so every pooled
+connection gets the same settings:
+
+```text
+file:<path>?_busy_timeout=5000&_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=ON&_txlock=immediate
+```
+
+- `_busy_timeout=5000`, `_journal_mode=WAL`, `_synchronous=NORMAL` and `_foreign_keys=ON` are the
+  driver's own DSN keys (the driver sets `synchronous=NORMAL` itself for WAL; it is written out so
+  the DSN says what the engine promises). Each connection runs them when it opens: `PRAGMA` read
+  back on two pooled connections gave `wal`, `1` (NORMAL), `1` and `5000` on both.
+- `_txlock=immediate` makes `BeginTx` issue `BEGIN IMMEDIATE`, which is what the concurrency gate
+  ran on.
+- Extended code: `errors.As(err, &e)` with `var e sqlite3.Error` (a value, not a pointer);
+  `int(e.ExtendedCode)` is 2067, 1555 or 787, and `e.Code` is the primary code (5 busy, 6 locked).
+- Time: declare columns `TIMESTAMP`; a `time.Time` bound and scanned back is `Equal`.
 
 ## Files
 
@@ -374,7 +449,8 @@ Engine-specific test folders are named by the engine (`tests/bench/sqlite`,
   sets every non-key column; there is no unversioned `Update` ("`Update` is versioned").
   `qb.Raw` with `:name` parameters is the escape hatch for joins, upserts, aggregates and
   pagination.
-- Migrations: checksums refuse an edited applied file; an out-of-order pending file is refused, not
+- Migrations: checksums refuse an edited applied file; a name that differs from a migration's only
+  by case is refused, not skipped (`ErrMigrationFiles`); an out-of-order pending file is refused, not
   run; one transaction per file; no down migrations; `applied_at` as text.
 - SQLite: WAL, `foreign_keys`, `busy_timeout=5000`, `synchronous=NORMAL`, immediate transactions,
   fixed in the engine rather than settings (one `Path` setting); the file is created if missing.

@@ -87,6 +87,8 @@ written by a `g3 seal` command in G3deon's tools repository.
   against the candidates in the table; replacing it later needs a benchmark that shows the gain, and
   the package's API does not change.
 - **One `just check`** formats, vets and tests every module with `-race` (in place, 2026-11-29).
+  The SQLite engine, and the integration and benchmark modules on it, need a C compiler (cgo); `just check` skips
+  them when `CGO_ENABLED=0`.
 - **Atta adopts each package as it is tagged**, so the API is tested on a real program; a module is
   `v0.x` until a G3deon program runs on it (Atta for the first release), then `v1.0.0`.
 - **Module numbers `900`–`999`** for `pkgs`' faults, each package keeping the number prima's copy
