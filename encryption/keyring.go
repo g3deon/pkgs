@@ -35,7 +35,7 @@ func NewKeyring(keys string) (*Keyring, error) {
 		id, aead, reason := parseEntry(strings.TrimSpace(entry))
 		if reason == "" {
 			if _, seen := ring.aeads[id]; seen {
-				reason = "repeated key ID"
+				reason = reasonRepeatedID
 			}
 		}
 		if reason != "" {
@@ -55,10 +55,10 @@ func parseEntry(entry string) (id string, aead cipher.AEAD, reason string) {
 	}
 	id, text, found := strings.Cut(entry, ":")
 	if !found {
-		return "", nil, "no key ID"
+		return "", nil, reasonNoID
 	}
 	if !validKeyID(id) {
-		return "", nil, "invalid key ID"
+		return "", nil, reasonBadID
 	}
 	raw, reason := parseKey(text)
 	if reason != "" {

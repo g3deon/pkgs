@@ -10,9 +10,12 @@ const keySize = 32
 // Reasons are fixed texts: a fault must never echo the input, since a key may have been pasted in
 // the wrong place.
 const (
-	reasonEmpty     = "empty"
-	reasonNotBase64 = "not base64"
-	reasonNotKey    = "not 32 bytes"
+	reasonEmpty      = "empty"
+	reasonNoID       = "no key ID"
+	reasonBadID      = "invalid key ID"
+	reasonRepeatedID = "repeated key ID"
+	reasonNotBase64  = "not base64"
+	reasonNotKey     = "not 32 bytes"
 )
 
 // parseKey decodes a standard padded base64 key (what `openssl rand -base64 32` prints). It returns
