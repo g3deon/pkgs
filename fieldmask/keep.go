@@ -48,9 +48,56 @@ func structType(v any) (reflect.Type, error) {
 		t = t.Elem()
 	}
 	if t == nil || t.Kind() != reflect.Struct {
-		return nil, fault.New(ErrNotStruct, "type", fmt.Sprintf("%T", v))
+		return nil, notStruct(v)
 	}
 	return t, nil
+}
+
+func notStruct(v any) error {
+	return fault.New(ErrNotStruct, "type", fmt.Sprintf("%T", v))
+}
+
+// Keep zeroes every field of *v the mask does not name, for a v the caller owns, such as a request
+// body just decoded: it changes what v points to, through pointers too. A field named whole is left,
+// one named only by sub-paths is walked into (a nil pointer stays nil), and a field no path reaches
+// is set to its zero value. Fields a path can never name (json:"-", unexported) are not touched.
+//
+// v must be a non-nil pointer to a struct (91602). The mask is checked first and v is left as it was
+// when that fails. An empty mask keeps everything. Like Check, it allocates nothing once the types
+// are cached.
+func (m Mask) Keep(v any) error {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return notStruct(v)
+	}
+	if err := m.Check(v); err != nil || m.IsEmpty() {
+		return err
+	}
+	sv := rv.Elem()
+	keepNode(m.root, describe(sv.Type()), sv)
+	return nil
+}
+
+// keepNode applies the children of n to the struct sv. Check has already passed, so a child that is
+// not named whole has sub-paths, and its field is a struct or a pointer to one.
+func keepNode(n *node, d *description, sv reflect.Value) {
+	for _, f := range d.fields {
+		child := n.children[f.name]
+		switch {
+		case child == nil:
+			sv.Field(f.index).SetZero()
+		case child.whole:
+		default:
+			fv := sv.Field(f.index)
+			if fv.Kind() == reflect.Pointer {
+				if fv.IsNil() {
+					continue
+				}
+				fv = fv.Elem()
+			}
+			keepNode(child, describe(f.elem), fv)
+		}
+	}
 }
 
 // unknowns is what a walk finds. The first walk only learns whether anything is bad; the second one,
