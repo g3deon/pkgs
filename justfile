@@ -34,3 +34,12 @@ check:
 # Run a benchmark module under tests/bench: its gates (they report, never fail), then its benchmarks.
 bench pkg:
     cd tests/bench/{{pkg}} && go test -count=1 -v -run 'TestGates' ./... && go test -run '^$' -bench . -benchmem -count 5 ./...
+
+# Run every integration module under tests/integration (real engines on temporary files, no Docker).
+integration:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for mod in $(find tests/integration -name go.mod -exec dirname {} \; | sort); do
+        echo "== $mod"
+        (cd "$mod" && go test -race -count=1 -tags integration ./...)
+    done
