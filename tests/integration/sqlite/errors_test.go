@@ -4,11 +4,14 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/database/qb"
+	"go.g3deon.com/pkgs/database/sqlite"
 	"go.g3deon.com/pkgs/fault"
 )
 
@@ -164,5 +167,41 @@ func TestTime_RoundTrip_Equal(t *testing.T) {
 
 	if !got.Equal(want) {
 		t.Errorf("read back %v, want %v", got, want)
+	}
+}
+
+// Another process holding the write lock, for longer than the busy timeout, is SQLITE_BUSY: the
+// database is unavailable for now, not broken.
+func TestBusy_WriteLockHeldElsewhere_Unavailable(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := sqlite.Open(ctx, sqlite.Config{Path: path}, discard())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	mustExec(t, db, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+	// The engine's busy timeout is fixed at 5 seconds, too long for a test: shorten it on the one
+	// connection the pool holds idle, which the insert below takes again.
+	mustExec(t, db, "PRAGMA busy_timeout = 50")
+
+	holder, err := sql.Open("sqlite3", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	conn, err := holder.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("BEGIN IMMEDIATE: %v", err)
+	}
+
+	_, err = db.Exec(ctx, qb.Raw("INSERT INTO t (id) VALUES (1)"), nil)
+
+	if got := db.Wrap(err); !fault.Is(got, database.ErrUnavailable) {
+		t.Errorf("Wrap(%v) = %v, want ErrUnavailable", err, got)
 	}
 }

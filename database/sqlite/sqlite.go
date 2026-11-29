@@ -51,6 +51,8 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
 		_ = sqlDB.Close()
 		return nil, fault.Wrap(err, database.ErrOpen, "path", cfg.Path)
 	}
+	// New first: it names a nil logger, which logging would meet as a bare nil dereference.
+	db := database.New(sqlDB, dialect{}, logger)
 	logger.InfoContext(ctx, "database.opened", "path", cfg.Path)
-	return database.New(sqlDB, dialect{}, logger), nil
+	return db, nil
 }

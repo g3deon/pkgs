@@ -331,7 +331,7 @@ Gates: all three candidates pass every gate. Findings:
 
 | Finding | modernc | ncruces | mattn |
 |---|---|---|---|
-| needs cgo (`pure_go`) | no: passes | no: passes | **yes**: the `CGO_ENABLED=0` build links a stub that fails at open ("requires cgo") |
+| needs cgo (`pure_go`) | no: passes | no: passes | **yes**: the `CGO_ENABLED=0` build of the probe links a stub that fails at open ("requires cgo"); the engine, which reads the driver's `sqlite3.Error`, does not compile without cgo, and says so (a `!cgo` file) |
 | `unique_message` contains `UNIQUE constraint failed: t.c` | yes | yes | yes |
 | `time_round_trip` | no: a `time.Time` is stored as text the driver does not scan back into `time.Time`, in `TIMESTAMP`, `DATETIME` or `TEXT` (not tried with `_time_format`) | yes, `TIMESTAMP` | yes, `TIMESTAMP` |
 

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -93,18 +94,19 @@ func TestOpen_PathWithURICharacters_OpensThatFile(t *testing.T) {
 func TestOpen_EveryConnection_PragmasSet(t *testing.T) {
 	db, _ := openTemp(t)
 	tests := []struct {
-		pragma string
-		want   string
+		givePragma string
+		want       string
 	}{
 		{"foreign_keys", "1"},
 		{"journal_mode", "wal"},
 		{"busy_timeout", "5000"},
+		{"synchronous", "1"}, // NORMAL
 	}
 	for _, tt := range tests {
-		t.Run(tt.pragma, func(t *testing.T) {
+		t.Run(tt.givePragma, func(t *testing.T) {
 			ctx := context.Background()
 			const connections = 4
-			stmt := qb.Raw("PRAGMA " + tt.pragma)
+			stmt := qb.Raw("PRAGMA " + tt.givePragma)
 			// Rows held open each hold their own connection, so the pool has to open four.
 			for range connections {
 				rows, err := db.Query(ctx, stmt, nil)
@@ -113,16 +115,28 @@ func TestOpen_EveryConnection_PragmasSet(t *testing.T) {
 				}
 				defer rows.Close()
 				if !rows.Next() {
-					t.Fatalf("PRAGMA %s returned no row: %v", tt.pragma, rows.Err())
+					t.Fatalf("PRAGMA %s returned no row: %v", tt.givePragma, rows.Err())
 				}
 				var got string
 				if err := rows.Scan(&got); err != nil {
 					t.Fatalf("Scan() error = %v", err)
 				}
 				if got != tt.want {
-					t.Errorf("PRAGMA %s = %q, want %q", tt.pragma, got, tt.want)
+					t.Errorf("PRAGMA %s = %q, want %q", tt.givePragma, got, tt.want)
 				}
 			}
 		})
 	}
+}
+
+// A nil logger is a wiring bug: it must stop with database.New's message, not a nil dereference.
+func TestOpen_NilLogger_PanicsNamingIt(t *testing.T) {
+	defer func() {
+		got := fmt.Sprint(recover())
+		if !strings.Contains(got, "slog.Logger") {
+			t.Errorf("panic = %q, want a message naming the *slog.Logger", got)
+		}
+	}()
+
+	_, _ = sqlite.Open(context.Background(), sqlite.Config{Path: filepath.Join(t.TempDir(), "x.db")}, nil)
 }

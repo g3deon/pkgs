@@ -29,7 +29,8 @@ func (dialect) Classify(err error) (fault.Code, string) {
 	case sqlite3.ErrConstraintForeignKey:
 		return database.ErrForeignKeyViolation, ""
 	}
-	// The primary code is the extended one's low byte; only a bare BUSY or LOCKED is a lock to wait out.
+	// Any BUSY or LOCKED, whatever its extended code (SQLITE_BUSY_SNAPSHOT, SQLITE_LOCKED_SHAREDCACHE...):
+	// the primary code says the database is held by someone else for now.
 	switch e.Code {
 	case sqlite3.ErrBusy, sqlite3.ErrLocked:
 		return database.ErrUnavailable, ""
