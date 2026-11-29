@@ -119,8 +119,10 @@ func (r *Keyring) Open(sealed, purpose string) (string, error) {
 	if !found || !validKeyID(keyID) {
 		return "", malformed(purpose, reasonBadID)
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
+	// The decoder skips \r and \n and, unless strict, ignores the unused trailing bits, so several
+	// texts would open to the same value. Only the text Seal wrote is accepted.
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(payload)
+	if err != nil || strings.ContainsAny(payload, "\r\n") {
 		return "", malformed(purpose, reasonNotBase64)
 	}
 	if len(raw) < minPayloadLen {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -256,6 +257,90 @@ func TestOpen_Malformed(t *testing.T) {
 				t.Errorf("plaintext = %q, want empty with an error", got)
 			}
 		})
+	}
+}
+
+// base64URLAlphabet is the RFC 4648 URL-safe alphabet, to find another character with the same
+// leading bits.
+const base64URLAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+func TestOpen_NonCanonicalPayload_ErrMalformed(t *testing.T) {
+	const header = "enc:v1:k1:"
+	ring := ringOf(t, "k1:"+A.text)
+	sealed := ring.Seal(id, purpose)
+	payload := strings.TrimPrefix(sealed, header)
+
+	// 12 + 13 + 16 = 41 bytes leave two unused bits in the last character, which a non-strict decoder
+	// ignores: the last character can change while the bytes stay the same.
+	last := strings.IndexByte(base64URLAlphabet, payload[len(payload)-1])
+	sibling := base64URLAlphabet[last^1]
+	sameBytes := payload[:len(payload)-1] + string(sibling)
+	loose, err := base64.RawURLEncoding.DecodeString(sameBytes)
+	if err != nil {
+		t.Fatalf("test setup: non-strict decode: %v", err)
+	}
+	orig, _ := base64.RawURLEncoding.DecodeString(payload)
+	if !bytes.Equal(loose, orig) {
+		t.Fatal("test setup: the sibling character must decode to the same bytes")
+	}
+
+	tests := []struct {
+		name       string
+		giveSealed string
+	}{
+		{"line feed inside", header + payload[:10] + "\n" + payload[10:]},
+		{"carriage return inside", header + payload[:10] + "\r" + payload[10:]},
+		{"line feed at the end", sealed + "\n"},
+		{"trailing bits changed", header + sameBytes},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ring.Open(tt.giveSealed, purpose)
+			if err == nil {
+				t.Fatalf("Open = %q, want an error", got)
+			}
+			const want = "90902 The sealed value is malformed purpose=users.national_id reason=not base64"
+			if err.Error() != want {
+				t.Errorf("err = %q, want %q", err.Error(), want)
+			}
+			if !fault.Is(err, encryption.ErrMalformed) {
+				t.Errorf("fault.Is(err, ErrMalformed) = false, err = %v", err)
+			}
+		})
+	}
+}
+
+func TestOpen_OtherKeyID_ErrOpen(t *testing.T) {
+	// The same key bytes under two IDs: only the header in the associated data tells the seals apart.
+	ring := ringOf(t, "k1:"+A.text+",k2:"+A.text)
+	sealed := ring.Seal(id, purpose)
+	moved := strings.Replace(sealed, "enc:v1:k1:", "enc:v1:k2:", 1)
+	if moved == sealed {
+		t.Fatal("test setup: the header was not rewritten")
+	}
+	got, err := ring.Open(moved, purpose)
+	if !fault.Is(err, encryption.ErrOpen) {
+		t.Errorf("fault.Is(err, ErrOpen) = false, err = %v", err)
+	}
+	if got != "" {
+		t.Errorf("plaintext = %q, want empty with an error", got)
+	}
+}
+
+func TestOpen_28BytePayload_ErrOpenNotMalformed(t *testing.T) {
+	// 28 bytes is the shortest payload that can hold a seal (nonce and tag around an empty text), so
+	// it passes the length check and fails at authentication.
+	payload := make([]byte, 28)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatalf("rand.Read: %v", err)
+	}
+	ring := ringOf(t, "k1:"+A.text)
+	got, err := ring.Open("enc:v1:k1:"+base64.RawURLEncoding.EncodeToString(payload), purpose)
+	if !fault.Is(err, encryption.ErrOpen) {
+		t.Errorf("fault.Is(err, ErrOpen) = false, err = %v", err)
+	}
+	if got != "" {
+		t.Errorf("plaintext = %q, want empty with an error", got)
 	}
 }
 
