@@ -11,8 +11,9 @@ import (
 	"go.g3deon.com/pkgs/fault"
 )
 
-// A decoded mapping is a map[string]any (go.yaml.in/yaml/v3, encoding/json) or, from some decoders,
-// a map[any]any; every function here takes both.
+// A decoded mapping is a map[string]any (encoding/json, and go.yaml.in/yaml/v3 unless a key is not a
+// string, which gives a map[any]any) or, from some other decoders, always a map[any]any; every
+// function here takes both.
 
 // member is the value at name when v is a mapping, else nil.
 func member(v any, name string) any {
@@ -25,15 +26,14 @@ func member(v any, name string) any {
 	return nil
 }
 
-// asMap reads a mapping with its keys as text. nonString is the first, in text order, of the keys
-// that are not strings (empty when all are), since a field's key is always a string.
-func asMap(v any) (m map[string]any, nonString string, isMap bool) {
+// asMap reads a mapping with its keys as text. nonString holds the text of the keys that are not
+// strings, since a field's key is always a string and such a key can never be read.
+func asMap(v any) (m map[string]any, nonString map[string]bool, isMap bool) {
 	switch v := v.(type) {
 	case map[string]any:
-		return v, "", true
+		return v, nil, true
 	case map[any]any:
 		m = make(map[string]any, len(v))
-		var bad []string
 		for k, value := range v {
 			if name, ok := k.(string); ok {
 				m[name] = value
@@ -41,14 +41,14 @@ func asMap(v any) (m map[string]any, nonString string, isMap bool) {
 			}
 			text := fmt.Sprint(k)
 			m[text] = value
-			bad = append(bad, text)
-		}
-		if len(bad) > 0 {
-			nonString = slices.Min(bad)
+			if nonString == nil {
+				nonString = map[string]bool{}
+			}
+			nonString[text] = true
 		}
 		return m, nonString, true
 	}
-	return nil, "", false
+	return nil, nil, false
 }
 
 // documentValue is the text of the document's value at key, empty when there is none. A mapping
@@ -127,12 +127,17 @@ func newKeyTree(fields []field) keyTree {
 // fields' keys, one below a field's key, and a section that holds anything but a mapping or null
 // (every field under it would otherwise keep its default unseen).
 func checkDocument(document map[string]any, fields []field) error {
-	return checkSection(document, newKeyTree(fields), nil)
+	return checkSection(document, nil, newKeyTree(fields), nil)
 }
 
-func checkSection(section map[string]any, known keyTree, parent []string) error {
+// checkSection walks section's keys in sorted order, non-string ones among them, so the first
+// failure is the same wherever a decoder put a key.
+func checkSection(section map[string]any, nonString map[string]bool, known keyTree, parent []string) error {
 	for _, name := range slices.Sorted(maps.Keys(section)) {
 		key := append(slices.Clone(parent), name)
+		if nonString[name] {
+			return fault.New(ErrInvalidValue, "key", strings.Join(key, "."), "source", sourceDocument)
+		}
 		node, ok := known[name]
 		if !ok {
 			return fault.New(ErrUnknownKey, "key", strings.Join(key, "."))
@@ -149,15 +154,11 @@ func checkSection(section map[string]any, known keyTree, parent []string) error 
 		if value == nil {
 			continue
 		}
-		below, nonString, isMap := asMap(value)
+		below, belowNonString, isMap := asMap(value)
 		if !isMap {
 			return fault.New(ErrUnknownKey, "key", strings.Join(key, "."))
 		}
-		if nonString != "" {
-			key = append(key, nonString)
-			return fault.New(ErrInvalidValue, "key", strings.Join(key, "."), "source", sourceDocument)
-		}
-		if err := checkSection(below, node, key); err != nil {
+		if err := checkSection(below, belowNonString, node, key); err != nil {
 			return err
 		}
 	}

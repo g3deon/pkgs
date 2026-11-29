@@ -535,7 +535,8 @@ func TestDocument_ListForANonSlice_Refused(t *testing.T) {
 	}
 }
 
-// go.yaml.in/yaml/v3 gives map[string]any; other decoders give map[any]any for a mapping.
+// go.yaml.in/yaml/v3 gives map[string]any for a mapping, and map[any]any when one has a key that
+// is not a string; some other decoders give map[any]any for every mapping.
 func TestDocument_MapWithAnyKeys(t *testing.T) {
 	t.Parallel()
 	environment := map[string]string{"APP_ENV": "development"}
@@ -582,6 +583,22 @@ func TestDocument_MapWithAnyKeys(t *testing.T) {
 
 		const want = "91504 A setting's value does not parse as its type key=http.7 source=document"
 		if !fault.Is(err, autoenv.ErrInvalidValue) || err.Error() != want {
+			t.Errorf("Load() = %v, want %q", err, want)
+		}
+	})
+	t.Run("an earlier key in sorted order is reported first", func(t *testing.T) {
+		t.Parallel()
+		var cfg stageConfig
+		document := map[string]any{"http": map[any]any{"prot": 1, true: "x"}}
+
+		err := autoenv.Load(&cfg,
+			autoenv.WithEnvTagsOnly(),
+			autoenv.WithEnvironment(environment),
+			autoenv.WithDocument(document, "yaml"),
+			autoenv.WithStrictDocument())
+
+		const want = "91506 A document key is not read by any field key=http.prot"
+		if !fault.Is(err, autoenv.ErrUnknownKey) || err.Error() != want {
 			t.Errorf("Load() = %v, want %q", err, want)
 		}
 	})
