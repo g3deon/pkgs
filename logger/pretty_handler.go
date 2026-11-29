@@ -68,11 +68,30 @@ func (h *prettyHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-// WithAttrs and WithGroup return the receiver until derived handlers exist: the attributes and groups
-// they are given are not printed yet.
-func (h *prettyHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+// WithAttrs renders the attributes now, under the groups open at this point, so Handle only copies
+// bytes. The slice is copied, never appended to in place: two handlers derived from one parent must not
+// write into the same spare capacity.
+func (h *prettyHandler) WithAttrs(as []slog.Attr) slog.Handler {
+	rendered := append(make([]byte, 0, len(h.attrs)+64), h.attrs...)
+	for _, a := range as {
+		rendered = appendAttr(rendered, h.prefix, a)
+	}
+	if len(rendered) == len(h.attrs) {
+		return h
+	}
+	derived := *h
+	derived.attrs = rendered
+	return &derived
+}
 
-func (h *prettyHandler) WithGroup(string) slog.Handler { return h }
+func (h *prettyHandler) WithGroup(name string) slog.Handler {
+	if name == "" {
+		return h
+	}
+	derived := *h
+	derived.prefix = h.prefix + name + "."
+	return &derived
+}
 
 // appendLevel pads the name to five so messages line up; a level between two names is colored by the
 // highest name below it, and one below debug is gray like trace.

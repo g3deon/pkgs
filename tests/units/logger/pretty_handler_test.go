@@ -110,7 +110,12 @@ func TestPretty_Time_Format(t *testing.T) {
 	}
 }
 
+// Not parallel: it swaps the process-wide time.Local, so the conversion is proven on any machine, even
+// one whose zone is UTC.
 func TestPretty_Time_Local(t *testing.T) {
+	saved := time.Local
+	time.Local = time.FixedZone("X", -4*3600)
+	t.Cleanup(func() { time.Local = saved })
 	var buf bytes.Buffer
 	h := prettyHandler(t, &buf, "info")
 	at := time.Date(2026, 11, 29, 9, 5, 7, 12_000_000, time.UTC)
@@ -118,7 +123,7 @@ func TestPretty_Time_Local(t *testing.T) {
 
 	out := handle(t, h, &buf, r)
 
-	if want := dim + at.Local().Format("15:04:05.000") + reset + " "; !strings.HasPrefix(out, want) {
+	if want := dim + "05:05:07.012" + reset + " "; !strings.HasPrefix(out, want) {
 		t.Errorf("line = %q, want prefix %q (local time)", out, want)
 	}
 }
@@ -173,7 +178,7 @@ func TestPretty_Values(t *testing.T) {
 		{"time", slog.Time("at", time.Date(2026, 11, 29, 9, 5, 7, 0, time.UTC)), `at=2026-11-29T09:05:07Z`},
 		{"error", slog.Any("err", errors.New("disk full")), `err="disk full"`},
 		{"nil error pointer", slog.Any("err", (*nilErr)(nil)), `err=<nil>`},
-		{"local time", slog.Time("at", time.Date(2026, 11, 29, 9, 5, 7, 0, time.UTC).In(time.FixedZone("x", 3600))), `at=2026-11-29T10:05:07+01:00`},
+		{"time keeps its zone", slog.Time("at", time.Date(2026, 11, 29, 9, 5, 7, 0, time.UTC).In(time.FixedZone("x", 3600))), `at=2026-11-29T10:05:07+01:00`},
 		{"key with escape", slog.String("\x1b[31mk", "v"), `"\x1b[31mk"=v`},
 		{"key with newline", slog.String("a\nb", "v"), `"a\nb"=v`},
 		{"group with space", slog.Group("my group", slog.String("k", "v")), `"my group.k"=v`},
