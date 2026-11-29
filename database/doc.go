@@ -19,4 +19,7 @@
 //
 // [DB.InTx] runs a function in a transaction that rides in the context it hands the function; every
 // statement run with that context joins it, and one run with another context does not.
+//
+// [Migrate] applies the NNNN_<name>.up.sql files of an embedded directory in order, and
+// [MigrationStatus] lists them; both belong to a program's migration command, never to its startup.
 package database
