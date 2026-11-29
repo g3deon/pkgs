@@ -66,7 +66,22 @@ To be filled.
 
 ### 904 database
 
-To be filled.
+| Code | Var | Kind | Message |
+|---|---|---|---|
+| `90401` | `ErrNotFound` | `NotFound` | Record not found |
+| `90402` | `ErrUniqueViolation` | `AlreadyExists` | Record already exists |
+| `90403` | `ErrForeignKeyViolation` | `FailedPrecondition` | A related record is missing or still in use |
+| `90404` | `ErrConflict` | `Aborted` | The record changed since it was read |
+| `90405` | `ErrTimeout` | `DeadlineExceeded` | The database did not answer in time |
+| `90406` | `ErrCanceled` | `Canceled` | The database call was canceled |
+| `90407` | `ErrUnavailable` | `Unavailable` | The database is unavailable |
+| `90408` | `ErrQuery` | `Internal` | Database query failed |
+| `90409` | `ErrOpen` | `Internal` | Cannot open the database |
+| `90410` | `ErrMigrationFiles` | `InvalidArgument` | The migration files are invalid |
+| `90411` | `ErrMigrationChanged` | `FailedPrecondition` | An applied migration was changed or removed |
+| `90412` | `ErrMigrate` | `Internal` | A migration failed |
+
+The engines (`database/sqlite`, `database/postgres`, `database/turso`) share module 904 and define no codes of their own.
 
 ### 905 snowflake
 
