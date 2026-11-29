@@ -1,0 +1,101 @@
+# Error codes
+
+Every error of `pkgs` is a `fault` code. A published code is never renumbered or reused.
+
+## The `MMMEE` rule
+
+A code has five digits: a three-digit module and a two-digit error, so `10801` is error `01` of
+module `108`. The error part goes from `01` to `99`; `00` is not an error. G3deon gives modules
+`100`-`899` to a project's services and `900`-`999` to shared libraries, which is what `pkgs` owns.
+
+## Common kinds
+
+Every code has one of thirteen kinds, in the style of gRPC. A kind says who caused the failure
+(`Expected`: the caller did) and is what the edge maps to a status. A kind is its own code, with a
+number from `1` to `13`.
+
+| Number | Var | Message | Expected |
+|---|---|---|---|
+| 1 | `NotFound` | Not found | yes |
+| 2 | `InvalidArgument` | Invalid argument | yes |
+| 3 | `AlreadyExists` | Already exists | yes |
+| 4 | `Unauthenticated` | Unauthenticated | yes |
+| 5 | `PermissionDenied` | Permission denied | yes |
+| 6 | `FailedPrecondition` | Failed precondition | yes |
+| 7 | `ResourceExhausted` | Resource exhausted | yes |
+| 8 | `Canceled` | Canceled | yes |
+| 9 | `DeadlineExceeded` | Deadline exceeded | no |
+| 10 | `Unavailable` | Unavailable | no |
+| 11 | `Unimplemented` | Unimplemented | no |
+| 12 | `Internal` | Internal server error | no |
+| 13 | `Aborted` | Aborted | yes |
+
+Numbers `90`-`99` are reserved for clients (a browser or an app naming its own failures) and are
+never sent by a server.
+
+## Modules
+
+| Module | Package | | Module | Package |
+|---|---|---|---|---|
+| `901` | `httpserver` | | `909` | `encryption` |
+| `903` | `currency` | | `910` | `kvstore` |
+| `904` | `database` (and its engines) | | `911` | `config` |
+| `905` | `snowflake` | | `912` | `notify` |
+| `906` | `password` | | `913` | retired (prima's `didit`; never reused) |
+| `907` | `telemetry` | | `914` | `objectstore` |
+| `908` | `messaging` | | | |
+
+A package not in the table takes the next free number (`915` onward; `902` is free too) when it is
+designed.
+
+## Codes
+
+Each package lists its codes here when it is designed.
+
+### 901 httpserver
+
+To be filled.
+
+### 903 currency
+
+To be filled.
+
+### 904 database
+
+To be filled.
+
+### 905 snowflake
+
+To be filled.
+
+### 906 password
+
+To be filled.
+
+### 907 telemetry
+
+To be filled.
+
+### 908 messaging
+
+To be filled.
+
+### 909 encryption
+
+To be filled.
+
+### 910 kvstore
+
+To be filled.
+
+### 911 config
+
+To be filled.
+
+### 912 notify
+
+To be filled.
+
+### 914 objectstore
+
+To be filled.
