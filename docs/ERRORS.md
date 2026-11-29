@@ -114,7 +114,19 @@ To be filled.
 
 ### 915 autoenv
 
-To be filled.
+Pairs never hold a setting's value. `field` is the Go path (`HTTP.Port`), `key` the document path
+(`http.port`), `source` one of `environment`, `variables`, `document`, `default`.
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91501` | `ErrInvalidTarget` | `Internal` | The target is not a pointer to a struct | `type` |
+| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` (`variable` instead of `type`, for two fields on one variable; `key` instead, for two on one key) |
+| `91503` | `ErrMissing` | `InvalidArgument` | A required setting is missing | `variable`, `key`, `field` |
+| `91504` | `ErrInvalidValue` | `InvalidArgument` | A setting's value does not parse as its type | `variable`, `key`, `field`, `source`, `type` (only `key` and `source`, for a `map[any]any` with a non-string key) |
+| `91505` | `ErrNotAnOption` | `InvalidArgument` | A setting's value is not one of its options | `variable`, `key`, `field`, `source`, `options` |
+| `91506` | `ErrUnknownKey` | `InvalidArgument` | A document key is not read by any field | `key` |
+| `91507` | `ErrUnreadableFile` | `Internal` | Cannot read the variables file | `path`; wraps the `os` error |
+| `91508` | `ErrInvalidFile` | `InvalidArgument` | A line of the variables file is not a variable | `path`, `line` |
 
 ### 916 fieldmask
 

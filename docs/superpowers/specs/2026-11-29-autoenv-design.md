@@ -1,7 +1,7 @@
 # autoenv: design
 
-Status: approved by the founder, 2026-11-29. `Export` is dropped (founder): where this document
-describes `Export`, `Variable` or `export.go`, they are not built., 2026-11-29.
+Status: approved by the founder, 2026-11-29. The founder dropped `Export` (v1.1.0's variables-only
+export of a document): it is not built.
 
 ## Intent
 
@@ -39,7 +39,6 @@ Module `go.g3deon.com/pkgs/autoenv`: standard library and `fault`.
 
 ```go
 func Load(target any, opts ...Option) error
-func Export(target any, opts ...Option) ([]Variable, error)
 func ReadFile(path string) (map[string]string, error)
 
 type Option func(*options)
@@ -50,12 +49,6 @@ func WithDocument(document map[string]any, tag string) Option // a layer below t
 func WithStrictDocument() Option                         // a document key no field reads is refused
 func WithPrefix(prefix string) Option                    // prepended to derived names only
 func WithEnvTagsOnly() Option                            // only `env` tags name variables
-
-type Variable struct {
-	Name  string // the variable, e.g. HTTP_PORT
-	Value string // as a variable carries it; a list joined by commas
-	Key   string // its key in the document, e.g. http.port
-}
 ```
 
 ### Where a value comes from
@@ -85,13 +78,23 @@ to mean "not set"). A field no layer gives keeps the value it had before `Load`.
 - **Nested structs** are walked (a struct whose pointer implements `encoding.TextUnmarshaler`, such as
   `time.Time`, is a value, not walked); a struct field's own `env` tag, `json` tag or name is the parent name
   of its fields' derived names (`Database struct{ Host string }` → `DATABASE_HOST`). An embedded
-  struct adds no parent name, as in `encoding/json`. A `*struct` field is allocated only when one of
-  its fields gets a value.
+  struct, exported or not, adds no parent name: its exported fields are walked as the parent's own,
+  as in `encoding/json`, unless its `env` or `json` tag names it, which makes it a named field like
+  any other (``Base `env:"DB"` `` gives `DB_REGION`). A `*struct` field is allocated only when one of
+  its fields gets a value; an unexported embedded `*struct` is skipped, since reflect cannot allocate through it.
+- **One home.** Two fields that name the same variable (derived or by `env` tag; `struct{ Base; Region string }`
+  where `Base` has a `Region`, both `REGION`) are refused with `ErrUnsupportedType` (pairs `field`, the second
+  field's Go path, and `variable`): a setting has one home. So do document keys: two leaf fields on one key,
+  or a leaf on a key that is another field's section (`http` as a leaf and `http.port`), are refused the same way (pairs `field` and `key`).
 - **Document key.** The tag named in `WithDocument` (the part before a comma) is the field's key; a
   struct field's key nests its fields' keys (`yaml:"http"` holding `yaml:"port"` is `http.port`); a
-  struct field without that tag adds no level. A field without the tag has no document key.
+  struct field without that tag adds no level, and one tagged `-` leaves its fields without keys. A
+  field without the tag, or tagged `-`, has no document key (`-,` is the key `-`, as in `yaml`).
 - `env:"-"` or `json:"-"` (without an `env` tag) leaves a field out entirely; unexported fields are
-  left out. A field with neither a variable nor a document key is left out.
+  left out. A field with neither a variable nor a document key is left out, unless it carries a
+  `required`, `default` or `options` tag, which would never be read: that, and the same tags on a struct
+  that is walked (a nested struct, or a `*url.URL`), are refused with `ErrUnsupportedType` (pairs `field`,
+  `type`) on every `Load`, so a forgotten `env` tag fails the load instead of passing as an empty setting.
 
 ### Types
 
@@ -100,26 +103,34 @@ of the type's range), `float32`, `float64`, `time.Duration` (`time.ParseDuration
 pointer implements `encoding.TextUnmarshaler` (`time.Time` as RFC 3339, `slog.Level`, `netip.Addr`),
 a slice of any of these (comma-separated, each item trimmed of spaces), and a pointer to any of these
 (allocated when a value is given). Any other type on a field that has a variable or a document key
-(a map, an array, a channel, an interface, a slice of slices) is refused by every `Load`, given a
-value or not, because it is a bug in the struct.
+(a map, an array, a channel, an interface, a slice of slices or of pointers, a `[]byte`, whose text would be
+ambiguous between numbers and characters) is refused by every `Load`, given a
+value or not, because it is a bug in the struct. So is a struct type that contains itself, directly
+or through pointers (`ErrUnsupportedType`): it has no finite set of variables.
 
 A document value is turned into text as a variable would carry it: a string as is, a list as its
 items joined by commas, a `float64` without an exponent (`1000000`, not `1e+06`, since JSON decodes
-every number as one), a `time.Time` as RFC 3339, anything else with `fmt.Sprint`. A null, an empty
-list or a map counts as unset.
+every number as one), a `time.Time` as RFC 3339 with its fractional seconds, anything else with
+`fmt.Sprint`. A null, an empty list or a map (`map[string]any` or `map[any]any`) counts as unset.
+Joining must not corrupt: a list item that holds a comma or is not a scalar (a null, a map, a list),
+and a list given to a field that is not a slice, are refused with `ErrInvalidValue` (pairs as for any
+value, with `source=document`).
 
 ### Tags
 
 - `default:"8080"`: the value when no layer gives one; parsed and checked like any other.
 - `required:"true"`: no layer and no default gives a non-empty value → `ErrMissing`.
 - `options:"development,test,production"`: the value (each item, for a slice) must be one of them →
-  `ErrNotAnOption`.
+  `ErrNotAnOption`. The tag's items are trimmed of spaces, as values are (`options:"a, b"` accepts `b`).
 
 ### Failures
 
 With `WithStrictDocument`, a document key no field reads is refused, and so is a section (a key whose
 fields sit below it) that holds anything but a map or null (`http: 8080`), which would otherwise leave
-every field under it on its default.
+every field under it on its default. A non-empty map under a field's own key is refused as the unknown key
+`<key>.<first sorted subkey>` (`http.port.timeout`), since it would be unset without a word. A `map[any]any`
+section is read like a `map[string]any` when all its keys are strings, else refused with `ErrInvalidValue`
+(pairs `key`, the first non-string key under its section, and `source`).
 
 `Load` checks, and returns the first failure, in this order: the target (a non-nil pointer to a
 struct); every field's type, in field order; every field's value, in field order; then, with
@@ -134,18 +145,12 @@ error (which quotes its input) is never wrapped. The pairs say where to look ins
 `ReadFile(path)` reads a file's variables without touching the process environment; `config` passes
 them with `WithVariables`. A missing file is an empty map and no error (production has no `.env`).
 Lines: blank, a comment (`#` first), or `KEY=value`, optionally after `export `. Spaces around the key
-and the value are trimmed; a value in matching `'…'` or `"…"` is taken verbatim without its quotes; a
+and the value are trimmed; a value in matching `'…'` or `"…"` is taken verbatim without its quotes (no
+escape is read: `A="x\ny"` is a backslash and an n, unlike godotenv and Docker); a
 `#` preceded by a space or tab, outside quotes, starts a comment. A key is `[A-Za-z_][A-Za-z0-9_]*`. A
-later line wins over an earlier one with the same key. A `\r` at a line's end is dropped. Any other
+later line wins over an earlier one with the same key. A `\r` at a line's end is dropped, and so is a UTF-8 byte order mark at the file's start. Any other
 line (no `=`, a bad key, an unclosed quote, anything but a comment after a closing quote) is refused with its line
 number, never its text.
-
-### `Export`
-
-`Export(target, opts...)` turns the document `WithDocument` gives into the variables that would give
-the same settings, in field order, for a platform that takes variables only. It leaves out fields
-without a variable name and keys the document does not set; with `WithStrictDocument` it refuses an
-unknown key. It reads no environment, no variables and no defaults, and fills nothing.
 
 ### What `config` calls
 
@@ -180,9 +185,9 @@ the field has it; values never appear.
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
 | `91501` | `ErrInvalidTarget` | `Internal` | The target is not a pointer to a struct | `type` (`%T`) |
-| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` |
+| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` (`variable` instead of `type`, for two fields on one variable; `key` instead, for two on one key) |
 | `91503` | `ErrMissing` | `InvalidArgument` | A required setting is missing | `variable`, `key`, `field` |
-| `91504` | `ErrInvalidValue` | `InvalidArgument` | A setting's value does not parse as its type | `variable`, `key`, `field`, `source`, `type` |
+| `91504` | `ErrInvalidValue` | `InvalidArgument` | A setting's value does not parse as its type | `variable`, `key`, `field`, `source`, `type` (only `key` and `source`, for a `map[any]any` with a non-string key) |
 | `91505` | `ErrNotAnOption` | `InvalidArgument` | A setting's value is not one of its options | `variable`, `key`, `field`, `source`, `options` |
 | `91506` | `ErrUnknownKey` | `InvalidArgument` | A document key is not read by any field | `key` |
 | `91507` | `ErrUnreadableFile` | `Internal` | Cannot read the variables file | `path`; wraps the `os` error |
@@ -208,7 +213,7 @@ type is the program's bug (`Internal`).
 | Non-pointer target loads nothing, silently | **Changed:** `ErrInvalidTarget` | A bug |
 | `default`, `required`, `options` tags | Kept; `options` checks each item of a slice (was the raw text) | A bug |
 | Layers: environment, `WithVariables`, `WithDocument`, default; empty is unset | Kept; several `WithVariables`, later wins; **added** `WithEnvironment` | Tests without `t.Setenv`; `config` can unseal the environment first |
-| `WithDocument`, `WithStrictDocument`, lists joined by commas, `Export`, `Variable` | Kept; floats without exponent | JSON's `1e+06` broke an `int` |
+| `WithDocument`, `WithStrictDocument`, lists joined by commas | Kept; floats without exponent | JSON's `1e+06` broke an `int` |
 | `WithFiles`, `WithPath`, `WithPaths` (`.env`, `.env.local` via `os.Setenv`, failures only logged) | **Dropped** for `ReadFile` + `WithVariables` | A file overwrote the real environment, against the stated order; a failure must stop the load |
 | `ParseEnvFile(io.Reader)` | **Changed:** `ReadFile(path)`; a missing file is empty | `config` reads a path; one way to read a file |
 | `.env`: malformed lines skipped; `#` anywhere outside quotes cuts the value | **Changed:** malformed lines refused; `#` starts a comment only after a space | `PASSWORD=abc#123` lost `#123`; a pasted multi-line secret passed silently |
@@ -231,7 +236,6 @@ autoenv/fields.go     the struct walk: names, keys, types
 autoenv/snake_case.go SNAKE_CASE
 autoenv/value.go      text into a field's type
 autoenv/document.go   document lookup, text of a document value, unknown keys
-autoenv/export.go     Export, Variable
 autoenv/dotenv.go     ReadFile
 tests/units/autoenv/  its own module (package autoenv_test): load_test.go, names_test.go,
                       types_test.go, document_test.go, dotenv_test.go, example_test.go
@@ -248,11 +252,4 @@ winning; `env` tags always exact and the prefix only on derived names; `WithEnvT
 embedded structs without a parent name; `encoding.TextUnmarshaler`; unsupported types refused on
 every load; the first failure only, in the stated order; no value in any error; the pairs and kinds
 of `91501`–`91508`; `.env` rules (malformed lines refused, `#` after a space, missing file empty);
-a strict document refusing a scalar where a section is read; dropping files-as-options, ignores, the logger and verbose mode; keeping `Export`.
-
-## Questions for the founder
-
-1. **`Export`**: v1.1.0 has it "for a platform that takes variables only", but the guide ships
-   `configs/` in the image and no G3deon program is known to call it. Keep it (planned, about 30
-   lines and two tests) or drop it? Dropping it removes `export.go`, `Variable`, `TestExport`,
-   `TestExport_StrictUnknownKey` and `ExampleExport` from the plan, nothing else.
+a strict document refusing a scalar where a section is read; dropping files-as-options, ignores, the logger and verbose mode.
