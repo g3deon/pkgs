@@ -11,9 +11,10 @@
 //
 // An empty value counts as unset in every layer, and a field no layer gives keeps the value it
 // had. A field is a string, a bool, an integer, a float, a time.Duration, a type whose pointer
-// implements encoding.TextUnmarshaler, a slice of these (comma-separated) or a pointer to one;
-// any other type on a field that has a variable is refused by every Load. The tags required:"true"
-// and options:"a,b" refuse a missing value and one outside the list. No global state is read or written, so Load can run in parallel.
+// implements encoding.TextUnmarshaler, a slice of these (comma-separated) or a pointer to one; any
+// other type on a field that has a variable, a []byte included, is refused by every Load. The tags
+// required:"true" and options:"a,b" refuse a missing value and one outside the list. No global
+// state is read or written, so Load can run in parallel.
 //
 //	var cfg struct {
 //		Port     string `default:"8080"`

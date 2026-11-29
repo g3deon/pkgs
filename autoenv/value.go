@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-var durationType = reflect.TypeFor[time.Duration]()
+var (
+	durationType = reflect.TypeFor[time.Duration]()
+	byteType     = reflect.TypeFor[byte]()
+)
 
 // isText reports whether t reads itself from text: its pointer implements encoding.TextUnmarshaler.
 // It is asked first everywhere, so a type may decide how its own text reads, even a slice type.
@@ -32,22 +35,26 @@ func isScalar(t reflect.Type) bool {
 	return false
 }
 
-// isList reports whether text is split on commas for t. A pointer to a list is a list.
-func isList(t reflect.Type) bool {
+// indirect is t without its pointer, if it is one.
+func indirect(t reflect.Type) reflect.Type {
 	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
+		return t.Elem()
 	}
+	return t
+}
+
+// isList reports whether text is split on commas for t, which is not a pointer.
+func isList(t reflect.Type) bool {
 	return !isText(t) && t.Kind() == reflect.Slice
 }
 
 // supported reports whether setValue can fill a field of type t: a scalar, a slice of scalars, or a
-// pointer to either. Anything deeper is a mistake in the struct, not a setting.
+// pointer to either. Anything deeper is a mistake in the struct, not a setting. A []byte is refused
+// because its text could mean numbers or characters.
 func supported(t reflect.Type) bool {
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = indirect(t)
 	if isList(t) {
-		return isScalar(t.Elem())
+		return t.Elem() != byteType && isScalar(t.Elem())
 	}
 	return isScalar(t)
 }

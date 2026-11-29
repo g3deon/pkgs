@@ -58,10 +58,13 @@ func Load(target any, opts ...Option) error {
 }
 
 // isOneOf reports whether text, or each trimmed item of it for a list, is among the comma-separated
-// options.
+// options, which are trimmed too.
 func isOneOf(f field, text, options string) bool {
 	allowed := strings.Split(options, ",")
-	if !isList(f.typ) {
+	for i := range allowed {
+		allowed[i] = strings.TrimSpace(allowed[i])
+	}
+	if !isList(indirect(f.typ)) {
 		return slices.Contains(allowed, text)
 	}
 	for item := range strings.SplitSeq(text, ",") {

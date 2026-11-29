@@ -212,6 +212,28 @@ func TestLoad_OutOfRange_Refused(t *testing.T) {
 		{"uint negative", &struct{ V uint }{}, "-1"},
 		{"uint8 over", &struct{ V uint8 }{}, "256"},
 		{"float32 over", &struct{ V float32 }{}, "1e39"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := autoenv.Load(tt.giveTarget, autoenv.WithEnvironment(map[string]string{"V": tt.giveValue}))
+
+			if !fault.Is(err, autoenv.ErrInvalidValue) {
+				t.Errorf("Load() = %v, want ErrInvalidValue", err)
+			}
+		})
+	}
+}
+
+func TestLoad_Malformed_Refused(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		giveTarget any
+		giveValue  string
+	}{
 		{"int hex", &struct{ V int }{}, "0x10"},
 		{"bool word", &struct{ V bool }{}, "maybe"},
 		{"slice item", &struct{ V []int }{}, "1,x"},
@@ -271,6 +293,10 @@ func TestLoad_UnsupportedType_RefusedWithoutValue(t *testing.T) {
 			"slice of pointers to slices", &struct{ SP []*[]string }{},
 			"91502 A field's type cannot be loaded field=SP type=[]*[]string",
 		},
+		{"slice of pointers", &struct{ SP []*int }{}, "91502 A field's type cannot be loaded field=SP type=[]*int"},
+		{"pointer to pointer", &struct{ PP **int }{}, "91502 A field's type cannot be loaded field=PP type=**int"},
+		{"bytes", &struct{ B []byte }{}, "91502 A field's type cannot be loaded field=B type=[]uint8"},
+		{"pointer to bytes", &struct{ B *[]byte }{}, "91502 A field's type cannot be loaded field=B type=*[]uint8"},
 		{"interface", &struct{ I any }{}, "91502 A field's type cannot be loaded field=I type=interface {}"},
 		{"slice of structs", &struct{ S []inner }{}, "91502 A field's type cannot be loaded field=S type=[]autoenv_test.inner"},
 	}
@@ -401,6 +427,19 @@ func TestLoad_Options(t *testing.T) {
 
 		if err != nil {
 			t.Errorf("Load() = %v, want nil", err)
+		}
+	})
+	t.Run("tag items are trimmed like values", func(t *testing.T) {
+		t.Parallel()
+		var cfg struct {
+			K string   `env:"K" options:"a, b"`
+			L []string `env:"L" options:"a, b"`
+		}
+
+		err := autoenv.Load(&cfg, autoenv.WithEnvironment(map[string]string{"K": "b", "L": "a,b"}))
+
+		if err != nil || cfg.K != "b" {
+			t.Errorf("Load() = %v, K = %q, want nil and %q", err, cfg.K, "b")
 		}
 	})
 	t.Run("one slice item outside", func(t *testing.T) {

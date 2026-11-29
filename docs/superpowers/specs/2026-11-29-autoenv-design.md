@@ -105,7 +105,8 @@ of the type's range), `float32`, `float64`, `time.Duration` (`time.ParseDuration
 pointer implements `encoding.TextUnmarshaler` (`time.Time` as RFC 3339, `slog.Level`, `netip.Addr`),
 a slice of any of these (comma-separated, each item trimmed of spaces), and a pointer to any of these
 (allocated when a value is given). Any other type on a field that has a variable or a document key
-(a map, an array, a channel, an interface, a slice of slices) is refused by every `Load`, given a
+(a map, an array, a channel, an interface, a slice of slices or of pointers, a `[]byte`, whose text would be
+ambiguous between numbers and characters) is refused by every `Load`, given a
 value or not, because it is a bug in the struct. So is a struct type that contains itself, directly
 or through pointers (`ErrUnsupportedType`): it has no finite set of variables.
 
@@ -119,7 +120,7 @@ list or a map counts as unset.
 - `default:"8080"`: the value when no layer gives one; parsed and checked like any other.
 - `required:"true"`: no layer and no default gives a non-empty value → `ErrMissing`.
 - `options:"development,test,production"`: the value (each item, for a slice) must be one of them →
-  `ErrNotAnOption`.
+  `ErrNotAnOption`. The tag's items are trimmed of spaces, as values are (`options:"a, b"` accepts `b`).
 
 ### Failures
 
