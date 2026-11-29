@@ -25,8 +25,10 @@ func parseKey(text string) ([]byte, string) {
 	if text == "" {
 		return nil, reasonEmpty
 	}
-	raw, err := base64.StdEncoding.DecodeString(text)
-	if err != nil {
+	// Like the sealed text, a key has one canonical text: the decoder skips \r and \n and, unless
+	// strict, ignores the unused trailing bits.
+	raw, err := base64.StdEncoding.Strict().DecodeString(text)
+	if err != nil || strings.ContainsAny(text, "\r\n") {
 		return nil, reasonNotBase64
 	}
 	if len(raw) != keySize {

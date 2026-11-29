@@ -14,6 +14,8 @@ import (
 // Keyring seals with its active key and opens with any of its keys. It is immutable after
 // NewKeyring, so it is safe for concurrent use.
 //
+// Make one with NewKeyring; the zero value is not usable.
+//
 // It keeps no raw key bytes: they live only inside the AEAD values (behind pointers), so fmt cannot
 // print them even when it walks a struct that holds a Keyring in an unexported field.
 type Keyring struct {

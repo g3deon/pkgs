@@ -81,6 +81,8 @@ func TestNewKeyring_Invalid(t *testing.T) {
 		{"not base64", "k1:not*base64", head + "entry=1 reason=not base64"},
 		{"no padding", "k1:" + base64.RawStdEncoding.EncodeToString(A.raw), head + "entry=1 reason=not base64"},
 		{"16 bytes", "k1:" + base64.StdEncoding.EncodeToString(make([]byte, 16)), head + "entry=1 reason=not 32 bytes"},
+		{"line feed inside", "k1:" + keyWithLineFeed, head + "entry=1 reason=not base64"},
+		{"trailing bits changed", "k1:" + keyWithSiblingTail, head + "entry=1 reason=not base64"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

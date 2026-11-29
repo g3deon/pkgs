@@ -31,6 +31,8 @@ func TestNewIndex_Invalid(t *testing.T) {
 		{"empty", "", "90901 Invalid encryption key reason=empty"},
 		{"not base64", "not*base64", "90901 Invalid encryption key reason=not base64"},
 		{"16 bytes", base64.StdEncoding.EncodeToString(make([]byte, 16)), "90901 Invalid encryption key reason=not 32 bytes"},
+		{"line feed inside", keyWithLineFeed, "90901 Invalid encryption key reason=not base64"},
+		{"trailing bits changed", keyWithSiblingTail, "90901 Invalid encryption key reason=not base64"},
 		{"key with an ID", "k1:" + A.text, "90901 Invalid encryption key reason=not base64"},
 	}
 	for _, tt := range tests {

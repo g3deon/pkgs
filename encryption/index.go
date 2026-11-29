@@ -16,6 +16,8 @@ import (
 // useless without the key, so a repository can store it next to a sealed column and find a row by
 // equality. It is immutable after NewIndex, so it is safe for concurrent use.
 //
+// Make one with NewIndex; the zero value is not usable.
+//
 // The key sits behind a pointer so that fmt, which cannot call Format on a value it reaches through
 // an unexported field, prints an address there instead of the key.
 type Index struct {
