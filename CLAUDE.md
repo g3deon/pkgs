@@ -17,9 +17,8 @@ suite; Atta's `tools/progress` and QLT-6). Not built yet.
 ## State (2026-11-29)
 
 Nothing is built. The repository holds this file (the idea, the decisions taken so far and the list
-of packages) and a README with the idea. It is `github.com/g3deon/pkgs`, private for now (a library
-`go get` fetches from `go.g3deon.com` is public, as `autoenv` is, or needs `GOPRIVATE`), and is not
-yet served by `go.g3deon.com`. It was started from a conversation in the `atta` repository, whose server needs
+of packages) and a README with the idea. It is `github.com/g3deon/pkgs`, public (founder,
+2026-11-29), as `autoenv` is, so `go get` needs no `GOPRIVATE`; it is not yet served by `go.g3deon.com`. It was started from a conversation in the `atta` repository, whose server needs
 `fault`, `config`, `logger`, `httpserver` and `database/sqlite`.
 
 **Next session:** brainstorm what is still open (below), write the design to
