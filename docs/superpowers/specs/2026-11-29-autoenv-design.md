@@ -1,6 +1,7 @@
 # autoenv: design
 
-Status: proposed, 2026-11-29.
+Status: approved by the founder, 2026-11-29. `Export` is dropped (founder): where this document
+describes `Export`, `Variable` or `export.go`, they are not built., 2026-11-29.
 
 ## Intent
 

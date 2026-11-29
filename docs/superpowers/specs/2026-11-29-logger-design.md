@@ -1,6 +1,6 @@
 # logger: design
 
-Status: proposed, 2026-11-29.
+Status: approved by the founder, 2026-11-29.
 
 ## Intent
 

@@ -16,18 +16,22 @@ suite; Atta's `tools/progress` and QLT-6). Not built yet.
 
 ## State (2026-11-29)
 
-No package is built. The repository holds this file (the idea, the decisions taken so far and the
-list of packages), a README with the idea, the architecture's design (approved), a
-`justfile` (`skills`, `check`) and the agents' skills (`base` and `go`, pinned in `skills-lock.json`,
-restored by `just skills`). It is `github.com/g3deon/pkgs`, public (founder,
-2026-11-29), as `autoenv` is, so `go get` needs no `GOPRIVATE`; it is not yet served by
-`go.g3deon.com`. It was started from a conversation in the `atta` repository, whose server needs
-`fault`, `config`, `logger`, `httpserver` and `database/sqlite`.
+`fault` is built (2026-11-29). The designs and plans of `logger`, `encryption`, `autoenv`,
+`fieldmask` and `database` + `qb` + `sqlite` are approved and being built in parallel, one worktree and
+branch each (`feat/<package>`). The repository is `github.com/g3deon/pkgs`, public (founder,
+2026-11-29), so `go get` needs no `GOPRIVATE`; it is not yet served by `go.g3deon.com`. It was started
+from a conversation in the `atta` repository, whose server needs `fault`, `config`, `logger`,
+`httpserver` and `database/sqlite`.
 
-**Next:** each package of the first release gets its own design, plan, tests and code, in order,
-starting with `fault` (Superpowers, as in `atta`). The founder asked (2026-11-29) for each plan to be
-run by subagents with TDD: implementers on Sonnet, task and final reviewers on Opus, both at high
-effort.
+**How packages are built** (founder, 2026-11-29): each package gets a design and a plan (an Opus
+designer), approved by the founder, then is run by subagents with TDD: implementers on Sonnet, task
+and final reviewers on Opus, both at high effort; several packages at once when they depend only on
+what is built. Agents' scratch (ledgers, briefs, review packages) lives in `.superpowers/`, ignored.
+
+**Next:** `config` (needs `encryption`, `autoenv`), `httpserver` (needs `logger`, `fieldmask`), then
+`telemetry` and the rest. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
+`Copy` and refusing embedded structs; cgo accepted for SQLite (fastest driver wins); sealed values are
+written by a `g3 seal` command in G3deon's tools repository.
 
 ## Decisions taken with the founder (2026-11-29)
 

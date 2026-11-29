@@ -43,16 +43,20 @@ never sent by a server.
 | `905` | `snowflake` | | `912` | `notify` |
 | `906` | `password` | | `913` | retired (prima's `didit`; never reused) |
 | `907` | `telemetry` | | `914` | `objectstore` |
-| `908` | `messaging` | | | |
+| `908` | `messaging` | | `915` | `autoenv` |
+| `902` | `logger` | | `916` | `fieldmask` |
 
-A package not in the table takes the next free number (`915` onward; `902` is free too) when it is
-designed.
+A package not in the table takes the next free number (`917` onward) when it is designed.
 
 ## Codes
 
 Each package lists its codes here when it is designed.
 
 ### 901 httpserver
+
+To be filled.
+
+### 902 logger
 
 To be filled.
 
@@ -97,5 +101,13 @@ To be filled.
 To be filled.
 
 ### 914 objectstore
+
+To be filled.
+
+### 915 autoenv
+
+To be filled.
+
+### 916 fieldmask
 
 To be filled.

@@ -1,6 +1,6 @@
 # database, database/qb and database/sqlite: design
 
-Status: proposed, 2026-11-29.
+Status: approved by the founder, 2026-11-29. cgo is accepted: the fastest SQLite driver in the benchmark wins, `mattn/go-sqlite3` included (founder).
 
 ## Intent
 
@@ -314,7 +314,7 @@ The kinds give the statuses the guide names: 404, 409, 422, 409 (retry), 504, 50
   of each other tie, and the tie goes to fewer transitive modules in `go.sum`, then the smaller
   `Open` time. The table and the choice are added to this section when the benchmark runs.
 - **cgo:** `mattn/go-sqlite3` needs cgo, so it fails gate (1): it is measured as a reference and
-  cannot win unless the founder accepts cgo (question below). Atta's server design (proposed, not
+  cannot win unless the founder accepts cgo — **the founder accepted it (2026-11-29): the pure-Go gate is dropped and the fastest driver wins**. Atta's server design (proposed, not
   approved) already asks for a pure-Go driver so its binary needs no C compiler.
 
 ## Files

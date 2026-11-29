@@ -1,6 +1,6 @@
 # encryption: design
 
-Status: proposed, 2026-11-29.
+Status: approved by the founder, 2026-11-29. Sealed values are written by a `g3 seal` command in G3deon's tools repository, not by `pkgs` (founder).
 
 ## Intent
 
