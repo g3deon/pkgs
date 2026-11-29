@@ -17,6 +17,20 @@ check:
     fi
     for mod in $(find . -name go.mod -not -path './.claude/*' -not -path './.agents/*' -exec dirname {} \; | sort); do
         echo "== $mod"
+        case "$mod" in
+            ./tests/integration/*)
+                # Integration tests carry a build tag and run on their own, not in check.
+                (cd "$mod" && go vet -tags integration ./...)
+                continue ;;
+            ./tests/bench/*)
+                # Benchmarks take minutes and some need cgo: they run with `just bench`.
+                (cd "$mod" && go vet ./...)
+                continue ;;
+        esac
         (cd "$mod" && go vet ./...)
         (cd "$mod" && go test -race -count=1 ./...)
     done
+
+# Run a benchmark module under tests/bench: its gates (they report, never fail), then its benchmarks.
+bench pkg:
+    cd tests/bench/{{pkg}} && go test -count=1 -v -run 'TestGates' ./... && go test -run '^$' -bench . -benchmem -count 5 ./...

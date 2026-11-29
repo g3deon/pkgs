@@ -297,27 +297,78 @@ The kinds give the statuses the guide names: 404, 409, 422, 409 (retry), 504, 50
 `database/sql` on a temporary file with the engine's settings (WAL, `synchronous=NORMAL`,
 `foreign_keys`, `busy_timeout`, immediate transactions):
 
-- **Gates** that rule a candidate out: (1) a program that opens, writes and reads
-  builds with `CGO_ENABLED=0` for `linux/amd64` and `linux/arm64`, and built that way for the host it
-  runs (a cgo driver may compile without cgo and fail only when it opens); (2) one `Exec` of a
-  three-statement script runs all three; (3) a unique violation exposes extended code 2067 (1555 on
-  a primary key) and a foreign-key violation 787; (4) 8 goroutines × 25 read-then-write immediate
-  transactions all commit and the counter ends at 200.
-- **Findings** the engine adapts to, recorded but not ruling out: the unique violation's message
-  (`UNIQUE constraint failed: t.c`, which the key is read from), and whether a `time.Time` round
-  trip in a `TIMESTAMP` column is `Equal` (if not, the column type that is).
+- **Gates** that rule a candidate out: (1) one `Exec` of a three-statement script runs all three;
+  (2) a unique violation exposes extended code 2067 (1555 on a primary key) and a foreign-key
+  violation 787; (3) 8 goroutines × 25 read-then-write immediate transactions all commit and the
+  counter ends at 200. (The pure-Go gate was dropped when the founder accepted cgo; it is now the
+  `pure_go` finding.)
+- **Findings** the engine adapts to, recorded but not ruling out: `pure_go` (a program that opens,
+  writes and reads builds for `linux/amd64` and `linux/arm64` with `CGO_ENABLED=0` and, built that
+  way for the host, runs: a cgo driver may compile without cgo and fail only when it opens), the
+  unique violation's message (`UNIQUE constraint failed: t.c`, which the key is read from), and
+  whether a `time.Time` round trip in a `TIMESTAMP` column is `Equal` (if not, the column type that is).
 - Gates and findings are reported as lines (`gate <driver> <name>: pass|FAIL <why>`), not as test
-  failures, so `mattn` failing gate (1) does not stop the run.
+  failures, so a failing check does not stop the run.
 - **Benchmarks:** `Insert` (one row, autocommit), `PointRead` (by primary key, also under
   `b.RunParallel`), `Tx` (read a row, update it, insert one, commit), `Open` (open and first query;
   reported, not scored).
 - **The winner** is the gate-passing candidate with the lowest geometric mean of `ns/op` over
   `Insert`, `PointRead`, `PointRead` parallel and `Tx` (median of `-count 5`). Candidates within 10%
   of each other tie, and the tie goes to fewer transitive modules in `go.sum`, then the smaller
-  `Open` time. The table and the choice are added to this section when the benchmark runs.
-- **cgo:** `mattn/go-sqlite3` needs cgo, so it fails gate (1): it is measured as a reference and
-  cannot win unless the founder accepts cgo — **the founder accepted it (2026-11-29): the pure-Go gate is dropped and the fastest driver wins**. Atta's server design (proposed, not
-  approved) already asks for a pure-Go driver so its binary needs no C compiler.
+  `Open` time.
+- **cgo:** the founder accepted cgo (2026-11-29): `mattn/go-sqlite3` competes on equal terms and
+  the fastest driver wins. Atta's server design (proposed, not approved) asked for a pure-Go driver
+  so its binary needs no C compiler; the result below overrides that.
+
+### Results (2026-11-29)
+
+`just bench sqlite` on an Apple M5 (10 cores), darwin/arm64, Go 1.26.0, Apple clang 21.0.0 (cgo for
+mattn), a temporary file per benchmark, `-count 5`. Versions: `modernc.org/sqlite` v1.63.0 (SQLite
+3.54.1), `github.com/ncruces/go-sqlite3` v0.38.1 (WebAssembly build of SQLite through a pure-Go
+runtime), `github.com/mattn/go-sqlite3` v1.14.53 (SQLite 3.54.1 compiled with cgo).
+
+Gates: all three candidates pass every gate. Findings:
+
+| Finding | modernc | ncruces | mattn |
+|---|---|---|---|
+| needs cgo (`pure_go`) | no: passes | no: passes | **yes**: the `CGO_ENABLED=0` build links a stub that fails at open ("requires cgo") |
+| `unique_message` contains `UNIQUE constraint failed: t.c` | yes | yes | yes |
+| `time_round_trip` | no: a `time.Time` is stored as text the driver does not scan back into `time.Time`, in `TIMESTAMP`, `DATETIME` or `TEXT` (not tried with `_time_format`) | yes, `TIMESTAMP` | yes, `TIMESTAMP` |
+
+Median of five runs, `ns/op` · `B/op` · `allocs/op`:
+
+| Benchmark | modernc | ncruces | mattn |
+|---|---|---|---|
+| `Insert` | 8560 · 255 · 9 | 8146 · 463 · 8 | **7896** · 399 · 10 |
+| `PointRead` | 3211 · 647 · 23 | 2886 · 727 · 23 | **2454** · 831 · 27 |
+| `PointReadParallel` | 2555 · 701 · 24 | 3018 · 857 · 26 | **1856** · 876 · 29 |
+| `Tx` | 23043 · 1726 · 57 | 21419 · 2087 · 52 | **19722** · 2238 · 70 |
+| `Open` (not scored) | 245176 · 8730 · 158 | 271319 · 32656 · 604 | **233632** · 4114 · 92 |
+| geometric mean of the four scored | 6343 | 6244 | **5161** |
+
+**Winner: `github.com/mattn/go-sqlite3` v1.14.53.** It is fastest in every scored benchmark and its
+geometric mean is 17% below ncruces and 19% below modernc, outside the 10% tie band, so the
+`go.sum` and `Open` tie-breaks do not apply. ncruces and modernc are within 2% of each other.
+The costs, accepted by the founder: building needs a C compiler (`CGO_ENABLED=1`; cross-compiling
+to Linux from another system needs a C cross-toolchain such as zig cc), and it has the most allocations on
+`Tx` and `PointRead` (70 and 27 against 52-57 and 23).
+
+How `database/sqlite` opens it (Task 4), driver name `"sqlite3"`, one DSN so every pooled
+connection gets the same settings:
+
+```text
+file:<path>?_busy_timeout=5000&_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=ON&_txlock=immediate
+```
+
+- `_busy_timeout=5000`, `_journal_mode=WAL`, `_synchronous=NORMAL` and `_foreign_keys=ON` are the
+  driver's own DSN keys (the driver sets `synchronous=NORMAL` itself for WAL; it is written out so
+  the DSN says what the engine promises). Each connection runs them when it opens: `PRAGMA` read
+  back on two pooled connections gave `wal`, `1` (NORMAL), `1` and `5000` on both.
+- `_txlock=immediate` makes `BeginTx` issue `BEGIN IMMEDIATE`, which is what the concurrency gate
+  ran on.
+- Extended code: `errors.As(err, &e)` with `var e sqlite3.Error` (a value, not a pointer);
+  `int(e.ExtendedCode)` is 2067, 1555 or 787, and `e.Code` is the primary code (5 busy, 6 locked).
+- Time: declare columns `TIMESTAMP`; a `time.Time` bound and scanned back is `Equal`.
 
 ## Files
 
