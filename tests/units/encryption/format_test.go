@@ -70,3 +70,51 @@ func TestKeyring_Format_NeverShowsKey(t *testing.T) {
 		})
 	}
 }
+
+func TestIndex_Format_NeverShowsKey(t *testing.T) {
+	x := indexOf(t, A.text)
+	const want = "encryption.Index{}"
+	secrets := []string{A.text, hex.EncodeToString(A.raw), fmt.Sprint(A.raw)[1:20]}
+
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x", "%q"} {
+		t.Run(verb, func(t *testing.T) {
+			if got := fmt.Sprintf(verb, x); got != want {
+				t.Errorf("pointer: %s = %q, want %q", verb, got, want)
+			}
+			if got := fmt.Sprintf(verb, *x); got != want {
+				t.Errorf("value: %s = %q, want %q", verb, got, want)
+			}
+		})
+	}
+
+	// fmt walks a struct's unexported fields without calling Format, so the key must sit behind a
+	// pointer it prints as an address.
+	wrapped := struct{ x encryption.Index }{*x}
+	for _, verb := range []string{"%+v", "%d"} {
+		got := fmt.Sprintf(verb, wrapped)
+		for _, secret := range secrets {
+			if strings.Contains(got, secret) {
+				t.Errorf("%s of a wrapped index contains %q: %s", verb, secret, got)
+			}
+		}
+	}
+	if run := numberRun.FindString(fmt.Sprintf("%+v", wrapped)); run != "" {
+		t.Errorf("%%+v of a wrapped index has a run of numbers %q", run)
+	}
+
+	handlers := map[string]func(*bytes.Buffer) slog.Handler{
+		"text": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+		"json": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+	}
+	for name, newHandler := range handlers {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			slog.New(newHandler(&buf)).Info("x", slog.Any("index", x))
+			for _, secret := range secrets {
+				if strings.Contains(buf.String(), secret) {
+					t.Errorf("%s line contains %q: %s", name, secret, buf.String())
+				}
+			}
+		})
+	}
+}
