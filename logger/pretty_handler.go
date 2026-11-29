@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -164,9 +165,11 @@ func appendValue(line []byte, v slog.Value) []byte {
 }
 
 // appendText quotes what could break the line in two or inject color codes: a newline or an ESC is
-// not printable, and a space or "=" would make a value read as several.
+// not printable, and a space or "=" would make a value read as several. A byte that is not valid UTF-8
+// decodes as U+FFFD, which is printable, so it is checked apart: a lone 0x9b is an 8-bit CSI on some
+// terminals and would inject what an ESC does.
 func appendText(line []byte, s string) []byte {
-	if s == "" || strings.ContainsFunc(s, func(r rune) bool {
+	if s == "" || !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
 		return r == ' ' || r == '=' || r == '"' || !unicode.IsPrint(r)
 	}) {
 		return strconv.AppendQuote(line, s)

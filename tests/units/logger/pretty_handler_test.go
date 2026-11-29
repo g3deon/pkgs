@@ -180,6 +180,8 @@ func TestPretty_Values(t *testing.T) {
 		{"nil error pointer", slog.Any("err", (*nilErr)(nil)), `err=<nil>`},
 		{"time keeps its zone", slog.Time("at", time.Date(2026, 11, 29, 9, 5, 7, 0, time.UTC).In(time.FixedZone("x", 3600))), `at=2026-11-29T10:05:07+01:00`},
 		{"key with escape", slog.String("\x1b[31mk", "v"), `"\x1b[31mk"=v`},
+		{"invalid utf-8 value", slog.String("s", "\x9b31mred"), `s="\x9b31mred"`},
+		{"invalid utf-8 key", slog.String("k\xff", "v"), `"k\xff"=v`},
 		{"key with newline", slog.String("a\nb", "v"), `"a\nb"=v`},
 		{"group with space", slog.Group("my group", slog.String("k", "v")), `"my group.k"=v`},
 		{"any", slog.Any("ids", []int{1, 2}), `ids="[1 2]"`},
@@ -199,6 +201,9 @@ func TestPretty_Values(t *testing.T) {
 			if strings.Contains(out, "\x1b[31m") {
 				t.Errorf("line = %q, holds a color code from the value", out)
 			}
+			if strings.IndexByte(out, 0x9b) >= 0 || strings.IndexByte(out, 0xff) >= 0 {
+				t.Errorf("line = %q, holds a raw invalid UTF-8 byte", out)
+			}
 		})
 	}
 }
@@ -214,6 +219,20 @@ func TestPretty_Message_Quoted(t *testing.T) {
 	}
 	if strings.Count(out, "\n") != 1 {
 		t.Errorf("line = %q, want exactly one newline", out)
+	}
+}
+
+func TestPretty_Message_InvalidUTF8_Quoted(t *testing.T) {
+	var buf bytes.Buffer
+	h := prettyHandler(t, &buf, "info")
+
+	out := handle(t, h, &buf, record(slog.LevelInfo, "a\xffb"))
+
+	if want := bold + `"a\xffb"` + reset; !strings.Contains(out, want) {
+		t.Errorf("line = %q, want it to contain %q", out, want)
+	}
+	if strings.IndexByte(out, 0xff) >= 0 || strings.Count(out, "\n") != 1 {
+		t.Errorf("line = %q, want one line and no raw 0xff byte", out)
 	}
 }
 
