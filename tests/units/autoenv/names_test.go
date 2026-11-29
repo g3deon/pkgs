@@ -391,3 +391,82 @@ func TestNames_SameFieldNameInDifferentStructsNotRefused(t *testing.T) {
 		t.Errorf("DB.Host, Cache.Host = %q, %q, want %q, %q", cfg.DB.Host, cfg.Cache.Host, "d", "c")
 	}
 }
+
+func TestNames_SameKeyRefused(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		giveTarget any
+		wantText   string
+	}{
+		{
+			"two untagged sibling structs", &struct {
+				A struct {
+					Level string `yaml:"level"`
+				}
+				B struct {
+					Level string `yaml:"level"`
+				}
+			}{},
+			"91502 A field's type cannot be loaded field=B.Level key=level",
+		},
+		{
+			"a leaf, then a section of that key", &struct {
+				A string `yaml:"x"`
+				B struct {
+					C string `yaml:"c"`
+				} `yaml:"x"`
+			}{},
+			"91502 A field's type cannot be loaded field=B.C key=x.c",
+		},
+		{
+			"a section, then a leaf of that key", &struct {
+				B struct {
+					C string `yaml:"c"`
+				} `yaml:"x"`
+				A string `yaml:"x"`
+			}{},
+			"91502 A field's type cannot be loaded field=A key=x",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := autoenv.Load(tt.giveTarget,
+				autoenv.WithEnvTagsOnly(),
+				autoenv.WithEnvironment(nil),
+				autoenv.WithDocument(map[string]any{}, "yaml"))
+
+			if !fault.Is(err, autoenv.ErrUnsupportedType) {
+				t.Fatalf("Load() = %v, want ErrUnsupportedType", err)
+			}
+			if err.Error() != tt.wantText {
+				t.Errorf("Load().Error() = %q, want %q", err.Error(), tt.wantText)
+			}
+		})
+	}
+}
+
+func TestNames_SameSectionOfTwoStructsNotRefused(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		A struct {
+			X string `yaml:"x"`
+		} `yaml:"s"`
+		B struct {
+			Y string `yaml:"y"`
+		} `yaml:"s"`
+	}
+
+	err := autoenv.Load(&cfg,
+		autoenv.WithEnvTagsOnly(),
+		autoenv.WithEnvironment(nil),
+		autoenv.WithDocument(map[string]any{"s": map[string]any{"x": "1", "y": "2"}}, "yaml"),
+		autoenv.WithStrictDocument())
+
+	if err != nil || cfg.A.X != "1" || cfg.B.Y != "2" {
+		t.Errorf("Load() = %v, X, Y = %q, %q, want nil, 1, 2", err, cfg.A.X, cfg.B.Y)
+	}
+}

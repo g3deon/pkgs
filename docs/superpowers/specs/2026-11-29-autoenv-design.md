@@ -1,7 +1,7 @@
 # autoenv: design
 
 Status: approved by the founder, 2026-11-29. `Export` is dropped (founder): where this document
-describes `Export`, `Variable` or `export.go`, they are not built., 2026-11-29.
+describes `Export`, `Variable` or `export.go`, they are not built.
 
 ## Intent
 
@@ -91,11 +91,12 @@ to mean "not set"). A field no layer gives keeps the value it had before `Load`.
   its fields gets a value.
 - **One home.** Two fields that name the same variable (derived or by `env` tag; `struct{ Base; Region string }`
   where `Base` has a `Region`, both `REGION`) are refused with `ErrUnsupportedType` (pairs `field`, the second
-  field's Go path, and `variable`): a setting has one home.
+  field's Go path, and `variable`): a setting has one home. So do document keys: two leaf fields on one key,
+  or a leaf on a key that is another field's section (`http` as a leaf and `http.port`), are refused the same way (pairs `field` and `key`).
 - **Document key.** The tag named in `WithDocument` (the part before a comma) is the field's key; a
   struct field's key nests its fields' keys (`yaml:"http"` holding `yaml:"port"` is `http.port`); a
   struct field without that tag adds no level, and one tagged `-` leaves its fields without keys. A
-  field without the tag, or tagged `-`, has no document key.
+  field without the tag, or tagged `-`, has no document key (`-,` is the key `-`, as in `yaml`).
 - `env:"-"` or `json:"-"` (without an `env` tag) leaves a field out entirely; unexported fields are
   left out. A field with neither a variable nor a document key is left out.
 
@@ -113,8 +114,11 @@ or through pointers (`ErrUnsupportedType`): it has no finite set of variables.
 
 A document value is turned into text as a variable would carry it: a string as is, a list as its
 items joined by commas, a `float64` without an exponent (`1000000`, not `1e+06`, since JSON decodes
-every number as one), a `time.Time` as RFC 3339, anything else with `fmt.Sprint`. A null, an empty
-list or a map counts as unset.
+every number as one), a `time.Time` as RFC 3339 with its fractional seconds, anything else with
+`fmt.Sprint`. A null, an empty list or a map (`map[string]any` or `map[any]any`) counts as unset.
+Joining must not corrupt: a list item that holds a comma or is not a scalar (a null, a map, a list),
+and a list given to a field that is not a slice, are refused with `ErrInvalidValue` (pairs as for any
+value, with `source=document`).
 
 ### Tags
 
@@ -127,7 +131,10 @@ list or a map counts as unset.
 
 With `WithStrictDocument`, a document key no field reads is refused, and so is a section (a key whose
 fields sit below it) that holds anything but a map or null (`http: 8080`), which would otherwise leave
-every field under it on its default.
+every field under it on its default. A non-empty map under a field's own key is refused as the unknown key
+`<key>.<first sorted subkey>` (`http.port.timeout`), since it would be unset without a word. A `map[any]any`
+section is read like a `map[string]any` when all its keys are strings, else refused with `ErrInvalidValue`
+(pairs `key`, the first non-string key under its section, and `source`).
 
 `Load` checks, and returns the first failure, in this order: the target (a non-nil pointer to a
 struct); every field's type, in field order; every field's value, in field order; then, with
@@ -188,9 +195,9 @@ the field has it; values never appear.
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
 | `91501` | `ErrInvalidTarget` | `Internal` | The target is not a pointer to a struct | `type` (`%T`) |
-| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` (`variable` instead of `type`, for two fields on one variable) |
+| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` (`variable` instead of `type`, for two fields on one variable; `key` instead, for two on one key) |
 | `91503` | `ErrMissing` | `InvalidArgument` | A required setting is missing | `variable`, `key`, `field` |
-| `91504` | `ErrInvalidValue` | `InvalidArgument` | A setting's value does not parse as its type | `variable`, `key`, `field`, `source`, `type` |
+| `91504` | `ErrInvalidValue` | `InvalidArgument` | A setting's value does not parse as its type | `variable`, `key`, `field`, `source`, `type` (only `key` and `source`, for a `map[any]any` with a non-string key) |
 | `91505` | `ErrNotAnOption` | `InvalidArgument` | A setting's value is not one of its options | `variable`, `key`, `field`, `source`, `options` |
 | `91506` | `ErrUnknownKey` | `InvalidArgument` | A document key is not read by any field | `key` |
 | `91507` | `ErrUnreadableFile` | `Internal` | Cannot read the variables file | `path`; wraps the `os` error |

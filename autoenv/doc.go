@@ -13,7 +13,8 @@
 // A field's key is the name in its tag (the one WithDocument names, "yaml"), below its parents'
 // keys: a struct field's key is a level of its fields' keys, and one without the tag adds none.
 // The caller decodes the document into a map[string]any; with WithStrictDocument, a key no field
-// reads is refused. A null, an empty list and a map are unset.
+// reads is refused. A null, an empty list and a map are unset; a list item that holds a comma or is
+// not a scalar, and a list given to a field that is not a slice, are refused as invalid.
 //
 // An empty value counts as unset in every layer, and a field no layer gives keeps the value it
 // had. A field is a string, a bool, an integer, a float, a time.Duration, a type whose pointer

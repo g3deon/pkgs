@@ -42,7 +42,10 @@ func Load(target any, opts ...Option) error {
 	}
 
 	for _, f := range fields {
-		text, source := lookup(f, environment, &o)
+		text, source, valid := lookup(f, environment, &o)
+		if !valid {
+			return fault.New(ErrInvalidValue, f.pairs("source", source, "type", f.typ.String())...)
+		}
 		if text == "" {
 			if f.tag.Get("required") == "true" {
 				return fault.New(ErrMissing, f.pairs()...)
@@ -82,23 +85,24 @@ func isOneOf(f field, text, options string) bool {
 
 // lookup returns the first non-empty value for f and the layer it came from. An empty value is
 // unset because platforms often set a variable to "" to mean "not set".
-func lookup(f field, environment map[string]string, o *options) (text, source string) {
+func lookup(f field, environment map[string]string, o *options) (text, source string, valid bool) {
 	if f.variable != "" {
 		if text = environment[f.variable]; text != "" {
-			return text, sourceEnvironment
+			return text, sourceEnvironment, true
 		}
 		for i := len(o.variables) - 1; i >= 0; i-- {
 			if text = o.variables[i][f.variable]; text != "" {
-				return text, sourceVariables
+				return text, sourceVariables, true
 			}
 		}
 	}
 	if f.key != nil {
-		if text = documentValue(o.document, f.key); text != "" {
-			return text, sourceDocument
+		text, valid = documentValue(o.document, f.key, isList(indirect(f.typ)))
+		if !valid || text != "" {
+			return text, sourceDocument, valid
 		}
 	}
-	return f.tag.Get("default"), sourceDefault
+	return f.tag.Get("default"), sourceDefault, true
 }
 
 // processEnvironment is read once per Load so a variable changed halfway cannot give two fields

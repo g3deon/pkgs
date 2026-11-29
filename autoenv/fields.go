@@ -41,15 +41,19 @@ type walker struct {
 	prefix      string
 	envTagsOnly bool
 	documentTag string
-	fields      []field
-	seen        map[string]bool // the variables taken so far
+	// leaves and sections are the document key paths taken so far, by the fields' leaves and by the
+	// levels above them.
+	leaves, sections map[string]bool
+	fields           []field
+	seen             map[string]bool // the variables taken so far
 	// stack holds the struct types being walked: a type that contains itself would otherwise
 	// recurse until the program dies, which no recover can stop.
 	stack []reflect.Type
 }
 
 func collect(t reflect.Type, o *options) ([]field, error) {
-	w := walker{prefix: o.prefix, envTagsOnly: o.envTagsOnly, documentTag: o.documentTag, seen: map[string]bool{}}
+	w := walker{prefix: o.prefix, envTagsOnly: o.envTagsOnly, documentTag: o.documentTag,
+		seen: map[string]bool{}, leaves: map[string]bool{}, sections: map[string]bool{}}
 	if err := w.walk(t, scope{keyed: o.documentTag != ""}, "", nil); err != nil {
 		return nil, err
 	}
@@ -102,8 +106,8 @@ func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error 
 		fieldIndex := append(slices.Clone(index), i)
 
 		segment := segmentOf(sf, envTag, jsonTag)
-		docName := w.documentName(sf)
-		hasKey := docName != "" && docName != "-"
+		docName, omitted := w.documentName(sf)
+		hasKey := docName != "" && !omitted
 		if nested {
 			child := in
 			// An embedded struct is a mixin unless its tag names it, as in encoding/json.
@@ -114,7 +118,7 @@ func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error 
 			// its fields from the document, as the decoder would.
 			if hasKey {
 				child.key = append(slices.Clone(in.key), docName)
-			} else if docName == "-" {
+			} else if omitted {
 				child.keyed = false
 			}
 			if err := w.walk(structType, child, fieldPath, fieldIndex); err != nil {
@@ -146,6 +150,11 @@ func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error 
 			}
 			w.seen[variable] = true
 		}
+		if key != nil {
+			if err := w.claimKey(key, fieldPath); err != nil {
+				return err
+			}
+		}
 		w.fields = append(w.fields, field{
 			variable: variable,
 			key:      key,
@@ -159,13 +168,40 @@ func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error 
 }
 
 // documentName is the name in the field's document tag, without its options; empty when the
-// field has none. A dash means the document never holds the field.
-func (w *walker) documentName(sf reflect.StructField) string {
+// field has none. omitted is true for a bare dash, which the document never holds ("-," is the
+// name "-", as in yaml).
+func (w *walker) documentName(sf reflect.StructField) (name string, omitted bool) {
 	if w.documentTag == "" {
-		return ""
+		return "", false
 	}
-	name, _, _ := strings.Cut(sf.Tag.Get(w.documentTag), ",")
-	return name
+	tag := sf.Tag.Get(w.documentTag)
+	if tag == "-" {
+		return "", true
+	}
+	name, _, _ = strings.Cut(tag, ",")
+	return name, false
+}
+
+// claimKey gives a leaf its key, which has one home as a variable does: two fields on one key, or
+// a leaf on a key that is another field's section, would read each other's values unseen.
+func (w *walker) claimKey(key []string, path string) error {
+	taken := func() error {
+		return fault.New(ErrUnsupportedType, "field", path, "key", strings.Join(key, "."))
+	}
+	for i := 1; i < len(key); i++ {
+		if w.leaves[strings.Join(key[:i], "\x00")] {
+			return taken()
+		}
+	}
+	full := strings.Join(key, "\x00")
+	if w.leaves[full] || w.sections[full] {
+		return taken()
+	}
+	w.leaves[full] = true
+	for i := 1; i < len(key); i++ {
+		w.sections[strings.Join(key[:i], "\x00")] = true
+	}
+	return nil
 }
 
 // tagNames reports whether the tags give the field a name of its own; a json tag with only options

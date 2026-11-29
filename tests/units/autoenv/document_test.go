@@ -303,24 +303,53 @@ func TestDocument_KeyNames(t *testing.T) {
 	})
 	t.Run("a dash is no key, and keeps a struct's fields keyless", func(t *testing.T) {
 		t.Parallel()
+		tests := []struct {
+			name         string
+			giveDocument map[string]any
+		}{
+			{"the dash itself", map[string]any{"-": "x"}},
+			{"the struct's field", map[string]any{"b": "y"}},
+			{"the struct's own name", map[string]any{"s": map[string]any{"b": "y"}}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				var cfg struct {
+					A string `yaml:"-"`
+					S struct {
+						B string `yaml:"b"`
+					} `yaml:"-"`
+				}
+
+				err := autoenv.Load(&cfg,
+					autoenv.WithEnvTagsOnly(),
+					autoenv.WithEnvironment(nil),
+					autoenv.WithDocument(tt.giveDocument, "yaml"),
+					autoenv.WithStrictDocument())
+
+				if !fault.Is(err, autoenv.ErrUnknownKey) {
+					t.Fatalf("Load() = %v, want ErrUnknownKey", err)
+				}
+				if cfg.A != "" || cfg.S.B != "" {
+					t.Errorf("A, S.B = %q, %q, want both empty", cfg.A, cfg.S.B)
+				}
+			})
+		}
+	})
+	t.Run("a dash and a comma is the key dash", func(t *testing.T) {
+		t.Parallel()
 		var cfg struct {
-			A string `yaml:"-"`
-			S struct {
-				B string `yaml:"b"`
-			} `yaml:"-"`
+			K string `yaml:"-,"`
 		}
 
 		err := autoenv.Load(&cfg,
 			autoenv.WithEnvTagsOnly(),
 			autoenv.WithEnvironment(nil),
-			autoenv.WithDocument(map[string]any{"-": "x", "b": "y"}, "yaml"),
+			autoenv.WithDocument(map[string]any{"-": "x"}, "yaml"),
 			autoenv.WithStrictDocument())
 
-		if !fault.Is(err, autoenv.ErrUnknownKey) {
-			t.Fatalf("Load() = %v, want ErrUnknownKey", err)
-		}
-		if cfg.A != "" || cfg.S.B != "" {
-			t.Errorf("A, S.B = %q, %q, want both empty", cfg.A, cfg.S.B)
+		if err != nil || cfg.K != "x" {
+			t.Errorf("Load() = %v, K = %q, want nil and x", err, cfg.K)
 		}
 	})
 	t.Run("a variable-derived field also reads its key", func(t *testing.T) {
@@ -366,6 +395,18 @@ func TestDocument_StrictRefusals(t *testing.T) {
 		{
 			"a list where a section is read", map[string]any{"broker": []any{"x"}},
 			"91506 A document key is not read by any field key=broker",
+		},
+		{
+			"a map under a leaf", map[string]any{"http": map[string]any{"port": map[string]any{"timeout": "5s", "a": 1}}},
+			"91506 A document key is not read by any field key=http.port.a",
+		},
+		{
+			"a map[any]any under a leaf", map[string]any{"http": map[string]any{"port": map[any]any{"timeout": "5s"}}},
+			"91506 A document key is not read by any field key=http.port.timeout",
+		},
+		{
+			"a map[any]any section with a typo", map[string]any{"http": map[any]any{"prot": 1}},
+			"91506 A document key is not read by any field key=http.prot",
 		},
 	}
 	for _, tt := range tests {
@@ -444,5 +485,121 @@ func TestDocument_StrictComesAfterValues(t *testing.T) {
 
 	if !fault.Is(err, autoenv.ErrMissing) {
 		t.Errorf("Load() = %v, want ErrMissing for APP_ENV before the unknown key", err)
+	}
+}
+
+func TestDocument_List_RefusedWhenItWouldCorrupt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		giveValue any
+	}{
+		{"an item with a comma", []any{"https://a/x?q=1,2"}},
+		{"items that are maps", []any{map[string]any{"u": "a"}, map[string]any{"u": "b"}}},
+		{"a null item", []any{nil, "a"}},
+		{"an item that is a list", []any{[]any{"a"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var cfg stageConfig
+			document := map[string]any{"http": map[string]any{"origins": tt.giveValue}}
+
+			err := autoenv.Load(&cfg,
+				autoenv.WithEnvTagsOnly(),
+				autoenv.WithEnvironment(map[string]string{"APP_ENV": "development"}),
+				autoenv.WithDocument(document, "yaml"))
+
+			const want = "91504 A setting's value does not parse as its type variable=WEB_ORIGINS key=http.origins field=HTTP.Origins source=document type=[]string"
+			if !fault.Is(err, autoenv.ErrInvalidValue) || err.Error() != want {
+				t.Errorf("Load() = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDocument_ListForANonSlice_Refused(t *testing.T) {
+	t.Parallel()
+	var cfg stageConfig
+	document := map[string]any{"broker": map[string]any{"kind": []any{"memory", "rabbitmq"}}}
+
+	err := autoenv.Load(&cfg,
+		autoenv.WithEnvTagsOnly(),
+		autoenv.WithEnvironment(map[string]string{"APP_ENV": "development"}),
+		autoenv.WithDocument(document, "yaml"))
+
+	const want = "91504 A setting's value does not parse as its type variable=BROKER key=broker.kind field=Broker.Kind source=document type=string"
+	if !fault.Is(err, autoenv.ErrInvalidValue) || err.Error() != want {
+		t.Errorf("Load() = %v, want %q", err, want)
+	}
+}
+
+// go.yaml.in/yaml/v3 gives map[string]any; other decoders give map[any]any for a mapping.
+func TestDocument_MapWithAnyKeys(t *testing.T) {
+	t.Parallel()
+	environment := map[string]string{"APP_ENV": "development"}
+
+	t.Run("a section with string keys is read and checked", func(t *testing.T) {
+		t.Parallel()
+		var cfg stageConfig
+		document := map[string]any{"http": map[any]any{"port": 9090}}
+
+		err := autoenv.Load(&cfg,
+			autoenv.WithEnvTagsOnly(),
+			autoenv.WithEnvironment(environment),
+			autoenv.WithDocument(document, "yaml"),
+			autoenv.WithStrictDocument())
+
+		if err != nil || cfg.HTTP.Port != 9090 {
+			t.Errorf("Load() = %v, Port = %d, want nil and 9090", err, cfg.HTTP.Port)
+		}
+	})
+	t.Run("a leaf holding one is unset", func(t *testing.T) {
+		t.Parallel()
+		var cfg stageConfig
+		document := map[string]any{"http": map[string]any{"port": map[any]any{"x": 1}}}
+
+		err := autoenv.Load(&cfg,
+			autoenv.WithEnvTagsOnly(),
+			autoenv.WithEnvironment(environment),
+			autoenv.WithDocument(document, "yaml"))
+
+		if err != nil || cfg.HTTP.Port != 8080 {
+			t.Errorf("Load() = %v, Port = %d, want nil and 8080", err, cfg.HTTP.Port)
+		}
+	})
+	t.Run("a section with a non-string key is refused", func(t *testing.T) {
+		t.Parallel()
+		var cfg stageConfig
+		document := map[string]any{"http": map[any]any{"port": 9090, 7: "x"}}
+
+		err := autoenv.Load(&cfg,
+			autoenv.WithEnvTagsOnly(),
+			autoenv.WithEnvironment(environment),
+			autoenv.WithDocument(document, "yaml"),
+			autoenv.WithStrictDocument())
+
+		const want = "91504 A setting's value does not parse as its type key=http.7 source=document"
+		if !fault.Is(err, autoenv.ErrInvalidValue) || err.Error() != want {
+			t.Errorf("Load() = %v, want %q", err, want)
+		}
+	})
+}
+
+func TestDocument_Time_KeepsFractionalSeconds(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		T time.Time `yaml:"t"`
+	}
+	want := time.Date(2026, 10, 28, 12, 0, 0, 123456789, time.UTC)
+
+	err := autoenv.Load(&cfg,
+		autoenv.WithEnvTagsOnly(),
+		autoenv.WithEnvironment(nil),
+		autoenv.WithDocument(map[string]any{"t": want}, "yaml"))
+
+	if err != nil || !cfg.T.Equal(want) {
+		t.Errorf("Load() = %v, T = %v, want nil and %v", err, cfg.T, want)
 	}
 }
