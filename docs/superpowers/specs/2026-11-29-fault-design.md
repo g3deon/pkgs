@@ -109,7 +109,7 @@ own group, or a plain error's text). Keys are camelCase as given.
 ## Files
 
 ```text
-fault/go.mod        module go.g3deon.com/pkgs/fault, go 1.26.0, toolchain go1.26.0
+fault/go.mod        module go.g3deon.com/pkgs/fault, go 1.26.0
 fault/doc.go        the package's doc comment
 fault/code.go       Code, the kinds, Define and its registry
 fault/fault.go      the error type, New, Wrap, Error, Unwrap, context pairs

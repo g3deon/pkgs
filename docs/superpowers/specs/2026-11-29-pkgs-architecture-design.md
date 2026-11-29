@@ -66,7 +66,8 @@ pkgs/
   `go.g3deon.com/pkgs/tests/<level>/<package>`.
 - **Helpers a consumer's own tests use** (an in-memory store, a fake) are packages inside the module
   they belong to (`kvstore/memory`, `kvstore/kvstoretest`), never in `tests/`.
-- **Every `go.mod`** has `go 1.26.0` and `toolchain go1.26.0`, the same line in all of them.
+- **Every `go.mod`** has the same `go 1.26.0` line. No `toolchain` line while it would repeat the
+  `go` line: `go mod tidy` removes it then, so pinning a different toolchain is a decision of its own.
 
 ## Dependencies between modules
 
