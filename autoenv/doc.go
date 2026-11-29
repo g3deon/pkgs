@@ -6,7 +6,8 @@
 // and to the WithPrefix prefix. For each field the first non-empty value wins, from these layers:
 //
 //  1. the environment: the process's, or the map WithEnvironment gives instead;
-//  2. the maps given with WithVariables, a later map winning over an earlier one;
+//  2. the maps given with WithVariables (ReadFile reads a .env file into one without touching the
+//     process environment), a later map winning over an earlier one;
 //  3. the document given with WithDocument, at the field's key;
 //  4. the field's default tag.
 //
