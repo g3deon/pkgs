@@ -58,7 +58,10 @@ To be filled.
 
 ### 902 logger
 
-To be filled.
+| Code | Var | Kind | Message | Context |
+|---|---|---|---|---|
+| `90201` | `ErrUnknownLevel` | `InvalidArgument` | Unknown log level | `level` |
+| `90202` | `ErrUnknownFormat` | `InvalidArgument` | Unknown log format | `format` |
 
 ### 903 currency
 
