@@ -3,6 +3,7 @@ package database_test
 import (
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -105,12 +106,19 @@ func TestStatement_DollarPlaceholders_NumberedInOrder(t *testing.T) {
 	}
 }
 
-// mustPanic fails the test when f returns normally.
+// mustPanic fails the test when f returns normally or panics with anything but a string that starts
+// with "qb: ", the prefix every qb panic carries.
 func mustPanic(t *testing.T, f func()) {
 	t.Helper()
 	defer func() {
-		if recover() == nil {
+		got := recover()
+		if got == nil {
 			t.Error("did not panic")
+			return
+		}
+		msg, ok := got.(string)
+		if !ok || !strings.HasPrefix(msg, "qb: ") {
+			t.Errorf("panic = %#v, want a string starting with %q", got, "qb: ")
 		}
 	}()
 	f()
@@ -126,10 +134,13 @@ func TestNewTable_Invalid_Panics(t *testing.T) {
 		{"no columns", qb.TableMetadata{Name: "orders"}},
 		{"repeated column", qb.TableMetadata{Name: "orders", Columns: []string{"id", "id"}}},
 		{"key column missing", qb.TableMetadata{Name: "orders", Columns: cols, PrimaryKey: []string{"missing"}}},
+		{"repeated key column", qb.TableMetadata{Name: "orders", Columns: cols, PrimaryKey: []string{"id", "id"}}},
 		{"index column missing", qb.TableMetadata{Name: "orders", Columns: cols, Indexes: []qb.Index{{Name: "a", Columns: []string{"missing"}}}}},
 		{"repeated index name", qb.TableMetadata{Name: "orders", Columns: cols, Indexes: []qb.Index{
 			{Name: "a", Columns: []string{"id"}}, {Name: "a", Columns: []string{"user_id"}},
 		}}},
+		{"index without columns", qb.TableMetadata{Name: "orders", Columns: cols, Indexes: []qb.Index{{Name: "a"}}}},
+		{"repeated index column", qb.TableMetadata{Name: "orders", Columns: cols, Indexes: []qb.Index{{Name: "a", Columns: []string{"id", "id"}}}}},
 		{"empty index name", qb.TableMetadata{Name: "orders", Columns: cols, Indexes: []qb.Index{{Columns: []string{"id"}}}}},
 		{"column not an identifier", qb.TableMetadata{Name: "orders", Columns: []string{"UserID"}}},
 		{"table name injection", qb.TableMetadata{Name: `orders"; drop`, Columns: cols}},
@@ -142,7 +153,11 @@ func TestNewTable_Invalid_Panics(t *testing.T) {
 }
 
 func TestBuilders_Misuse_Panics(t *testing.T) {
-	keyless := qb.NewTable(&qb.TableMetadata{Name: "events", Columns: []string{"id", "version"}})
+	keyless := qb.NewTable(&qb.TableMetadata{
+		Name:    "events",
+		Columns: []string{"id", "version"},
+		Indexes: []qb.Index{{Name: "id", Columns: []string{"id"}}},
+	})
 	tests := []struct {
 		name      string
 		giveBuild func()
@@ -150,6 +165,7 @@ func TestBuilders_Misuse_Panics(t *testing.T) {
 		{"get without key", func() { keyless.Get() }},
 		{"delete without key", func() { keyless.Delete() }},
 		{"update without key", func() { keyless.UpdateVersioned("version") }},
+		{"select by index without key", func() { keyless.SelectByIndexAll("id") }},
 		{"version column missing", func() { orders.UpdateVersioned("missing") }},
 		{"version column in the key", func() { orders.UpdateVersioned("id") }},
 		{"unknown index", func() { orders.SelectByIndexAll("status") }},

@@ -31,8 +31,8 @@ type Table struct {
 
 // NewTable validates md and keeps a copy of it, so the caller changing md later does not change the
 // table. It panics, naming the table, on an empty name, no columns, a repeated column, a key or index
-// column that is not a column, an index without a name or columns, a repeated index name, or an
-// identifier that is not [a-z_][a-z0-9_]*.
+// column that is not a column or is repeated within its key or index, an index without a name or
+// columns, a repeated index name, or an identifier that is not [a-z_][a-z0-9_]*.
 func NewTable(md *TableMetadata) *Table {
 	t := &Table{
 		name:       md.Name,
@@ -61,9 +61,12 @@ func (t *Table) validate() {
 			t.fail("column %q is repeated", c)
 		}
 	}
-	for _, c := range t.primaryKey {
+	for i, c := range t.primaryKey {
 		if !slices.Contains(t.columns, c) {
 			t.fail("primary key column %q is not a column", c)
+		}
+		if slices.Contains(t.primaryKey[:i], c) {
+			t.fail("primary key column %q is repeated", c)
 		}
 	}
 	seen := map[string]bool{}
@@ -78,9 +81,12 @@ func (t *Table) validate() {
 		if len(ix.Columns) == 0 {
 			t.fail("index %q has no columns", ix.Name)
 		}
-		for _, c := range ix.Columns {
+		for i, c := range ix.Columns {
 			if !slices.Contains(t.columns, c) {
 				t.fail("index %q column %q is not a column", ix.Name, c)
+			}
+			if slices.Contains(ix.Columns[:i], c) {
+				t.fail("index %q column %q is repeated", ix.Name, c)
 			}
 		}
 	}
@@ -148,8 +154,10 @@ func (t *Table) Delete() *Statement {
 }
 
 // SelectByIndexAll reads every row, every column, whose index columns equal the parameters, newest
-// first: ordered by every primary key column, descending. It panics on an unknown index.
+// first: ordered by every primary key column, descending. It panics on an unknown index and on a table
+// without a primary key, which has no order to call newest.
 func (t *Table) SelectByIndexAll(index string) *Statement {
+	t.needKey("SelectByIndexAll")
 	i := slices.IndexFunc(t.indexes, func(ix Index) bool { return ix.Name == index })
 	if i < 0 {
 		t.fail("SelectByIndexAll: unknown index %q", index)
@@ -157,13 +165,11 @@ func (t *Table) SelectByIndexAll(index string) *Statement {
 	var b builder
 	b.write("SELECT " + quoteAll(t.columns) + " FROM " + quote(t.name) + " WHERE ")
 	t.equal(&b, t.indexes[i].Columns)
-	if len(t.primaryKey) > 0 {
-		desc := make([]string, len(t.primaryKey))
-		for j, c := range t.primaryKey {
-			desc[j] = quote(c) + " DESC"
-		}
-		b.write(" ORDER BY " + strings.Join(desc, ", "))
+	desc := make([]string, len(t.primaryKey))
+	for j, c := range t.primaryKey {
+		desc[j] = quote(c) + " DESC"
 	}
+	b.write(" ORDER BY " + strings.Join(desc, ", "))
 	return b.statement()
 }
 

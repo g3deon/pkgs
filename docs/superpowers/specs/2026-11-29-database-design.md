@@ -93,9 +93,10 @@ For `orders` (`id`, `user_id`, `status`, `version`; key `id`; index `user_id`), 
   `x::text` stay as written.
 - `qb` panics at program start, as `fault.Define` does, because statements are package-level
   variables and a mistake in them is a bug, not a runtime condition: `NewTable` on an empty name,
-  no columns, a repeated column, a key or index column not among the columns, an empty or repeated
-  index name, an identifier that is not `[a-z_][a-z0-9_]*`; `Get`, `Delete`, `UpdateVersioned` on a
-  table without a key; `UpdateVersioned` on a column that is not a column or is in the key;
+  no columns, a repeated column, a key or index column not among the columns or repeated within its
+  key or index, an index without columns, an empty or repeated index name, an identifier that is not
+  `[a-z_][a-z0-9_]*`; `Get`, `Delete`, `UpdateVersioned`, `SelectByIndexAll` on a table without a key
+  ("newest first" needs one); `UpdateVersioned` on a column that is not a column or is in the key;
   `SelectByIndexAll` on an unknown index; `Raw("")`; `Raw` with an unterminated `'`. `qb` cannot
   return `database` faults (`database` imports it), so panicking is also the only consistent choice.
 
