@@ -20,8 +20,8 @@ go get go.g3deon.com/pkgs/fault
 
 so a project that only needs `fault` does not pull in an HTTP framework, a broker or a cloud SDK.
 
-The first packages are `fault`, `logger`, `config` and `telemetry`; then the HTTP edge, the databases
-(PostgreSQL, SQLite, Turso) and the rest. The full list, in order, is in [CLAUDE.md](CLAUDE.md).
+The first release is what Atta needs: `fault`, `logger`, `config`, the HTTP edge and SQLite; then
+PostgreSQL, Turso, telemetry and the rest. The full list, in order, is in [CLAUDE.md](CLAUDE.md).
 
 ## Status
 

@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"$CLAUDE_PROJECT_DIR/.claude/skills/using-superpowers/SKILL.md\" 2>/dev/null || echo 'Superpowers is not installed: run `just skills`.'"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -4,3 +4,10 @@
 /bin/
 *.test
 *.out
+
+# Agent skills are installed, not committed: skills-lock.json pins them and `just skills` restores them.
+.agents/
+.claude/skills/
+
+# Subagent-driven development scratch (ledgers, briefs, review packages).
+.superpowers/

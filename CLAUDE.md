@@ -16,14 +16,18 @@ suite; Atta's `tools/progress` and QLT-6). Not built yet.
 
 ## State (2026-11-29)
 
-Nothing is built. The repository holds this file (the idea, the decisions taken so far and the list
-of packages) and a README with the idea. It is `github.com/g3deon/pkgs`, public (founder,
-2026-11-29), as `autoenv` is, so `go get` needs no `GOPRIVATE`; it is not yet served by `go.g3deon.com`. It was started from a conversation in the `atta` repository, whose server needs
+No package is built. The repository holds this file (the idea, the decisions taken so far and the
+list of packages), a README with the idea, the architecture's design (approved), a
+`justfile` (`skills`, `check`) and the agents' skills (`base` and `go`, pinned in `skills-lock.json`,
+restored by `just skills`). It is `github.com/g3deon/pkgs`, public (founder,
+2026-11-29), as `autoenv` is, so `go get` needs no `GOPRIVATE`; it is not yet served by
+`go.g3deon.com`. It was started from a conversation in the `atta` repository, whose server needs
 `fault`, `config`, `logger`, `httpserver` and `database/sqlite`.
 
-**Next session:** brainstorm what is still open (below), write the design to
-`docs/superpowers/specs/`, get the founder's approval, then a plan, then tests, then code
-(Superpowers, as in `atta`).
+**Next:** each package of the first release gets its own design, plan, tests and code, in order,
+starting with `fault` (Superpowers, as in `atta`). The founder asked (2026-11-29) for each plan to be
+run by subagents with TDD: implementers on Sonnet, task and final reviewers on Opus, both at high
+effort.
 
 ## Decisions taken with the founder (2026-11-29)
 
@@ -40,53 +44,81 @@ of packages) and a README with the idea. It is `github.com/g3deon/pkgs`, public 
   `tests/units/<package>/` (each its own module), standard `testing` with fakes, `-race`, files
   `snake_case.go`, comments say why, no README outside the root and `docs/`.
   The convention every package follows is written once in `docs/`.
+- **A driver is its own module.** Where a package has a heavy implementation behind its interface,
+  the interface, the in-memory implementation and the test helpers form one module, and each driver
+  is another: `kvstore` + `kvstore/redis`, `messaging` + `messaging/rabbitmq`, `objectstore` +
+  `objectstore/s3`, `notify` + `notify/email`/`notify/whatsapp`, as `database` + `database/sqlite`.
+  Importing `kvstore` never pulls in go-redis.
+- **fx and OpenTelemetry are opt-in.** A package's core needs only the standard library and the one
+  library it wraps; fx wiring (modules, the fx event logger) and OpenTelemetry bridges live in
+  separate modules a project adds when it uses them. Atta, the first consumer, uses neither.
+- **`encryption` is built before `config`**, which seals secrets with it; the order below reflects it.
+- **Everything is written from scratch** (founder, 2026-11-29). No code is copied from the packages
+  in `prima-integrations/packages/go` or `agrotrack/packages/go`; they are only a record of what
+  projects have needed so far, so the list below is not forgotten. Each package is designed here,
+  tests first.
+- **A driver targets a protocol, not one vendor, and is named after the best-known server.**
+  `kvstore/redis` works against Redis or Valkey (both speak RESP), `messaging/rabbitmq` against an
+  AMQP 0-9-1 broker, `objectstore/s3` against AWS S3, R2 or MinIO; each one's doc names the servers
+  it is tested against.
+- **`autoenv` and `fieldmask` move into this repository** as `go.g3deon.com/pkgs/autoenv` and
+  `go.g3deon.com/pkgs/fieldmask`, **rewritten from scratch** in this style (faults, tests under
+  `tests/`), keeping what they do.
+- **The architecture's design is approved** (founder, 2026-11-29):
+  `docs/superpowers/specs/2026-11-29-pkgs-architecture-design.md`, including the lead engineer's calls
+  it lists (module numbers `900`–`999` keeping prima's, opt-in modules named `fx<package>` /
+  `otel<package>`, tests and benchmarks as modules under `tests/`, `v0.x` until a program runs on a
+  module, `telemetry` after the first release).
+- **The first release is what Atta needs:** `fault`, `logger`, `encryption`, `autoenv`, `config`,
+  `fieldmask`, `httpserver`, `database` + `qb` and `database/sqlite`, each designed, tested and tagged
+  `v1` before the rest is started.
 
-## Lead engineer's proposals, not yet approved
+## Lead engineer's proposals, approved with the architecture's design
 
-- **The starting point is the copy in `prima-integrations/packages/go`** (module
-  `go.prima.com.do/packages/go`), the newest (2026-11-13) and most complete. The copy in
-  `agrotrack/packages/go` (`go.agrotrack.do/packages/go`) is older and has drifted: `config` lacks
-  sealed values, `database` lacks the `sqlite` and `turso` engines, `httpserver` differs. Both are
-  one module for every package; they are split here.
-- **Generalised on the way in:** whatever names a product goes (`PRIMA_SECRET` becomes a variable the
-  caller names; prima's module and package names); product-specific packages stay behind (`didit`,
-  the client of a vendor prima uses).
 - **Modules depend on each other by version** (`httpserver` requires `fault` and `logger`); during
-  development they are joined with `replace`, never `go.work` (G3deon's rule).
-- **Performance:** the first release keeps prima's libraries. Replacing the library under a package
-  needs a benchmark kept in the repository that shows the gain; the package's API does not change.
-- **One `just check`** formats, vets and tests every module with `-race`.
+  development they are joined with `replace`, never `go.work` (G3deon's rule). Go ignores a
+  dependency's `replace`, so before a module is tagged every sibling it requires is tagged first and
+  required at that real version.
+- **Performance:** the library under each package is chosen by a benchmark kept in the repository,
+  against the candidates in the table; replacing it later needs a benchmark that shows the gain, and
+  the package's API does not change.
+- **One `just check`** formats, vets and tests every module with `-race` (in place, 2026-11-29).
+- **Atta adopts each package as it is tagged**, so the API is tested on a real program; a module is
+  `v0.x` until a G3deon program runs on it (Atta for the first release), then `v1.0.0`.
+- **Module numbers `900`–`999`** for `pkgs`' faults, each package keeping the number prima's copy
+  gave it (`901` httpserver, `904` database, `911` config...); the table is in the design.
+- **`autoenv`'s and `fieldmask`'s old repositories** are archived with a note naming the new path.
 
 ## The packages
 
-In the order proposed for building. "Wraps" is what prima's copy uses today.
+In the order proposed for building (a package comes after those it imports); the first release is
+1 to 9. "Candidates" are the libraries a benchmark chooses between, not a decision.
 
-| # | Package | What it is | Wraps |
+| # | Package | What it is | Candidates |
 |---|---|---|---|
 | 1 | `fault` | Errors identified by a number (`MMMEE`: module + error), common codes in the style of gRPC, context as key-value pairs, client-visible `Metadata` and `Fields` | standard library |
 | 2 | `logger` | A structured `*slog.Logger`: JSON for machines, a colored line for a person | `log/slog` |
-| 3 | `config` | A program's whole configuration: environment, `.env`, the stage's YAML file, sealed secrets | `go.g3deon.com/autoenv`, `go.yaml.in/yaml/v3` |
-| 4 | `telemetry` | OpenTelemetry traces, metrics and logs over OTLP, and helpers that keep instrumented code short | OpenTelemetry |
-| 5 | `httpserver` | The HTTP edge: app, middleware (security headers, origin, auth), JSON envelope, error answers from faults, update masks, lifecycle | Fiber v3, uber/fx, `go.g3deon.com/fieldmask` |
-| 6 | `database` (+ `qb`) | Engine-independent SQL storage: the DB repositories depend on, dialects, embedded migrations, common errors, a query builder | standard library |
-| 7 | `database/postgres` | The PostgreSQL engine | pgx v5 |
-| 8 | `database/sqlite` | The SQLite engine (Atta's server needs it) | `modernc.org/sqlite` |
-| 9 | `database/turso` | The Turso engine | `turso.tech/database/tursogo` |
-| 10 | `snowflake` | 64-bit time-sortable IDs, unique across nodes | `github.com/bwmarrin/snowflake` |
-| 11 | `ids` | IDs that arrive as text: lists, caps, validation | standard library |
-| 12 | `encryption` | Personal data at rest: AES-256-GCM seals and HMAC-SHA256 blind indexes | standard library |
-| 13 | `password` | Argon2id password hashes (RFC 9106, second recommended parameters) | `golang.org/x/crypto` |
-| 14 | `kvstore` | Short-lived shared values: revocations, counters, markers; every value expires | `go-redis` v9 |
-| 15 | `messaging` (+ `rabbitmq`) | Publishing and consuming events with retries and a dead-letter queue, whatever the broker | `amqp091-go` |
-| 16 | `objectstore` | Bytes under a key: R2 (S3 API), a local directory, memory | AWS SDK v2 |
-| 17 | `notify` | A message to a person: a WhatsApp template or an email | — |
-| 18 | `currency` | ISO 4217 currencies as a database stores them (numeric code) | `github.com/Rhymond/go-money` |
+| 3 | `encryption` | Personal data at rest: AES-256-GCM seals and HMAC-SHA256 blind indexes | standard library |
+| 4 | `autoenv` | Environment variables and a `.env` file into a struct, by its `env` or `json` tags | standard library |
+| 5 | `config` | A program's whole configuration: environment, `.env`, the stage's YAML file, sealed secrets | `go.yaml.in/yaml/v3` |
+| 6 | `fieldmask` | Dot-separated field paths over a struct: keep or apply only the fields a mask names | standard library |
+| 7 | `httpserver` | The HTTP edge: app, middleware (security headers, origin, auth), JSON envelope, error answers from faults, update masks, lifecycle | Fiber v3, `net/http` |
+| 8 | `database` (+ `qb`) | Engine-independent SQL storage: the DB repositories depend on, dialects, embedded migrations, common errors, a query builder | standard library |
+| 9 | `database/sqlite` | The SQLite engine (Atta's server needs it) | `modernc.org/sqlite`, `ncruces/go-sqlite3`, `mattn/go-sqlite3` |
+| 10 | `telemetry` | OpenTelemetry traces, metrics and logs over OTLP, and helpers that keep instrumented code short | OpenTelemetry |
+| 11 | `database/turso` | The Turso engine | `turso.tech/database/tursogo` |
+| 12 | `database/postgres` | The PostgreSQL engine | pgx v5 |
+| 13 | `snowflake` | 64-bit time-sortable IDs, unique across nodes | standard library, `bwmarrin/snowflake` |
+| 14 | `ids` | IDs that arrive as text: lists, caps, validation | standard library |
+| 15 | `password` | Argon2id password hashes (RFC 9106, second recommended parameters) | `golang.org/x/crypto` |
+| 16 | `kvstore` (+ `redis`) | Short-lived shared values: revocations, counters, markers; every value expires. Redis or Valkey | `valkey-go`, `rueidis`, `go-redis` v9 |
+| 17 | `messaging` (+ `rabbitmq`) | Publishing and consuming events with retries and a dead-letter queue, whatever the broker | `amqp091-go` |
+| 18 | `objectstore` (+ `s3`, `local`) | Bytes under a key: any S3-compatible store, a local directory, memory | AWS SDK v2, `minio-go` |
+| 19 | `notify` (+ `email`, `whatsapp`) | A message to a person: a WhatsApp template or an email | — |
+| 20 | `currency` | ISO 4217 currencies as a database stores them (numeric code) | standard library, `Rhymond/go-money` |
+
+`telemetry` moved after the first release (proposal): with OpenTelemetry opt-in, nothing there needs it.
 
 ## Open, for the next session
 
-- Approve or change the proposals above (prima as the base, the order, the benchmark rule).
-- Whether `go.g3deon.com/autoenv` and `go.g3deon.com/fieldmask` join this repository or stay apart.
-- Which candidates to benchmark first (for example `rueidis` against `go-redis`, a pure-Go SQLite
-  against the C one).
-- How `agrotrack`, `prima-integrations` and `atta` move to `pkgs`, and when.
-- The convention document's name and contents.
+- How `agrotrack` and `prima-integrations` move to `pkgs`, and when.
