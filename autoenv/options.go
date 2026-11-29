@@ -8,6 +8,9 @@ type options struct {
 	environment    map[string]string
 	hasEnvironment bool
 	variables      []map[string]string
+	document       map[string]any
+	documentTag    string // empty: no field has a document key
+	strict         bool
 	prefix         string
 	envTagsOnly    bool
 }
@@ -28,6 +31,22 @@ func WithEnvironment(vars map[string]string) Option {
 // than once, a later map wins over an earlier one.
 func WithVariables(vars map[string]string) Option {
 	return func(o *options) { o.variables = append(o.variables, vars) }
+}
+
+// WithDocument adds a layer below the variables: a decoded YAML or JSON document, whose keys are
+// the fields' tag named by tag ("yaml"). The caller decodes it, so autoenv needs no parser. Given
+// more than once, the last one is used.
+func WithDocument(document map[string]any, tag string) Option {
+	return func(o *options) {
+		o.document = document
+		o.documentTag = tag
+	}
+}
+
+// WithStrictDocument refuses a document key no field reads, so a typo or a secret that does not
+// belong in the file fails the load instead of being ignored.
+func WithStrictDocument() Option {
+	return func(o *options) { o.strict = true }
 }
 
 // WithPrefix is put before every derived variable name (WithPrefix("app") gives APP_PORT). An env

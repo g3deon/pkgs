@@ -94,7 +94,8 @@ to mean "not set"). A field no layer gives keeps the value it had before `Load`.
   field's Go path, and `variable`): a setting has one home.
 - **Document key.** The tag named in `WithDocument` (the part before a comma) is the field's key; a
   struct field's key nests its fields' keys (`yaml:"http"` holding `yaml:"port"` is `http.port`); a
-  struct field without that tag adds no level. A field without the tag has no document key.
+  struct field without that tag adds no level, and one tagged `-` leaves its fields without keys. A
+  field without the tag, or tagged `-`, has no document key.
 - `env:"-"` or `json:"-"` (without an `env` tag) leaves a field out entirely; unexported fields are
   left out. A field with neither a variable nor a document key is left out.
 

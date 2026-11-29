@@ -20,7 +20,7 @@ type field struct {
 }
 
 // pairs are the failure's pairs that name the setting, in the documented order; the caller adds
-// the rest. The key is nil until a document gives fields one.
+// the rest.
 func (f field) pairs(more ...any) []any {
 	args := make([]any, 0, 8+len(more))
 	if f.variable != "" {
@@ -40,6 +40,7 @@ var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 type walker struct {
 	prefix      string
 	envTagsOnly bool
+	documentTag string
 	fields      []field
 	seen        map[string]bool // the variables taken so far
 	// stack holds the struct types being walked: a type that contains itself would otherwise
@@ -48,16 +49,25 @@ type walker struct {
 }
 
 func collect(t reflect.Type, o *options) ([]field, error) {
-	w := walker{prefix: o.prefix, envTagsOnly: o.envTagsOnly, seen: map[string]bool{}}
-	if err := w.walk(t, nil, "", nil); err != nil {
+	w := walker{prefix: o.prefix, envTagsOnly: o.envTagsOnly, documentTag: o.documentTag, seen: map[string]bool{}}
+	if err := w.walk(t, scope{keyed: o.documentTag != ""}, "", nil); err != nil {
 		return nil, err
 	}
 	return w.fields, nil
 }
 
-// walk adds the settings of the struct type t. names are the parent segments of derived names, path
-// and index say where t sits in the target.
-func (w *walker) walk(t reflect.Type, names []string, path string, index []int) error {
+// scope is where a struct sits: the parent segments of its fields' derived names and of their
+// document keys. keyed is false below a struct the document tag leaves out, so its fields have no
+// key.
+type scope struct {
+	names []string
+	key   []string
+	keyed bool
+}
+
+// walk adds the settings of the struct type t. in says where t's fields' names and keys start;
+// path and index say where t sits in the target.
+func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error {
 	if slices.Contains(w.stack, t) {
 		return fault.New(ErrUnsupportedType, "field", path, "type", t.String())
 	}
@@ -92,13 +102,22 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 		fieldIndex := append(slices.Clone(index), i)
 
 		segment := segmentOf(sf, envTag, jsonTag)
+		docName := w.documentName(sf)
+		hasKey := docName != "" && docName != "-"
 		if nested {
-			childNames := names
+			child := in
 			// An embedded struct is a mixin unless its tag names it, as in encoding/json.
 			if !sf.Anonymous || tagNames(envTag, jsonTag) {
-				childNames = append(slices.Clone(names), segment)
+				child.names = append(slices.Clone(in.names), segment)
 			}
-			if err := w.walk(structType, childNames, fieldPath, fieldIndex); err != nil {
+			// A struct the document tag does not name adds no level; one it leaves out ("-") hides
+			// its fields from the document, as the decoder would.
+			if hasKey {
+				child.key = append(slices.Clone(in.key), docName)
+			} else if docName == "-" {
+				child.keyed = false
+			}
+			if err := w.walk(structType, child, fieldPath, fieldIndex); err != nil {
 				return err
 			}
 			continue
@@ -106,9 +125,13 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 
 		variable := envTag
 		if variable == "" && !w.envTagsOnly {
-			variable = w.derive(append(slices.Clone(names), segment))
+			variable = w.derive(append(slices.Clone(in.names), segment))
 		}
-		if variable == "" {
+		var key []string
+		if hasKey && in.keyed {
+			key = append(slices.Clone(in.key), docName)
+		}
+		if variable == "" && key == nil {
 			continue
 		}
 		// Refused on every Load, given a value or not: a struct bug should not wait for production's
@@ -117,12 +140,15 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 			return fault.New(ErrUnsupportedType, "field", fieldPath, "type", sf.Type.String())
 		}
 		// A setting has one home: two fields on one variable would share a value unseen.
-		if w.seen[variable] {
-			return fault.New(ErrUnsupportedType, "field", fieldPath, "variable", variable)
+		if variable != "" {
+			if w.seen[variable] {
+				return fault.New(ErrUnsupportedType, "field", fieldPath, "variable", variable)
+			}
+			w.seen[variable] = true
 		}
-		w.seen[variable] = true
 		w.fields = append(w.fields, field{
 			variable: variable,
+			key:      key,
 			path:     fieldPath,
 			index:    fieldIndex,
 			typ:      sf.Type,
@@ -130,6 +156,16 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 		})
 	}
 	return nil
+}
+
+// documentName is the name in the field's document tag, without its options; empty when the
+// field has none. A dash means the document never holds the field.
+func (w *walker) documentName(sf reflect.StructField) string {
+	if w.documentTag == "" {
+		return ""
+	}
+	name, _, _ := strings.Cut(sf.Tag.Get(w.documentTag), ",")
+	return name
 }
 
 // tagNames reports whether the tags give the field a name of its own; a json tag with only options

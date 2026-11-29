@@ -14,12 +14,14 @@ import (
 const (
 	sourceEnvironment = "environment"
 	sourceVariables   = "variables"
+	sourceDocument    = "document"
 	sourceDefault     = "default"
 )
 
 // Load fills the struct target points to, from the environment, the variables given with
-// WithVariables and the fields' default tags, in that order: the first non-empty value wins. A
-// field no layer gives keeps the value it had. A target may be partly filled when Load fails.
+// WithVariables, the document given with WithDocument and the fields' default tags, in that order:
+// the first non-empty value wins. A field no layer gives keeps the value it had. A target may be
+// partly filled when Load fails.
 func Load(target any, opts ...Option) error {
 	rv := reflect.ValueOf(target)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
@@ -40,7 +42,7 @@ func Load(target any, opts ...Option) error {
 	}
 
 	for _, f := range fields {
-		text, source := lookup(f, environment, o.variables)
+		text, source := lookup(f, environment, &o)
 		if text == "" {
 			if f.tag.Get("required") == "true" {
 				return fault.New(ErrMissing, f.pairs()...)
@@ -53,6 +55,9 @@ func Load(target any, opts ...Option) error {
 		if !setValue(fieldValue(rv.Elem(), f.index), text) {
 			return fault.New(ErrInvalidValue, f.pairs("source", source, "type", f.typ.String())...)
 		}
+	}
+	if o.strict {
+		return checkDocument(o.document, fields)
 	}
 	return nil
 }
@@ -77,15 +82,20 @@ func isOneOf(f field, text, options string) bool {
 
 // lookup returns the first non-empty value for f and the layer it came from. An empty value is
 // unset because platforms often set a variable to "" to mean "not set".
-func lookup(f field, environment map[string]string, variables []map[string]string) (text, source string) {
+func lookup(f field, environment map[string]string, o *options) (text, source string) {
 	if f.variable != "" {
 		if text = environment[f.variable]; text != "" {
 			return text, sourceEnvironment
 		}
-		for i := len(variables) - 1; i >= 0; i-- {
-			if text = variables[i][f.variable]; text != "" {
+		for i := len(o.variables) - 1; i >= 0; i-- {
+			if text = o.variables[i][f.variable]; text != "" {
 				return text, sourceVariables
 			}
+		}
+	}
+	if f.key != nil {
+		if text = documentValue(o.document, f.key); text != "" {
+			return text, sourceDocument
 		}
 	}
 	return f.tag.Get("default"), sourceDefault

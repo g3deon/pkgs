@@ -7,14 +7,20 @@
 //
 //  1. the environment: the process's, or the map WithEnvironment gives instead;
 //  2. the maps given with WithVariables, a later map winning over an earlier one;
-//  3. the field's default tag.
+//  3. the document given with WithDocument, at the field's key;
+//  4. the field's default tag.
+//
+// A field's key is the name in its tag (the one WithDocument names, "yaml"), below its parents'
+// keys: a struct field's key is a level of its fields' keys, and one without the tag adds none.
+// The caller decodes the document into a map[string]any; with WithStrictDocument, a key no field
+// reads is refused. A null, an empty list and a map are unset.
 //
 // An empty value counts as unset in every layer, and a field no layer gives keeps the value it
 // had. A field is a string, a bool, an integer, a float, a time.Duration, a type whose pointer
 // implements encoding.TextUnmarshaler, a slice of these (comma-separated) or a pointer to one; any
-// other type on a field that has a variable, a []byte included, is refused by every Load. The tags
-// required:"true" and options:"a,b" refuse a missing value and one outside the list. No global
-// state is read or written, so Load can run in parallel.
+// other type on a field that has a variable or a key, a []byte included, is refused by every Load.
+// The tags required:"true" and options:"a,b" refuse a missing value and one outside the list. No
+// global state is read or written, so Load can run in parallel.
 //
 //	var cfg struct {
 //		Port     string `default:"8080"`
