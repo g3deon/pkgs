@@ -190,6 +190,31 @@ allocates nothing and is no slower than v1's `Apply` on the same struct and path
 this section when the benchmark task runs; a miss is reported with its numbers, never fixed by
 changing the API.
 
+### Results
+
+`tests/bench/fieldmask` (its own module; v1 is imported as `go.g3deon.com/fieldmask` v1.0.0). Run:
+`go test -run '^$' -bench . -benchmem -count 5`. Machine: `cpu: Apple M5`, darwin/arm64, Go 1.26.0,
+10 threads. Each row is the median of 5 runs. Every iteration resets the value from a full copy and
+the type is warmed before the loop. The structs are value-only, with no struct as the first field and
+no two fields of one struct type, because v1 panics, skips or refuses otherwise.
+
+| Benchmark | Paths | ns/op | B/op | allocs/op |
+|---|---|---|---|---|
+| `Keep_Flat/v1` (`Apply`) | `a,b,c` on 4 fields | 206.0 | 400 | 6 |
+| `Keep_Flat/pkgs` (`Keep`) | `a,b,c` on 4 fields | 72.4 | 0 | 0 |
+| `Keep_Nested/v1` (`Apply`) | `name,ship.city,bill.zip` | 586.0 | 1456 | 17 |
+| `Keep_Nested/pkgs` (`Keep`) | `name,ship.city,bill.zip` | 172.4 | 0 | 0 |
+| `Keep_Parallel` (`Keep`, 10 goroutines) | `name,ship.city,bill.zip` | 30.7 (per op, wall) | 0 | 0 |
+| `Parse` | `name,ship.city,bill.zip` | 651.2 | 1360 | 21 |
+| `Check` (cached type) | `name,ship.city,bill.zip` | 87.3 | 0 | 0 |
+
+**Target met.** `Keep` allocates nothing on `Flat` and `Nested`, and is about 2.8x (`Flat`) and 3.4x
+(`Nested`) faster than v1's `Apply`; the parallel run also allocates nothing and scales with the
+threads. `Parse` allocates because it builds the mask's tree once per request; it is the only call
+that allocates on the happy path. (v1's `Flat` read 291 ns/op in its own benchmark above and 206 here: that
+one uses untagged fields and a zero value, so the two are not the same case; only the rows above are
+compared with each other.)
+
 ## Calls made by the lead engineer
 
 Unknown and malformed paths are `InvalidArgument` (`91601`) listing every bad path, never ignored;
