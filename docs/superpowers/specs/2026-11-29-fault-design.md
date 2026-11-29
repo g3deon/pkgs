@@ -80,7 +80,10 @@ type Metadata map[string]string   // public, for the client to act on
 - Validation: `fault.Wrap(fault.Fields{"items": "At least one item"}, ErrInvalidOrder)`.
 - The zero `Code` given to `New` or `Wrap` is taken as `Internal`, so a bug never builds a fault
   without a kind.
-- `New` and `Wrap` copy the `Metadata` they get; a fault never changes after it is made.
+- `New` and `Wrap` copy the `Metadata` they get, and `Wrap` copies a `Fields` cause; `MetadataOf` and
+  `FieldsOf` return copies. A fault never changes after it is made.
+- Only `key, value` pairs and `Metadata` are accepted in `args`; a `slog.Attr` is not unpacked (it is
+  kept under `!BADKEY`), so there is one way to pass context.
 - `Error()` is `<number> <message>`, then ` <key>=<value>` per pair, then `: <cause>` when it wraps
   one: `10803 Cannot publish an order event op=BrokerPublisher.Publish: dial tcp: refused`.
   Metadata is not in the text. `Unwrap()` returns the cause.
@@ -92,7 +95,7 @@ type Metadata map[string]string   // public, for the client to act on
 func Is(err error, code Code) bool   // any fault in the chain has code; a kind matches its module codes
 func CodeOf(err error) Code          // the outermost fault's code; Internal for a plain error; zero for nil
 func Expected(err error) bool        // CodeOf(err).Expected()
-func FieldsOf(err error) Fields      // the first Fields in the chain; nil if none
+func FieldsOf(err error) Fields      // the first Fields in the chain, a copy; nil if none
 func MetadataOf(err error) Metadata  // the outermost fault's metadata, a copy; nil if none
 ```
 
