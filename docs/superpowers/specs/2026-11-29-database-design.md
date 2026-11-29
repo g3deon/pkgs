@@ -199,7 +199,8 @@ func MigrationStatus(ctx context.Context, db *DB, migrations fs.FS) ([]Migration
 - Files are `NNNN_<name>.up.sql` at the root of `migrations` (the caller passes `fs.Sub` of its
   `embed.FS`), `NNNN` four digits from `0001`, `<name>` `[a-z0-9_]+`. Any other `.sql` file, a
   repeated version or an empty file is `ErrMigrationFiles` (`"file"`) before anything runs; files
-  not ending in `.sql` are ignored.
+  not ending in `.sql` are ignored, except one whose name is a migration's but for its case
+  (`0001_x.UP.SQL`), which is `ErrMigrationFiles` too.
 - `schema_migrations (version BIGINT PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL,
   applied_at TEXT NOT NULL)` is created if missing (SQL that SQLite and PostgreSQL both accept;
   `applied_at` RFC 3339 UTC text, so no engine's time type matters). The checksum is the SHA-256 of
@@ -214,7 +215,21 @@ func MigrationStatus(ctx context.Context, db *DB, migrations fs.FS) ([]Migration
   `Exec` (every candidate driver runs several statements in one `Exec`; the benchmark's gate checks
   it). A failure rolls that file back, keeps the ones before, and is `ErrMigrate` (`"version"`).
   Each applied file logs `database.migration.applied` (info, `version`, `name`, `took`) on the
-  `*DB`'s logger.
+  `*DB`'s logger. File and record errors go through `Wrap` before they become `ErrMigrate`, so a
+  timeout in the middle of a file is `ErrTimeout` as well. Two migrators at once are safe: the second
+  fails with `ErrMigrate` when it records a version the first recorded, so nothing is applied twice.
+- `MigrationGuard`: an optional interface a `Dialect` implements (`BeforeMigration(ctx, *sql.Conn)`,
+  `CheckMigration(ctx, *sql.Tx)`, `AfterMigration(ctx, *sql.Conn)`) when its engine needs the
+  connection around a migration. When it does, each file runs on one dedicated connection:
+  `BeforeMigration` outside any transaction, the transaction with the file and its record,
+  `CheckMigration` before the commit (an error rolls the file back and is `ErrMigrate`), the commit,
+  and `AfterMigration` whatever happened (a failure discards the connection). An engine without it
+  runs files on the pool. SQLite needs it: rebuilding a table other tables reference (create new,
+  copy, drop old, rename) with foreign keys on silently deletes the rows that `ON DELETE CASCADE`
+  on it, nulls those that `SET NULL`, and with no action cannot run; and `PRAGMA foreign_keys=OFF`
+  does nothing inside a transaction. Its guard is `PRAGMA foreign_keys=OFF` before,
+  `PRAGMA foreign_key_check` in the transaction (any row is `ErrMigrate` with the child `"table"`,
+  never a row's values), `PRAGMA foreign_keys=ON` after.
 - Migrations are functions of `database`, not a method on `*DB`, so the call reads as what it is and
   only `cmd/migrate` makes it; an API that calls it breaks the guide, as before.
 
@@ -236,9 +251,12 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
   makes transactions take the write lock when they begin (`BEGIN IMMEDIATE`), pings, and logs
   `database.opened` (info, `path`). Any failure is `ErrOpen` (`"path"`), with the database closed.
   An empty `Path` is `ErrOpen` without touching the disk.
-- The pool keeps `database/sql`'s defaults: under WAL reads run in parallel on several
-  connections, and writes queue for the one write lock through `busy_timeout` (no single-connection
-  pool, which would also serialize reads).
+- The pool keeps `database/sql`'s defaults except idle connections, which are `GOMAXPROCS`:
+  under WAL reads run in parallel on several connections, and writes queue for the one write lock
+  through `busy_timeout` (no single-connection pool, which would also serialize reads). Every new
+  connection pays the pragma setup (about 230 microseconds), and the default of two idle ones would
+  close and reopen the rest under parallel reads.
+- The dialect implements `database.MigrationGuard` (see Migrations).
 - Why immediate transactions: in WAL, a transaction that reads and then writes fails at once with
   `SQLITE_BUSY` when another writer committed in between, and `busy_timeout` does not help. Taking
   the write lock at `BEGIN` makes concurrent transactions wait their turn instead.
@@ -427,7 +445,8 @@ Engine-specific test folders are named by the engine (`tests/bench/sqlite`,
   sets every non-key column; there is no unversioned `Update` ("`Update` is versioned").
   `qb.Raw` with `:name` parameters is the escape hatch for joins, upserts, aggregates and
   pagination.
-- Migrations: checksums refuse an edited applied file; an out-of-order pending file is refused, not
+- Migrations: checksums refuse an edited applied file; a name that differs from a migration's only
+  by case is refused, not skipped (`ErrMigrationFiles`); an out-of-order pending file is refused, not
   run; one transaction per file; no down migrations; `applied_at` as text.
 - SQLite: WAL, `foreign_keys`, `busy_timeout=5000`, `synchronous=NORMAL`, immediate transactions,
   fixed in the engine rather than settings (one `Path` setting); the file is created if missing.

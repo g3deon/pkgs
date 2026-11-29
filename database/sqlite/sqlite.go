@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"net/url"
+	"runtime"
 	"strings"
 
 	_ "github.com/mattn/go-sqlite3" // registers the "sqlite3" driver; dialect.go reads its errors
@@ -46,6 +47,9 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
 	if err != nil {
 		return nil, fault.Wrap(err, database.ErrOpen, "path", cfg.Path)
 	}
+	// Every new connection pays the pragma setup (about 230 microseconds), and database/sql keeps only
+	// two idle by default: under parallel reads the rest are closed and reopened over and over.
+	sqlDB.SetMaxIdleConns(runtime.GOMAXPROCS(0))
 	// sql.Open does not touch the file: the ping is what proves the path can be opened.
 	if err := sqlDB.PingContext(ctx); err != nil {
 		_ = sqlDB.Close()

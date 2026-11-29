@@ -28,10 +28,21 @@ func (db *DB) txFrom(ctx context.Context) *sql.Tx {
 //
 // A transaction is one connection: fn's context must not be used from several goroutines at once.
 func (db *DB) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return db.inTx(ctx, db.sql.BeginTx, nil, fn)
+}
+
+// inTx is InTx on the connection begin chooses (the pool's, or one a migration holds), with a check
+// that runs after fn and before the commit: its error rolls the transaction back.
+func (db *DB) inTx(
+	ctx context.Context,
+	begin func(context.Context, *sql.TxOptions) (*sql.Tx, error),
+	beforeCommit func(context.Context, *sql.Tx) error,
+	fn func(ctx context.Context) error,
+) error {
 	if db.txFrom(ctx) != nil {
 		return fn(ctx)
 	}
-	tx, err := db.sql.BeginTx(ctx, nil)
+	tx, err := begin(ctx, nil)
 	if err != nil {
 		return db.Wrap(err, "op", "database.InTx")
 	}
@@ -49,6 +60,11 @@ func (db *DB) InTx(ctx context.Context, fn func(ctx context.Context) error) erro
 
 	if err := fn(context.WithValue(ctx, txKey{db}, tx)); err != nil {
 		return err
+	}
+	if beforeCommit != nil {
+		if err := beforeCommit(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		// Not done: when ctx has ended, Commit returns ctx.Err() before it closes the transaction (the

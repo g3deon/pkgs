@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
@@ -62,6 +63,7 @@ type fakeState struct {
 	log []string
 
 	execErr      error
+	execErrFor   string // when set, execErr applies only to statements containing it
 	rowsAffected int64
 	columns      []string
 	rows         [][]driver.Value
@@ -146,7 +148,7 @@ func (c *fakeConn) ExecContext(_ context.Context, query string, args []driver.Na
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
 	c.state.record("%sexec %s %v", c.prefix(), query, values(args))
-	if c.state.execErr != nil {
+	if c.state.execErr != nil && strings.Contains(query, c.state.execErrFor) {
 		return nil, c.state.execErr
 	}
 	return fakeResult{rowsAffected: c.state.rowsAffected}, nil
@@ -202,11 +204,11 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 }
 
 // newDB is a DB over any connector, logging to the returned buffer as JSON.
-func newDB(t *testing.T, connector driver.Connector) (*database.DB, *bytes.Buffer) {
+func newDB(t *testing.T, connector driver.Connector, dialect database.Dialect) (*database.DB, *bytes.Buffer) {
 	t.Helper()
 	buf := &bytes.Buffer{}
 	logger := slog.New(slog.NewJSONHandler(buf, nil))
-	db := database.New(sql.OpenDB(connector), fakeDialect{}, logger)
+	db := database.New(sql.OpenDB(connector), dialect, logger)
 	t.Cleanup(func() { _ = db.Close() })
 	return db, buf
 }
@@ -214,6 +216,6 @@ func newDB(t *testing.T, connector driver.Connector) (*database.DB, *bytes.Buffe
 func newFakeDB(t *testing.T) (*database.DB, *fakeState, *bytes.Buffer) {
 	t.Helper()
 	state := &fakeState{rowsAffected: 1}
-	db, buf := newDB(t, &fakeConnector{state: state})
+	db, buf := newDB(t, &fakeConnector{state: state}, fakeDialect{})
 	return db, state, buf
 }

@@ -231,7 +231,7 @@ func TestUpdateVersioned_ExecFails_EngineErrorAsItCame(t *testing.T) {
 }
 
 func TestPing_Fails_Fault(t *testing.T) {
-	db, _ := newDB(t, failingConnector{err: &engineError{kind: "busy"}})
+	db, _ := newDB(t, failingConnector{err: &engineError{kind: "busy"}}, fakeDialect{})
 
 	err := db.Ping(context.Background())
 

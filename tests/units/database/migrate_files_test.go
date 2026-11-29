@@ -23,6 +23,8 @@ func TestMigrate_InvalidFiles_RunsNothing(t *testing.T) {
 		{"no .up", fstest.MapFS{"0001_a.sql": file(create)}},
 		{"a down file", fstest.MapFS{"0001_a.down.sql": file(create)}},
 		{"version zero", fstest.MapFS{"0000_a.up.sql": file(create)}},
+		{"uppercase extension", fstest.MapFS{"0001_x.UP.SQL": file(create)}},
+		{"uppercase suffix only", fstest.MapFS{"0001_x.up.SQL": file(create)}},
 		{"empty content", fstest.MapFS{"0001_a.up.sql": file("")}},
 		{"only whitespace", fstest.MapFS{"0001_a.up.sql": file(" \n\t\n")}},
 		{"a valid file beside an invalid one", fstest.MapFS{"0001_a.up.sql": file(create), "0002_b.sql": file(create)}},
