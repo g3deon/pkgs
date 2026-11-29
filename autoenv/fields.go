@@ -27,13 +27,14 @@ type walker struct {
 	prefix      string
 	envTagsOnly bool
 	fields      []field
+	seen        map[string]bool // the variables taken so far
 	// stack holds the struct types being walked: a type that contains itself would otherwise
 	// recurse until the program dies, which no recover can stop.
 	stack []reflect.Type
 }
 
 func collect(t reflect.Type, o *options) ([]field, error) {
-	w := walker{prefix: o.prefix, envTagsOnly: o.envTagsOnly}
+	w := walker{prefix: o.prefix, envTagsOnly: o.envTagsOnly, seen: map[string]bool{}}
 	if err := w.walk(t, nil, "", nil); err != nil {
 		return nil, err
 	}
@@ -96,6 +97,11 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 		if variable == "" {
 			continue
 		}
+		// A setting has one home: two fields on one variable would share a value unseen.
+		if w.seen[variable] {
+			return fault.New(ErrUnsupportedType, "field", fieldPath, "variable", variable)
+		}
+		w.seen[variable] = true
 		w.fields = append(w.fields, field{
 			variable: variable,
 			path:     fieldPath,

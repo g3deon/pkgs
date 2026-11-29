@@ -318,3 +318,76 @@ func TestNames_SiblingsOfOneTypeNotRefused(t *testing.T) {
 		t.Errorf("A.Host, B.Host = %q, %q, want %q, %q", cfg.A.Host, cfg.B.Host, "a", "b")
 	}
 }
+
+type region struct{ Region string }
+
+// A setting has one home: two fields reading one variable would silently share a value, which is
+// never what the struct's author meant.
+func TestNames_SameVariableRefused(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		giveTarget any
+		wantText   string
+	}{
+		{
+			"embedded and outer field",
+			&struct {
+				region
+				Region string
+			}{},
+			"91502 A field's type cannot be loaded field=Region variable=REGION",
+		},
+		{
+			"derived and env tag",
+			&struct {
+				Port  string
+				Other string `env:"PORT"`
+			}{},
+			"91502 A field's type cannot be loaded field=Other variable=PORT",
+		},
+		{
+			"two env tags",
+			&struct {
+				A string `env:"X"`
+				B struct {
+					C string `env:"X"`
+				}
+			}{},
+			"91502 A field's type cannot be loaded field=B.C variable=X",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := autoenv.Load(tt.giveTarget, autoenv.WithEnvironment(nil))
+
+			if !fault.Is(err, autoenv.ErrUnsupportedType) {
+				t.Fatalf("Load() = %v, want ErrUnsupportedType", err)
+			}
+			if err.Error() != tt.wantText {
+				t.Errorf("Load().Error() = %q, want %q", err.Error(), tt.wantText)
+			}
+		})
+	}
+}
+
+// The same Go name under different parents derives different variables, so it is not a clash.
+func TestNames_SameFieldNameInDifferentStructsNotRefused(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		DB    struct{ Host string }
+		Cache struct{ Host string }
+	}
+
+	err := autoenv.Load(&cfg, autoenv.WithEnvironment(map[string]string{"DB_HOST": "d", "CACHE_HOST": "c"}))
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if cfg.DB.Host != "d" || cfg.Cache.Host != "c" {
+		t.Errorf("DB.Host, Cache.Host = %q, %q, want %q, %q", cfg.DB.Host, cfg.Cache.Host, "d", "c")
+	}
+}

@@ -89,6 +89,9 @@ to mean "not set"). A field no layer gives keeps the value it had before `Load`.
   as in `encoding/json`, unless its `env` or `json` tag names it, which makes it a named field like
   any other (``Base `env:"DB"` `` gives `DB_REGION`). A `*struct` field is allocated only when one of
   its fields gets a value.
+- **One home.** Two fields that name the same variable (derived or by `env` tag; `struct{ Base; Region string }`
+  where `Base` has a `Region`, both `REGION`) are refused with `ErrUnsupportedType` (pairs `field`, the second
+  field's Go path, and `variable`): a setting has one home.
 - **Document key.** The tag named in `WithDocument` (the part before a comma) is the field's key; a
   struct field's key nests its fields' keys (`yaml:"http"` holding `yaml:"port"` is `http.port`); a
   struct field without that tag adds no level. A field without the tag has no document key.
@@ -183,7 +186,7 @@ the field has it; values never appear.
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
 | `91501` | `ErrInvalidTarget` | `Internal` | The target is not a pointer to a struct | `type` (`%T`) |
-| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` |
+| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` (`variable` instead of `type`, for two fields on one variable) |
 | `91503` | `ErrMissing` | `InvalidArgument` | A required setting is missing | `variable`, `key`, `field` |
 | `91504` | `ErrInvalidValue` | `InvalidArgument` | A setting's value does not parse as its type | `variable`, `key`, `field`, `source`, `type` |
 | `91505` | `ErrNotAnOption` | `InvalidArgument` | A setting's value is not one of its options | `variable`, `key`, `field`, `source`, `options` |

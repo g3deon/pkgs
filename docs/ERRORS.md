@@ -112,7 +112,7 @@ Pairs never hold a setting's value. `field` is the Go path (`HTTP.Port`), `key` 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
 | `91501` | `ErrInvalidTarget` | `Internal` | The target is not a pointer to a struct | `type` |
-| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` |
+| `91502` | `ErrUnsupportedType` | `Internal` | A field's type cannot be loaded | `field`, `type` (`variable` instead of `type`, for two fields on one variable) |
 | `91503` | `ErrMissing` | `InvalidArgument` | A required setting is missing | `variable`, `key`, `field` |
 | `91504` | `ErrInvalidValue` | `InvalidArgument` | A setting's value does not parse as its type | `variable`, `key`, `field`, `source`, `type` |
 | `91505` | `ErrNotAnOption` | `InvalidArgument` | A setting's value is not one of its options | `variable`, `key`, `field`, `source`, `options` |
