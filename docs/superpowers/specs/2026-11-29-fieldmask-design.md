@@ -113,8 +113,9 @@ For each struct type a path passes through:
   describe the field's type, `inner.name` does. When a mask walks into several unsupported types,
   the one reported is the first by path in sorted order, so the answer does not change between runs.
 - Two nameable fields with the same name in one struct (`A` tagged `json:"a"` and `B` tagged
-  `json:"a"`) make the type unsupported too (`91603`, naming the second): `encoding/json` would drop
-  both, so no path could mean either.
+  `json:"a"`; or an untagged `Name` beside one tagged `json:"Name"`) make the type unsupported too
+  (`91603`, naming the second): `encoding/json` drops both when both are tagged and keeps the tagged
+  one otherwise, and a path could not say which field it means.
 - A path goes on past a segment only when that field is a struct or a pointer to a struct; anything
   else (slice, map, interface, scalar, `**struct`) ends it, and a further segment is unknown.
 

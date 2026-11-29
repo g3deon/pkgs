@@ -202,10 +202,37 @@ func TestKeep_Cached_NoAllocations(t *testing.T) {
 	if err := m.Keep(&o); err != nil {
 		t.Fatalf("first Keep: %v", err)
 	}
+	var keepErr error
 	allocs := testing.AllocsPerRun(100, func() {
-		m.Keep(&o)
+		if err := m.Keep(&o); err != nil {
+			keepErr = err
+		}
 	})
+	if keepErr != nil {
+		t.Fatalf("Keep: %v", keepErr)
+	}
 	if allocs != 0 {
 		t.Errorf("Keep allocates %v times per run once the type is cached, want 0", allocs)
+	}
+}
+
+func TestKeep_WholeNamedPointerSliceMap_Survive(t *testing.T) {
+	o := fullOrder()
+	bill := o.Bill
+	m, _ := fieldmask.New("bill", "tags", "attrs")
+	if err := m.Keep(&o); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+	if o.Bill != bill || *o.Bill != (address{City: "bc", Zip: "bz"}) {
+		t.Errorf("Bill = %+v, want the same pointer with its contents", o.Bill)
+	}
+	if !reflect.DeepEqual(o.Tags, []string{"t"}) {
+		t.Errorf("Tags = %#v, want [t]", o.Tags)
+	}
+	if !reflect.DeepEqual(o.Attrs, map[string]string{"k": "v"}) {
+		t.Errorf("Attrs = %#v, want map[k:v]", o.Attrs)
+	}
+	if o.Name != "" || o.Ship != (address{}) {
+		t.Errorf("Name = %q, Ship = %+v, want both zero", o.Name, o.Ship)
 	}
 }

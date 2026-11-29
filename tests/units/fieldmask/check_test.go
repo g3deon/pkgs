@@ -2,6 +2,7 @@ package fieldmask_test
 
 import (
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -260,5 +261,56 @@ func TestCheck_SeveralUnsupported_ReportsTheFirstByPath(t *testing.T) {
 		if !fault.Is(err, fieldmask.ErrUnsupportedType) || !strings.Contains(err.Error(), "type=fieldmask_test.withEmbedded ") {
 			t.Fatalf("err = %v, want the one for a.name (withEmbedded) every time", err)
 		}
+	}
+}
+
+// allocated is the bytes f allocates, from the runtime's running total, so a quadratic walk shows
+// whatever the bound is.
+func allocated(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// The client chooses the path, so what reporting a bad one costs must grow with its length and no
+// faster: a string built per level made it quadratic in time and memory.
+func TestCheck_DeepBadPath_LinearAllocation(t *testing.T) {
+	tests := []struct {
+		name      string
+		giveValue any
+		givePath  func(depth int) string
+	}{
+		{"unknown first segment", &order{}, func(depth int) string {
+			return "nme" + strings.Repeat(".a", depth)
+		}},
+		{"valid recursive prefix, bad leaf", &node{}, func(depth int) string {
+			return strings.Repeat("next.", depth) + "nme"
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const depth = 10000
+			path := tt.givePath(depth)
+			m, err := fieldmask.New(path)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			// The first call describes the types; it is not what is measured.
+			m.Check(tt.giveValue)
+			var err2 error
+			bytes := allocated(func() { err2 = m.Check(tt.giveValue) })
+			if !fault.Is(err2, fieldmask.ErrInvalidMask) {
+				t.Fatalf("err = %v, want ErrInvalidMask", err2)
+			}
+			if _, ok := fault.FieldsOf(err2)[path]; !ok {
+				t.Errorf("the bad path is not in the fault's fields")
+			}
+			if limit := uint64(64 * len(path)); bytes > limit {
+				t.Errorf("Check allocated %d bytes for a path of %d, want at most %d", bytes, len(path), limit)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package fieldmask_test
 
 import (
+	"reflect"
 	"testing"
 
 	v1 "go.g3deon.com/fieldmask"
@@ -52,8 +53,25 @@ func mustMask(b *testing.B, paths ...string) fieldmask.Mask {
 	return m
 }
 
+// assertSameResult fails the benchmark when v1's Apply and Keep leave different values, so the two
+// are never compared on work that is not the same.
+func assertSameResult[T any](b *testing.B, full T, paths ...string) {
+	b.Helper()
+	viaV1, viaPkgs := full, full
+	if err := v1.New(paths...).Apply(&viaV1); err != nil {
+		b.Fatal(err)
+	}
+	if err := mustMask(b, paths...).Keep(&viaPkgs); err != nil {
+		b.Fatal(err)
+	}
+	if !reflect.DeepEqual(viaV1, viaPkgs) {
+		b.Fatalf("v1 leaves %+v, pkgs leaves %+v", viaV1, viaPkgs)
+	}
+}
+
 func BenchmarkKeep_Flat(b *testing.B) {
 	paths := []string{"a", "b", "c"}
+	assertSameResult(b, fullFlat, paths...)
 
 	b.Run("v1", func(b *testing.B) {
 		m := v1.New(paths...)
@@ -88,6 +106,7 @@ func BenchmarkKeep_Flat(b *testing.B) {
 
 func BenchmarkKeep_Nested(b *testing.B) {
 	paths := []string{"name", "ship.city", "bill.zip"}
+	assertSameResult(b, fullNested, paths...)
 
 	b.Run("v1", func(b *testing.B) {
 		m := v1.New(paths...)

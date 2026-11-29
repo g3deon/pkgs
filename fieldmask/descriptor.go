@@ -75,7 +75,8 @@ func describeStruct(t reflect.Type) *description {
 			name = sf.Name
 		}
 		if _, taken := d.byName[name]; taken {
-			// encoding/json drops both fields of a repeated name, so no path could mean either.
+			// encoding/json drops both fields when both carry the name in a tag and keeps the tagged one
+			// when only one does: either way a path could not say which field it means.
 			d.err = fault.New(ErrUnsupportedType, "type", t.String(), "field", sf.Name)
 			return d
 		}

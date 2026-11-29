@@ -30,12 +30,12 @@ func (m Mask) Check(v any) error {
 	}
 	d := describe(t)
 	var u unknowns
-	if err := checkNode(m.root, d, "", &u); err != nil || !u.found {
+	if err := checkNode(m.root, d, &u); err != nil || !u.found {
 		return err
 	}
 	// Only a failure pays for the path strings: the walk is run again to name what it found.
 	u.collect, u.fields = true, fault.Fields{}
-	if err := checkNode(m.root, d, "", &u); err != nil {
+	if err := checkNode(m.root, d, &u); err != nil {
 		return err
 	}
 	return fault.Wrap(u.fields, ErrInvalidMask, "type", t.String())
@@ -106,59 +106,69 @@ type unknowns struct {
 	found   bool
 	collect bool
 	fields  fault.Fields
+	// path is the path down to the node being visited, one buffer for the whole walk: each level
+	// appends its segment and cuts it off on the way back, so a string is made only where a bad path
+	// ends. A string per level would cost the square of the path's length, and the client chooses it.
+	path []byte
 }
 
-// checkNode matches the children of n with d's fields, in the mask's sorted order. prefix is the path
-// down to n, kept only when collecting, so a bad path is reported as the client wrote it. A 91603
-// found further down wins over the client's bad paths: it is the program's bug, and the client could
-// not fix it.
-func checkNode(n *node, d *description, prefix string, u *unknowns) error {
+// checkNode matches the children of n with d's fields, in the mask's sorted order. u.path is kept
+// only when collecting, so a bad path is reported as the client wrote it. A 91603 found further down
+// wins over the client's bad paths: it is the program's bug, and the client could not fix it.
+func checkNode(n *node, d *description, u *unknowns) error {
 	if d.err != nil {
 		return d.err
 	}
 	for _, seg := range n.names {
 		child := n.children[seg]
-		path := ""
+		mark := len(u.path)
 		if u.collect {
-			path = prefix + seg
+			u.path = append(u.path, seg...)
 		}
 		f, ok := d.byName[seg]
 		switch {
 		case !ok:
-			markUnknown(child, path, u)
+			markUnknown(child, u)
 		case len(child.children) == 0:
 		case f.elem == nil:
 			// The field is real; only what a path wants beyond it is not.
-			markBelow(child, path, u)
+			markBelow(child, u)
 		default:
-			if err := checkNode(child, describe(f.elem), path+".", u); err != nil {
+			if u.collect {
+				u.path = append(u.path, '.')
+			}
+			if err := checkNode(child, describe(f.elem), u); err != nil {
 				return err
 			}
 		}
+		u.path = u.path[:mark]
 	}
 	return nil
 }
 
-// markUnknown records every path of the mask that ends at or under n, the node of an unknown path.
-func markUnknown(n *node, path string, u *unknowns) {
+// markUnknown records every path of the mask that ends at or under n, the node of an unknown path
+// that u.path names.
+func markUnknown(n *node, u *unknowns) {
 	u.found = true
 	if !u.collect {
 		return
 	}
 	if n.whole {
-		u.fields[path] = unknownField
+		u.fields[string(u.path)] = unknownField
 	}
-	markBelow(n, path, u)
+	markBelow(n, u)
 }
 
 // markBelow records the paths that end under n, leaving the one that ends at n alone.
-func markBelow(n *node, path string, u *unknowns) {
+func markBelow(n *node, u *unknowns) {
 	for _, seg := range n.names {
-		if u.collect {
-			markUnknown(n.children[seg], path+"."+seg, u)
-		} else {
+		if !u.collect {
 			u.found = true
 			return
 		}
+		mark := len(u.path)
+		u.path = append(append(u.path, '.'), seg...)
+		markUnknown(n.children[seg], u)
+		u.path = u.path[:mark]
 	}
 }
