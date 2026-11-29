@@ -5,11 +5,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 
 	"go.g3deon.com/pkgs/encryption"
 )
+
+var numberRun = regexp.MustCompile(`(\d+ ){3}\d+`)
 
 func TestKeyring_Format_NeverShowsKey(t *testing.T) {
 	ring := ringOf(t, "k2:"+B.text+",k1:"+A.text)
@@ -37,6 +40,13 @@ func TestKeyring_Format_NeverShowsKey(t *testing.T) {
 				t.Errorf("%s of a wrapped keyring contains %q: %s", verb, secret, got)
 			}
 		}
+	}
+
+	// A key schedule held by value would print as uint32 words, not as the raw bytes or text the
+	// strings above look for, so also reject any run of four or more decimal numbers.
+	got := fmt.Sprintf("%+v", wrapped)
+	if run := numberRun.FindString(got); run != "" {
+		t.Errorf("%%+v of a wrapped keyring has a run of numbers %q: %s", run, got)
 	}
 
 	handlers := map[string]func(*bytes.Buffer) slog.Handler{
