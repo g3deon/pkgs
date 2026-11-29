@@ -19,6 +19,20 @@ type field struct {
 	tag      reflect.StructTag
 }
 
+// pairs are the failure's pairs that name the setting, in the documented order; the caller adds
+// the rest. The key is nil until a document gives fields one.
+func (f field) pairs(more ...any) []any {
+	args := make([]any, 0, 8+len(more))
+	if f.variable != "" {
+		args = append(args, "variable", f.variable)
+	}
+	if f.key != nil {
+		args = append(args, "key", strings.Join(f.key, "."))
+	}
+	args = append(args, "field", f.path)
+	return append(args, more...)
+}
+
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
 // walker collects the fields of a struct type once per Load, so each layer is a lookup and not a
@@ -96,6 +110,11 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 		}
 		if variable == "" {
 			continue
+		}
+		// Refused on every Load, given a value or not: a struct bug should not wait for production's
+		// variables to show.
+		if !supported(sf.Type) {
+			return fault.New(ErrUnsupportedType, "field", fieldPath, "type", sf.Type.String())
 		}
 		// A setting has one home: two fields on one variable would share a value unseen.
 		if w.seen[variable] {

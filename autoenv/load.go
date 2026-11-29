@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 
 	"go.g3deon.com/pkgs/fault"
@@ -41,14 +42,34 @@ func Load(target any, opts ...Option) error {
 	for _, f := range fields {
 		text, source := lookup(f, environment, o.variables)
 		if text == "" {
+			if f.tag.Get("required") == "true" {
+				return fault.New(ErrMissing, f.pairs()...)
+			}
 			continue
 		}
+		if options, ok := f.tag.Lookup("options"); ok && !isOneOf(f, text, options) {
+			return fault.New(ErrNotAnOption, f.pairs("source", source, "options", options)...)
+		}
 		if !setValue(fieldValue(rv.Elem(), f.index), text) {
-			return fault.New(ErrInvalidValue,
-				"variable", f.variable, "field", f.path, "source", source, "type", f.typ.String())
+			return fault.New(ErrInvalidValue, f.pairs("source", source, "type", f.typ.String())...)
 		}
 	}
 	return nil
+}
+
+// isOneOf reports whether text, or each trimmed item of it for a list, is among the comma-separated
+// options.
+func isOneOf(f field, text, options string) bool {
+	allowed := strings.Split(options, ",")
+	if !isList(f.typ) {
+		return slices.Contains(allowed, text)
+	}
+	for item := range strings.SplitSeq(text, ",") {
+		if !slices.Contains(allowed, strings.TrimSpace(item)) {
+			return false
+		}
+	}
+	return true
 }
 
 // lookup returns the first non-empty value for f and the layer it came from. An empty value is
