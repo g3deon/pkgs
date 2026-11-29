@@ -50,7 +50,7 @@ type MigrationGuard interface {
 
 	// AfterMigration runs on the connection after the transaction ended, whether it committed or not,
 	// and undoes what BeforeMigration did. When it fails the connection is discarded, so the pool never
-	// hands out one left in the wrong mode.
+	// hands out one left in the wrong mode, and Migrate logs a warning: the file is already applied.
 	AfterMigration(ctx context.Context, conn *sql.Conn) error
 }
 
@@ -88,7 +88,8 @@ type appliedMigration struct {
 
 // Migrate applies the files of migrations that the database has not recorded, in version order, each
 // in its own transaction together with its record. Files are NNNN_<name>.up.sql at the root of
-// migrations (a program passes fs.Sub of its embed.FS); other files not ending in .sql are ignored.
+// migrations (a program passes fs.Sub of its embed.FS); other files not ending in .sql are ignored,
+// but a name that matches only when case is ignored (0001_x.UP.SQL) is refused as a typo.
 //
 // Nothing runs unless every file is valid (ErrMigrationFiles), every recorded migration is still a
 // file with the checksum it had (ErrMigrationChanged), and no pending file is older than the newest
@@ -96,7 +97,8 @@ type appliedMigration struct {
 // rolled back and the ones before it stay applied (ErrMigrate).
 //
 // Two migrators at once are safe: the second fails with ErrMigrate when it records a version the first
-// recorded, so nothing is applied twice. Call it outside a transaction.
+// recorded, so nothing is applied twice. Called with the context of an [DB.InTx] it is refused
+// (ErrMigrate, reason "inside a transaction"), as is [MigrationStatus].
 //
 // A program calls it from its migration command, never on startup, and never from a request.
 func Migrate(ctx context.Context, db *DB, migrations fs.FS) error {
@@ -135,6 +137,11 @@ func MigrationStatus(ctx context.Context, db *DB, migrations fs.FS) ([]Migration
 // loadMigrations validates the files before it touches the database, so a bad directory runs nothing
 // (not even the history table's creation), then checks them against the history.
 func loadMigrations(ctx context.Context, db *DB, migrations fs.FS, op string) ([]migrationFile, map[int]appliedMigration, error) {
+	// A file inside a transaction would join it, and the guard could not turn foreign keys off there: a
+	// table rebuild would lose the rows that cascade from it without a word.
+	if db.txFrom(ctx) != nil {
+		return nil, nil, fault.New(ErrMigrate, "op", op, "reason", "inside a transaction")
+	}
 	files, err := readMigrationFiles(migrations)
 	if err != nil {
 		return nil, nil, err
@@ -266,7 +273,7 @@ func (db *DB) apply(ctx context.Context, f migrationFile) error {
 
 	var err error
 	if guard, ok := db.dialect.(MigrationGuard); ok {
-		err = db.applyGuarded(ctx, guard, run)
+		err = db.applyGuarded(ctx, guard, f, run)
 	} else {
 		err = db.InTx(ctx, run)
 	}
@@ -278,7 +285,7 @@ func (db *DB) apply(ctx context.Context, f migrationFile) error {
 }
 
 // applyGuarded runs run in a transaction on a connection of its own, between the guard's calls.
-func (db *DB) applyGuarded(ctx context.Context, guard MigrationGuard, run func(context.Context) error) (err error) {
+func (db *DB) applyGuarded(ctx context.Context, guard MigrationGuard, f migrationFile, run func(context.Context) error) error {
 	conn, err := db.sql.Conn(ctx)
 	if err != nil {
 		return db.Wrap(err, "op", "database.Migrate")
@@ -286,23 +293,22 @@ func (db *DB) applyGuarded(ctx context.Context, guard MigrationGuard, run func(c
 	defer conn.Close()
 
 	// Deferred before BeforeMigration, which may fail halfway. It uses a context that cannot end: a
-	// migration canceled in the middle must still get its connection back in order.
+	// migration canceled in the middle must still get its connection back in order. A failure is a
+	// warning and not the result: by then the file is committed, and an error would invite a rerun of a
+	// migration the history records. The connection is discarded, so it never serves another statement
+	// in the wrong mode.
 	defer func() {
-		aerr := guard.AfterMigration(context.WithoutCancel(ctx), conn)
-		if aerr == nil {
-			return
+		if err := guard.AfterMigration(context.WithoutCancel(ctx), conn); err != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			db.logger.WarnContext(ctx, "database.migration.restoreFailed", "version", f.version, "error", err)
 		}
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		aerr = db.Wrap(aerr, "op", "database.Migrate")
-		if err == nil {
-			err = aerr
-			return
-		}
-		db.logger.WarnContext(ctx, "database.migration.after.failed", "error", aerr)
 	}()
 
 	if err := guard.BeforeMigration(ctx, conn); err != nil {
 		return db.Wrap(err, "op", "database.Migrate")
 	}
-	return db.inTx(ctx, conn.BeginTx, guard.CheckMigration, run)
+	check := func(ctx context.Context, tx *sql.Tx) error {
+		return db.Wrap(guard.CheckMigration(ctx, tx), "op", "database.Migrate")
+	}
+	return db.inTx(ctx, conn.BeginTx, check, run)
 }

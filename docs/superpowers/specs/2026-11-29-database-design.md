@@ -217,13 +217,17 @@ func MigrationStatus(ctx context.Context, db *DB, migrations fs.FS) ([]Migration
   Each applied file logs `database.migration.applied` (info, `version`, `name`, `took`) on the
   `*DB`'s logger. File and record errors go through `Wrap` before they become `ErrMigrate`, so a
   timeout in the middle of a file is `ErrTimeout` as well. Two migrators at once are safe: the second
-  fails with `ErrMigrate` when it records a version the first recorded, so nothing is applied twice.
+  fails with `ErrMigrate` when it records a version the first recorded, so nothing is applied twice. `Migrate` and `MigrationStatus` called with the context of an `InTx`
+  are `ErrMigrate` (`"reason"`, `"inside a transaction"`) and read nothing: a file would join the
+  transaction and no guard could turn foreign keys off in it.
 - `MigrationGuard`: an optional interface a `Dialect` implements (`BeforeMigration(ctx, *sql.Conn)`,
   `CheckMigration(ctx, *sql.Tx)`, `AfterMigration(ctx, *sql.Conn)`) when its engine needs the
   connection around a migration. When it does, each file runs on one dedicated connection:
   `BeforeMigration` outside any transaction, the transaction with the file and its record,
   `CheckMigration` before the commit (an error rolls the file back and is `ErrMigrate`), the commit,
-  and `AfterMigration` whatever happened (a failure discards the connection). An engine without it
+  and `AfterMigration` whatever happened (a failure discards the connection and logs a warning,
+  `database.migration.restoreFailed` with `version`: the file is committed by then, so it is not an
+  error). Its errors and the check's go through `Wrap`, so a timeout there is `ErrTimeout` too. An engine without it
   runs files on the pool. SQLite needs it: rebuilding a table other tables reference (create new,
   copy, drop old, rename) with foreign keys on silently deletes the rows that `ON DELETE CASCADE`
   on it, nulls those that `SET NULL`, and with no action cannot run; and `PRAGMA foreign_keys=OFF`
@@ -251,7 +255,7 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
   makes transactions take the write lock when they begin (`BEGIN IMMEDIATE`), pings, and logs
   `database.opened` (info, `path`). Any failure is `ErrOpen` (`"path"`), with the database closed.
   An empty `Path` is `ErrOpen` without touching the disk.
-- The pool keeps `database/sql`'s defaults except idle connections, which are `GOMAXPROCS`:
+- The pool keeps `database/sql`'s defaults except idle connections, which are `max(2, GOMAXPROCS)`:
   under WAL reads run in parallel on several connections, and writes queue for the one write lock
   through `busy_timeout` (no single-connection pool, which would also serialize reads). Every new
   connection pays the pragma setup (about 230 microseconds), and the default of two idle ones would

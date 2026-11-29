@@ -1,8 +1,10 @@
 package database_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -39,10 +41,9 @@ func (g guardDialect) AfterMigration(context.Context, *sql.Conn) error {
 	return g.hook("after", g.afterErr)
 }
 
-func newGuardedDB(t *testing.T, g guardDialect) *database.DB {
+func newGuardedDB(t *testing.T, g guardDialect) (*database.DB, *bytes.Buffer) {
 	t.Helper()
-	db, _ := newDB(t, &fakeConnector{state: g.state}, g)
-	return db
+	return newDB(t, &fakeConnector{state: g.state}, g)
 }
 
 // steps reduces a log to what happened in what order: the two statements inside the transaction are
@@ -68,7 +69,7 @@ var oneFile = fstest.MapFS{"0001_orders.up.sql": file("CREATE TABLE orders (id I
 
 func TestMigrate_Guard_HooksAroundTheFile(t *testing.T) {
 	state := &fakeState{rowsAffected: 1}
-	db := newGuardedDB(t, guardDialect{state: state})
+	db, _ := newGuardedDB(t, guardDialect{state: state})
 
 	err := database.Migrate(context.Background(), db, oneFile)
 
@@ -83,7 +84,7 @@ func TestMigrate_Guard_HooksAroundTheFile(t *testing.T) {
 
 func TestMigrate_Guard_CheckFails_RollsBackAndRunsAfter(t *testing.T) {
 	state := &fakeState{rowsAffected: 1}
-	db := newGuardedDB(t, guardDialect{state: state, checkErr: fault.New(database.ErrMigrate, "table", "children")})
+	db, _ := newGuardedDB(t, guardDialect{state: state, checkErr: fault.New(database.ErrMigrate, "table", "children")})
 
 	err := database.Migrate(context.Background(), db, oneFile)
 
@@ -103,7 +104,7 @@ func TestMigrate_Guard_CheckFails_RollsBackAndRunsAfter(t *testing.T) {
 
 func TestMigrate_Guard_BeforeFails_RunsNoFileButRunsAfter(t *testing.T) {
 	state := &fakeState{rowsAffected: 1}
-	db := newGuardedDB(t, guardDialect{state: state, beforeErr: errors.New("pragma refused")})
+	db, _ := newGuardedDB(t, guardDialect{state: state, beforeErr: errors.New("pragma refused")})
 
 	err := database.Migrate(context.Background(), db, oneFile)
 
@@ -116,14 +117,71 @@ func TestMigrate_Guard_BeforeFails_RunsNoFileButRunsAfter(t *testing.T) {
 	}
 }
 
-func TestMigrate_Guard_AfterFails_IsReported(t *testing.T) {
+// The file is applied and committed by then: reporting a failure would invite a rerun of a migration
+// that is recorded, so the failure is a warning, and the connection is discarded.
+func TestMigrate_Guard_AfterFails_WarnsAndStaysApplied(t *testing.T) {
 	state := &fakeState{rowsAffected: 1}
-	db := newGuardedDB(t, guardDialect{state: state, afterErr: errors.New("pragma refused")})
+	db, logs := newGuardedDB(t, guardDialect{state: state, afterErr: errors.New("pragma refused")})
 
 	err := database.Migrate(context.Background(), db, oneFile)
 
-	if !fault.Is(err, database.ErrMigrate) {
-		t.Errorf("Migrate() error = %v, want ErrMigrate", err)
+	if err != nil {
+		t.Errorf("Migrate() error = %v, want nil: the file is applied", err)
+	}
+	var warned, applied bool
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry struct {
+			Msg     string `json:"msg"`
+			Level   string `json:"level"`
+			Version int    `json:"version"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		switch entry.Msg {
+		case "database.migration.restoreFailed":
+			warned = entry.Level == "WARN" && entry.Version == 1
+		case "database.migration.applied":
+			applied = true
+		}
+	}
+	if !warned || !applied {
+		t.Errorf("log = %s, want a WARN database.migration.restoreFailed with version 1 and database.migration.applied", logs)
+	}
+}
+
+// A timeout while the guard checks the file is a timeout too.
+func TestMigrate_Guard_CheckTimesOut_IsMigrateAndTimeout(t *testing.T) {
+	state := &fakeState{rowsAffected: 1}
+	db, _ := newGuardedDB(t, guardDialect{state: state, checkErr: context.DeadlineExceeded})
+
+	err := database.Migrate(context.Background(), db, oneFile)
+
+	if !fault.Is(err, database.ErrMigrate) || !fault.Is(err, database.ErrTimeout) {
+		t.Errorf("Migrate() error = %v, want ErrMigrate and ErrTimeout", err)
+	}
+}
+
+// Inside a transaction the file would join it and the guard could not turn foreign keys off, so a
+// migration there is refused before anything is read.
+func TestMigrate_InsideTransaction_Refused(t *testing.T) {
+	state := &fakeState{rowsAffected: 1}
+	db, _ := newGuardedDB(t, guardDialect{state: state})
+
+	var migrateErr, statusErr error
+	_ = db.InTx(context.Background(), func(ctx context.Context) error {
+		migrateErr = database.Migrate(ctx, db, oneFile)
+		_, statusErr = database.MigrationStatus(ctx, db, oneFile)
+		return errors.New("roll back")
+	})
+
+	for name, err := range map[string]error{"Migrate": migrateErr, "MigrationStatus": statusErr} {
+		if !fault.Is(err, database.ErrMigrate) || !strings.Contains(err.Error(), "reason=inside a transaction") {
+			t.Errorf("%s() error = %v, want ErrMigrate with the reason", name, err)
+		}
+	}
+	if got, want := state.logged(), []string{"begin", "rollback"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("log = %q, want %q: nothing read or applied", got, want)
 	}
 }
 
@@ -142,7 +200,7 @@ func TestMigrate_FileTimesOut_IsMigrateAndTimeout(t *testing.T) {
 			state := &fakeState{rowsAffected: 1, execErr: context.DeadlineExceeded, execErrFor: "CREATE TABLE orders"}
 			var db *database.DB
 			if tt.guarded {
-				db = newGuardedDB(t, guardDialect{state: state})
+				db, _ = newGuardedDB(t, guardDialect{state: state})
 			} else {
 				db, _ = newDB(t, &fakeConnector{state: state}, fakeDialect{})
 			}

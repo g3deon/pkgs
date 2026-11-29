@@ -17,13 +17,16 @@ check:
     fi
     for mod in $(find . -name go.mod -not -path './.claude/*' -not -path './.agents/*' -exec dirname {} \; | sort); do
         echo "== $mod"
+        # They are or import the cgo SQLite engine, which does not build without a C compiler.
+        # (No `;;&` here: macOS's /bin/bash is 3.2.)
         case "$mod" in
             ./database/sqlite|./tests/integration/sqlite|./tests/bench/sqlite)
-                # They are or import the cgo SQLite engine, which does not build without a C compiler.
                 if [ "$(go env CGO_ENABLED)" = 0 ]; then
                     echo "   skipped: needs cgo (CGO_ENABLED=0)"
                     continue
-                fi ;;&
+                fi ;;
+        esac
+        case "$mod" in
             ./tests/integration/*)
                 # Integration tests carry a build tag and run on their own, not in check.
                 (cd "$mod" && go vet -tags integration ./...)
