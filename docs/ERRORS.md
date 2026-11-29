@@ -118,4 +118,12 @@ To be filled.
 
 ### 916 fieldmask
 
-To be filled.
+| Number | Var | Kind | Message |
+|---|---|---|---|
+| `91601` | `ErrInvalidMask` | `InvalidArgument` | The field mask is invalid |
+| `91602` | `ErrNotStruct` | `Internal` | The value is not a struct or a pointer to one |
+| `91603` | `ErrUnsupportedType` | `Internal` | The struct type cannot be masked |
+
+- `91601` carries `Fields` keyed by path (`"Malformed path"`, `"Unknown field"`) and is sent to clients. Context pair `type` (the struct's type, as `reflect.Type.String` gives it) from `Check` and `Keep`; `New` and `Parse` give none, since they know no type.
+- `91602` is a bug (the program passed something that is not a struct) and is never sent. Context pair `type` (`%T` of the value, `<nil>` for nil).
+- `91603` is a bug (a struct type with a field `fieldmask` cannot name) and is never sent. Context pairs `type` (the struct's type) and `field` (the Go name of the field). Three causes: an embedded struct, or pointer to one, with no `json` name; an unexported embedded struct, or pointer to one, even with a `json` name; or a second field whose name is already taken by another field of the struct (`field` names the second).

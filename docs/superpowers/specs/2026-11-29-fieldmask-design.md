@@ -40,7 +40,7 @@ probes on a copy). "Observed" marks what a probe showed rather than what its doc
 | A sub-path through a `*struct` field (`home.city`) panics, nil or not (observed: `reflect: call of reflect.Value.Field on ptr Value`); a sub-path into a struct that is the first field (`ship.city` with `Ship` at offset 0) is never applied, because the visited-address check takes the field for its parent (observed) | **Changed**: it descends through a non-nil pointer, a nil pointer stays nil, wherever the field sits | Bugs, not behaviour |
 | Cycle protection: a recursive type (`Next *Node`) is refused at first use; two sibling fields of the same struct type (`Home, Work Address`) are also refused as "circular" (observed) | **Changed**: no cycle check at all | A type is described one level at a time and a walk follows the mask's paths, which are finite; recursive types and pointer cycles in a value just work |
 | `HasPath(p)`: `p` or a path under it is named | **Changed**: `Touches(p)` (`p`, a path under it, or a path above it is named) and `Covers(p)` (`p` or a path above it is named) | An update needs `Covers`: with mask `ship`, `ship.city` takes the body's value, which `HasPath` answered "no" |
-| An embedded struct is a field named after its type (`Base.ID`) | **Changed**: refused with `91603` (`Internal`) unless it has a `json` name | `encoding/json` promotes its fields (`ID`), so v1's paths disagreed with the JSON; refusing is loud, guessing is not (question 2) |
+| An embedded struct is a field named after its type (`Base.ID`) | **Changed**: refused with `91603` (`Internal`) unless it is exported and has a `json` name | `encoding/json` promotes its fields (`ID`), so v1's paths disagreed with the JSON; refusing is loud, guessing is not (question 2) |
 | Exported `Paths` field with a `json` tag, `Normalize`, `GetPaths` | **Changed**: an immutable `Mask` value, `Paths()` returns a copy, `New` normalizes | One way to make a mask; nobody edits one in place |
 | `RemovePaths` | **Dropped** | The request type is the allow-list: a field a client may not change is not in it, so `Check` refuses its path |
 | `HashAny` | **Dropped** | A misspelt loop over `HasPath` |
@@ -102,14 +102,20 @@ For each struct type a path passes through:
   name when the tag is absent or has no name (`json:",omitempty"`).
 - A field tagged exactly `json:"-"` and every unexported field that is not an embedded struct cannot
   be named and are never changed.
-- An embedded field with a `json` name is a field like any other; an exported embedded field of a
-  non-struct type with no `json` name is named after its type (`encoding/json` does the same). An
-  embedded struct or `*struct`, exported or not, with no `json` name makes the type unsupported
-  (`encoding/json` would promote its fields): `91603`, at the first `Check` or `Keep` with a
-  non-empty mask that meets the type, whether or not a path names that field.
+- An exported embedded field with a `json` name is a field like any other; an exported embedded field
+  of a non-struct type with no `json` name is named after its type (`encoding/json` does the same).
+  An embedded struct or `*struct` with no `json` name, exported or not, makes the type unsupported
+  (`encoding/json` would promote its fields). So does an unexported embedded struct or `*struct`
+  even with a `json` name (reflect cannot set it, so `Keep` could neither clear it whole nor make
+  the struct a `*struct` points to). Both are `91603`, at the first `Check` or `Keep` with a
+  non-empty mask whose path walks into the type, whether or not a path names that field. A type is
+  described only where a path walks into it: a path that stops at a field (`inner`) does not
+  describe the field's type, `inner.name` does. When a mask walks into several unsupported types,
+  the one reported is the first by path in sorted order, so the answer does not change between runs.
 - Two nameable fields with the same name in one struct (`A` tagged `json:"a"` and `B` tagged
-  `json:"a"`) make the type unsupported too (`91603`, naming the second): `encoding/json` would drop
-  both, so no path could mean either.
+  `json:"a"`; or an untagged `Name` beside one tagged `json:"Name"`) make the type unsupported too
+  (`91603`, naming the second): `encoding/json` drops both when both are tagged and keeps the tagged
+  one otherwise, and a path could not say which field it means.
 - A path goes on past a segment only when that field is a struct or a pointer to a struct; anything
   else (slice, map, interface, scalar, `**struct`) ends it, and a further segment is unknown.
 
@@ -127,6 +133,8 @@ For each struct type a path passes through:
   pointer stays nil. An empty mask keeps everything; only the value's kind is checked (`91602`).
 - `Keep` changes what `v` points to, through pointers too: it is meant for a value the caller owns,
   such as a request body just decoded.
+- `Check` allocates nothing once the types are cached when the mask is valid (`Keep` runs it on every
+  request); only a failure builds path strings.
 - Fault context carries type and field names only, never field values.
 
 ### What httpserver calls
@@ -157,7 +165,7 @@ Module `916`, added to `docs/ERRORS.md` (module table and a "916 fieldmask" sect
 |---|---|---|---|---|
 | `91601` | `ErrInvalidMask` | `InvalidArgument` | The field mask is invalid | `Fields{<path>: "Malformed path" \| "Unknown field"}`; pair `type` from `Check`/`Keep` |
 | `91602` | `ErrNotStruct` | `Internal` | The value is not a struct or a pointer to one | pair `type` |
-| `91603` | `ErrUnsupportedType` | `Internal` | The struct type cannot be masked | pairs `type`, `field` (an embedded struct without a `json` name, or a second field with a name already taken) |
+| `91603` | `ErrUnsupportedType` | `Internal` | The struct type cannot be masked | pairs `type`, `field` (an embedded struct without a `json` name, an unexported embedded struct, or a second field with a name already taken) |
 
 ## Files
 
@@ -182,6 +190,31 @@ rather than a choice: `Keep` (and v1's `Apply`) on a flat tagged struct and on a
 allocates nothing and is no slower than v1's `Apply` on the same struct and paths. The results go in
 this section when the benchmark task runs; a miss is reported with its numbers, never fixed by
 changing the API.
+
+### Results
+
+`tests/bench/fieldmask` (its own module; v1 is imported as `go.g3deon.com/fieldmask` v1.0.0). Run:
+`go test -run '^$' -bench . -benchmem -count 5`. Machine: `cpu: Apple M5`, darwin/arm64, Go 1.26.0,
+10 threads. Each row is the median of 5 runs. Every iteration resets the value from a full copy and
+the type is warmed before the loop. The structs are value-only, with no struct as the first field and
+no two fields of one struct type, because v1 panics, skips or refuses otherwise.
+
+| Benchmark | Paths | ns/op | B/op | allocs/op |
+|---|---|---|---|---|
+| `Keep_Flat/v1` (`Apply`) | `a,b,c` on 4 fields | 206.0 | 400 | 6 |
+| `Keep_Flat/pkgs` (`Keep`) | `a,b,c` on 4 fields | 72.4 | 0 | 0 |
+| `Keep_Nested/v1` (`Apply`) | `name,ship.city,bill.zip` | 586.0 | 1456 | 17 |
+| `Keep_Nested/pkgs` (`Keep`) | `name,ship.city,bill.zip` | 172.4 | 0 | 0 |
+| `Keep_Parallel` (`Keep`, 10 goroutines) | `name,ship.city,bill.zip` | 30.7 (per op, wall) | 0 | 0 |
+| `Parse` | `name,ship.city,bill.zip` | 651.2 | 1360 | 21 |
+| `Check` (cached type) | `name,ship.city,bill.zip` | 87.3 | 0 | 0 |
+
+**Target met.** `Keep` allocates nothing on `Flat` and `Nested`, and is about 2.8x (`Flat`) and 3.4x
+(`Nested`) faster than v1's `Apply`; the parallel run also allocates nothing and scales with the
+threads. `Parse` allocates because it builds the mask's tree once per request; it is the only call
+that allocates on the happy path. (v1's `Flat` read 291 ns/op in its own benchmark above and 206 here: that
+one uses untagged fields and a zero value, so the two are not the same case; only the rows above are
+compared with each other.)
 
 ## Calls made by the lead engineer
 
