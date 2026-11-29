@@ -86,7 +86,12 @@ To be filled.
 
 ### 909 encryption
 
-To be filled.
+| Code | Var | Kind | Message | Context |
+|---|---|---|---|---|
+| `90901` | `ErrInvalidKey` | `InvalidArgument` | Invalid encryption key | `entry` (keyring only), `reason` |
+| `90902` | `ErrMalformed` | `Internal` | The sealed value is malformed | `purpose`, `reason` |
+| `90903` | `ErrUnknownKey` | `Internal` | The sealed value names an unknown key | `keyID`, `purpose` |
+| `90904` | `ErrOpen` | `Internal` | Cannot open the sealed value | `keyID`, `purpose` |
 
 ### 910 kvstore
 
