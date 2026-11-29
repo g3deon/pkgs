@@ -46,7 +46,7 @@ func (h *prettyHandler) Handle(_ context.Context, r slog.Record) error {
 	line := make([]byte, 0, 256)
 	if !r.Time.IsZero() {
 		line = append(line, ansiDim...)
-		line = r.Time.AppendFormat(line, "15:04:05.000")
+		line = r.Time.Local().AppendFormat(line, "15:04:05.000")
 		line = append(line, ansiReset...)
 		line = append(line, ' ')
 	}
@@ -68,7 +68,8 @@ func (h *prettyHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-// WithAttrs and WithGroup are completed with the derived handlers.
+// WithAttrs and WithGroup return the receiver until derived handlers exist: the attributes and groups
+// they are given are not printed yet.
 func (h *prettyHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 
 func (h *prettyHandler) WithGroup(string) slog.Handler { return h }
@@ -115,8 +116,7 @@ func appendAttr(line []byte, prefix string, a slog.Attr) []byte {
 
 	line = append(line, ' ')
 	line = append(line, ansiCyan...)
-	line = append(line, prefix...)
-	line = append(line, a.Key...)
+	line = appendText(line, prefix+a.Key)
 	line = append(line, ansiReset...)
 	line = append(line, '=')
 	return appendValue(line, a.Value)
@@ -139,9 +139,8 @@ func appendValue(line []byte, v slog.Value) []byte {
 	case slog.KindTime:
 		return v.Time().AppendFormat(line, time.RFC3339Nano)
 	}
-	if err, ok := v.Any().(error); ok {
-		return appendText(line, err.Error())
-	}
+	// fmt.Sprint calls Error() and recovers from a nil receiver, which a direct call would not: a log
+	// call must never crash the program.
 	return appendText(line, fmt.Sprint(v.Any()))
 }
 

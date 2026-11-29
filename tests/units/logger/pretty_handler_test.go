@@ -28,6 +28,11 @@ const (
 
 var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
+// nilErr is an error type whose nil pointer a caller may log by mistake.
+type nilErr struct{ msg string }
+
+func (e *nilErr) Error() string { return e.msg }
+
 func stripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
 
 // prettyHandler is the pretty handler New builds, writing to buf.
@@ -105,24 +110,38 @@ func TestPretty_Time_Format(t *testing.T) {
 	}
 }
 
+func TestPretty_Time_Local(t *testing.T) {
+	var buf bytes.Buffer
+	h := prettyHandler(t, &buf, "info")
+	at := time.Date(2026, 11, 29, 9, 5, 7, 12_000_000, time.UTC)
+	r := slog.NewRecord(at, slog.LevelInfo, "app.ready", 0)
+
+	out := handle(t, h, &buf, r)
+
+	if want := dim + at.Local().Format("15:04:05.000") + reset + " "; !strings.HasPrefix(out, want) {
+		t.Errorf("line = %q, want prefix %q (local time)", out, want)
+	}
+}
+
 func TestPretty_LevelNamesAndColors(t *testing.T) {
 	tests := []struct {
+		name       string
 		giveLevel  slog.Level
 		wantPrefix string
 	}{
-		{logger.LevelTrace, gray + "TRACE" + reset},
-		{slog.LevelDebug, blue + "DEBUG" + reset},
-		{slog.LevelInfo, green + "INFO " + reset},
-		{slog.LevelWarn, yellow + "WARN " + reset},
-		{slog.LevelError, red + "ERROR" + reset},
-		{slog.LevelInfo + 2, green + "INFO+2" + reset},
-		{slog.LevelError + 4, red + "ERROR+4" + reset},
-		{slog.LevelDebug - 2, gray + "DEBUG-2" + reset},
+		{"trace", logger.LevelTrace, gray + "TRACE" + reset},
+		{"debug", slog.LevelDebug, blue + "DEBUG" + reset},
+		{"info", slog.LevelInfo, green + "INFO " + reset},
+		{"warn", slog.LevelWarn, yellow + "WARN " + reset},
+		{"error", slog.LevelError, red + "ERROR" + reset},
+		{"info plus 2", slog.LevelInfo + 2, green + "INFO+2" + reset},
+		{"error plus 4", slog.LevelError + 4, red + "ERROR+4" + reset},
+		{"below debug", slog.LevelDebug - 2, gray + "DEBUG-2" + reset},
 	}
 	var buf bytes.Buffer
 	h := prettyHandler(t, &buf, "trace")
 	for _, tt := range tests {
-		t.Run(tt.giveLevel.String(), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			out := handle(t, h, &buf, record(tt.giveLevel, "x"))
 
 			if !strings.HasPrefix(out, tt.wantPrefix) {
@@ -153,6 +172,11 @@ func TestPretty_Values(t *testing.T) {
 		{"duration", slog.Duration("d", 1500*time.Microsecond), `d=1.5ms`},
 		{"time", slog.Time("at", time.Date(2026, 11, 29, 9, 5, 7, 0, time.UTC)), `at=2026-11-29T09:05:07Z`},
 		{"error", slog.Any("err", errors.New("disk full")), `err="disk full"`},
+		{"nil error pointer", slog.Any("err", (*nilErr)(nil)), `err=<nil>`},
+		{"local time", slog.Time("at", time.Date(2026, 11, 29, 9, 5, 7, 0, time.UTC).In(time.FixedZone("x", 3600))), `at=2026-11-29T10:05:07+01:00`},
+		{"key with escape", slog.String("\x1b[31mk", "v"), `"\x1b[31mk"=v`},
+		{"key with newline", slog.String("a\nb", "v"), `"a\nb"=v`},
+		{"group with space", slog.Group("my group", slog.String("k", "v")), `"my group.k"=v`},
 		{"any", slog.Any("ids", []int{1, 2}), `ids="[1 2]"`},
 	}
 	var buf bytes.Buffer
