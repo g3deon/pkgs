@@ -25,6 +25,8 @@ func New(w io.Writer, cfg Config) (*slog.Logger, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.Format)) {
 	case "json", "":
 		return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: replaceAttr})), nil
+	case "pretty":
+		return slog.New(newPrettyHandler(w, level)), nil
 	}
 	return nil, fault.New(ErrUnknownFormat, "format", cfg.Format)
 }
