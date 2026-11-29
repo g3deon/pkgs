@@ -28,4 +28,5 @@ The first packages are `fault`, `logger`, `config` and `telemetry`; then the HTT
 An idea. Nothing is built yet; the decisions taken so far and what is open are in
 [CLAUDE.md](CLAUDE.md). When there is code, each test will be a cell of a picture here, as in Atta.
 
-The banner's photograph is by Kim Stiver, from Pexels.
+Its picture is a honeycomb: every cell built once to one shape, so the whole hive reads the same.
+The banner's photograph is by David Hablützel, from Pexels.
