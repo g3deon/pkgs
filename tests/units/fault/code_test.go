@@ -40,11 +40,12 @@ func defineConcurrently() ([]fault.Code, []any) {
 	return codes, panics
 }
 
-// runs gives every run of a test that must Define at run time its own number (40001, 40002...),
-// so go test -count=N finds the registry as empty of it as the first run did.
+// runs gives every run of a test that must Define at run time its own number, one module per call
+// (40001, 40101...), so go test -count=N finds the registry as empty of it as the first run did and
+// never reaches an error 00. Modules 400-999 allow 600 calls.
 var runs atomic.Int32
 
-func freshNumber() int { return 40000 + int(runs.Add(1)) }
+func freshNumber() int { return (399+int(runs.Add(1)))*100 + 1 }
 
 func TestKinds_NumbersMessagesExpected(t *testing.T) {
 	tests := []struct {

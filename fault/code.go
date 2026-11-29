@@ -49,7 +49,7 @@ var (
 	Aborted            = kinds[12]
 )
 
-// Number is the code's MMMEE number, a kind's own number (1-13), or 0 for the zero Code.
+// Number is the code's MMMEE number, a kind's own number (kinds own 1-89), or 0 for the zero Code.
 func (c Code) Number() int { return c.number }
 
 // Kind is the common kind of the code; a kind is its own kind, and the zero Code has none.
