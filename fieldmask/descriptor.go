@@ -60,9 +60,11 @@ func describeStruct(t reflect.Type) *description {
 		}
 		isStruct := elem.Kind() == reflect.Struct
 
-		// encoding/json would promote the embedded struct's fields into this one, and a path made of
-		// JSON names would then disagree with the Go struct; refusing it is loud, guessing is not.
-		if sf.Anonymous && isStruct && name == "" {
+		// An embedded struct with no json name is promoted by encoding/json, so a path made of JSON
+		// names would disagree with the Go struct; refusing it is loud, guessing is not. An unexported
+		// one is refused even with a name: reflect cannot set it, so Keep could neither clear it whole
+		// nor make the struct a *struct points to.
+		if sf.Anonymous && isStruct && (name == "" || !sf.IsExported()) {
 			d.err = fault.New(ErrUnsupportedType, "type", t.String(), "field", sf.Name)
 			return d
 		}

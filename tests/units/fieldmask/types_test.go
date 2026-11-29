@@ -61,6 +61,14 @@ type withUnexportedEmbedded struct {
 	base
 	Name string `json:"name"`
 }
+type withUnexportedNamedEmbedded struct {
+	base `json:"b"`
+	Name string `json:"name"`
+}
+type withUnexportedNamedEmbeddedPointer struct {
+	*base `json:"b"`
+	Name  string `json:"name"`
+}
 type withNamedEmbedded struct {
 	Base `json:"base"`
 	Name string `json:"name"`
@@ -83,4 +91,10 @@ func duplicateName() any {
 type shipFirst struct {
 	Ship address `json:"ship"`
 	Name string  `json:"name"`
+}
+
+// twoUnsupported meets two unsupported types, so which fault Check reports is up to its walk order.
+type twoUnsupported struct {
+	A withEmbedded        `json:"a"`
+	B withEmbeddedPointer `json:"b"`
 }

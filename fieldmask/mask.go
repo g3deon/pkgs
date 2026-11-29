@@ -18,6 +18,9 @@ type Mask struct {
 // cost the path's length, not the mask's size.
 type node struct {
 	children map[string]*node
+	// names are the children's names, sorted once when the mask is built, so a walk that must report
+	// one thing out of several reports the same one every time, without sorting per call.
+	names []string
 	// whole is set when a path ends here, so everything under the node is named too.
 	whole bool
 }
@@ -90,7 +93,16 @@ func build(paths []string) *node {
 		}
 		n.whole = true
 	}
+	sortNames(root)
 	return root
+}
+
+func sortNames(n *node) {
+	for name, child := range n.children {
+		n.names = append(n.names, name)
+		sortNames(child)
+	}
+	slices.Sort(n.names)
 }
 
 // Paths returns a copy of the normalized paths, in the order given; nil when the mask is empty.

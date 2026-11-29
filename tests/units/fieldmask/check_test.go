@@ -136,6 +136,10 @@ func TestCheck_EmbeddedStructWithoutName_Unsupported(t *testing.T) {
 		{"struct", withEmbedded{}},
 		{"pointer", withEmbeddedPointer{}},
 		{"unexported", withUnexportedEmbedded{}},
+		// Refused with or without a json name: reflect cannot set an unexported field, so Keep could
+		// neither clear it whole nor, for a pointer, make it.
+		{"unexported with name", withUnexportedNamedEmbedded{}},
+		{"unexported pointer with name", withUnexportedNamedEmbeddedPointer{}},
 	}
 	m, _ := fieldmask.New("name")
 	for _, tt := range tests {
@@ -232,5 +236,29 @@ func TestCheck_UnsupportedNestedType_OnlyWhenMet(t *testing.T) {
 	inside, _ := fieldmask.New("inner.name")
 	if err := inside.Check(wrapsUnsupported{}); !fault.Is(err, fieldmask.ErrUnsupportedType) {
 		t.Errorf("a path into the type: err = %v, want ErrUnsupportedType", err)
+	}
+}
+
+func TestCheck_Cached_NoAllocations(t *testing.T) {
+	m, _ := fieldmask.New("name", "ship.city")
+	v := &order{}
+	if err := m.Check(v); err != nil {
+		t.Fatalf("first Check: %v", err)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		m.Check(v)
+	})
+	if allocs != 0 {
+		t.Errorf("Check allocates %v times per run once the type is cached, want 0", allocs)
+	}
+}
+
+func TestCheck_SeveralUnsupported_ReportsTheFirstByPath(t *testing.T) {
+	m, _ := fieldmask.New("b.name", "a.name")
+	for range 50 {
+		err := m.Check(twoUnsupported{})
+		if !fault.Is(err, fieldmask.ErrUnsupportedType) || !strings.Contains(err.Error(), "type=fieldmask_test.withEmbedded ") {
+			t.Fatalf("err = %v, want the one for a.name (withEmbedded) every time", err)
+		}
 	}
 }
