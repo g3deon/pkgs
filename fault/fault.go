@@ -35,6 +35,10 @@ func Wrap(err error, code Code, args ...any) error {
 	if err == nil {
 		return nil
 	}
+	if f, ok := err.(Fields); ok {
+		// A Fields is a map: keeping the caller's would let them change the fault afterwards.
+		err = maps.Clone(f)
+	}
 	return newFault(err, code, args)
 }
 

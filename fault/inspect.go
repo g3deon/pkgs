@@ -56,13 +56,14 @@ func Expected(err error) bool {
 	return CodeOf(err).Expected()
 }
 
-// FieldsOf is the first Fields in err's chain, or nil when there is none.
+// FieldsOf is a copy of the first Fields in err's chain, or nil when there is none; the copy keeps a
+// reader from changing what the next one sees.
 func FieldsOf(err error) Fields {
 	var found Fields
 	walk(err, func(e error) bool {
 		f, ok := e.(Fields)
 		if ok {
-			found = f
+			found = maps.Clone(f)
 		}
 		return ok
 	})

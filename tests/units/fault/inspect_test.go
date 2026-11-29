@@ -128,3 +128,21 @@ func TestMetadataOf_OutermostOnly(t *testing.T) {
 		t.Errorf("MetadataOf(inner)[a] = %q, want %q", got, "1")
 	}
 }
+
+// A Fields is a map, so sharing it would let the caller change a fault after it is made, or a
+// handler change what the next reader of the same fault sees.
+func TestFields_MutatedByCaller_FaultUnchanged(t *testing.T) {
+	f := fault.Fields{"a": "1"}
+	err := fault.Wrap(f, errInvalidOrder)
+
+	f["a"] = "2"
+	if got := fault.FieldsOf(err)["a"]; got != "1" {
+		t.Errorf("FieldsOf()[a] = %q after the caller changed its map, want %q", got, "1")
+	}
+
+	got := fault.FieldsOf(err)
+	got["a"] = "3"
+	if got := fault.FieldsOf(err)["a"]; got != "1" {
+		t.Errorf("FieldsOf()[a] = %q after the reader changed its copy, want %q", got, "1")
+	}
+}
