@@ -108,6 +108,9 @@ func TestLogValue_NestedCauses_NestedGroups(t *testing.T) {
 	if !ok {
 		t.Fatalf(`err["cause"] = %#v, want a group`, got["cause"])
 	}
+	if got["code"] != float64(30102) {
+		t.Errorf(`err["code"] = %v, want 30102`, got["code"])
+	}
 	if inner["code"] != float64(30103) {
 		t.Errorf(`cause["code"] = %v, want 30103`, inner["code"])
 	}
@@ -125,5 +128,24 @@ func TestLogValue_BadPair_KeptUnderBadKey(t *testing.T) {
 
 	if got["!BADKEY"] != "orderID" {
 		t.Errorf(`err["!BADKEY"] = %v, want "orderID"`, got["!BADKEY"])
+	}
+}
+
+func TestLogValue_ReservedKey_KeptUnderBangKeyAndCodeIntact(t *testing.T) {
+	got := loggedErr(t, fault.New(errLogOrderNotFound, "code", "ABC123"))
+
+	if got["code"] != float64(30101) {
+		t.Errorf(`err["code"] = %v, want the fault's number 30101`, got["code"])
+	}
+	if got["!code"] != "ABC123" {
+		t.Errorf(`err["!code"] = %v, want "ABC123"`, got["!code"])
+	}
+}
+
+func TestLogValue_SlogAttr_LoggedUnderItsKey(t *testing.T) {
+	got := loggedErr(t, fault.New(errLogOrderNotFound, slog.Int("orderID", 42)))
+
+	if got["orderID"] != float64(42) {
+		t.Errorf(`err["orderID"] = %v, want 42`, got["orderID"])
 	}
 }

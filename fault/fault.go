@@ -2,12 +2,17 @@ package fault
 
 import (
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 )
 
 // badKey is the key log/slog gives to an argument that does not fit a key-value pair.
 const badKey = "!BADKEY"
+
+// reserved are the keys of a fault's own log group; a pair with one of them is kept under a "!"
+// prefix, so the fault's number is never overwritten and the pair is not lost.
+var reserved = map[string]bool{"code": true, "message": true, "metadata": true, "cause": true}
 
 type pair struct {
 	key   string
@@ -30,12 +35,17 @@ func New(code Code, args ...any) error {
 }
 
 // Wrap makes a fault with the code that has err as its cause; Wrap(nil, ...) is nil, so it can wrap
-// the result of a call without a check. args are the same as New's.
+// the result of a call without a check, and so is Wrap of a Fields with no entries. args are the same as New's.
 func Wrap(err error, code Code, args ...any) error {
 	if err == nil {
 		return nil
 	}
 	if f, ok := err.(Fields); ok {
+		if len(f) == 0 {
+			// Validation collects into a Fields and wraps it without checking: nothing collected is no
+			// failure, and a nil map inside an error interface would not be == nil.
+			return nil
+		}
 		// A Fields is a map: keeping the caller's would let them change the fault afterwards.
 		err = maps.Clone(f)
 	}
@@ -51,8 +61,9 @@ func newFault(cause error, code Code, args []any) *faultError {
 	return &faultError{code: code, pairs: pairs, metadata: metadata, cause: cause}
 }
 
-// parseArgs reads args as log/slog does: a string takes the next argument as its value, and an
-// argument that is not a string, or a string left without a value, is kept under !BADKEY. Metadata
+// parseArgs reads args as log/slog does: a slog.Attr is a pair of its own, a string takes the next
+// argument as its value, and an argument that is neither, or a string left without a value, is kept
+// under !BADKEY. A key that is one of the fault's own log keys gets a "!" prefix. Metadata
 // is taken out first, wherever it is, and merged into a new map so the caller's stays theirs.
 func parseArgs(args []any) ([]pair, Metadata) {
 	var pairs []pair
@@ -69,7 +80,19 @@ func parseArgs(args []any) ([]pair, Metadata) {
 		rest = append(rest, arg)
 	}
 
+	add := func(key string, value any) {
+		if reserved[key] {
+			key = "!" + key
+		}
+		pairs = append(pairs, pair{key, value})
+	}
+
 	for len(rest) > 0 {
+		if attr, ok := rest[0].(slog.Attr); ok {
+			add(attr.Key, attr.Value.Resolve().Any())
+			rest = rest[1:]
+			continue
+		}
 		key, ok := rest[0].(string)
 		switch {
 		case !ok:
@@ -79,7 +102,7 @@ func parseArgs(args []any) ([]pair, Metadata) {
 			pairs = append(pairs, pair{badKey, key})
 			rest = rest[1:]
 		default:
-			pairs = append(pairs, pair{key, rest[1]})
+			add(key, rest[1])
 			rest = rest[2:]
 		}
 	}

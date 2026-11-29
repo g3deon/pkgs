@@ -2,10 +2,49 @@ package fault_test
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"go.g3deon.com/pkgs/fault"
 )
+
+// The registry lives as long as the process, so a Define inside a test body panics on the second
+// run of go test -count=2. Codes the tests only read are package variables, defined once; module
+// 108 belongs to this file.
+var (
+	errDefOrderNotFound = fault.Define(10801, fault.NotFound, "Order not found")
+	errDefCannotSave    = fault.Define(10802, fault.Internal, "Cannot save")
+	errDefModuleCode    = fault.Define(10806, fault.NotFound, "A module code")
+)
+
+// Concurrent Define is exercised while the package variables are initialised, which happens once
+// per process; the test below only checks what came back.
+var concurrentCodes, concurrentPanics = defineConcurrently()
+
+const concurrentN = 50
+
+func defineConcurrently() ([]fault.Code, []any) {
+	codes := make([]fault.Code, concurrentN)
+	panics := make([]any, concurrentN)
+
+	var wg sync.WaitGroup
+	for i := range concurrentN {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { panics[i] = recover() }()
+			codes[i] = fault.Define(20000+i*100+1, fault.Internal, "x")
+		}()
+	}
+	wg.Wait()
+	return codes, panics
+}
+
+// runs gives every run of a test that must Define at run time its own number (40001, 40002...),
+// so go test -count=N finds the registry as empty of it as the first run did.
+var runs atomic.Int32
+
+func freshNumber() int { return 40000 + int(runs.Add(1)) }
 
 func TestKinds_NumbersMessagesExpected(t *testing.T) {
 	tests := []struct {
@@ -47,7 +86,7 @@ func TestKinds_NumbersMessagesExpected(t *testing.T) {
 }
 
 func TestDefine_ValidCode_CarriesNumberKindMessage(t *testing.T) {
-	c := fault.Define(10801, fault.NotFound, "Order not found")
+	c := errDefOrderNotFound
 
 	if got := c.Number(); got != 10801 {
 		t.Errorf("Number() = %d, want 10801", got)
@@ -73,7 +112,7 @@ func TestDefine_ValidCode_CarriesNumberKindMessage(t *testing.T) {
 }
 
 func TestDefine_FailureKind_NotExpected(t *testing.T) {
-	c := fault.Define(10802, fault.Internal, "Cannot save")
+	c := errDefCannotSave
 
 	if c.Expected() {
 		t.Error("Expected() = true, want false (from kind Internal)")
@@ -81,7 +120,7 @@ func TestDefine_FailureKind_NotExpected(t *testing.T) {
 }
 
 func TestDefine_Invalid_Panics(t *testing.T) {
-	moduleCode := fault.Define(10806, fault.NotFound, "A module code")
+	moduleCode := errDefModuleCode
 
 	tests := []struct {
 		name        string
@@ -109,50 +148,37 @@ func TestDefine_Invalid_Panics(t *testing.T) {
 }
 
 func TestDefine_PanicRegistersNothing(t *testing.T) {
+	n := freshNumber()
 	func() {
 		defer func() { _ = recover() }()
-		fault.Define(10820, fault.NotFound, "")
+		fault.Define(n, fault.NotFound, "")
 	}()
 
-	c := fault.Define(10820, fault.NotFound, "Now valid")
+	c := fault.Define(n, fault.NotFound, "Now valid")
 
-	if c.Number() != 10820 {
-		t.Errorf("Number() = %d, want 10820", c.Number())
+	if c.Number() != n {
+		t.Errorf("Number() = %d, want %d", c.Number(), n)
 	}
 }
 
 func TestDefine_SameNumberTwice_Panics(t *testing.T) {
-	fault.Define(10810, fault.NotFound, "A")
+	n := freshNumber()
+	fault.Define(n, fault.NotFound, "A")
 
 	defer func() {
 		if recover() == nil {
-			t.Error("the second Define(10810, ...) did not panic")
+			t.Errorf("the second Define(%d, ...) did not panic", n)
 		}
 	}()
-	fault.Define(10810, fault.Internal, "B")
+	fault.Define(n, fault.Internal, "B")
 }
 
 func TestDefine_Concurrent_DistinctNumbersSucceed(t *testing.T) {
-	const n = 50
-	codes := make([]fault.Code, n)
-	panics := make([]any, n)
-
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { panics[i] = recover() }()
-			codes[i] = fault.Define(20000+i*100+1, fault.Internal, "x")
-		}()
-	}
-	wg.Wait()
-
-	for i := range n {
-		if panics[i] != nil {
-			t.Errorf("Define(%d, ...) panicked: %v", 20000+i*100+1, panics[i])
+	for i := range concurrentN {
+		if concurrentPanics[i] != nil {
+			t.Errorf("Define(%d, ...) panicked: %v", 20000+i*100+1, concurrentPanics[i])
 		}
-		if got, want := codes[i].Number(), 20000+i*100+1; got != want {
+		if got, want := concurrentCodes[i].Number(), 20000+i*100+1; got != want {
 			t.Errorf("codes[%d].Number() = %d, want %d", i, got, want)
 		}
 	}

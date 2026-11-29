@@ -10,7 +10,7 @@ import (
 // pair, the metadata and the cause, so a log pipeline can filter on code or orderID instead of
 // parsing text. A cause that is a fault nests as a group of its own; any other cause is its text.
 func (e *faultError) LogValue() slog.Value {
-	attrs := make([]slog.Attr, 0, 3+len(e.pairs))
+	attrs := make([]slog.Attr, 0, 4+len(e.pairs))
 	attrs = append(attrs,
 		slog.Int("code", e.code.Number()),
 		slog.String("message", e.code.Message()),

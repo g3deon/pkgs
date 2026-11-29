@@ -12,7 +12,7 @@ module `108`. The error part goes from `01` to `99`; `00` is not an error. G3deo
 
 Every code has one of thirteen kinds, in the style of gRPC. A kind says who caused the failure
 (`Expected`: the caller did) and is what the edge maps to a status. A kind is its own code, with a
-number from `1` to `13`.
+number from `1` to `89` (`1`-`13` are used today; new kinds take the next free one).
 
 | Number | Var | Message | Expected |
 |---|---|---|---|
@@ -30,7 +30,7 @@ number from `1` to `13`.
 | 12 | `Internal` | Internal server error | no |
 | 13 | `Aborted` | Aborted | yes |
 
-Numbers `90`-`99` are reserved for clients (a browser or an app naming its own failures) and are
+Kind numbers `90`-`99` are reserved for clients (a browser or an app naming its own failures) and are
 never sent by a server.
 
 ## Modules

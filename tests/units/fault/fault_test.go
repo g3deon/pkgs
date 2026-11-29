@@ -2,6 +2,7 @@ package fault_test
 
 import (
 	"errors"
+	"log/slog"
 	"testing"
 
 	"go.g3deon.com/pkgs/fault"
@@ -125,5 +126,63 @@ func TestFields_Error_SortedPairs(t *testing.T) {
 	want := "items: At least one item; name: Required"
 	if got := f.Error(); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
+	}
+}
+
+func TestWrap_EmptyFields_ReturnsNil(t *testing.T) {
+	tests := []struct {
+		name    string
+		giveErr error
+	}{
+		{"empty map", fault.Fields{}},
+		{"nil map in an error interface", fault.Fields(nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := fault.Wrap(tt.giveErr, errInvalidOrder); err != nil {
+				t.Errorf("Wrap(%s) = %v, want nil", tt.name, err)
+			}
+		})
+	}
+}
+
+func TestNew_ReservedKeys_KeptUnderBangKey(t *testing.T) {
+	tests := []struct {
+		name     string
+		giveArgs []any
+		want     string
+	}{
+		{"code", []any{"code", "ABC123"}, "30001 Order not found !code=ABC123"},
+		{"message", []any{"message", "hi"}, "30001 Order not found !message=hi"},
+		{"metadata", []any{"metadata", "m"}, "30001 Order not found !metadata=m"},
+		{"cause", []any{"cause", "c"}, "30001 Order not found !cause=c"},
+		{"an Attr with a reserved key", []any{slog.String("code", "X")}, "30001 Order not found !code=X"},
+		{"a key that only contains one", []any{"codes", 1}, "30001 Order not found codes=1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fault.New(errOrderNotFound, tt.giveArgs...).Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNew_SlogAttr_UnpackedAsPair(t *testing.T) {
+	tests := []struct {
+		name     string
+		giveArgs []any
+		want     string
+	}{
+		{"int", []any{slog.Int("orderID", 42)}, "30001 Order not found orderID=42"},
+		{"string", []any{slog.String("op", "Save")}, "30001 Order not found op=Save"},
+		{"mixed with pairs", []any{"a", 1, slog.Int("b", 2), "c", 3}, "30001 Order not found a=1 b=2 c=3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fault.New(errOrderNotFound, tt.giveArgs...).Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
