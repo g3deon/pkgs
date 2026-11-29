@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -339,6 +340,53 @@ func TestLoad_UnsupportedType_FieldWithoutVariableNotChecked(t *testing.T) {
 
 	if err != nil {
 		t.Errorf("Load() = %v, want nil", err)
+	}
+}
+
+// A tag that needs a source on a field that has none is a forgotten env tag, which would otherwise
+// load "" and no error.
+func TestLoad_UnsupportedType_TagsWithoutSource(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		giveTarget  any
+		giveOptions []autoenv.Option
+		wantText    string
+	}{
+		{"required, env tag forgotten", &struct {
+			APIKey string `required:"true"`
+		}{}, []autoenv.Option{autoenv.WithEnvTagsOnly()}, "91502 A field's type cannot be loaded field=APIKey type=string"},
+		{"default, env tag forgotten", &struct {
+			Port int `default:"8080"`
+		}{}, []autoenv.Option{autoenv.WithEnvTagsOnly()}, "91502 A field's type cannot be loaded field=Port type=int"},
+		{"options, env tag forgotten", &struct {
+			Mode string `options:"a,b"`
+		}{}, []autoenv.Option{autoenv.WithEnvTagsOnly()}, "91502 A field's type cannot be loaded field=Mode type=string"},
+		{"nested field", &struct {
+			DB struct {
+				Host string `required:"true"`
+			}
+		}{}, []autoenv.Option{autoenv.WithEnvTagsOnly()}, "91502 A field's type cannot be loaded field=DB.Host type=string"},
+		{"a walked struct with a variable", &struct {
+			URL *url.URL `env:"DATABASE_URL" required:"true"`
+		}{}, nil, "91502 A field's type cannot be loaded field=URL type=*url.URL"},
+		{"a walked struct with an env tag only", &struct {
+			URL url.URL `env:"DATABASE_URL" required:"true"`
+		}{}, []autoenv.Option{autoenv.WithEnvTagsOnly()}, "91502 A field's type cannot be loaded field=URL type=url.URL"},
+		{"a nested struct with a default", &struct {
+			DB struct{ Host string } `default:"x"`
+		}{}, nil, "91502 A field's type cannot be loaded field=DB type=struct { Host string }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := autoenv.Load(tt.giveTarget, append([]autoenv.Option{autoenv.WithEnvironment(nil)}, tt.giveOptions...)...)
+
+			if !fault.Is(err, autoenv.ErrUnsupportedType) || err.Error() != tt.wantText {
+				t.Errorf("Load() = %v, want ErrUnsupportedType %q", err, tt.wantText)
+			}
+		})
 	}
 }
 

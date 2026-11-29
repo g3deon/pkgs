@@ -1,7 +1,7 @@
 # autoenv: design
 
-Status: approved by the founder, 2026-11-29. `Export` is dropped (founder): where this document
-describes `Export`, `Variable` or `export.go`, they are not built.
+Status: approved by the founder, 2026-11-29. The founder dropped `Export` (v1.1.0's variables-only
+export of a document): it is not built.
 
 ## Intent
 
@@ -39,7 +39,6 @@ Module `go.g3deon.com/pkgs/autoenv`: standard library and `fault`.
 
 ```go
 func Load(target any, opts ...Option) error
-func Export(target any, opts ...Option) ([]Variable, error)
 func ReadFile(path string) (map[string]string, error)
 
 type Option func(*options)
@@ -50,12 +49,6 @@ func WithDocument(document map[string]any, tag string) Option // a layer below t
 func WithStrictDocument() Option                         // a document key no field reads is refused
 func WithPrefix(prefix string) Option                    // prepended to derived names only
 func WithEnvTagsOnly() Option                            // only `env` tags name variables
-
-type Variable struct {
-	Name  string // the variable, e.g. HTTP_PORT
-	Value string // as a variable carries it; a list joined by commas
-	Key   string // its key in the document, e.g. http.port
-}
 ```
 
 ### Where a value comes from
@@ -88,7 +81,7 @@ to mean "not set"). A field no layer gives keeps the value it had before `Load`.
   struct, exported or not, adds no parent name: its exported fields are walked as the parent's own,
   as in `encoding/json`, unless its `env` or `json` tag names it, which makes it a named field like
   any other (``Base `env:"DB"` `` gives `DB_REGION`). A `*struct` field is allocated only when one of
-  its fields gets a value.
+  its fields gets a value; an unexported embedded `*struct` is skipped, since reflect cannot allocate through it.
 - **One home.** Two fields that name the same variable (derived or by `env` tag; `struct{ Base; Region string }`
   where `Base` has a `Region`, both `REGION`) are refused with `ErrUnsupportedType` (pairs `field`, the second
   field's Go path, and `variable`): a setting has one home. So do document keys: two leaf fields on one key,
@@ -98,7 +91,10 @@ to mean "not set"). A field no layer gives keeps the value it had before `Load`.
   struct field without that tag adds no level, and one tagged `-` leaves its fields without keys. A
   field without the tag, or tagged `-`, has no document key (`-,` is the key `-`, as in `yaml`).
 - `env:"-"` or `json:"-"` (without an `env` tag) leaves a field out entirely; unexported fields are
-  left out. A field with neither a variable nor a document key is left out.
+  left out. A field with neither a variable nor a document key is left out, unless it carries a
+  `required`, `default` or `options` tag, which would never be read: that, and the same tags on a struct
+  that is walked (a nested struct, or a `*url.URL`), are refused with `ErrUnsupportedType` (pairs `field`,
+  `type`) on every `Load`, so a forgotten `env` tag fails the load instead of passing as an empty setting.
 
 ### Types
 
@@ -149,18 +145,12 @@ error (which quotes its input) is never wrapped. The pairs say where to look ins
 `ReadFile(path)` reads a file's variables without touching the process environment; `config` passes
 them with `WithVariables`. A missing file is an empty map and no error (production has no `.env`).
 Lines: blank, a comment (`#` first), or `KEY=value`, optionally after `export `. Spaces around the key
-and the value are trimmed; a value in matching `'…'` or `"…"` is taken verbatim without its quotes; a
+and the value are trimmed; a value in matching `'…'` or `"…"` is taken verbatim without its quotes (no
+escape is read: `A="x\ny"` is a backslash and an n, unlike godotenv and Docker); a
 `#` preceded by a space or tab, outside quotes, starts a comment. A key is `[A-Za-z_][A-Za-z0-9_]*`. A
-later line wins over an earlier one with the same key. A `\r` at a line's end is dropped. Any other
+later line wins over an earlier one with the same key. A `\r` at a line's end is dropped, and so is a UTF-8 byte order mark at the file's start. Any other
 line (no `=`, a bad key, an unclosed quote, anything but a comment after a closing quote) is refused with its line
 number, never its text.
-
-### `Export`
-
-`Export(target, opts...)` turns the document `WithDocument` gives into the variables that would give
-the same settings, in field order, for a platform that takes variables only. It leaves out fields
-without a variable name and keys the document does not set; with `WithStrictDocument` it refuses an
-unknown key. It reads no environment, no variables and no defaults, and fills nothing.
 
 ### What `config` calls
 
@@ -223,7 +213,7 @@ type is the program's bug (`Internal`).
 | Non-pointer target loads nothing, silently | **Changed:** `ErrInvalidTarget` | A bug |
 | `default`, `required`, `options` tags | Kept; `options` checks each item of a slice (was the raw text) | A bug |
 | Layers: environment, `WithVariables`, `WithDocument`, default; empty is unset | Kept; several `WithVariables`, later wins; **added** `WithEnvironment` | Tests without `t.Setenv`; `config` can unseal the environment first |
-| `WithDocument`, `WithStrictDocument`, lists joined by commas, `Export`, `Variable` | Kept; floats without exponent | JSON's `1e+06` broke an `int` |
+| `WithDocument`, `WithStrictDocument`, lists joined by commas | Kept; floats without exponent | JSON's `1e+06` broke an `int` |
 | `WithFiles`, `WithPath`, `WithPaths` (`.env`, `.env.local` via `os.Setenv`, failures only logged) | **Dropped** for `ReadFile` + `WithVariables` | A file overwrote the real environment, against the stated order; a failure must stop the load |
 | `ParseEnvFile(io.Reader)` | **Changed:** `ReadFile(path)`; a missing file is empty | `config` reads a path; one way to read a file |
 | `.env`: malformed lines skipped; `#` anywhere outside quotes cuts the value | **Changed:** malformed lines refused; `#` starts a comment only after a space | `PASSWORD=abc#123` lost `#123`; a pasted multi-line secret passed silently |
@@ -246,7 +236,6 @@ autoenv/fields.go     the struct walk: names, keys, types
 autoenv/snake_case.go SNAKE_CASE
 autoenv/value.go      text into a field's type
 autoenv/document.go   document lookup, text of a document value, unknown keys
-autoenv/export.go     Export, Variable
 autoenv/dotenv.go     ReadFile
 tests/units/autoenv/  its own module (package autoenv_test): load_test.go, names_test.go,
                       types_test.go, document_test.go, dotenv_test.go, example_test.go
@@ -263,11 +252,4 @@ winning; `env` tags always exact and the prefix only on derived names; `WithEnvT
 embedded structs without a parent name; `encoding.TextUnmarshaler`; unsupported types refused on
 every load; the first failure only, in the stated order; no value in any error; the pairs and kinds
 of `91501`–`91508`; `.env` rules (malformed lines refused, `#` after a space, missing file empty);
-a strict document refusing a scalar where a section is read; dropping files-as-options, ignores, the logger and verbose mode; keeping `Export`.
-
-## Questions for the founder
-
-1. **`Export`**: v1.1.0 has it "for a platform that takes variables only", but the guide ships
-   `configs/` in the image and no G3deon program is known to call it. Keep it (planned, about 30
-   lines and two tests) or drop it? Dropping it removes `export.go`, `Variable`, `TestExport`,
-   `TestExport_StrictUnknownKey` and `ExampleExport` from the plan, nothing else.
+a strict document refusing a scalar where a section is read; dropping files-as-options, ignores, the logger and verbose mode.

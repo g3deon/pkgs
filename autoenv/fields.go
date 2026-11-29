@@ -108,6 +108,12 @@ func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error 
 		segment := segmentOf(sf, envTag, jsonTag)
 		docName, omitted := w.documentName(sf)
 		hasKey := docName != "" && !omitted
+		// A tag that asks for a value on a struct that is walked, or on a field with no source, would
+		// never be read: a forgotten env tag must fail the load, not pass as an empty setting.
+		hasSettingTag := hasTag(sf.Tag, "required", "default", "options")
+		if nested && hasSettingTag {
+			return fault.New(ErrUnsupportedType, "field", fieldPath, "type", sf.Type.String())
+		}
 		if nested {
 			child := in
 			// An embedded struct is a mixin unless its tag names it, as in encoding/json.
@@ -136,6 +142,9 @@ func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error 
 			key = append(slices.Clone(in.key), docName)
 		}
 		if variable == "" && key == nil {
+			if hasSettingTag {
+				return fault.New(ErrUnsupportedType, "field", fieldPath, "type", sf.Type.String())
+			}
 			continue
 		}
 		// Refused on every Load, given a value or not: a struct bug should not wait for production's
@@ -165,6 +174,15 @@ func (w *walker) walk(t reflect.Type, in scope, path string, index []int) error 
 		})
 	}
 	return nil
+}
+
+func hasTag(tag reflect.StructTag, names ...string) bool {
+	for _, name := range names {
+		if _, ok := tag.Lookup(name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // documentName is the name in the field's document tag, without its options; empty when the

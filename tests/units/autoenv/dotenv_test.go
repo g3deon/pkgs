@@ -58,6 +58,9 @@ func TestReadFile_Values(t *testing.T) {
 		{"export after a tab", "export\tA=1", map[string]string{"A": "1"}},
 		{"an empty file", "", map[string]string{}},
 		{"only comments and blanks", "# x\n   \n\t# y\r\n", map[string]string{}},
+		{"a byte order mark before line 1", "\ufeffA=1\nB=2", map[string]string{"A": "1", "B": "2"}},
+		{"a byte order mark before a comment", "\ufeff# x\nA=1", map[string]string{"A": "1"}},
+		{"escapes in double quotes stay as written", `A="x\ny"`, map[string]string{"A": `x\ny`}},
 		{"an indented comment", "  # x\nA=1", map[string]string{"A": "1"}},
 	}
 	for _, tt := range tests {

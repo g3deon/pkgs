@@ -15,7 +15,8 @@ import (
 //
 // A line is blank, a comment (# first), or KEY=value, optionally after "export ". Spaces around
 // the key and the value are trimmed; a value in matching '...' or "..." is taken as it is, without
-// the quotes; a # that follows a space or a tab, outside quotes, starts a comment. A key is
+// the quotes and without reading escapes (A="x\ny" is a backslash and an n, unlike godotenv and
+// Docker); a # that follows a space or a tab, outside quotes, starts a comment. A key is
 // [A-Za-z_][A-Za-z0-9_]*. A later line wins over an earlier one with the same key. Any other line is
 // refused with its number: neither it nor any value is in the error, since a file holds secrets.
 func ReadFile(path string) (map[string]string, error) {
@@ -29,7 +30,9 @@ func ReadFile(path string) (map[string]string, error) {
 
 	variables := map[string]string{}
 	number := 0
-	for line := range strings.SplitSeq(string(content), "\n") {
+	// Editors on Windows put a byte order mark first, which would make line 1's key invalid.
+	text := strings.TrimPrefix(string(content), "\ufeff")
+	for line := range strings.SplitSeq(text, "\n") {
 		number++
 		key, value, ok, blank := parseLine(line)
 		if blank {
