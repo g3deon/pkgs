@@ -85,7 +85,9 @@ to mean "not set"). A field no layer gives keeps the value it had before `Load`.
 - **Nested structs** are walked (a struct whose pointer implements `encoding.TextUnmarshaler`, such as
   `time.Time`, is a value, not walked); a struct field's own `env` tag, `json` tag or name is the parent name
   of its fields' derived names (`Database struct{ Host string }` → `DATABASE_HOST`). An embedded
-  struct adds no parent name, as in `encoding/json`. A `*struct` field is allocated only when one of
+  struct, exported or not, adds no parent name: its exported fields are walked as the parent's own,
+  as in `encoding/json`, unless its `env` or `json` tag names it, which makes it a named field like
+  any other (``Base `env:"DB"` `` gives `DB_REGION`). A `*struct` field is allocated only when one of
   its fields gets a value.
 - **Document key.** The tag named in `WithDocument` (the part before a comma) is the field's key; a
   struct field's key nests its fields' keys (`yaml:"http"` holding `yaml:"port"` is `http.port`); a
@@ -101,7 +103,8 @@ pointer implements `encoding.TextUnmarshaler` (`time.Time` as RFC 3339, `slog.Le
 a slice of any of these (comma-separated, each item trimmed of spaces), and a pointer to any of these
 (allocated when a value is given). Any other type on a field that has a variable or a document key
 (a map, an array, a channel, an interface, a slice of slices) is refused by every `Load`, given a
-value or not, because it is a bug in the struct.
+value or not, because it is a bug in the struct. So is a struct type that contains itself, directly
+or through pointers (`ErrUnsupportedType`): it has no finite set of variables.
 
 A document value is turned into text as a variable would carry it: a string as is, a list as its
 items joined by commas, a `float64` without an exponent (`1000000`, not `1e+06`, since JSON decodes

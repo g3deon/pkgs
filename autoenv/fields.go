@@ -64,8 +64,8 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 		}
 		nested := structType.Kind() == reflect.Struct && !reflect.PointerTo(structType).Implements(textUnmarshaler)
 
-		// reflect cannot allocate an unexported embedded pointer, so only a plain embedded struct of
-		// an unexported type is walked (its exported fields are settable, as encoding/json relies on).
+		// As encoding/json does, an unexported embedded struct is walked for its exported fields; an
+		// unexported embedded pointer is not, since reflect cannot allocate through it.
 		if !sf.IsExported() && !(sf.Anonymous && nested && !pointer) {
 			continue
 		}
@@ -79,7 +79,8 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 		segment := segmentOf(sf, envTag, jsonTag)
 		if nested {
 			childNames := names
-			if !sf.Anonymous {
+			// An embedded struct is a mixin unless its tag names it, as in encoding/json.
+			if !sf.Anonymous || tagNames(envTag, jsonTag) {
 				childNames = append(slices.Clone(names), segment)
 			}
 			if err := w.walk(structType, childNames, fieldPath, fieldIndex); err != nil {
@@ -104,6 +105,13 @@ func (w *walker) walk(t reflect.Type, names []string, path string, index []int) 
 		})
 	}
 	return nil
+}
+
+// tagNames reports whether the tags give the field a name of its own; a json tag with only options
+// (",omitempty") does not.
+func tagNames(envTag, jsonTag string) bool {
+	name, _, _ := strings.Cut(jsonTag, ",")
+	return envTag != "" || name != ""
 }
 
 // segmentOf is the field's part of a derived name: its env tag as written (it names its children

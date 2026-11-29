@@ -135,9 +135,29 @@ func TestNames_ParentEnvTagNamesChildren(t *testing.T) {
 	}
 }
 
-type base struct{ Region string }
+type Base struct{ Region string }
 
 func TestNames_EmbeddedAddsNoParent(t *testing.T) {
+	t.Parallel()
+	var cfg struct {
+		Base
+		Name string
+	}
+
+	err := autoenv.Load(&cfg, autoenv.WithEnvironment(map[string]string{"REGION": "r", "NAME": "n"}))
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if cfg.Region != "r" || cfg.Name != "n" {
+		t.Errorf("Region, Name = %q, %q, want %q, %q", cfg.Region, cfg.Name, "r", "n")
+	}
+}
+
+type base struct{ Region string }
+
+// encoding/json walks the exported fields of an unexported embedded struct as the parent's own.
+func TestNames_EmbeddedUnexportedWalkedAsParents(t *testing.T) {
 	t.Parallel()
 	var cfg struct {
 		base
@@ -151,6 +171,50 @@ func TestNames_EmbeddedAddsNoParent(t *testing.T) {
 	}
 	if cfg.Region != "r" || cfg.Name != "n" {
 		t.Errorf("Region, Name = %q, %q, want %q, %q", cfg.Region, cfg.Name, "r", "n")
+	}
+}
+
+// As in encoding/json, an embedded struct that carries a name in its tag is a named field.
+func TestNames_EmbeddedWithTagNamesChildren(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		giveTarget func() (target any, region func() string)
+	}{
+		{"env tag", func() (any, func() string) {
+			var cfg struct {
+				Base `env:"DB"`
+			}
+			return &cfg, func() string { return cfg.Region }
+		}},
+		{"json tag", func() (any, func() string) {
+			var cfg struct {
+				Base `json:"db"`
+			}
+			return &cfg, func() string { return cfg.Region }
+		}},
+		{"unexported with env tag", func() (any, func() string) {
+			var cfg struct {
+				base `env:"DB"`
+			}
+			return &cfg, func() string { return cfg.Region }
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			target, region := tt.giveTarget()
+
+			err := autoenv.Load(target, autoenv.WithEnvironment(map[string]string{"DB_REGION": "r", "REGION": "wrong"}))
+
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if got := region(); got != "r" {
+				t.Errorf("Region = %q, want %q (read from DB_REGION)", got, "r")
+			}
+		})
 	}
 }
 
@@ -229,6 +293,28 @@ func TestNames_RecursiveTypeRefused(t *testing.T) {
 	err := autoenv.Load(&cfg, autoenv.WithEnvironment(map[string]string{}))
 
 	if !fault.Is(err, autoenv.ErrUnsupportedType) {
-		t.Errorf("Load() = %v, want ErrUnsupportedType", err)
+		t.Fatalf("Load() = %v, want ErrUnsupportedType", err)
+	}
+	const want = "91502 A field's type cannot be loaded field=Next type=autoenv_test.node"
+	if err.Error() != want {
+		t.Errorf("Load().Error() = %q, want %q", err.Error(), want)
+	}
+}
+
+type inner struct{ Host string }
+
+// The recursion guard tracks the types being walked, not the types seen: two fields of one struct
+// type are not a cycle.
+func TestNames_SiblingsOfOneTypeNotRefused(t *testing.T) {
+	t.Parallel()
+	var cfg struct{ A, B inner }
+
+	err := autoenv.Load(&cfg, autoenv.WithEnvironment(map[string]string{"A_HOST": "a", "B_HOST": "b"}))
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if cfg.A.Host != "a" || cfg.B.Host != "b" {
+		t.Errorf("A.Host, B.Host = %q, %q, want %q, %q", cfg.A.Host, cfg.B.Host, "a", "b")
 	}
 }
