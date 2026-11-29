@@ -74,16 +74,19 @@ type Fields map[string]string     // field → problem; an error, so it can be w
 type Metadata map[string]string   // public, for the client to act on
 ```
 
-- `args` are slog-style context pairs (`"orderID", id`). A key that is not a string, or a key without
-  a value, is kept under `!BADKEY`, as `log/slog` does. A `Metadata` value anywhere in `args` is the
+- `args` are slog-style context pairs (`"orderID", id`) or `slog.Attr` values, read as `log/slog`
+  reads them. A key that is not a string, or a key without a value, is kept under `!BADKEY`.
+- `code`, `message`, `metadata` and `cause` are the fault's own keys in its log group, so a pair with one
+  of them as its key is kept as `!code`, `!message`... (in `Error()` and in logs): nothing is lost and
+  the fault's number is never hidden. A `Metadata` value anywhere in `args` is the
   fault's metadata, not a pair; several are merged, later keys winning.
 - Validation: `fault.Wrap(fault.Fields{"items": "At least one item"}, ErrInvalidOrder)`.
 - The zero `Code` given to `New` or `Wrap` is taken as `Internal`, so a bug never builds a fault
   without a kind.
-- `New` and `Wrap` copy the `Metadata` they get, and `Wrap` copies a `Fields` cause; `MetadataOf` and
-  `FieldsOf` return copies. A fault never changes after it is made.
-- Only `key, value` pairs and `Metadata` are accepted in `args`; a `slog.Attr` is not unpacked (it is
-  kept under `!BADKEY`), so there is one way to pass context.
+- `New` and `Wrap` copy the `Metadata` they get, and `Wrap` copies a `Fields` given directly as the
+  cause; `MetadataOf` and `FieldsOf` return copies.
+- `Wrap` of a `Fields` with no entries (empty or nil) is nil, as `Wrap(nil, ...)` is: validation
+  collects into `fault.Fields{}` and returns `fault.Wrap(f, ErrInvalidX)` without checking `len(f)`.
 - `Error()` is `<number> <message>`, then ` <key>=<value>` per pair, then `: <cause>` when it wraps
   one: `10803 Cannot publish an order event op=BrokerPublisher.Publish: dial tcp: refused`.
   Metadata is not in the text. `Unwrap()` returns the cause.
