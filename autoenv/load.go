@@ -1,0 +1,81 @@
+package autoenv
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+
+	"go.g3deon.com/pkgs/fault"
+)
+
+// The layers a value can come from, as they appear in a failure's pairs.
+const (
+	sourceEnvironment = "environment"
+	sourceVariables   = "variables"
+	sourceDefault     = "default"
+)
+
+// Load fills the struct target points to, from the environment, the variables given with
+// WithVariables and the fields' default tags, in that order: the first non-empty value wins. A
+// field no layer gives keeps the value it had. A target may be partly filled when Load fails.
+func Load(target any, opts ...Option) error {
+	rv := reflect.ValueOf(target)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return fault.New(ErrInvalidTarget, "type", fmt.Sprintf("%T", target))
+	}
+
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	fields, err := collect(rv.Elem().Type(), &o)
+	if err != nil {
+		return err
+	}
+	environment := o.environment
+	if !o.hasEnvironment {
+		environment = processEnvironment()
+	}
+
+	for _, f := range fields {
+		text, source := lookup(f, environment, o.variables)
+		if text == "" {
+			continue
+		}
+		if !setValue(fieldValue(rv.Elem(), f.index), text) {
+			return fault.New(ErrInvalidValue,
+				"variable", f.variable, "field", f.path, "source", source, "type", f.typ.String())
+		}
+	}
+	return nil
+}
+
+// lookup returns the first non-empty value for f and the layer it came from. An empty value is
+// unset because platforms often set a variable to "" to mean "not set".
+func lookup(f field, environment map[string]string, variables []map[string]string) (text, source string) {
+	if f.variable != "" {
+		if text = environment[f.variable]; text != "" {
+			return text, sourceEnvironment
+		}
+		for i := len(variables) - 1; i >= 0; i-- {
+			if text = variables[i][f.variable]; text != "" {
+				return text, sourceVariables
+			}
+		}
+	}
+	return f.tag.Get("default"), sourceDefault
+}
+
+// processEnvironment is read once per Load so a variable changed halfway cannot give two fields
+// a different view.
+func processEnvironment() map[string]string {
+	entries := os.Environ()
+	environment := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if name, value, ok := strings.Cut(entry, "="); ok && name != "" {
+			environment[name] = value
+		}
+	}
+	return environment
+}
