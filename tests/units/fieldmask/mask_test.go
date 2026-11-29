@@ -157,3 +157,14 @@ func TestMask_Touches(t *testing.T) {
 		})
 	}
 }
+
+func TestCoversTouches_NoAllocations(t *testing.T) {
+	m, _ := fieldmask.New("bill.city", "name")
+	allocs := testing.AllocsPerRun(100, func() {
+		m.Covers("bill.city")
+		m.Touches("bill")
+	})
+	if allocs != 0 {
+		t.Errorf("Covers and Touches allocate %v times per run, want 0", allocs)
+	}
+}
