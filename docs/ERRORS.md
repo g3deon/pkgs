@@ -110,4 +110,12 @@ To be filled.
 
 ### 916 fieldmask
 
-To be filled.
+| Number | Var | Kind | Message |
+|---|---|---|---|
+| `91601` | `ErrInvalidMask` | `InvalidArgument` | The field mask is invalid |
+| `91602` | `ErrNotStruct` | `Internal` | The value is not a struct or a pointer to one |
+| `91603` | `ErrUnsupportedType` | `Internal` | The struct type cannot be masked |
+
+- `91601` carries `Fields` keyed by path (`"Malformed path"`, `"Unknown field"`) and is sent to clients.
+- `91602` is a bug (the program passed something that is not a struct) and is never sent.
+- `91603` is a bug (a struct type with a field `fieldmask` cannot name, such as an embedded struct with no `json` name) and is never sent.
