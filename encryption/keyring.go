@@ -3,6 +3,7 @@ package encryption
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"strings"
@@ -73,6 +74,78 @@ func parseEntry(entry string) (id string, aead cipher.AEAD, reason string) {
 		return "", nil, reasonNotKey
 	}
 	return id, aead, ""
+}
+
+// A sealed value is "enc:v1:<key ID>:<base64url, unpadded, of nonce || ciphertext || tag>". The
+// header is also the AEAD's associated data, together with the purpose, so a value cannot be moved to
+// another key ID, version or column and still open.
+const (
+	sealedPrefix  = "enc:"
+	headerV1      = sealedPrefix + "v1:"
+	minPayloadLen = 12 + 16 // GCM nonce and tag around an empty text
+)
+
+// Reasons of an ErrMalformed from Open: fixed texts, never a piece of the input.
+const (
+	reasonNotSealed      = "not sealed"
+	reasonUnknownVersion = "unknown version"
+	reasonTooShort       = "too short"
+)
+
+// Seal encrypts plaintext with the active key. The purpose (for example "users.national_id") is
+// authenticated but not stored: Open must be given the same one. Each call uses a fresh random
+// nonce, so sealing the same value twice gives different texts; to look a row up by a value, use an
+// Index instead.
+func (r *Keyring) Seal(plaintext, purpose string) string {
+	header := headerV1 + r.active + ":"
+	sealed := r.aeads[r.active].Seal(nil, nil, []byte(plaintext), []byte(header+purpose))
+	return header + base64.RawURLEncoding.EncodeToString(sealed)
+}
+
+// Open returns the plaintext of a value made by Seal with the same purpose, using the key its
+// header names. The checks run in a fixed order so the same input always gets the same fault: an
+// ErrMalformed for a text that is not a v1 seal, an ErrUnknownKey when the ring lacks the key, an
+// ErrOpen when the key, the purpose or the bytes are not the ones sealed. The faults carry the
+// purpose and key ID, never the sealed text.
+func (r *Keyring) Open(sealed, purpose string) (string, error) {
+	if !IsSealed(sealed) {
+		return "", malformed(purpose, reasonNotSealed)
+	}
+	rest, isV1 := strings.CutPrefix(sealed, headerV1)
+	if !isV1 {
+		return "", malformed(purpose, reasonUnknownVersion)
+	}
+	keyID, payload, found := strings.Cut(rest, ":")
+	if !found || !validKeyID(keyID) {
+		return "", malformed(purpose, reasonBadID)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return "", malformed(purpose, reasonNotBase64)
+	}
+	if len(raw) < minPayloadLen {
+		return "", malformed(purpose, reasonTooShort)
+	}
+	aead, known := r.aeads[keyID]
+	if !known {
+		return "", fault.New(ErrUnknownKey, "keyID", keyID, "purpose", purpose)
+	}
+	header := sealed[:len(headerV1)+len(keyID)+1]
+	plaintext, err := aead.Open(nil, nil, raw, []byte(header+purpose))
+	if err != nil {
+		return "", fault.New(ErrOpen, "keyID", keyID, "purpose", purpose)
+	}
+	return string(plaintext), nil
+}
+
+// IsSealed reports whether s looks like a value made by Seal, by its "enc:" prefix alone, so a
+// repository can tell sealed rows from plain ones during a migration. It does not validate the rest.
+func IsSealed(s string) bool {
+	return strings.HasPrefix(s, sealedPrefix)
+}
+
+func malformed(purpose, reason string) error {
+	return fault.New(ErrMalformed, "purpose", purpose, "reason", reason)
 }
 
 // Format prints the same text for every verb, so a Keyring never shows a key through %v, %+v, %#v,
