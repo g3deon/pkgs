@@ -434,9 +434,92 @@ would compare Fiber's parser with no parser at all.
 
 ### Results
 
-To be filled by the plan's Task 1: date, machine, Go and Fiber versions, gates and findings per
-engine, a table of median `ns/op`, `B/op`, `allocs/op` per benchmark and engine, the score, the
-winner, and the engine settings that passed the gates.
+Run 2026-11-29 with `just bench httpserver` (`tests/bench/httpserver`). Apple M5 (10 cores), 16 GiB,
+macOS 27.0.1 (Darwin 27.0.0), `go1.26.0 darwin/arm64`, Fiber `v3.7.0` (fasthttp `v1.78.0`), the
+standard library's `net/http` of that Go. The client and the server share the machine, so absolute
+numbers are for comparison only. `go test -bench ./...` runs the two packages one after the other
+(the `go` command forces benchmarks to run in series), so the engines never share the CPU.
+
+**Gates** (the same lines under `TestGates`, with the final settings below):
+
+```text
+gate fiber envelope_everywhere: pass           gate nethttp envelope_everywhere: pass
+gate fiber strings_stable: pass                gate nethttp strings_stable: pass
+gate fiber literal_beats_param: pass           gate nethttp literal_beats_param: pass
+gate fiber param_decoded: pass                 gate nethttp param_decoded: pass
+gate fiber graceful_shutdown: pass             gate nethttp graceful_shutdown: pass
+gate fiber shutdown_deadline: pass             gate nethttp shutdown_deadline: pass
+gate fiber in_memory_test: pass                gate nethttp in_memory_test: pass
+```
+
+**Findings:**
+
+| Finding | Fiber | net/http |
+|---|---|---|
+| `disconnect_cancels` (the handler's context ends within 1 s of the client closing) | **no** (`Ctx.Context()` is `context.Background()` unless set; a handler is not told within 1 s) | yes |
+| `modules` (modules compiled by a program that starts only that server, the bench's own module counted) | 17 | 1 |
+| `over_limit_delivery`, a body 1 byte over the limit: the answer the engine sent / the answer Go's `http.Client` received, of 20 | 20 / 20 | 20 / 20 |
+| the same, a body twice the limit | 20 / **12** (4 to 8 of 20 lost across runs) | 20 / 20 |
+
+`disconnect_cancels: no` is a recorded finding, not a gate (founder). Over-limit delivery: fasthttp
+refuses a body past `BodyLimit` after reading the headers and closes the connection with the rest
+unread; the operating system then resets it, and Go's client, still writing, can lose the `400`
+that was sent. With Fiber's own `BodyLimit` set to exactly the limit, `envelope_everywhere` failed
+on 3 to 7 of its 10 attempts for this reason (the answer was on the wire 30 of 30 times with a client
+that reads while it writes). Allowing the server 256 KiB past the limit, and refusing in the chain,
+makes the gate pass, the slack `net/http` is documented to drain before it closes; but it only moves
+the point where the reset happens: at twice the limit Fiber still loses answers and `net/http` does
+not.
+
+**Each gate can fail** (checked before trusting a pass): with Fiber's `Immutable` off and no
+copying, `strings_stable` fails (`187 of 200 kept triples changed, e.g. ["v8" "q6" "k6"]`); with the
+unclean-path check removed, `envelope_everywhere` fails on `net/http` (`status 307, want 404
+(Location "/orders/1")`) and on Fiber (`dot-dot segment: status 200, want 404`).
+
+**Benchmarks**: median of `-count 5`, over two runs (so 10 samples each). `Parallel` is `b.RunParallel`
+on 10 goroutines, one keep-alive connection each. `Fiber (copy)` is Fiber with `Immutable` off and
+the adaptor cloning every string it returns (the `strings_stable` gate passes either way).
+
+| Benchmark | net/http ns/op | Fiber ns/op | Fiber (copy) ns/op | net/http B/op, allocs | Fiber B/op, allocs | Fiber (copy) B/op, allocs |
+|---|---|---|---|---|---|---|
+| `GetJSON` serial | 28902 | 23406 | 23286 | 2825, 35 | 345, 9 | 314, 7 |
+| `GetJSON` parallel | 11688 | 10534 | 10677 | 2834, 35 | 347, 9 | 316, 7 |
+| `PostJSON` serial | 32902 | 28216 | 28226 | 5077, 64 | 2769, 34 | 2368, 31 |
+| `PostJSON` parallel | 12701 | 11016 | 10876 | 5069, 64 | 2778, 34 | 2376, 31 |
+| `ErrorPath` serial | 29140 | 23498 | 23394 | 2774, 36 | 297, 11 | 266, 9 |
+| `ErrorPath` parallel | 11555 | 10932 | 10308 | 2784, 36 | 299, 11 | 268, 9 |
+
+**Scores** (geometric mean of the three `Parallel` medians, ns/op): net/http **11971**, Fiber
+**10825**, Fiber (copy) 10618. Per run, net/http over Fiber: 1.116 and 1.101 (final settings); 1.109
+and 1.133 in two earlier runs with the over-limit slack not yet in place. Fiber's per-run scores
+move by up to 5% between runs (single samples of one benchmark vary by up to 30%), so the gap is
+real but its size is not known to better than a point or two.
+
+**The rule's reading.** "Within 10%" is taken as the time the faster saves, against the slower's:
+`(slow - fast) / slow < 10%` ties. Fiber saves `(11971 - 10825) / 11971 = 9.6%` (9.1% and 10.4% in
+the two runs), so the candidates **tie**. Read the other way (the slower is within 10% of the faster
+if `slow <= 1.10 x fast`), net/http is 10.6% above Fiber and Fiber wins by six tenths of a point.
+The result sits on the line either way.
+
+**Winner: `net/http`**, by the tie rule: every gate passed on both, the gap is at the rule's
+boundary, and where they are not equal `net/http` is the better engine for this package: one module
+instead of 17, a handler's context that ends when the client leaves, over-limit answers that arrive
+at twice the limit too. Fiber's gain is in allocations (up to 8 times fewer bytes per request, 1.8 times on the 300-byte `POST`) and about
+10% of the time of a request that is already 12 µs over loopback. If the founder reads the rule the
+other way, or values that gain over the rest, Fiber passes every gate with the settings below and
+Tasks 2 to 5 can use it; `Immutable` and copying differ by less than the noise, so `Immutable` (the
+engine's guarantee, no copy to forget) is the setting.
+
+**Settings that passed the gates**
+
+| | `net/http` (chosen) | Fiber v3.7.0 (not chosen) |
+|---|---|---|
+| Server | `http.Server{ReadHeaderTimeout: 5s, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; its `ErrorLog` discarded | `fiber.Config{StrictRouting, CaseSensitive, DisableHeadAutoRegister, Immutable: true, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; `UnescapePath` off (the adaptor decodes each parameter itself) |
+| Routing | `http.ServeMux` with `METHOD /a/{id}` patterns; `mux.Handler(r)` asked first, so an unmatched or wrong-method request is answered by the chain, never by the mux | `app.Add` with routes sorted most specific first (fewest `{}`), `{id}` written `:id`; `ErrorHandler` sends Fiber's 404, 405 and 413 through the chain |
+| Unclean paths (`//`, `.`, `..`) | the chain refuses them before the mux can answer `307` | the chain refuses them from `OriginalURL`, since `Path()` is already normalized (without this a `..` path reached the handler) |
+| Body limit | `http.MaxBytesReader` at the exact limit | `BodyLimit` = limit + 256 KiB (see over-limit delivery); the exact limit is enforced where the body is read |
+| Test | the handler on an `httptest.ResponseRecorder` | `app.Test(req, fiber.TestConfig{Timeout: 0})` (no timeout) |
+| Serve, stop | `Serve(ln)`; `Shutdown(ctx)`, then `Close()` when it returns an error | `Listener(ln, ListenConfig{DisableStartupMessage: true})`; `ShutdownWithContext(ctx)`, then every accepted connection closed when it returns an error, because fasthttp only stops waiting |
 
 ## Fault codes
 
