@@ -19,9 +19,13 @@ type engine struct {
 	srv  *http.Server
 }
 
-// readHeaderTimeout is fixed: it is the setting the benchmark's gates passed with, and a slow header
-// is never a request a program wants to wait for, whatever its read timeout for a body.
-const readHeaderTimeout = 5 * time.Second
+// The settings the benchmark's gates passed with. A slow header is never a request a program wants to
+// wait for, whatever its read timeout for a body; and 64 KiB of headers is more than any client of
+// this edge sends, where net/http's default is 1 MiB for each connection an attacker opens.
+const (
+	readHeaderTimeout = 5 * time.Second
+	maxHeaderBytes    = 64 << 10
+)
 
 // newEngine mounts every route on a ServeMux, whose precedence by specificity is the design's rule,
 // and hands each request, matched or not, to serve: the engine never answers on its own.
@@ -34,8 +38,11 @@ func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
 		serve(&netExchange{w: w, r: r, mux: mux})
 	})
 	return &engine{root: root, srv: &http.Server{
-		Handler:           root,
-		ReadHeaderTimeout: readHeaderTimeout,
+		Handler: root,
+		// net/http gives the headers ReadHeaderTimeout alone when it is set, and ReadTimeout only from
+		// the end of them, so a ReadTimeout below it would not bound a trickle of headers.
+		ReadHeaderTimeout: min(readHeaderTimeout, cfg.ReadTimeout),
+		MaxHeaderBytes:    maxHeaderBytes,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
 		IdleTimeout:       cfg.IdleTimeout,

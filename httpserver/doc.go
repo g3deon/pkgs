@@ -30,7 +30,7 @@
 //	PermissionDenied              403
 //	FailedPrecondition            422
 //	ResourceExhausted             429
-//	Canceled                      499
+//	Canceled                      499 (the client left: logged, nothing written)
 //	DeadlineExceeded              504
 //	Unavailable                   503
 //	Unimplemented                 501
@@ -39,12 +39,34 @@
 // A wrong method, an unclean path and an oversized body are answered by the same rule: 404, 404
 // and 400, never 405, a redirect or 413.
 //
+// The one exception is a request the engine refuses before the chain sees it: a malformed request
+// line or header is answered by net/http itself with a plain-text 400, and headers over 64 KiB with a
+// plain-text 431. They are not envelopes and are not logged.
+//
+// # Time
+//
+// Ctx.Context ends when the client leaves and also, a little before Config.WriteTimeout (a tenth of
+// it, at most a second), on its own, so a handler that stops with its context can still be answered
+// to. A handler that has answered nothing when its context ended is answered by the truth: 504
+// (an error in the log) for the deadline, 499 (a warning, nothing written) for a client that left; an
+// expected fault the handler returns itself still stands. A handler that ignores its context keeps
+// running after the connection is cut, so every call it makes should take it.
+//
 // # Behind a proxy
 //
 // Behind a proxy that rewrites Host, a browser that sends no Sec-Fetch-Site has its Origin compared
 // with the rewritten Host, so a write it makes from an origin the server does not list is refused as
 // cross-site: configure the proxy to keep the client's Host. Ctx.ClientIP trusts an
-// X-Forwarded-For header only from the proxies in Config.TrustedProxies.
+// X-Forwarded-For header only from the proxies in Config.TrustedProxies, and reads it from the right.
+//
+// GET /ready runs every check on each request, with no credential: do not expose it to the public
+// internet, or rate-limit it at the proxy.
+//
+// # Errors that carry fields
+//
+// An expected fault sends the Fields of the error it wraps too, because fault.FieldsOf walks the whole
+// chain: wrapping an error that holds Fields in an expected fault of your own sends those fields to
+// the client, so wrap only what may be seen.
 //
 // # Update masks
 //

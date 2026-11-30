@@ -1,8 +1,11 @@
 package httpserver
 
 import (
+	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -27,12 +30,22 @@ const (
 	maxMethodBytes = 32
 )
 
+// handlerBudget is how long a handler has: Config.WriteTimeout less a margin, so its context ends
+// while the connection can still be written to. Past the write deadline the engine cuts the
+// connection, and a handler that went on would answer nobody while the log said 200.
+func (s *Server) handlerBudget() time.Duration {
+	wt := s.cfg.WriteTimeout
+	return wt - min(time.Second, wt/10)
+}
+
 // serve is the fixed chain for every request, matched or not: request ID, security headers, then
 // the part that can fail (recovery, origins, routing) inside the log-and-answer step, which therefore
 // sees every error and every panic.
 func (s *Server) serve(x exchange) {
 	start := time.Now()
-	c := &Ctx{x: x, id: newID(), bodyLimit: s.cfg.BodyLimit, trusted: s.trusted}
+	ctx, cancel := context.WithTimeout(x.context(), s.handlerBudget())
+	defer cancel()
+	c := &Ctx{x: x, ctx: ctx, id: newID(), bodyLimit: s.cfg.BodyLimit, trusted: s.trusted}
 	// Always generated: a client's own X-Request-ID would let it write into every log line.
 	x.setHeader("X-Request-ID", c.id)
 	for _, h := range securityHeaders {
@@ -47,6 +60,8 @@ func (s *Server) guarded(c *Ctx) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			if isAbort(v) {
+				// The one trace of a request that has no answer and no log line of its own.
+				s.log.LogAttrs(c.x.context(), slog.LevelWarn, "http.request.aborted", slog.String("correlationID", c.id))
 				panic(v)
 			}
 			err = fault.New(ErrPanic, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
@@ -101,6 +116,7 @@ func (s *Server) finish(c *Ctx, err error, start time.Time) {
 	if err == nil && c.failed != nil {
 		err = c.failed
 	}
+	err = c.endedBy(err)
 	if err == nil && c.status == 0 {
 		c.write(http.StatusNoContent, nil)
 	}
@@ -123,6 +139,25 @@ func (s *Server) finish(c *Ctx, err error, start time.Time) {
 		attrs = append(attrs, slog.Any("error", err))
 	}
 	s.log.LogAttrs(c.x.context(), level, msg, attrs...)
+}
+
+// endedBy turns what a handler that ran out of time, or whose client left, did not answer into the
+// truth: the deadline is DeadlineExceeded (504, an error of ours) and a client that left is Canceled
+// (499, logged and not written, since nobody is there). What the handler returned is kept as the
+// cause, unless it is an expected fault of its own, which is an answer that stands.
+func (c *Ctx) endedBy(err error) error {
+	cause := c.ctx.Err()
+	if c.status != 0 || cause == nil {
+		return err
+	}
+	if err != nil && fault.Expected(err) && !errors.Is(err, cause) {
+		return err
+	}
+	if errors.Is(cause, context.DeadlineExceeded) {
+		return fault.Wrap(cmp.Or(err, errors.New("handler context ended")), fault.DeadlineExceeded)
+	}
+	c.status = clientClosedRequest
+	return fault.Wrap(cmp.Or(err, errors.New("client left")), fault.Canceled)
 }
 
 func newID() string {

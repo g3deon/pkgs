@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -40,7 +41,9 @@ type exchange interface {
 
 // Ctx is a handler's view of one request and its answer. It is valid only during the handler.
 type Ctx struct {
-	x     exchange
+	x exchange
+	// ctx is the request's context with the handler's deadline (see Server.serve).
+	ctx   context.Context
 	id    string
 	route *route
 	// bodyLimit is Config.BodyLimit, after defaults: the most Decode reads.
@@ -56,8 +59,9 @@ type Ctx struct {
 	failed error
 }
 
-// Context is canceled when the client goes away.
-func (c *Ctx) Context() context.Context { return c.x.context() }
+// Context ends when the client goes away and, a little before the server's write deadline, on its
+// own: a handler that has not answered by then cannot be answered to, so it should stop.
+func (c *Ctx) Context() context.Context { return c.ctx }
 
 func (c *Ctx) Method() string { return c.x.method() }
 
@@ -83,10 +87,12 @@ func (c *Ctx) SetHeader(name, value string) {
 func (c *Ctx) CorrelationID() string { return c.id }
 
 // ClientIP is the peer's IP; when the peer is a trusted proxy, the address it says the request came
-// from: the rightmost X-Forwarded-For entry that is not a trusted proxy too (a client can forge what
-// is on the left, never what a proxy of ours appended), or the leftmost when every entry is. A header
-// with an entry that is not an IP is ignored whole, and "" is returned for a request with no
-// connection. It is personal data: nothing in this package logs it.
+// from: walking X-Forwarded-For (every line, in order) from the right, the first entry that is not a
+// trusted proxy too, as an IP or as ip:port (a client can forge what is on the left, never what a
+// proxy of ours appended). When every entry is trusted it is the leftmost. An entry that cannot be
+// read, reached before any untrusted one, gives the peer; one to the left of the answer is never
+// looked at, so a client's junk cannot hide an address. "" for a request with no connection. It is
+// personal data: nothing in this package logs it.
 func (c *Ctx) ClientIP() string {
 	peer, ok := peerIP(c.x.peer())
 	if !ok {
@@ -95,24 +101,23 @@ func (c *Ctx) ClientIP() string {
 	if !c.isTrusted(peer) {
 		return peer.String()
 	}
-	var chain []netip.Addr
-	// Every line: a proxy that adds its own header line leaves the client's forged one first.
+	var entries []string
 	for _, line := range c.x.headerValues("X-Forwarded-For") {
-		for entry := range strings.SplitSeq(line, ",") {
-			ip, err := netip.ParseAddr(strings.TrimSpace(entry))
-			if err != nil {
-				return peer.String()
-			}
-			chain = append(chain, canonical(ip))
-		}
+		entries = slices.AppendSeq(entries, strings.SplitSeq(line, ","))
 	}
-	for i := len(chain) - 1; i >= 0; i-- {
-		if !c.isTrusted(chain[i]) {
-			return chain[i].String()
+	var leftmost netip.Addr
+	for i := len(entries) - 1; i >= 0; i-- {
+		ip, ok := peerIP(strings.TrimSpace(entries[i]))
+		if !ok {
+			return peer.String()
 		}
+		if !c.isTrusted(ip) {
+			return ip.String()
+		}
+		leftmost = ip
 	}
-	if len(chain) > 0 {
-		return chain[0].String()
+	if leftmost.IsValid() {
+		return leftmost.String()
 	}
 	return peer.String()
 }

@@ -96,6 +96,11 @@ func originReason(origin string) string {
 		origin != strings.ToLower(origin) || origin != u.Scheme+"://"+u.Host || !validPort(u) {
 		return "not scheme://host[:port]"
 	}
+	// A browser leaves the scheme's default port out of the Origin it sends, so the exact comparison
+	// would never match an origin written with it.
+	if port := u.Port(); (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		return "default port"
+	}
 	if u.Scheme == "http" && !loopback(u.Hostname()) {
 		return "http outside loopback"
 	}

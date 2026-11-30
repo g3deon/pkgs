@@ -39,6 +39,8 @@ func TestNew_InvalidConfig(t *testing.T) {
 		{"empty port", httpserver.Config{Origins: []string{"https://app.example:"}}, "origins", "not scheme://host[:port]"},
 		{"port too large", httpserver.Config{Origins: []string{"https://app.example:99999"}}, "origins", "not scheme://host[:port]"},
 		{"port zero", httpserver.Config{Origins: []string{"https://app.example:0"}}, "origins", "not scheme://host[:port]"},
+		{"https default port", httpserver.Config{Origins: []string{"https://app.example:443"}}, "origins", "default port"},
+		{"http default port", httpserver.Config{Origins: []string{"http://localhost:80"}}, "origins", "default port"},
 		{"uppercase host", httpserver.Config{Origins: []string{"https://App.example"}}, "origins", "not scheme://host[:port]"},
 		{"without a scheme", httpserver.Config{Origins: []string{"app.example"}}, "origins", "not scheme://host[:port]"},
 		{"trusted proxy not an IP", httpserver.Config{TrustedProxies: []string{"10.0.0"}}, "trustedProxies", "not an IP or CIDR prefix"},

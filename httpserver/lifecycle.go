@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"time"
@@ -67,7 +68,10 @@ func (s *Server) Addr() net.Addr {
 
 // Shutdown stops accepting and waits for the requests in flight, so each is answered, until ctx's
 // deadline or Config.ShutdownTimeout, whichever is first. Past it, every connection is closed and
-// the error is ErrShutdownTimeout. Before Start it does nothing and returns nil.
+// the error is ErrShutdownTimeout, with the pair timeout (the bound that was waited), or reason when
+// ctx had already ended and nothing was waited. After a forced close Shutdown returns once serving
+// has stopped, not once the handlers have: a handler that ignores its context may still be running.
+// Before Start it does nothing and returns nil.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.life.mu.Lock()
 	eng, done := s.life.eng, s.life.done
@@ -86,7 +90,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// for it makes a failure it logged come before what Shutdown reports.
 	<-done
 	if err != nil {
-		return fault.New(ErrShutdownTimeout, "timeout", bound.Round(time.Millisecond))
+		// Only a deadline that really passed has a bound to report; a context that was cancelled, or
+		// had ended already, did not wait for it.
+		if errors.Is(err, context.DeadlineExceeded) && bound > 0 {
+			return fault.New(ErrShutdownTimeout, "timeout", bound.Round(time.Millisecond))
+		}
+		return fault.New(ErrShutdownTimeout, "reason", "context ended")
 	}
 	s.life.stopped.Do(func() { s.log.Info("http.server.stopped") })
 	return nil

@@ -106,8 +106,10 @@ func (s *Server) engine() *engine {
 	return s.eng
 }
 
-// Test sends req through the whole chain in memory: no listener, no timeout. net/http's types are
-// here because a test speaks HTTP and they belong to no engine.
+// Test sends req through the whole chain in memory: no listener and no socket deadline (the handler's
+// context still ends before Config.WriteTimeout). net/http's types are here because a test speaks HTTP
+// and they belong to no engine. A handler that panics with http.ErrAbortHandler, the engine's way of
+// cutting a connection, panics out of Test too: there is no connection to cut.
 func (s *Server) Test(req *http.Request) (*http.Response, error) {
 	return s.engine().test(req)
 }

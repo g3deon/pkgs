@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -400,4 +401,127 @@ func TestBodyLimit_OverTheWire(t *testing.T) {
 // decode reads an answer's body as JSON into v.
 func decode(res *http.Response, v any) error {
 	return json.NewDecoder(res.Body).Decode(v)
+}
+
+func TestShutdown_ContextAlreadyEnded_SaysSo(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	entered := make(chan struct{}, 1)
+	blockedRoute(srv, entered)
+	base := startServer(t, srv)
+	go func() { _, _ = get(freshClient(t), base+"/blocked") }()
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := srv.Shutdown(ctx)
+
+	if !fault.Is(err, httpserver.ErrShutdownTimeout) {
+		t.Fatalf("Shutdown = %v, want ErrShutdownTimeout", err)
+	}
+	// The ten seconds of Config.ShutdownTimeout were never waited: the pair must not say they were.
+	if strings.Contains(err.Error(), "timeout=") || !strings.Contains(err.Error(), "reason=") {
+		t.Errorf("error = %q, want a reason and no timeout", err)
+	}
+}
+
+func TestWriteDeadline_HandlerEndsFirstAndClientGetsTheAnswer(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{WriteTimeout: 500 * time.Millisecond})
+	var endedAt time.Time
+	srv.Group("").Get("/slow", func(c *httpserver.Ctx) error {
+		<-c.Context().Done()
+		endedAt = time.Now()
+		return nil
+	})
+	base := startServer(t, srv)
+
+	start := time.Now()
+	res, err := get(freshClient(t), base+"/slow")
+
+	// An EOF here is the bug: the handler ran past the server's write deadline and the connection was cut.
+	if err != nil {
+		t.Fatalf("GET /slow: %v, want the 504 answer", err)
+	}
+	if res.Status != 504 || !strings.Contains(res.Body, `"code":9`) {
+		t.Errorf("answer = %+v, want 504 with code 9", res)
+	}
+	if endedAt.Sub(start) >= 500*time.Millisecond {
+		t.Errorf("handler context ended after %v, want before the write deadline", endedAt.Sub(start))
+	}
+	lines := buf.find("http.request.failed")
+	if len(lines) != 1 || lines[0]["status"] != 504.0 || lines[0]["level"] != "ERROR" {
+		t.Errorf("failed lines = %v, want one ERROR with status 504", lines)
+	}
+}
+
+func TestClientHangsUp_Logs499Warn(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{})
+	entered := make(chan struct{}, 1)
+	srv.Group("").Get("/blocked", func(c *httpserver.Ctx) error {
+		entered <- struct{}{}
+		<-c.Context().Done()
+		return c.Context().Err()
+	})
+	base := startServer(t, srv)
+	ctx, hangUp := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/blocked", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = freshClient(t).Do(req) }()
+	<-entered
+
+	hangUp()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for len(buf.find("http.request.failed")) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	lines := buf.find("http.request.failed")
+	if len(lines) != 1 || lines[0]["status"] != 499.0 || lines[0]["level"] != "WARN" {
+		t.Errorf("failed lines = %v, want one WARN with status 499", lines)
+	}
+}
+
+func TestReadTimeout_AlsoBoundsTheHeaders(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{ReadTimeout: 300 * time.Millisecond})
+	startServer(t, srv)
+	conn, err := net.Dial("tcp", srv.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// A request line and one header, and then silence: the headers never end.
+	if _, err := conn.Write([]byte("GET /health HTTP/1.1\r\nHost: x\r\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	_ = conn.SetReadDeadline(start.Add(3 * time.Second))
+	_, err = io.ReadAll(conn)
+
+	// ReadAll ends with a nil error only when the server closed the connection.
+	if err != nil || time.Since(start) > 2*time.Second {
+		t.Errorf("connection closed by the server = %v after %v, want closed near the 300ms read timeout", err == nil, time.Since(start))
+	}
+}
+
+func TestHeaders_OverTheCapAreRefused(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	base := startServer(t, srv)
+	req, err := http.NewRequest("GET", base+"/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Big", strings.Repeat("a", 80<<10))
+
+	res, err := freshClient(t).Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer res.Body.Close()
+
+	// net/http's own answer, in plain text: the request never reached the chain.
+	if res.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Errorf("status = %d, want 431", res.StatusCode)
+	}
 }

@@ -52,7 +52,9 @@ func (c *Ctx) Page(items any, nextPageToken string) error {
 
 func (c *Ctx) answer(status int, env envelope) error {
 	if c.status != 0 {
-		return fault.New(ErrAlreadyAnswered)
+		// Kept on the Ctx too: a handler that ignores this error is still a handler with a bug.
+		c.failed = fault.New(ErrAlreadyAnswered)
+		return c.failed
 	}
 	body, err := json.Marshal(env)
 	if err != nil {
@@ -98,6 +100,9 @@ func answerError(c *Ctx, err error) {
 	c.write(statusOf(kind), data)
 }
 
+// clientClosedRequest is nginx's "client closed request": net/http has no constant.
+const clientClosedRequest = 499
+
 func statusOf(kind fault.Code) int {
 	switch kind {
 	case fault.NotFound:
@@ -115,7 +120,7 @@ func statusOf(kind fault.Code) int {
 	case fault.ResourceExhausted:
 		return http.StatusTooManyRequests
 	case fault.Canceled:
-		return 499 // nginx's "client closed request": net/http has no constant
+		return clientClosedRequest
 	case fault.DeadlineExceeded:
 		return http.StatusGatewayTimeout
 	case fault.Unavailable:
