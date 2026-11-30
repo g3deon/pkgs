@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"cmp"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -56,16 +57,16 @@ func (s *Server) register(method, pattern string, h Handler, builtin bool) {
 	// The router validated each part; the whole can still repeat a parameter across prefix and pattern.
 	segments, reason := parsePattern(pattern)
 	if reason != "" {
-		panic("httpserver: invalid pattern " + pattern + ": " + reason)
+		panic(fmt.Sprintf("httpserver: invalid pattern %q: %s", pattern, reason))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.frozen {
-		panic("httpserver: route " + method + " " + pattern + " registered after the server started")
+		panic(fmt.Sprintf("httpserver: route %s %q registered after the server started", method, pattern))
 	}
 	for _, rt := range s.routes {
 		if rt.method == method && conflicts(rt.segments, segments) {
-			panic("httpserver: route " + method + " " + pattern + " conflicts with " + rt.method + " " + rt.pattern)
+			panic(fmt.Sprintf("httpserver: route %s %q conflicts with %s %q", method, pattern, rt.method, rt.pattern))
 		}
 	}
 	s.routes = append(s.routes, &route{method: method, pattern: pattern, segments: segments, handler: h, builtin: builtin})

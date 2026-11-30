@@ -32,6 +32,9 @@ func (e *engine) test(req *http.Request) (*http.Response, error) {
 	return rec.Result(), nil
 }
 
+// isAbort is net/http's deliberate, quiet abort of a response; the server recovers it silently.
+func isAbort(v any) bool { return v == http.ErrAbortHandler }
+
 // muxPattern: ServeMux reads "/" as "every path", so the root route needs {$} to match only itself.
 func muxPattern(pattern string) string {
 	if pattern == "/" {

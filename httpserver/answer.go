@@ -52,11 +52,13 @@ func (c *Ctx) Page(items any, nextPageToken string) error {
 
 func (c *Ctx) answer(status int, env envelope) error {
 	if c.status != 0 {
-		return fault.New(fault.Internal, "reason", "the request is already answered")
+		return fault.New(ErrAlreadyAnswered)
 	}
 	body, err := json.Marshal(env)
 	if err != nil {
-		return fault.Wrap(err, ErrEncoding, "type", fmt.Sprintf("%T", env.Data))
+		// Kept on the Ctx too: a handler that drops this error and returns nil must not get a 204.
+		c.failed = fault.Wrap(err, ErrEncoding, "type", fmt.Sprintf("%T", env.Data))
+		return c.failed
 	}
 	c.write(status, body)
 	return nil

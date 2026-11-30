@@ -2,6 +2,8 @@ package httpserver_test
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strconv"
 	"strings"
@@ -65,6 +67,27 @@ func TestJSON_SecondAnswer_IsAnError(t *testing.T) {
 	line := oneLine(t, buf)
 	if line["msg"] != "http.request.failed" || line["status"] != 200.0 || line["level"] != "ERROR" {
 		t.Errorf("log = %v, want one ERROR http.request.failed with status 200", line)
+	}
+	if got := group(t, line, "error")["code"]; got != 90113.0 {
+		t.Errorf("error.code = %v, want 90113", got)
+	}
+}
+
+func TestJSON_EncodeFailureThenNil_AnswersTheFailure(t *testing.T) {
+	// A handler that drops the error from c.JSON must not turn a failed answer into a 204.
+	srv, buf := serve(t, func(c *httpserver.Ctx) error {
+		_ = c.JSON(200, make(chan int))
+		return nil
+	})
+
+	wantCode(t, do(t, srv, "GET", "/x", ""), 500, 12)
+
+	line := oneLine(t, buf)
+	if line["msg"] != "http.request.failed" || line["status"] != 500.0 {
+		t.Errorf("log = %v, want one http.request.failed with status 500", line)
+	}
+	if got := group(t, line, "error")["code"]; got != 90109.0 {
+		t.Errorf("error.code = %v, want 90109", got)
 	}
 }
 
@@ -223,6 +246,26 @@ func TestPanic_AnswersInternal(t *testing.T) {
 
 			wantCode(t, do(t, srv, "GET", "/x", ""), 500, 12)
 		})
+	}
+}
+
+func TestPanic_AbortHandler_IsNotAnswered(t *testing.T) {
+	srv, buf := serve(t, func(c *httpserver.Ctx) error { panic(http.ErrAbortHandler) })
+
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		_, _ = srv.Test(httptest.NewRequest("GET", "/x", nil))
+	}()
+
+	// net/http's own quiet abort: the connection is cut and nothing is logged as a panic.
+	if got != http.ErrAbortHandler {
+		t.Errorf("recovered %v, want http.ErrAbortHandler re-panicked", got)
+	}
+	for _, line := range buf.Lines() {
+		if e, ok := line["error"].(map[string]any); ok && e["code"] == 90108.0 {
+			t.Errorf("log %v reports ErrPanic for an abort", line)
+		}
 	}
 }
 

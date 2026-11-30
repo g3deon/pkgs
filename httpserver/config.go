@@ -3,6 +3,7 @@ package httpserver
 import (
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,18 +88,33 @@ func invalidSetting(setting, reason string) error {
 // originReason is "" for an origin that is exactly scheme://host[:port], in lowercase: the form a
 // browser sends in its Origin header, so a later exact comparison can work.
 func originReason(origin string) string {
-	if origin == "*" {
+	if strings.Contains(origin, "*") {
 		return "wildcard"
 	}
 	u, err := url.Parse(origin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		origin != strings.ToLower(origin) || origin != u.Scheme+"://"+u.Host {
+		origin != strings.ToLower(origin) || origin != u.Scheme+"://"+u.Host || !validPort(u) {
 		return "not scheme://host[:port]"
 	}
 	if u.Scheme == "http" && !loopback(u.Hostname()) {
 		return "http outside loopback"
 	}
 	return ""
+}
+
+// validPort accepts no port or one from 1 to 65535. url.Parse takes "host:" and "host:99999", and
+// neither is something a browser sends, so an exact comparison would never match them.
+func validPort(u *url.URL) bool {
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	rest := strings.TrimPrefix(u.Host, host)
+	if rest == "" {
+		return true
+	}
+	port, err := strconv.Atoi(strings.TrimPrefix(rest, ":"))
+	return rest[0] == ':' && err == nil && port >= 1 && port <= 65535
 }
 
 // loopback lets development use http without a stage setting: production hosts are never these.

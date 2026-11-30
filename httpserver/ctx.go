@@ -29,6 +29,8 @@ type Ctx struct {
 	// status is 0 until an answer is written; a second answer is refused and an error returned after
 	// one is only logged, so what the client received is what the log says.
 	status int
+	// failed is an answer that could not be encoded; finish answers it when the handler returns nil.
+	failed error
 }
 
 // Context is canceled when the client goes away.

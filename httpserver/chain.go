@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"runtime/debug"
 	"time"
 	"unicode/utf8"
@@ -41,9 +42,13 @@ func (s *Server) serve(x exchange) {
 }
 
 // guarded is recovery around routing: a panic is an error like any other, with its stack for the log.
+// The engine's own abort is not a failure: it is passed on, so the engine can cut the connection.
 func (s *Server) guarded(c *Ctx) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
+			if isAbort(v) {
+				panic(v)
+			}
 			err = fault.New(ErrPanic, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 		}
 	}()
@@ -84,8 +89,11 @@ func (s *Server) finish(c *Ctx, err error, start time.Time) {
 			level = slog.LevelDebug
 		}
 	}
+	if err == nil && c.failed != nil {
+		err = c.failed
+	}
 	if err == nil && c.status == 0 {
-		c.write(204, nil)
+		c.write(http.StatusNoContent, nil)
 	}
 	if err != nil {
 		answerError(c, err)

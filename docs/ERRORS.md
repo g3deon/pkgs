@@ -68,9 +68,10 @@ Each package lists its codes here when it is designed.
 | `90110` | `ErrInvalidConfig` | `InvalidArgument` | Invalid HTTP server setting | pairs `setting`, `reason` |
 | `90111` | `ErrListen` | `Internal` | Cannot listen on the address | pair `address`; wraps |
 | `90112` | `ErrShutdownTimeout` | `DeadlineExceeded` | The server did not stop in time | pair `timeout` |
+| `90113` | `ErrAlreadyAnswered` | `Internal` | The request is already answered | |
 
 `90101`-`90106` reach clients as they are; `90107`-`90109` reach them as `10` or `12`; `90110`-`90112`
-are startup and shutdown errors that never reach a client.
+are startup and shutdown errors that never reach a client; `90113` is a handler bug (a second answer to one request) and reaches clients as `12`.
 
 ### 902 logger
 

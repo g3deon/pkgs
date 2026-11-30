@@ -539,9 +539,10 @@ Module `901`, added to `docs/ERRORS.md` (`### 901 httpserver`).
 | `90110` | `ErrInvalidConfig` | `InvalidArgument` | Invalid HTTP server setting | pairs `setting`, `reason` |
 | `90111` | `ErrListen` | `Internal` | Cannot listen on the address | pair `address`; wraps |
 | `90112` | `ErrShutdownTimeout` | `DeadlineExceeded` | The server did not stop in time | pair `timeout` |
+| `90113` | `ErrAlreadyAnswered` | `Internal` | The request is already answered | |
 
 `90101`–`90106` reach clients as they are; `90107`–`90109` reach them as `10` or `12`; `90110`–`90112`
-are startup and shutdown errors that never reach a client.
+are startup and shutdown errors that never reach a client; `90113` is a handler bug (a second `c.JSON` or `c.Page` after an answer; the first answer stands, the fault is logged).
 
 ## Files
 
@@ -549,7 +550,7 @@ are startup and shutdown errors that never reach a client.
 httpserver/go.mod          module go.g3deon.com/pkgs/httpserver, go 1.26.0; requires fault, fieldmask
                            (replace ../fault, ../fieldmask until tagged) and the winning engine
 httpserver/doc.go          the package's doc comment and its usage block (see "Examples")
-httpserver/faults.go       the twelve codes
+httpserver/faults.go       the thirteen codes
 httpserver/config.go       Config, its defaults and checks
 httpserver/server.go       Server, New, options, Group, Routes, Test
 httpserver/router.go       Router, Handler, Middleware, patterns and precedence
