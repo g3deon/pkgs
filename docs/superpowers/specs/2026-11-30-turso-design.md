@@ -91,7 +91,8 @@ The same surface as `database/sqlite`, so a program switches engines by its comp
   `fault.New(database.ErrOpen, "panic", <the panic's text>)`, in `Open`'s ping and in `database/sql`'s
   background opener alike.
 - The pool sets no idle time or lifetime, so it never drops to zero connections and the file's lock
-  lasts as long as the `*DB` (with none open, another process could take it).
+  lasts as long as the `*DB` (with none open, another process could take it), except when a ROLLBACK
+  fails: that connection is discarded and the lock is released until the pool opens another.
 - **The dialect:** `Name` `"turso"`, `Placeholder` `"?"`, `Classify` below. It implements
   `database.MigrationGuard`: `PRAGMA foreign_keys=OFF` before, the check below in the transaction,
   `PRAGMA foreign_keys=ON` after (`database` discards the connection if that fails).

@@ -4,8 +4,10 @@ package turso_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,6 +133,80 @@ func TestInTx_ContextEndsInside_FileStaysLocked(t *testing.T) {
 	}
 	if err := db.Ping(context.Background()); err != nil {
 		t.Errorf("Ping() after the context ended: %v", err)
+	}
+}
+
+// endingContext reports its own end through Err after a number of calls, and never through Done, so
+// database/sql starts no watcher of its own: the driver is the only one to see it end, at whichever
+// of its checks the count falls on.
+type endingContext struct {
+	context.Context
+	left atomic.Int64
+}
+
+func (c *endingContext) Err() error {
+	if c.left.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// The driver checks the context again after BEGIN IMMEDIATE has run, so the context can end with the
+// connection already inside the transaction and holding the write lock. The connection must not go
+// back to the pool like that: the next transaction would fail with "cannot start a transaction within
+// a transaction". The count is not known to be the same in every driver version, so each one that
+// ends the context around the BEGIN is tried; the later ones end it after the transaction began.
+func TestInTx_ContextEndsAfterBegin_ConnectionLeftClean(t *testing.T) {
+	for calls := range 8 {
+		t.Run(fmt.Sprintf("after %d checks", calls), func(t *testing.T) {
+			db := openSchema(t)
+			ctx := &endingContext{Context: context.Background()}
+			ctx.left.Store(int64(calls))
+
+			_ = db.InTx(ctx, func(ctx context.Context) error {
+				_, err := db.Exec(ctx, orgs.Insert(), qb.M{"id": 1})
+				return db.Wrap(err)
+			})
+
+			err := db.InTx(context.Background(), func(ctx context.Context) error {
+				_, err := db.Exec(ctx, orgs.Insert(), qb.M{"id": 2})
+				return db.Wrap(err)
+			})
+			if err != nil {
+				t.Errorf("InTx() after the context ended: error = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// A context canceled by fn itself, between two statements, rolls the transaction back and leaves the
+// connection usable.
+func TestInTx_ContextCanceledInsideFn_RollsBackConnectionUsable(t *testing.T) {
+	db := openSchema(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := db.InTx(ctx, func(ctx context.Context) error {
+		if _, err := db.Exec(ctx, orgs.Insert(), qb.M{"id": 1}); err != nil {
+			return db.Wrap(err)
+		}
+		cancel()
+		_, err := db.Exec(ctx, orgs.Insert(), qb.M{"id": 2})
+		return db.Wrap(err)
+	})
+
+	if err == nil {
+		t.Fatal("InTx() = nil, want the context's error")
+	}
+	var n int
+	if err := db.QueryRow(context.Background(), qb.Raw("SELECT count(*) FROM orgs"), nil).Scan(&n); err != nil || n != 0 {
+		t.Errorf("count(*) FROM orgs = %d, %v, want 0 (rolled back)", n, err)
+	}
+	if err := db.InTx(context.Background(), func(ctx context.Context) error {
+		_, err := db.Exec(ctx, orgs.Insert(), qb.M{"id": 3})
+		return db.Wrap(err)
+	}); err != nil {
+		t.Errorf("InTx() after the context ended: error = %v, want nil", err)
 	}
 }
 

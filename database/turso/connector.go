@@ -93,6 +93,12 @@ func (c *poolConn) Begin() (driver.Tx, error) {
 // between, and the busy timeout would not help. opts are ignored: database never passes any.
 func (c *poolConn) BeginTx(ctx context.Context, _ driver.TxOptions) (driver.Tx, error) {
 	if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE", nil); err != nil {
+		// The driver checks the context again after the statement ran, so an error can come back with
+		// the transaction begun and the write lock held; database/sql would return the connection to the
+		// pool like that. Rolling back outside ctx, which has ended, fails when no transaction began,
+		// and that is ignored. The connection is not marked broken: a busy or canceled BEGIN is not a
+		// reason to discard it.
+		_, _ = c.ExecContext(context.Background(), "ROLLBACK", nil)
 		return nil, err
 	}
 	return &tx{conn: c}, nil
