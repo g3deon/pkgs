@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"net/url"
-	"slices"
 
 	"go.g3deon.com/pkgs/fault"
 )
@@ -25,10 +24,10 @@ func originSet(list []string) map[string]struct{} {
 func (s *Server) checkOrigin(c *Ctx) (handled bool, err error) {
 	origin := c.x.header("Origin")
 	_, allowed := s.origins[origin]
-	if origin != "" {
-		// The answer depends on Origin whether or not it is allowed: a cache must not hand one
-		// origin's answer to another.
-		c.x.setHeader("Vary", "Origin")
+	if len(s.origins) > 0 {
+		// On every answer, with or without an Origin: a cache that stored one without
+		// Access-Control-Allow-Origin must not hand it to an allowed origin.
+		c.x.addHeader("Vary", "Origin")
 	}
 	if allowed {
 		c.x.setHeader("Access-Control-Allow-Origin", origin)
@@ -55,7 +54,11 @@ func crossOrigin(origin string) error {
 }
 
 func writes(method string) bool {
-	return slices.Contains([]string{"POST", "PUT", "PATCH", "DELETE"}, method)
+	switch method {
+	case "POST", "PUT", "PATCH", "DELETE":
+		return true
+	}
+	return false
 }
 
 // crossSite is the rule of Go's http.CrossOriginProtection, written here because the engine may not

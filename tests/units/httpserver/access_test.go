@@ -33,6 +33,80 @@ func bearer(calls *int) httpserver.Authenticator {
 	}
 }
 
+// canCalls counts Can calls on a nil *lookedUp, which would be a nil dereference in a real project.
+var canCalls int
+
+// lookedUp is what a project's lookup returns: a pointer, nil for "no credential".
+type lookedUp struct{ perms []string }
+
+func (u *lookedUp) Can(permission string) bool {
+	canCalls++
+	return slices.Contains(u.perms, permission)
+}
+
+func lookup(token string) (*lookedUp, error) {
+	if token == "" {
+		return nil, nil
+	}
+	return &lookedUp{[]string{"orders.read"}}, nil
+}
+
+// typedNil is an Authenticator written as `return lookup(token)`: no credential becomes a non-nil
+// Principal that holds a nil pointer.
+func typedNil(c *httpserver.Ctx) (httpserver.Principal, error) {
+	return lookup(c.Header("Authorization"))
+}
+
+func TestAuth_TypedNilPrincipal_IsAnonymous(t *testing.T) {
+	tests := []struct {
+		name  string
+		guard httpserver.Middleware
+	}{
+		{"Authenticated", httpserver.Authenticated()},
+		{"Require", httpserver.Require("orders.read")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			canCalls = 0
+			srv, _ := newServer(t, httpserver.Config{}, httpserver.WithAuthenticator(typedNil))
+			srv.Group("", tt.guard).Post("/feedback", func(c *httpserver.Ctx) error { return nil })
+
+			res := do(t, srv, "POST", "/feedback", "")
+
+			wantCode(t, res, 401, 90104)
+			if canCalls != 0 {
+				t.Errorf("Can ran %d times on a nil pointer, want 0", canCalls)
+			}
+		})
+	}
+}
+
+func TestAuth_TypedNilPrincipal_PrincipalIsNil(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{}, httpserver.WithAuthenticator(typedNil))
+	srv.Group("").Get("/open", func(c *httpserver.Ctx) error {
+		return c.JSON(200, c.Principal() == nil)
+	})
+
+	res := do(t, srv, "GET", "/open", "")
+
+	if res.Status != 200 || string(res.Env.Data) != "true" {
+		t.Errorf("answer = %d %q, want 200 with data true: a typed nil is no principal", res.Status, res.Body)
+	}
+}
+
+func TestAuth_TypedNilPrincipal_RealOneStays(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{}, httpserver.WithAuthenticator(typedNil))
+	srv.Group("", httpserver.Require("orders.read")).Get("/orders", func(c *httpserver.Ctx) error {
+		return c.JSON(200, "ok")
+	})
+
+	res := do(t, srv, "GET", "/orders", "", "Authorization", "Bearer x")
+
+	if res.Status != 200 {
+		t.Errorf("status = %d, want 200 (body %q)", res.Status, res.Body)
+	}
+}
+
 func TestAuth_AnonymousPassesWithoutGuard(t *testing.T) {
 	srv, _ := newServer(t, httpserver.Config{}, httpserver.WithAuthenticator(bearer(nil)))
 	srv.Group("").Get("/open", func(c *httpserver.Ctx) error {
@@ -166,13 +240,16 @@ func TestAuth_NotRunOnHealth(t *testing.T) {
 	srv, _ := newServer(t, httpserver.Config{}, httpserver.WithAuthenticator(bearer(&calls)))
 
 	for _, path := range []string{"/health", "/ready"} {
-		if res := do(t, srv, "GET", path, "", "Authorization", "Bearer bad"); res.Status != 200 {
-			t.Errorf("GET %s = %d, want 200 (body %q)", path, res.Status, res.Body)
-		}
-	}
+		t.Run(path, func(t *testing.T) {
+			res := do(t, srv, "GET", path, "", "Authorization", "Bearer bad")
 
-	if calls != 0 {
-		t.Errorf("the authenticator ran %d times on /health and /ready, want 0", calls)
+			if res.Status != 200 {
+				t.Errorf("GET %s = %d, want 200 (body %q)", path, res.Status, res.Body)
+			}
+			if calls != 0 {
+				t.Errorf("the authenticator ran %d times, want 0", calls)
+			}
+		})
 	}
 }
 

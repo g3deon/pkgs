@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -148,6 +149,51 @@ func TestCORS_Headers_OnErrorAnswers(t *testing.T) {
 				t.Errorf("Access-Control-Allow-Origin = %q, want %q: a browser could not read the error", got, appOrigin)
 			}
 		})
+	}
+}
+
+func TestCORS_VaryOnEveryAnswer(t *testing.T) {
+	tests := []struct {
+		name        string
+		giveHeaders []string
+	}{
+		{"allowed origin", []string{"Origin", appOrigin}},
+		{"refused origin", []string{"Origin", evilOrigin}},
+		{"no origin", nil},
+	}
+	srv, _ := serveOrigins(t, appOrigins())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := do(t, srv, "GET", "/orders/1", "", tt.giveHeaders...)
+
+			if !slices.Contains(res.Header.Values("Vary"), "Origin") {
+				t.Errorf("Vary = %v, want Origin among them", res.Header.Values("Vary"))
+			}
+		})
+	}
+}
+
+func TestCORS_NoOriginsConfigured_NoVary(t *testing.T) {
+	srv, _ := serveOrigins(t, nil)
+
+	res := do(t, srv, "GET", "/orders/1", "", "Origin", appOrigin)
+
+	if got := res.Header.Values("Vary"); len(got) != 0 {
+		t.Errorf("Vary = %v, want none: nothing here depends on Origin", got)
+	}
+}
+
+func TestCORS_Vary_KeptWhenAHandlerAddsItsOwn(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{Origins: appOrigins()})
+	srv.Group("").Get("/x", func(c *httpserver.Ctx) error {
+		c.SetHeader("Vary", "Accept-Language")
+		return c.JSON(200, "ok")
+	})
+
+	res := do(t, srv, "GET", "/x", "")
+
+	if got := res.Header.Values("Vary"); !slices.Contains(got, "Origin") || !slices.Contains(got, "Accept-Language") {
+		t.Errorf("Vary = %v, want both Origin and Accept-Language", got)
 	}
 }
 

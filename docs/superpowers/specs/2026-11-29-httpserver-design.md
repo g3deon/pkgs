@@ -325,6 +325,8 @@ that `UpdateMask` leaves a nil parent nil and does not panic; the package's doc 
   reads what it needs from `c` (`c.Header("Authorization")`); no credential is `nil, nil`
   (anonymous); a bad one is the project's fault (an `Unauthenticated` code of its own module), which
   is answered like any error. Without `WithAuthenticator` every caller is anonymous.
+- A nil `Principal`, or one holding a nil pointer, map, slice, function or channel (`return lookup(token)`
+  with a `*User` that is nil for "no credential"), is anonymous.
 - `Authenticated()`: anonymous is `ErrUnauthenticated` (`401`).
 - `Require(p)`: anonymous is `ErrUnauthenticated`; `!Principal().Can(p)` is `ErrPermissionDenied`
   (`403`, pair `permission`).
@@ -343,14 +345,19 @@ that `UpdateMask` leaves a nil parent nil and does not panic; the package's doc 
   `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE`,
   `Access-Control-Allow-Headers: Authorization, Content-Type`, `Access-Control-Max-Age: 600`,
   `Vary: Origin`; any other origin is `ErrCrossOrigin` (`403`).
-- **Any request with an allowed `Origin`** gets `Access-Control-Allow-Origin`, `Vary: Origin` and
+- **Any request with an allowed `Origin`** gets `Access-Control-Allow-Origin` and
   `Access-Control-Expose-Headers: X-Request-ID, Retry-After, Location`. No
   `Access-Control-Allow-Credentials`: tokens travel in headers, not cookies.
+- **`Vary: Origin` is on every answer** when `Config.Origins` is not empty, with or without an `Origin`
+  header, so a cache never hands an answer without `Access-Control-Allow-Origin` to an allowed origin.
+  It is added, not set: `Ctx.SetHeader("Vary", ...)` also adds, so a handler's own `Vary` keeps it.
 - **Cross-site writes** (`POST`, `PUT`, `PATCH`, `DELETE`) are refused with `ErrCrossOrigin` when
   `Sec-Fetch-Site` is present and neither `same-origin` nor `none`, or when it is absent and `Origin`
   is present and its host differs from `Host`, unless `Origin` is allowed. A request with neither
   header (the CLI, curl, another service) passes. This is the rule of Go's
   `http.CrossOriginProtection`, written here because the engine may not be `net/http`.
+- Behind a proxy that rewrites `Host`, the `Origin`-versus-`Host` fallback refuses writes from
+  browsers that send no `Sec-Fetch-Site`: the proxy must keep the client's `Host`.
 - The fault's pair `origin` is cut to 256 bytes.
 
 ### Client address

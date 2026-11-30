@@ -1,6 +1,10 @@
 package httpserver
 
-import "go.g3deon.com/pkgs/fault"
+import (
+	"reflect"
+
+	"go.g3deon.com/pkgs/fault"
+)
 
 // Principal is the caller as the project defines it: services put a user ID and permissions behind
 // it, Atta a named token. A handler takes it back with a type assertion.
@@ -10,7 +14,9 @@ type Principal interface{ Can(permission string) bool }
 // (anonymous); a bad one is the project's own Unauthenticated fault, answered like any error.
 type Authenticator func(c *Ctx) (Principal, error)
 
-// WithAuthenticator sets how callers are identified. Without it every caller is anonymous.
+// WithAuthenticator sets how callers are identified. Without it every caller is anonymous. A nil
+// Principal, or an interface holding a nil pointer, map, slice, function or channel (what `return
+// lookup(token)` gives when lookup returns a nil *User), counts as no principal: Principal() is nil.
 func WithAuthenticator(a Authenticator) Option {
 	return func(o *options) { o.auth = a }
 }
@@ -55,6 +61,21 @@ func (s *Server) authenticate(c *Ctx) error {
 	if err != nil {
 		return err
 	}
-	c.principal = p
+	if !isNil(p) {
+		c.principal = p
+	}
 	return nil
+}
+
+// isNil is true for a nil interface and for one holding a nil of a kind that can be nil: calling a
+// method on it would find no caller there, so the guards must not take it for one.
+func isNil(p Principal) bool {
+	if p == nil {
+		return true
+	}
+	switch v := reflect.ValueOf(p); v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
 }

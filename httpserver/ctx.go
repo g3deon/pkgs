@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"io"
+	"strings"
 )
 
 // exchange is one request and its response as the engine sees them. It is the only door to the
@@ -16,6 +17,8 @@ type exchange interface {
 	// host is the request's Host: what the client addressed, for comparing with an Origin.
 	host() string
 	setHeader(name, value string)
+	// addHeader keeps the values already set under name.
+	addHeader(name, value string)
 	query(name string) string
 	// param is the percent-decoded value of a path parameter of the matched route.
 	param(name string) string
@@ -59,8 +62,15 @@ func (c *Ctx) Query(name string) string { return c.x.query(name) }
 
 func (c *Ctx) Header(name string) string { return c.x.header(name) }
 
-// SetHeader sets a response header; it has no effect once an answer is written.
-func (c *Ctx) SetHeader(name, value string) { c.x.setHeader(name, value) }
+// SetHeader sets a response header; it has no effect once an answer is written. Vary is the one
+// header it adds to instead of replacing, so a handler's own Vary does not drop the chain's.
+func (c *Ctx) SetHeader(name, value string) {
+	if strings.EqualFold(name, "Vary") {
+		c.x.addHeader(name, value)
+		return
+	}
+	c.x.setHeader(name, value)
+}
 
 // CorrelationID is the request's generated ID, also its X-Request-ID answer header and its log key.
 func (c *Ctx) CorrelationID() string { return c.id }
