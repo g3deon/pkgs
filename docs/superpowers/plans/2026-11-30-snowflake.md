@@ -25,6 +25,22 @@
 - Files `snake_case.go`; comments say why; English; no README outside the root and `docs/`.
 - Every test run uses `-race`. `just check` from the repository root passes at the end of every task.
 
+### Pre-flight rulings (2026-11-30)
+
+The controller's conflict scan; the spec and its "Founder decisions" bind where the plan differs. Each ruling adds to the text it names; nothing above is removed.
+
+- **P1, Task 3's scope.** "Task 3 may change only `snowflake/generator.go` (and the test named in its Step 6)" is narrower than Task 3's own Files list and Step 6. Task 3's Files list governs: always the bench module and the design's "Results" section; only if bwmarrin wins, also `snowflake/generator.go`, `snowflake/go.mod`, `snowflake/doc.go`, `tests/units/snowflake/generator_test.go` and the design's Intent, "Generation" and "Calls made by the lead engineer".
+- **P2, bwmarrin's version.** v0.3.0 is pinned (spec, Global Constraints). If `go list -m -versions` shows a newer one, record it in "Results" and report it to the controller; do not adopt it (Task 3 Step 1's "and use it" is overruled).
+- **P3, exact times.** "synctest bubbles ... are the only place a test asserts an exact time" covers times read from the clock. Decoding a fixed ID (`TestID_TimeAndNode`, `ExampleParse`) asserts its exact time outside a bubble, as specified.
+- **P4, literal expectations.** "every other value derives from them" means no second declaration of the epoch or the example ID. The literal dates and error texts Tasks 1 and 2 give (`2010-11-04T01:42:54.657Z`, `2080-07-10T17:30:30.208Z`, `"90503 ... now=2000-01-01T00:00:00Z ..."`) stay literal: they are the spec's values (checked by the controller), and recomputing them with the code's own arithmetic would prove nothing.
+- **P5, table names.** Every table has a `name string` first field passed to `t.Run`, as `tests/units/*` do (`golang-testing` rule 1), e.g. `"empty"`, `"full-width digit"`, `"one MiB of digits"`; the give text is never the subtest name (it may be empty or 1 MiB).
+- **P6, `t.Parallel`.** Top-level tests and table subtests that share no state call `t.Parallel()`, as `tests/units/*` do. Never call it on the `t` a `synctest.Test` bubble passes (unsupported there); the outer test may.
+- **P7, discarded errors.** `gen, _ :=` and `next, _ =` in the sketches are shorthand: tests check the error (`t.Fatal`), benchmarks too (`b.Fatal`); gates print `FAIL <why>` instead of failing.
+- **P8, `errors.As` or `errors.AsType`.** Either is accepted for `*json.UnmarshalTypeError` (the repository uses `errors.As`; Go 1.26 has `AsType`).
+- **P9, mandated shapes reviewers do not flag.** `TestGates` never fails (spec: gates report, `just bench` reads them); `NextContended` is a `b.N` loop (the plan's stated exception to `b.Loop`); `doc.go`'s usage block repeats `Example` (spec: "copied from Example").
+- **P10, Go skills the spec overrides.** `New(cfg Config)` with no functional options; `Next` sleeps while holding the mutex (spec: the mutex is held for the whole call); `Next` panics past 2080 (spec: the port has no error); fault messages are capitalized (`fault`'s convention); no `goleak` (the package starts no goroutine and the tests add no dependency); faults, never `fmt.Errorf`.
+- **P11** (one `ErrClock` helper for `New` and `Next`) is written in Task 2 Step 4; **P12** (bwmarrin's range check) in Task 3 Step 6.
+
 ## Review Focus
 
 - A browser sending `{"id": 2127372066616274945}` (a number it may already have rounded): refused as a type error, never accepted (Task 1 `TestID_UnmarshalJSON_Refusals`).
@@ -97,6 +113,8 @@ func TestID_Database(t *testing.T)
 // var n sql.Null[snowflake.ID]
 // n.Scan(int64(5)) → nil, n.V == 5, n.Valid; n.Scan([]byte("6")) → nil, n.V == 6
 ```
+
+Pre-flight rulings P3, P4, P5, P6 and P8 apply to these tests (Global Constraints).
 
 - [ ] **Step 3: Run and see them fail**
 
@@ -183,6 +201,8 @@ func TestNext_Concurrent_UniqueAndIncreasing(t *testing.T)
 // every ID's Time() within [before.Truncate(ms) - 1ms, after + 1ms], before/after read around the run
 ```
 
+Pre-flight rulings P4, P5, P6 and P7 apply to these tests (Global Constraints).
+
 - [ ] **Step 2: Write `example_test.go`**
 
 ```go
@@ -237,6 +257,8 @@ return now<<timeShift | g.node<<sequenceBits | g.sequence
 
 (This body and the Step 1 bubble tests were run in a probe on 2026-11-30: all pass under `-race`.) `doc.go` gets the `Example` body as its usage block.
 
+Pre-flight ruling P11 (2026-11-30): "same three pairs as New" is not written twice. One unexported helper in `generator.go` takes the time to report as `now` and returns the `ErrClock` fault with `now`, `from` and `until`, each `UTC().Format(time.RFC3339Nano)`. `New` passes `start`; `Next`'s panic passes `g.epoch.Add(time.Duration(now) * time.Millisecond)`, the anchor's time, never a fresh `time.Now()` (the wall clock is not read again after `New`). The body above is otherwise kept as written.
+
 - [ ] **Step 5: Run and see them pass**
 
 Run: `cd tests/units/snowflake && go test -race -count=1 ./...`
@@ -265,6 +287,8 @@ git commit -m "feat(snowflake): the generator"
 `benchkit.Candidate` is `struct{ Name string; New func(node int) (next func() int64, err error); Parse func(string) (int64, error); Format func(int64) string }`, with `const EpochMillis = 1288834974657`. The `pkgs` candidate wraps `snowflake.New(snowflake.Config{Node: node})`, `snowflake.Parse`, `snowflake.ID(v).String()`. The `bwmarrin` candidate wraps `bw.NewNode(int64(node))` and `int64(n.Generate())`, `bw.ParseString`, `bw.ID(v).String()`; it never assigns `bw.Epoch`, `bw.NodeBits` or `bw.StepBits`.
 
 - [ ] **Step 1: Create the module.** `go get github.com/bwmarrin/snowflake@v0.3.0`, the two `replace` lines, `go mod tidy`; confirm `go list -m -versions github.com/bwmarrin/snowflake` still ends at `v0.3.0` (record a newer one if it appeared, and use it).
+
+Pre-flight ruling P2 (2026-11-30): stay on v0.3.0; a newer version is recorded in "Results" and reported to the controller, not used. P7 and P9 apply to this module.
 
 - [ ] **Step 2: Write `RunGates(t *testing.T, c Candidate)`**, called by each package's `TestGates`, printing `gate <candidate> <name>: pass` or `gate <candidate> <name>: FAIL <why>` with `fmt.Fprintf(t.Output(), ...)`, never failing the test:
 
@@ -299,6 +323,8 @@ git commit -m "feat(snowflake): the generator"
 - [ ] **Step 5: Pick the winner by the design's rule** (every gate passed; lowest geometric mean of median `ns/op` of `Next` and `NextContended`; within 10% `pkgs` wins). Record under "Results": date, machine, Go version, bwmarrin's version, every gate and finding line per candidate, a table of median `ns/op` · `B/op` · `allocs/op` per benchmark and candidate, the two scores, and the winner.
 
 - [ ] **Step 6: Only if bwmarrin wins:** `generator.go` keeps `New`'s node and clock checks, then holds a `*bw.Node` from `bw.NewNode(int64(cfg.Node))` and `Next` returns `int64(n.Generate())`, after checking the millisecond against `maxMillis` as before; `snowflake/go.mod` requires `github.com/bwmarrin/snowflake v0.3.0`; `doc.go` names it. bwmarrin spins at exhaustion, which never returns inside a synctest bubble, so `TestNext_SequenceExhausted_NextMillisecond` is replaced by `TestNext_SequenceExhausted_RealClock` (real clock: 50 000 IDs on one goroutine, strictly increasing, at most 4096 per millisecond). Every other test stays unchanged and passes. In the design, "Generation" and "Calls made by the lead engineer" say the generator spins on exhaustion (bwmarrin's), not sleeps, and the Intent names bwmarrin as the library under the generator.
+
+Pre-flight ruling P12 (2026-11-30): "checking the millisecond against `maxMillis` as before" means checking the ID bwmarrin returned, under no lock of ours: bwmarrin shifts a millisecond past 2^41 − 1 into bit 63, so a negative ID is past the range and `Next` panics with the P11 helper's `ErrClock` fault, its `now` from `New`'s own anchor (`g.epoch`, still kept). P1 lists the files this step may change.
 
 - [ ] **Step 7: `just check` passes; commit**
 

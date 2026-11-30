@@ -198,9 +198,73 @@ Findings (recorded, not scored): `NextSaturated` (tight loop: IDs per second at 
 goroutine: a spinning wait reads near 1, a sleeping one well below).
 
 **The winner** is the gate-passing candidate with the lowest geometric mean of median `ns/op` of
-`Next` and `NextContended` (`just bench snowflake`, `-count 5`). Within 10% the standard library wins
-(no module in a consumer's `go.sum`, no package globals). The library chosen can be replaced later
+`Next` and `NextContended` (`just bench snowflake`, `-count 5`). The standard library wins when the
+median, over three runs one after another, of pkgs' score ÷ bwmarrin's is at most 1.10 (no module in
+a consumer's `go.sum`, no package globals); the founder's ruling, 2026-11-30. The library chosen can be replaced later
 only by a benchmark that shows the gain, and the API does not change.
+
+### Results
+
+Measured 2026-11-30 on an Apple M5 (darwin/arm64, 10 cores), Go 1.26.0, `bwmarrin/snowflake` v0.3.0
+(still the latest: `go list -m -versions` ends at v0.3.0). The module is `tests/bench/snowflake`; it
+imports the core module itself.
+
+**Gates and findings** (`TestGates`, the same lines in all three runs unless noted):
+
+```
+gate pkgs unique_increasing: pass          gate bwmarrin unique_increasing: pass
+gate pkgs rate_and_time: pass              gate bwmarrin rate_and_time: pass
+gate pkgs layout: pass                     gate bwmarrin layout: pass
+gate pkgs epoch_local: pass                gate bwmarrin epoch_local: pass
+finding pkgs exhaustion_cpu: 0.14, 0.18, 0.14      finding bwmarrin exhaustion_cpu: 1.00, 0.84, 1.00
+```
+
+Every gate passed for both candidates (bwmarrin's `epoch_local` passes only because the design's epoch
+is its default). `exhaustion_cpu` confirms the reading of the source: bwmarrin spins at exhaustion, this
+generator sleeps.
+
+**Medians** of `just bench snowflake` (`-count 5`), run 1; the scored benchmarks of runs 2 and 3 follow
+the table. `B/op` and `allocs/op` are 0 for every `Next` benchmark.
+
+| Benchmark | pkgs ns/op | bwmarrin ns/op | B/op · allocs/op (both) |
+|---|---|---|---|
+| `Next` (scored) | 20.70 | 17.33 | 0 · 0 |
+| `NextContended` (scored) | 82.36 | 79.70 | 0 · 0 |
+| `NextSaturated` (finding) | 247.5 | 244.0 | 0 · 0 |
+| `NextParallelSaturated` (finding) | 244.4 | 244.0 | 0 · 0 |
+| `Parse` (finding) | 24.71 | 18.64 | 0 · 0 |
+| `Format` (finding) | 17.11 | 17.14 | 24 · 1 |
+
+Both saturated ones sit at the cap of 4096 IDs per millisecond (about 244 ns an ID), so neither
+generator is slower where it matters when IDs are demanded faster than the format allows.
+
+Scored medians of the three clean runs, ns/op (Next, NextContended):
+
+| Run | pkgs Next | pkgs NextContended | bwmarrin Next | bwmarrin NextContended |
+|---|---|---|---|---|
+| 1 | 20.70 | 82.36 | 17.33 | 79.70 |
+| 2 | 20.63 | 81.27 | 18.02 | 80.26 |
+| 3 | 20.65 | 81.21 | 18.64 | 79.53 |
+
+**Scores** (geometric mean of the medians of `Next` and `NextContended`), three runs one after another
+(load average 1.5 to 3.6):
+
+| Run | pkgs | bwmarrin | pkgs ÷ bwmarrin | bwmarrin ÷ pkgs |
+|---|---|---|---|---|
+| 1 | 41.29 | 37.16 | 1.111 | 0.900 |
+| 2 | 40.95 | 38.03 | 1.077 | 0.929 |
+| 3 | 40.95 | 38.50 | 1.064 | 0.940 |
+
+Three earlier runs, while the disk was almost full and another Go process ran, gave 1.118, 1.25 and
+1.09; they were set aside after their results were seen, so they are recorded here and decide nothing.
+(The one of them kept in full, 41.82 against 37.40, has pkgs `NextContended` samples of 81 to 88 ns;
+in the three clean runs they all fall between 78 and 83 ns.)
+
+**Verdict: the standard library wins.** By the rule above (the founder's ruling, 2026-11-30, made
+after these results were seen): the median of pkgs ÷ bwmarrin over the three clean runs is 1.077, at
+most 1.10. bwmarrin is faster in `Next` by about 10 to 16% and in `NextContended` by about 1 to 3%,
+some 3 ns an ID against the 244 ns an ID the format's cap allows. Every gate passes for both
+candidates in every run. `snowflake/` stays as Task 2 wrote it, with no dependency.
 
 ## Fault codes
 
@@ -261,7 +325,8 @@ No `justfile`, `CLAUDE.md` or other module changes.
 - No `Sequence()`, no `FromTime` (lowest ID at a time, for time-range queries), no base32/58: add
   them when a service needs them.
 - The benchmark imports the core as the standard-library candidate; scored only on generation below
-  the cap; within 10% the standard library wins.
+  the cap; the standard library wins when the median of pkgs ÷ bwmarrin over three runs is at
+  most 1.10 (the founder's ruling).
 - Fault kinds: `ErrClock` is `Internal` (the system's clock, not the caller's mistake).
 
 ## Questions for the founder
@@ -299,3 +364,5 @@ No `justfile`, `CLAUDE.md` or other module changes.
 2. Node (a): `required:"true"` with `env` and `yaml` tags; `node: 0` in dev and test, `SNOWFLAKE_NODE`
    per process in production. The exception to the three-stage-files rule is to be written in the
    `tools` repository's guide (`infrastructure.md`), outside this repository.
+3. Benchmark protocol (2026-11-30, after the results were seen): the median of three runs of
+   pkgs ÷ bwmarrin decides, at most 1.10 for the standard library. It wins (1.077).
