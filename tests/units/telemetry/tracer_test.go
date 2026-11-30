@@ -41,6 +41,7 @@ func onlyEnded(t *testing.T, rec *tracetest.SpanRecorder) sdktrace.ReadOnlySpan 
 }
 
 func TestTracer_Start_NameScopeAndAttributes(t *testing.T) {
+	t.Parallel()
 	tracer, rec := newRecordedTracer("orders")
 
 	_, span := tracer.Start(context.Background(), "orders.createOrder", "orderID", 42, "paid", true)
@@ -63,6 +64,7 @@ func TestTracer_Start_NameScopeAndAttributes(t *testing.T) {
 }
 
 func TestTracer_Start_ChildOfSpanInContext(t *testing.T) {
+	t.Parallel()
 	tracer, rec := newRecordedTracer("orders")
 
 	ctx1, parent := tracer.Start(context.Background(), "a")
@@ -84,6 +86,7 @@ func TestTracer_Start_ChildOfSpanInContext(t *testing.T) {
 }
 
 func TestSpan_Set_AddsAttributes(t *testing.T) {
+	t.Parallel()
 	tracer, rec := newRecordedTracer("orders")
 
 	_, span := tracer.Start(context.Background(), "a")
@@ -97,6 +100,7 @@ func TestSpan_Set_AddsAttributes(t *testing.T) {
 }
 
 func TestSpan_Err(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		giveErr         error
@@ -143,6 +147,7 @@ func TestSpan_Err(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			tracer, rec := newRecordedTracer("orders")
 
 			_, span := tracer.Start(context.Background(), "a")
@@ -177,6 +182,7 @@ func TestSpan_Err(t *testing.T) {
 }
 
 func TestSpan_Err_Nil(t *testing.T) {
+	t.Parallel()
 	tracer, rec := newRecordedTracer("orders")
 
 	_, span := tracer.Start(context.Background(), "a")
@@ -198,6 +204,7 @@ func TestSpan_Err_Nil(t *testing.T) {
 }
 
 func TestSpan_Err_DoesNotEnd(t *testing.T) {
+	t.Parallel()
 	tracer, rec := newRecordedTracer("orders")
 
 	_, span := tracer.Start(context.Background(), "a")
@@ -212,6 +219,7 @@ func TestSpan_Err_DoesNotEnd(t *testing.T) {
 }
 
 func TestTracer_ZeroAndNil_NoOp(t *testing.T) {
+	t.Parallel()
 	var zero telemetry.Tracer
 	tests := []struct {
 		name   string
@@ -222,6 +230,7 @@ func TestTracer_ZeroAndNil_NoOp(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, span := tt.tracer.Start(context.Background(), "a", "k", 1)
 			if ctx == nil {
 				t.Fatal("Start returned a nil context")
@@ -236,6 +245,7 @@ func TestTracer_ZeroAndNil_NoOp(t *testing.T) {
 	}
 
 	t.Run("zero span", func(t *testing.T) {
+		t.Parallel()
 		var s telemetry.Span
 		s.Set("a", 1)
 		s.End()

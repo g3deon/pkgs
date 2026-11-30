@@ -18,6 +18,7 @@ type valuer struct{}
 func (valuer) LogValue() slog.Value { return slog.StringValue("resolved") }
 
 func TestStart_ArgsToAttributes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		giveArgs []any
@@ -58,6 +59,7 @@ func TestStart_ArgsToAttributes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			tracer, rec := newRecordedTracer("orders")
 
 			_, span := tracer.Start(context.Background(), "a", tt.giveArgs...)
