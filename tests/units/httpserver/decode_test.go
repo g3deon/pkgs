@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"encoding/json"
 	"maps"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -397,5 +398,18 @@ func TestQueryInt_Refused(t *testing.T) {
 				t.Errorf("fields = %v, want %v", res.Env.Error.Fields, want)
 			}
 		})
+	}
+}
+
+// Fiber reads BodyLimit as an int and falls back to its own 4 MiB default when it is not positive,
+// so a limit near the top of int64 must not overflow into one.
+func TestDecode_HugeBodyLimit_DoesNotOverflow(t *testing.T) {
+	srv, _ := serveDecode(t, httpserver.Config{BodyLimit: math.MaxInt64})
+	body := `{"name":"` + strings.Repeat("a", 5<<20) + `"}`
+
+	res := do(t, srv, "POST", "/x", body, "Content-Type", jsonType)
+
+	if res.Status != 200 {
+		t.Errorf("a 5 MiB body under a limit of MaxInt64: status = %d, want 200 (body %.80q)", res.Status, res.Body)
 	}
 }

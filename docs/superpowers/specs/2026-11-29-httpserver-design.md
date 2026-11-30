@@ -1,6 +1,6 @@
 # httpserver: design
 
-Status: approved by the founder, 2026-11-29. A client hanging up is a benchmark finding, not a gate; statuses come only from fault kinds (no 405/413/415); uploads are JSON (founder).
+Status: approved by the founder, 2026-11-29; the engine is Fiber v3, by the founder's choice the same day. A client hanging up is a benchmark finding, not a gate (and on Fiber it does not cancel the handler); statuses come only from fault kinds (no 405/413/415); uploads are JSON (founder).
 
 ## Intent
 
@@ -10,8 +10,8 @@ origins, an authentication hook, update masks on `PATCH`, and a server that star
 `httpserver` is that edge, written once, so a handler only **decodes, calls one use case and writes
 the answer**, and returns any error it gets (`references/http.md`, `references/errors.md`).
 
-It wraps the faster of two engines, Fiber v3 or the standard library's `net/http`, chosen by a
-benchmark kept in `tests/bench/httpserver`, behind an API that names neither: a project never imports
+It wraps Fiber v3 (the faster of two engines, Fiber or the standard library's `net/http`, by a
+benchmark kept in `tests/bench/httpserver`; the founder chose it, see "Engine: Fiber"), behind an API that names neither: a project never imports
 the engine, so it can be replaced without touching a handler. Its errors are faults of module `901`.
 Its first consumer is Atta's server (`atta/docs/superpowers/specs/2026-11-29-atta-server-design.md`):
 an admin and runs API (SRV-4 to SRV-7) behind a token every request carries (PRX-2), driven by the
@@ -78,8 +78,8 @@ speaks HTTP and those types belong to no engine (Fiber's own `Test` takes them t
 
 ## The API
 
-Module `go.g3deon.com/pkgs/httpserver`; standard library, `fault`, `fieldmask`, and the engine the
-benchmark picks (nothing for `net/http`, `github.com/gofiber/fiber/v3` otherwise). It takes a
+Module `go.g3deon.com/pkgs/httpserver`; standard library, `fault`, `fieldmask` and the engine,
+`github.com/gofiber/fiber/v3` (17 modules in a program's build, against 1 for `net/http`). It takes a
 `*slog.Logger` and does not import `logger`.
 
 ```go
@@ -249,15 +249,26 @@ fault whose metadata has `retryAfter` also sets `Retry-After` to that value. Con
 `err.Error()` never reach an answer.
 
 **The handler's time.** `c.Context()` is the request's context with a deadline of `WriteTimeout`
-less a margin (`min(1s, WriteTimeout/10)`), so it ends while the connection can still be written
-to; past the write deadline the engine cuts the connection and a handler that went on would answer
-nobody while the log said `200`. When a handler returns with nothing answered and its context has
+less a margin (`min(1s, WriteTimeout/10)`), so a handler is told it has run out of time. Fasthttp
+arms the write deadline only when the handler returns, so an answer that is late still reaches the
+client (the `net/http` build cut the connection at the deadline, which is why the margin was
+there). When a handler returns with nothing answered and its context has
 ended, the chain answers by the truth: the deadline is `DeadlineExceeded` (`504`, `error` in the
-log), a client that left is `Canceled` (`499`, `warn`, nothing written); what the handler returned
-is the cause. An expected fault the handler returns itself stands, as it is its own, true answer.
+log); a context cancelled by anything else is `Canceled` (`499`, `warn`, nothing written), which on
+Fiber happens only when a shutdown past its deadline cuts the connections, since **a client that
+hangs up does not cancel the handler's context** (see "What Fiber cannot do"); what the handler
+returned is the cause. An expected fault the handler returns itself stands, as it is its own, true answer.
 `srv.Test` applies the same deadline. A request the engine refuses before the chain (a malformed
-line or header, `400`; headers over 64 KiB, `431`) is answered by `net/http` in plain text, not an
-envelope, and is not logged.
+line or header, `400`; headers over 64 KiB, `431`; a request not read in time, `408`; a method token
+Fiber does not know, such as `FOO`, `501`) is answered by Fiber in plain text with a fixed text (fasthttp's
+own error quotes the request, so it is replaced by the status text), not an envelope, and is not logged. A body more than
+256 KiB past `BodyLimit` is refused by fasthttp too, but its error goes through the chain: `90102`,
+`maxBytes`, the request ID, the security headers, one log line, with the method, target and `Origin`
+of the request that was sent (fasthttp resets a chunked request it refuses, so the engine keeps a
+copy of the headers of each chunked request, under a weak key, for that case, and drops it when the request ends); the engine then closes the connection
+with the rest unread, so **a client still sending may get a reset and lose that answer** (the
+guarantee is the server's answer and its log line; a body inside the 256 KiB margin is always
+answered).
 
 ### Logs
 
@@ -271,8 +282,10 @@ One line per request, written when the answer is done, through the injected logg
   a failure, a plain error or a panic (whose fault carries the stack). An unmatched request has
   `route` `""`; its `path` is in the fault's pairs, cut to 256 bytes.
 - `http.request.aborted` at `warn` (`correlationID`) when a handler panics with `http.ErrAbortHandler`
-  (the engine's way of cutting a connection): the panic goes on to the engine, which writes no answer,
-  so this is the request's only line. `srv.Test` lets that panic out too.
+  (a `net/http` convention, kept as the way to cut a connection): on Fiber the panic is never
+  re-panicked past the engine, since a panic that left the chain would end the program; the engine
+  closes the connection with no answer, so this is the request's only line. `srv.Test` returns an
+  error for it (Fiber's "got empty response").
 - A second `c.JSON`/`c.Page` that the handler ignores is still logged (`90113`; the first answer stands).
 - The client's address is not logged (it is personal data and nothing here needs it).
 - The server logs `http.server.listening` (`address`) at `info` after `Start` binds and
@@ -372,7 +385,7 @@ that `UpdateMask` leaves a nil parent nil and does not panic; the package's doc 
   `Sec-Fetch-Site` is present and neither `same-origin` nor `none`, or when it is absent and `Origin`
   is present and its host differs from `Host`, unless `Origin` is allowed. A request with neither
   header (the CLI, curl, another service) passes. This is the rule of Go's
-  `http.CrossOriginProtection`, written here because the engine may not be `net/http`.
+  `http.CrossOriginProtection`, written here because the engine is not `net/http`.
 - Behind a proxy that rewrites `Host`, the `Origin`-versus-`Host` fallback refuses writes from
   browsers that send no `Sec-Fetch-Site`: the proxy must keep the client's `Host`.
 - The fault's pair `origin` is cut to 256 bytes.
@@ -409,8 +422,11 @@ as `/health`. Neither runs the Authenticator.
   `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)`) or for serving to fail, then
   `Shutdown` with a fresh context; it returns `nil` on a clean stop. This is the whole lifecycle
   without fx; `fxhttpserver` will call `Start` and `Shutdown` from fx hooks.
-- The engine's read timeout also bounds reading headers (`ReadHeaderTimeout` is `min(5s,
-  ReadTimeout)`, and `MaxHeaderBytes` 64 KiB); `0` in `Config` means the default, not "none".
+- The engine's read timeout also bounds reading headers: the headers get `min(5s, ReadTimeout)` and
+  the body the whole `ReadTimeout` from the end of the headers (fasthttp has no header timeout of its
+  own, so its `ReadTimeout` is set to the short bound and its `HeaderReceived` answers with the whole),
+  and the headers are at most 64 KiB (fasthttp's `ReadBufferSize`); `0` in `Config` means the
+  default, not "none".
 
 ### Config checks
 
@@ -419,21 +435,54 @@ origin that is not as above (`reason`: `"not scheme://host[:port]"`, `"wildcard"
 port"`, `"http outside loopback"`); a trusted proxy that is neither an IP nor a CIDR prefix (`"not an IP or CIDR
 prefix"`); a negative `BodyLimit` or timeout (`"negative"`).
 
-## Engine notes
+## Engine: Fiber
 
-The API above holds for either engine. Only `engine.go` imports Fiber, or, if `net/http` wins, uses
-`http.Server`, `http.ServeMux`, `http.ResponseWriter` and `*http.Request` (other files may use
-`http.StatusX` constants and `Test`'s signature).
+The founder chose Fiber v3 (2026-11-29) after the benchmark below; the package was first built and
+merged on `net/http`, and only `engine.go` changed to move it. The API above holds for either engine.
+Only `engine.go` imports Fiber and fasthttp (`httpserver/go.mod` requires both); other files may use `http.StatusX`
+constants, `http.ErrAbortHandler` and `Test`'s signature.
 
-| Concern | `net/http` | Fiber v3 |
-|---|---|---|
-| Routing | `http.ServeMux` with `METHOD /a/{id}` patterns (precedence by specificity is native; exact match needs a trailing `{$}` only for `/`); unmatched and wrong-method requests found with `mux.Handler(r)` before the mux answers them itself | routes registered sorted by shape so literal-first holds; `{id}` translated to `:id`; Fiber's own 404/405 and error handler routed into the envelope |
-| Param | `r.PathValue` (decoded) | `c.Params` with path unescaping on |
-| Strings kept after the handler | always safe | `Immutable` (or a copy in `Ctx`), whichever passes the gate |
-| Body limit | `http.MaxBytesReader` in `Decode` | `BodyLimit`, with its refusal answered as `90102` |
-| `Test` | the handler on an `httptest.ResponseRecorder` | `app.Test(req, fiber.TestConfig{Timeout: 0})` |
-| Shutdown | `http.Server.Shutdown(ctx)`, then `Close` past the deadline | `app.ShutdownWithContext(ctx)` |
-| Client disconnect | `c.Context()` is canceled | expected not to be; measured by the `disconnect_cancels` finding |
+| Concern | On Fiber v3 |
+|---|---|
+| Routing | `app.Add` with routes sorted by shape (fewest `{}` first) so literal-first holds; `{id}` written `:id`; `StrictRouting`, `CaseSensitive`, `DisableHeadAutoRegister`. Every route handler and Fiber's `ErrorHandler` call the chain, so the route is the one Fiber matched (none for 404 and 405, whose `Allow` header is removed) |
+| Param | `c.Params`, percent-decoded by the exchange (`UnescapePath` off: with it on, an encoded slash would split a segment before routing) |
+| Strings kept after the handler | `Immutable` off; the exchange copies every string it hands out (method, path, header, query, param, header lines) |
+| Path | read from `OriginalURL`, still escaped (an absolute-form target, `GET http://host/path`, has its scheme and authority removed): Fiber's `Path()` is already cleaned of `..`, `.` and `//`, which the chain's unclean check must see |
+| Body limit | Fiber's `BodyLimit` is the limit plus 256 KiB (clamped, so a huge limit cannot overflow into Fiber's 4 MiB default); the exact limit is enforced where the body is read (the body is read raw, so a `Content-Encoding` is never inflated); a refusal past the margin goes through the chain as `90102` |
+| Server settings | `WriteTimeout`, `IdleTimeout` from `Config`; `ReadTimeout` is `min(5s, Config.ReadTimeout)` for the headers and, through `HeaderReceived`, the whole `Config.ReadTimeout` for the body; `ReadBufferSize` 64 KiB bounds the headers; `SecureErrorLogMessage` on; fasthttp's logger is silent and Fiber's package logger is sent to `io.Discard`; no startup message |
+| Peer | the connection's `RemoteAddr` (not `c.IP()`, which a proxy header can rewrite); the unspecified `0.0.0.0:0` of `Test`'s in-memory connection is no address, so `ClientIP` is `""` there |
+| `Test` | `app.Test(req, fiber.TestConfig{Timeout: 0})` |
+| Shutdown | `app.ShutdownWithContext(ctx)`, then, when it returns an error, every accepted connection closed and the handlers' contexts cancelled (fasthttp only stops waiting) |
+| Panics | the chain recovers a handler's panic into a `500`; anything that still leaves it cuts the connection and is not re-panicked, because fasthttp does not recover a panic and it would end the program |
+
+### What Fiber cannot do
+
+What `net/http` did and the Fiber build does not; each has its test changed or removed.
+
+- **A client that hangs up does not cancel the handler's context** (`disconnect_cancels: no`). The
+  handler's context ends at its deadline (`WriteTimeout` less a margin) or when a shutdown past its
+  deadline cuts the connections. The `499` "client left" path stays in the code (it answers a
+  cancelled context), but a hang-up cannot reach it, so its two tests were removed:
+  `TestHandlerContext_ClientGone_Is499Warn` and `TestClientHangsUp_Logs499Warn`. A handler whose
+  work should stop when nobody waits for it needs its own bound.
+- **An over-limit answer can be lost on the wire** when the body is more than 256 KiB past the limit
+  (12 of 20 delivered at twice the limit in the benchmark): fasthttp refuses the request after the
+  headers and closes the connection with the rest unread. Inside the margin the answer is always
+  delivered (`TestBodyLimit_OverTheWire`, unchanged). What is guaranteed beyond it is the server's
+  answer and its single `warn` line (`TestBodyLimit_FarPastTheLimit_RefusedAndLoggedOnce`, which
+  accepts a transport error as the client's side). `Test` returns fasthttp's refusal as an error.
+- **`http.ErrAbortHandler`** is `net/http`'s convention. On Fiber it closes the connection without
+  an answer and logs `http.request.aborted`, and nothing is re-panicked; `srv.Test` returns an error
+  instead of panicking (`TestPanic_AbortHandler_IsNotAnswered` and `..._IsLoggedAsAborted` now pin
+  that).
+- **A method token Fiber does not know** (`FOO`) is answered `501` in plain text before the chain,
+  where `net/http` passed every method to it (`TestRoutes_UnknownMethodToken_AnsweredByTheEngine`).
+  The methods Fiber knows and the package does not serve (`HEAD`, `OPTIONS`, `TRACE`) still get the
+  envelope's `404`.
+- **The body limit's refusal comes before routing**: a body more than 256 KiB past the limit, sent
+  to a path that does not exist, gets the `400` (`90102`) and not the `404`, since fasthttp reads the
+  body before any handler.
+- **Modules:** 17 in a program's build against 1 for `net/http`; the cost of the choice, recorded.
 
 ## Benchmark: choosing the engine
 
@@ -547,15 +596,14 @@ leaves (Fiber's does not), and over-limit answers that arrive at twice the limit
 12 of 20). Fiber's gain is in allocations (up to 8 times fewer bytes per request, 1.8 times on the
 300-byte `POST`) and 9 to 11% of the time of a request that is already 12 µs over loopback. **The
 founder chose Fiber (2026-11-29)**, valuing the gain over those findings; the switch is recorded in
-"Engine: Fiber" below. The API hides the engine, so if the founder values the
-gain over those findings, Fiber passes every gate with the settings below and only `engine.go`
-changes.
+"Engine: Fiber" above, with what the choice costs. The API hid the engine, so only `engine.go`
+changed.
 
 **Settings that passed the gates**
 
-| | `net/http` (chosen) | Fiber v3.7.0 (not chosen) |
+| | `net/http` (not chosen; the first build) | Fiber v3.7.0 (chosen by the founder; the benchmark's adaptor) |
 |---|---|---|
-| Server | `http.Server{ReadHeaderTimeout: 5s, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; its `ErrorLog` discarded | `fiber.Config{StrictRouting, CaseSensitive, DisableHeadAutoRegister, Immutable: true, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; `UnescapePath` off (the adaptor decodes each parameter itself) |
+| Server | `http.Server{ReadHeaderTimeout: 5s, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; its `ErrorLog` discarded | `fiber.Config{StrictRouting, CaseSensitive, DisableHeadAutoRegister, Immutable: true, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; `UnescapePath` off (the adaptor decodes each parameter itself). The package ships the benchmark's "copy" mode instead (`Immutable` off, the exchange clones each string), plus `ReadBufferSize` 64 KiB |
 | Routing | `http.ServeMux` with `METHOD /a/{id}` patterns; `mux.Handler(r)` asked first, so an unmatched or wrong-method request is answered by the chain, never by the mux | `app.Add` with routes sorted most specific first (fewest `{}`), `{id}` written `:id`; `ErrorHandler` sends Fiber's 404, 405 and 413 through the chain |
 | Unclean paths (`//`, `.`, `..`) | the chain refuses them before the mux can answer `307` | the chain refuses them from `OriginalURL`, since `Path()` is already normalized (without this a `..` path reached the handler) |
 | Body limit | `http.MaxBytesReader` at the exact limit | `BodyLimit` = limit + 256 KiB (see over-limit delivery); the exact limit is enforced where the body is read |
@@ -589,7 +637,7 @@ are startup and shutdown errors that never reach a client; `90113` is a handler 
 
 ```text
 httpserver/go.mod          module go.g3deon.com/pkgs/httpserver, go 1.26.0; requires fault, fieldmask
-                           (replace ../fault, ../fieldmask until tagged) and the winning engine
+                           (replace ../fault, ../fieldmask until tagged) and Fiber v3.7.0
 httpserver/doc.go          the package's doc comment and its usage block (see "Examples")
 httpserver/faults.go       the thirteen codes
 httpserver/config.go       Config, its defaults and checks
@@ -607,7 +655,8 @@ httpserver/engine.go       the only file that imports the engine
 tests/units/httpserver/    its own module (logs through logger.New): helpers_test.go, config_test.go, routes_test.go,
                            answers_test.go, logs_test.go, decode_test.go, mask_test.go,
                            access_test.go, origins_test.go, health_test.go, example_test.go
-tests/integration/httpserver/  its own module, //go:build integration: lifecycle_test.go,
+tests/integration/httpserver/  its own module, //go:build integration: lifecycle_test.go
+                           (shutdown, the body limit over the wire, strings across keep-alive requests),
                            client_ip_test.go (a real listener on 127.0.0.1:0)
 tests/bench/httpserver/    its own module: benchkit/, nethttp/, fiber/, probe/ (one tiny server per engine)
 docs/ERRORS.md             the 901 section
@@ -670,7 +719,8 @@ lifecycle calls that exist.
   contract test.
 - Lifecycle `Start`/`Addr`/`Shutdown`/`Run`, no fx; lifecycle and client-address tests are
   integration tests over loopback.
-- The benchmark's gates, findings, scoring and tie rule (fewer modules, so `net/http`); disconnect
+- The benchmark's gates, findings, scoring and tie rule (fewer modules, so `net/http`; overridden by
+  the founder, who chose Fiber); disconnect
   cancellation is a finding, not a gate (question 1).
 - No `Cache-Control` among the security headers (the guide lists five; a project adds it per route).
 - Test modules define faults only in module `301` (`30101`–`30199`).
@@ -678,10 +728,10 @@ lifecycle calls that exist.
 
 ## Questions for the founder
 
-1. **Should a client that goes away cancel the handler's context, as a gate?** `net/http` cancels it;
-   Fiber is expected not to (the `disconnect_cancels` finding measures it). If Atta runs a model call inside a request, cancellation stops wasted GPU work; if
-   runs are started and then polled (likely, since a run waits for approvals), it does not matter.
-   Recommended: a finding, not a gate, so the faster engine wins.
+1. **Should a client that goes away cancel the handler's context, as a gate?** Answered: a finding,
+   not a gate, and the founder chose Fiber, which does not cancel it. If Atta runs a model call inside
+   a request, the call needs its own bound; if runs are started and then polled (likely, since a run
+   waits for approvals), it does not matter.
 2. **Atta's job upload (SRV-5): JSON or the raw file?** As designed, a job file travels as a string
    inside a JSON body (`c.Decode`), within `BodyLimit`. A raw upload would add `c.Body() ([]byte,
    error)` (bounded the same way). Recommended: JSON, no `Body` until a caller needs bytes.

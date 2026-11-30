@@ -252,15 +252,15 @@ func TestPanic_AnswersInternal(t *testing.T) {
 func TestPanic_AbortHandler_IsNotAnswered(t *testing.T) {
 	srv, buf := serve(t, func(c *httpserver.Ctx) error { panic(http.ErrAbortHandler) })
 
-	var got any
-	func() {
-		defer func() { got = recover() }()
-		_, _ = srv.Test(httptest.NewRequest("GET", "/x", nil))
-	}()
+	res, err := srv.Test(httptest.NewRequest("GET", "/x", nil))
+	if res != nil {
+		defer res.Body.Close()
+	}
 
-	// net/http's own quiet abort: the connection is cut and nothing is logged as a panic.
-	if got != http.ErrAbortHandler {
-		t.Errorf("recovered %v, want http.ErrAbortHandler re-panicked", got)
+	// The connection is cut with nothing written, and Fiber's Test reports that as an error; the
+	// server itself stays up (a panic that left the chain would end the program).
+	if err == nil {
+		t.Errorf("Test = %v, want an error for a connection cut without an answer", res)
 	}
 	for _, line := range buf.Lines() {
 		if e, ok := line["error"].(map[string]any); ok && e["code"] == 90108.0 {
@@ -362,5 +362,26 @@ func TestCtx_CorrelationID_MatchesHeader(t *testing.T) {
 
 	if got, want := dataString(t, res), res.Header.Get("X-Request-ID"); got != want {
 		t.Errorf("CorrelationID() = %q, want the header's %q", got, want)
+	}
+}
+
+func TestSetHeader_AfterTheAnswer_DoesNothing(t *testing.T) {
+	srv, _ := serve(t, func(c *httpserver.Ctx) error {
+		if err := c.JSON(200, "ok"); err != nil {
+			return err
+		}
+		c.SetHeader("Content-Type", "text/html")
+		c.SetHeader("Vary", "X-Late")
+		c.SetHeader("X-Late", "yes")
+		return nil
+	})
+
+	res := do(t, srv, "GET", "/x", "")
+
+	if got := res.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	if res.Header.Get("X-Late") != "" || res.Header.Get("Vary") != "" {
+		t.Errorf("headers = %v, want none set after the answer", res.Header)
 	}
 }

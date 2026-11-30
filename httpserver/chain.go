@@ -30,9 +30,10 @@ const (
 	maxMethodBytes = 32
 )
 
-// handlerBudget is how long a handler has: Config.WriteTimeout less a margin, so its context ends
-// while the connection can still be written to. Past the write deadline the engine cuts the
-// connection, and a handler that went on would answer nobody while the log said 200.
+// handlerBudget is how long a handler has: Config.WriteTimeout less a margin, so that a handler is
+// told it has run out of time and a slow dependency is not waited for past what a client would. The
+// engine arms its write deadline only when the handler returns, so an answer that is late is still
+// written.
 func (s *Server) handlerBudget() time.Duration {
 	wt := s.cfg.WriteTimeout
 	return wt - min(time.Second, wt/10)
@@ -55,7 +56,8 @@ func (s *Server) serve(x exchange) {
 }
 
 // guarded is recovery around origins and routing: a panic is an error like any other, with its stack for the log.
-// The engine's own abort is not a failure: it is passed on, so the engine can cut the connection.
+// An abort (http.ErrAbortHandler, which a handler can still ask for) is not a failure: it is logged
+// as aborted and passed on, so the engine can cut the connection without an answer.
 func (s *Server) guarded(c *Ctx) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -77,8 +79,13 @@ func (s *Server) guarded(c *Ctx) (err error) {
 }
 
 // dispatch finds the route and runs its handler. A path that is not clean, or a method that is not
-// served, never reaches the engine's router, which would redirect or answer on its own.
+// served, never reaches the engine's router, which would redirect or answer on its own. A request the
+// engine refused for the size of its body has no route: it is answered as Decode answers one over the
+// limit, after the origins step and with no authentication.
 func (s *Server) dispatch(c *Ctx) error {
+	if c.x.oversized() {
+		return c.tooLarge()
+	}
 	method, path := c.x.method(), c.x.path()
 	var rt *route
 	if servedMethod(method) && !unclean(path) {
@@ -142,9 +149,10 @@ func (s *Server) finish(c *Ctx, err error, start time.Time) {
 }
 
 // endedBy turns what a handler that ran out of time, or whose client left, did not answer into the
-// truth: the deadline is DeadlineExceeded (504, an error of ours) and a client that left is Canceled
-// (499, logged and not written, since nobody is there). What the handler returned is kept as the
-// cause, unless it is an expected fault of its own, which is an answer that stands.
+// truth: the deadline is DeadlineExceeded (504, an error of ours) and a context cancelled by anything
+// else is Canceled (499, logged and not written, since nobody is there). The engine cancels it only
+// when a shutdown cuts the connections; a client leaving does not reach the handler. What the handler
+// returned is kept as the cause, unless it is an expected fault of its own, which is an answer that stands.
 func (c *Ctx) endedBy(err error) error {
 	cause := c.ctx.Err()
 	if c.status != 0 || cause == nil {

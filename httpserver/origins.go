@@ -61,8 +61,8 @@ func writes(method string) bool {
 	return false
 }
 
-// crossSite is the rule of Go's http.CrossOriginProtection, written here because the engine may not
-// be net/http: fetch metadata decides when the browser sent it, and otherwise the Origin's host must
+// crossSite is the rule of Go's http.CrossOriginProtection, written here because the engine is not
+// net/http: fetch metadata decides when the browser sent it, and otherwise the Origin's host must
 // be the Host. A request with neither header (a CLI, another service) is not a browser's.
 func crossSite(c *Ctx, origin string) bool {
 	if site := c.x.header("Sec-Fetch-Site"); site != "" {

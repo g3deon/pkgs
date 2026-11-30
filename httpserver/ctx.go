@@ -33,6 +33,9 @@ type exchange interface {
 	// reports it. A flag, not the error's type: how an error is wrapped is the decoder's business.
 	body(limit int64) io.Reader
 	bodyExceeded() bool
+	// oversized reports a request the engine refused for the size of its body before any handler
+	// could read it: the chain answers it as Decode answers a body over the limit.
+	oversized() bool
 	// match finds the route of the request, nil when none serves it, and makes its parameters readable.
 	match() *route
 	// send writes the status, the headers set so far and the body, once.
@@ -59,8 +62,10 @@ type Ctx struct {
 	failed error
 }
 
-// Context ends when the client goes away and, a little before the server's write deadline, on its
-// own: a handler that has not answered by then cannot be answered to, so it should stop.
+// Context ends a little before Config.WriteTimeout, on its own: a handler that has not answered by
+// then has run out of its time, and is answered with a 504 when it returns. It also ends when a shutdown past its
+// deadline cuts the connections. It does not end when the client leaves: the engine does not tell a
+// handler, so a handler that waits on something slow keeps running until its deadline.
 func (c *Ctx) Context() context.Context { return c.ctx }
 
 func (c *Ctx) Method() string { return c.x.method() }
