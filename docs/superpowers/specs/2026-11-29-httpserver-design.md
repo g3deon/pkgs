@@ -545,8 +545,9 @@ the engines are not equal, and the controller chose `net/http` on them, overridi
 one module instead of 17 in a program's `go.sum`, a handler's context that ends when the client
 leaves (Fiber's does not), and over-limit answers that arrive at twice the limit too (20 of 20 against
 12 of 20). Fiber's gain is in allocations (up to 8 times fewer bytes per request, 1.8 times on the
-300-byte `POST`) and 9 to 11% of the time of a request that is already 12 µs over loopback. **This
-choice awaits the founder's confirmation.** The API hides the engine, so if the founder values the
+300-byte `POST`) and 9 to 11% of the time of a request that is already 12 µs over loopback. **The
+founder chose Fiber (2026-11-29)**, valuing the gain over those findings; the switch is recorded in
+"Engine: Fiber" below. The API hides the engine, so if the founder values the
 gain over those findings, Fiber passes every gate with the settings below and only `engine.go`
 changes.
 
