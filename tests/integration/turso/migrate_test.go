@@ -185,6 +185,46 @@ INSERT INTO children (id, parent_id) VALUES (10, 1);`),
 	}
 }
 
+func TestMigrate_SelfReference_Valid_Migrates(t *testing.T) {
+	db, _ := openTemp(t)
+	files := fstest.MapFS{
+		"0001_employees.up.sql": migration(`CREATE TABLE employees (id INTEGER PRIMARY KEY, manager_id INTEGER REFERENCES employees (id));
+INSERT INTO employees (id, manager_id) VALUES (1, NULL);
+INSERT INTO employees (id, manager_id) VALUES (2, 1);`),
+		"0002_more.up.sql": migration("INSERT INTO employees (id, manager_id) VALUES (3, 2);"),
+	}
+
+	if err := database.Migrate(context.Background(), db, files); err != nil {
+		t.Fatalf("Migrate() error = %v, want a valid self-reference to pass", err)
+	}
+}
+
+func TestMigrate_SelfReference_Dangling_Fails(t *testing.T) {
+	tests := map[string]string{
+		"dangling":                          "INSERT INTO employees (id, manager_id) VALUES (3, 99);",
+		"dangling beside a root of its own": "INSERT INTO employees (id, manager_id) VALUES (4, 4); INSERT INTO employees (id, manager_id) VALUES (3, 99);",
+	}
+	for name, give := range tests {
+		t.Run(name, func(t *testing.T) {
+			db, _ := openTemp(t)
+			files := fstest.MapFS{
+				"0001_employees.up.sql": migration(`CREATE TABLE employees (id INTEGER PRIMARY KEY, manager_id INTEGER REFERENCES employees (id));
+INSERT INTO employees (id, manager_id) VALUES (1, NULL);`),
+				"0002_dangling.up.sql": migration(give),
+			}
+
+			err := database.Migrate(context.Background(), db, files)
+
+			if !fault.Is(err, database.ErrMigrate) {
+				t.Fatalf("Migrate() error = %v, want ErrMigrate", err)
+			}
+			if !strings.Contains(err.Error(), "table=employees") {
+				t.Errorf("Migrate() error = %q, want it to name table=employees", err)
+			}
+		})
+	}
+}
+
 func TestMigrate_ReferenceToDroppedParent_Fails(t *testing.T) {
 	db, _ := openTemp(t)
 	files := fstest.MapFS{

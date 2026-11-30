@@ -142,19 +142,21 @@ func checkForeignKey(ctx context.Context, tx *sql.Tx, tables map[string]bool, ke
 }
 
 // orphanQuery selects one row of the child that has a reference and no parent row. A reference with
-// any NULL column is not checked, as SQLite does not enforce it.
+// any NULL column is not checked, as SQLite does not enforce it. Both tables are aliased: a key that
+// references its own table would otherwise bind the child's column to the subquery's table and
+// compare each row with itself.
 func orphanQuery(key foreignKey) string {
 	var b strings.Builder
-	b.WriteString("SELECT 1 FROM " + quote(key.child) + " WHERE ")
+	b.WriteString("SELECT 1 FROM " + quote(key.child) + " AS c WHERE ")
 	for _, column := range key.from {
-		b.WriteString(quote(column) + " IS NOT NULL AND ")
+		b.WriteString("c." + quote(column) + " IS NOT NULL AND ")
 	}
-	b.WriteString("NOT EXISTS (SELECT 1 FROM " + quote(key.parent) + " WHERE ")
+	b.WriteString("NOT EXISTS (SELECT 1 FROM " + quote(key.parent) + " AS p WHERE ")
 	for i, column := range key.to {
 		if i > 0 {
 			b.WriteString(" AND ")
 		}
-		b.WriteString(quote(column) + " = " + quote(key.child) + "." + quote(key.from[i]))
+		b.WriteString("p." + quote(column) + " = c." + quote(key.from[i]))
 	}
 	b.WriteString(") LIMIT 1")
 	return b.String()
