@@ -22,8 +22,9 @@ type document struct {
 // exactly what the file says. Its errors quote the content, so none is ever wrapped or named: only
 // the line number of a syntax error is read.
 func parseFile(path string, content []byte) (document, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	var root yaml.Node
-	err := yaml.NewDecoder(bytes.NewReader(content)).Decode(&root)
+	err := decoder.Decode(&root)
 	if err == io.EOF {
 		return emptyDocument(), nil
 	}
@@ -31,15 +32,30 @@ func parseFile(path string, content []byte) (document, error) {
 		return document{}, invalidFile(path, "syntax", "", syntaxLine(err))
 	}
 
+	// A second document is looked for before the first is converted, so a stray "---" is reported
+	// as that and not as whatever the first document's keys turn out to be.
+	var next yaml.Node
+	switch err := decoder.Decode(&next); {
+	case err == io.EOF:
+	case err != nil:
+		return document{}, invalidFile(path, "syntax", "", syntaxLine(err))
+	default:
+		return document{}, invalidFile(path, "several documents", "", next.Line)
+	}
+
 	node := root.Content[0]
-	if isNull(node) {
+	converted, err := convert(path, node, "")
+	if err != nil {
+		return document{}, err
+	}
+	if converted == nil {
 		return emptyDocument(), nil
 	}
-	if node.Kind != yaml.MappingNode {
+	values, ok := converted.(map[string]any)
+	if !ok {
 		return document{}, invalidFile(path, "not a mapping", "", node.Line)
 	}
 
-	values := convertMapping(node)
 	lines := make(map[string]int, len(values))
 	for i := 0; i < len(node.Content); i += 2 {
 		lines[node.Content[i].Value] = node.Content[i+1].Line
@@ -85,30 +101,74 @@ func isNull(node *yaml.Node) bool {
 	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null"
 }
 
-func convert(node *yaml.Node) any {
+// supportedTags are the tags a setting may carry: what a settings file holds and nothing a decoder
+// could turn into code or binary data.
+var supportedTags = map[string]bool{
+	"!!str": true, "!!int": true, "!!float": true, "!!bool": true, "!!null": true,
+	"!!timestamp": true, "!!map": true, "!!seq": true,
+}
+
+// convert turns a node into what autoenv takes, refusing as it goes, in document order. path is the
+// dotted path of the node (empty for the root); a refusal names it, and never a key that is not
+// valid or a scalar's text, since either may be a secret pasted into the file.
+func convert(file string, node *yaml.Node, path string) (any, error) {
+	// An alias is refused before its tag is read, since ShortTag would answer with its target's.
+	if node.Kind == yaml.AliasNode {
+		return nil, invalidFile(file, "alias", path, node.Line)
+	}
+	if !supportedTags[node.ShortTag()] {
+		return nil, invalidFile(file, "unsupported tag", path, node.Line)
+	}
+
 	switch node.Kind {
 	case yaml.ScalarNode:
 		if isNull(node) {
-			return nil
+			return nil, nil
 		}
-		return node.Value
+		return node.Value, nil
 	case yaml.SequenceNode:
 		items := make([]any, len(node.Content))
 		for i, item := range node.Content {
-			items[i] = convert(item)
+			// An item has no key of its own: a refusal names the list.
+			value, err := convert(file, item, path)
+			if err != nil {
+				return nil, err
+			}
+			items[i] = value
 		}
-		return items
+		return items, nil
 	case yaml.MappingNode:
-		return convertMapping(node)
+		return convertMapping(file, node, path)
 	}
-	// An alias is not followed: whatever it points at is not read as a setting.
-	return nil
+	return nil, invalidFile(file, "unsupported tag", path, node.Line)
 }
 
-func convertMapping(node *yaml.Node) map[string]any {
+func convertMapping(file string, node *yaml.Node, path string) (map[string]any, error) {
 	values := make(map[string]any, len(node.Content)/2)
 	for i := 0; i < len(node.Content); i += 2 {
-		values[node.Content[i].Value] = convert(node.Content[i+1])
+		key, value := node.Content[i], node.Content[i+1]
+		if !validKey(key) {
+			return nil, invalidFile(file, "invalid key", path, key.Line)
+		}
+		child := key.Value
+		if path != "" {
+			child = path + "." + key.Value
+		}
+		if _, dup := values[key.Value]; dup {
+			return nil, invalidFile(file, "duplicate key", child, key.Line)
+		}
+		converted, err := convert(file, value, child)
+		if err != nil {
+			return nil, err
+		}
+		values[key.Value] = converted
 	}
-	return values
+	return values, nil
+}
+
+// validKey is a plain string scalar: a number, a boolean, a null, the merge key and a complex key
+// are not names, and a dot would make a path ambiguous.
+func validKey(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.ShortTag() == "!!str" && key.Value != "" &&
+		!strings.Contains(key.Value, ".")
 }
