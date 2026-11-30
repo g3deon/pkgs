@@ -11,7 +11,7 @@ import "go.g3deon.com/pkgs/fault"
 // No pair ever holds a setting's value, a key or a plaintext, since an error is logged. A file path
 // is not a value and is named.
 var (
-	ErrInvalidCall       = fault.Define(91101, fault.Internal, "Invalid service or section name")
+	ErrInvalidCall       = fault.Define(91101, fault.Internal, "Invalid call to config")
 	ErrStage             = fault.Define(91102, fault.InvalidArgument, "APP_ENV does not name a stage")
 	ErrNoConfigDir       = fault.Define(91103, fault.FailedPrecondition, "No configuration directory for the service")
 	ErrMissingFile       = fault.Define(91104, fault.FailedPrecondition, "The stage's settings file is missing")

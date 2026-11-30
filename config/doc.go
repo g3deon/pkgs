@@ -34,8 +34,10 @@
 // of YAML keys from the file's root joined by "." (database.url), a list item has its list's path
 // (http.origins), and a mapping inside a list has the list's path and its own keys, with no index
 // (a.b); Purpose's documentation is the whole rule, for the tool that seals a file's values. A
-// sealed text that arrives any other way is refused after the load, even behind spaces or invisible
-// characters such as a byte order mark. A secret has an env tag, and a yaml tag only when a stage
+// value or key that holds enc: anywhere but as the start of a whole sealed value (after trimming
+// spaces and line breaks) is refused: in the file as "sealed text not alone", as a key as an invalid
+// key, and anywhere else after the load as a sealed value outside the file, so no character in
+// front of a seal hides it. A secret has an env tag, and a yaml tag only when a stage
 // file holds it sealed.
 //
 // # Parts

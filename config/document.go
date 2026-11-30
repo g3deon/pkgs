@@ -170,6 +170,11 @@ func (c *converter) convert(node *yaml.Node, path string) (any, error) {
 		if isNull(node) {
 			return nil, nil
 		}
+		// A seal is exactly the trimmed text. Anything else that holds the marker would be loaded as
+		// written, ciphertext included, so it is refused; its text is never named.
+		if _, sealed := sealedText(node.Value); !sealed && holdsMarker(node.Value) {
+			return nil, invalidFile(file, "sealed text not alone", path, node.Line)
+		}
 		return node.Value, nil
 	case yaml.SequenceNode:
 		items := make([]any, len(node.Content))
@@ -215,19 +220,12 @@ func (c *converter) convertMapping(node *yaml.Node, path string) (map[string]any
 }
 
 // validKey is a plain string scalar: a number, a boolean, a null, the merge key and a complex key
-// are not names, a dot would make a path ambiguous, and whitespace, a control character or a sealed
-// text is a value pasted where a name belongs (and would split or forge a line of an error or a
-// log, or show a secret in one).
+// are not names, a dot would make a path ambiguous, and whitespace, a control character or a text
+// holding the sealed marker is a value pasted where a name belongs (it would split or forge a line
+// of an error or a log, or show a secret in one).
 func validKey(key *yaml.Node) bool {
 	return key.Kind == yaml.ScalarNode && key.ShortTag() == "!!str" && key.Value != "" &&
 		!strings.Contains(key.Value, ".") &&
 		strings.IndexFunc(key.Value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0 &&
-		!isSealedKey(key.Value)
-}
-
-// isSealedKey is a sealed text where a name belongs: it is the secret itself, and autoenv would
-// quote it as an unknown key.
-func isSealedKey(key string) bool {
-	_, sealed := sealedText(key)
-	return sealed
+		!holdsMarker(key.Value)
 }

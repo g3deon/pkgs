@@ -116,7 +116,7 @@ func TestLoadPart_InvalidSection(t *testing.T) {
 			if !fault.Is(err, config.ErrInvalidCall) {
 				t.Fatalf("LoadPart() = %v, want ErrInvalidCall", err)
 			}
-			if want := "91101 Invalid service or section name section=" + tt.giveSection; err.Error() != want {
+			if want := "91101 Invalid call to config section=" + tt.giveSection; err.Error() != want {
 				t.Errorf("LoadPart().Error() = %q, want %q", err.Error(), want)
 			}
 		})

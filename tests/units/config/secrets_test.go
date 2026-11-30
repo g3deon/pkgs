@@ -410,58 +410,157 @@ func TestLoadPart_PurposeFromFileRoot(t *testing.T) {
 	}
 }
 
-func TestSecrets_InvisiblePrefix(t *testing.T) {
+// invisiblePrefixes are what a person cannot see in front of "enc:": none is a space, and a list of
+// them can never be complete, so the rule is the substring and not the trim.
+var invisiblePrefixes = []struct{ name, give string }{
+	{"byte order mark", "\ufeff"},
+	{"zero width space", "\u200b"},
+	{"combining grapheme joiner", "\u034f"},
+	{"hangul choseong filler", "\u115f"},
+	{"hangul filler", "\u3164"},
+	{"halfwidth hangul filler", "\uffa0"},
+	{"variation selector 16", "\ufe0f"},
+	{"braille blank", "\u2800"},
+}
+
+func TestSecrets_InvisiblePrefix_FileQuoted_Refused(t *testing.T) {
 	t.Parallel()
-	prefixes := []struct{ name, give string }{{"byte order mark", "\ufeff"}, {"zero width space", "\u200b"}}
-	for _, prefix := range prefixes {
-		t.Run(prefix.name+" in the file", func(t *testing.T) {
+	for _, prefix := range invisiblePrefixes {
+		t.Run(prefix.name, func(t *testing.T) {
 			t.Parallel()
+			sealed := seal(t, "postgres://x", "database.url")
 			root := tree(t, map[string]string{
-				"configs/api/dev.yml": "database:\n  url: \"" + prefix.give + seal(t, "postgres://x", "database.url") + "\"\n",
+				"configs/api/dev.yml": "database:\n  url: \"" + prefix.give + sealed + "\"\n",
+			})
+			file := filepath.Join(root, "configs", "api", "dev.yml")
+
+			s, err := load(t, root, devEnv())
+
+			if !fault.Is(err, config.ErrInvalidFile) {
+				t.Fatalf("Load() = %v (URL %q), want ErrInvalidFile", err, s.Database.URL)
+			}
+			if want := invalidFile(file, "sealed text not alone", " key=database.url line=2"); err.Error() != want {
+				t.Errorf("Load().Error() = %q, want %q", err.Error(), want)
+			}
+		})
+	}
+}
+
+func TestSecrets_InvisiblePrefix_FilePlain_NeverCiphertext(t *testing.T) {
+	t.Parallel()
+	for _, prefix := range invisiblePrefixes {
+		t.Run(prefix.name, func(t *testing.T) {
+			t.Parallel()
+			sealed := seal(t, "postgres://x", "database.url")
+			root := tree(t, map[string]string{
+				"configs/api/dev.yml": "database:\n  url: " + prefix.give + sealed + "\n",
 			})
 
 			s, err := load(t, root, devEnv())
 
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
+			// A parser that drops the character leaves a plain seal, which opens; any other outcome
+			// must be a refusal. Ciphertext in the field is the one failure.
+			if err == nil && s.Database.URL != "postgres://x" {
+				t.Errorf("URL = %q, want the opened plaintext or a refusal, never ciphertext", s.Database.URL)
 			}
-			if s.Database.URL != "postgres://x" {
-				t.Errorf("URL = %q, want the opened plaintext, never ciphertext", s.Database.URL)
-			}
-		})
-		t.Run(prefix.name+" in the file, moved", func(t *testing.T) {
-			t.Parallel()
-			root := tree(t, map[string]string{
-				"configs/api/dev.yml": "database:\n  url: \"" + prefix.give + seal(t, "x", "http.origins") + "\"\n",
-			})
-
-			_, err := load(t, root, devEnv())
-
-			if !fault.Is(err, config.ErrOpen) {
-				t.Errorf("Load() = %v, want ErrOpen", err)
+			if err != nil && !fault.Is(err, config.ErrInvalidFile) {
+				t.Errorf("Load() = %v, want nil or ErrInvalidFile", err)
 			}
 		})
-		t.Run(prefix.name+" in the environment", func(t *testing.T) {
+	}
+}
+
+func TestSecrets_InvisiblePrefix_Environment_Refused(t *testing.T) {
+	t.Parallel()
+	for _, prefix := range invisiblePrefixes {
+		t.Run(prefix.name, func(t *testing.T) {
 			t.Parallel()
+			sealed := seal(t, "x", "database.url")
 			root := tree(t, map[string]string{"configs/api/dev.yml": ""})
+
 			env := devEnv()
-			env["DATABASE_URL"] = prefix.give + seal(t, "x", "database.url")
-
+			env["DATABASE_URL"] = prefix.give + sealed
 			_, err := load(t, root, env)
-
 			wantSealedOutside(t, err, "Database.URL")
-		})
-		t.Run(prefix.name+" in a list of the environment", func(t *testing.T) {
-			t.Parallel()
-			root := tree(t, map[string]string{"configs/api/dev.yml": ""})
-			env := devEnv()
-			env["WEB_ORIGINS"] = "https://a.example," + prefix.give + seal(t, "x", "http.origins")
+			if strings.Contains(err.Error(), sealed) {
+				t.Errorf("Load().Error() = %q holds the text", err.Error())
+			}
 
-			_, err := load(t, root, env)
-
+			env = devEnv()
+			env["WEB_ORIGINS"] = "https://a.example," + prefix.give + sealed
+			_, err = load(t, root, env)
 			wantSealedOutside(t, err, "HTTP.Origins")
 		})
 	}
+}
+
+func TestSecrets_InvisiblePrefix_Key_Refused(t *testing.T) {
+	t.Parallel()
+	for _, prefix := range invisiblePrefixes {
+		t.Run(prefix.name, func(t *testing.T) {
+			t.Parallel()
+			root := tree(t, map[string]string{
+				"configs/api/dev.yml": "\"" + prefix.give + "enc:v1:k1:s3cr3t\": 1\n",
+			})
+			file := filepath.Join(root, "configs", "api", "dev.yml")
+
+			_, err := load(t, root, devEnv())
+
+			if !fault.Is(err, config.ErrInvalidFile) {
+				t.Fatalf("Load() = %v, want ErrInvalidFile", err)
+			}
+			if want := invalidFile(file, "invalid key", " line=1"); err.Error() != want {
+				t.Errorf("Load().Error() = %q, want %q", err.Error(), want)
+			}
+		})
+	}
+}
+
+func TestSecrets_MentionOfTheMarker_Refused(t *testing.T) {
+	t.Parallel()
+	// A plain value that merely mentions enc: holds the prefix, so it is refused too: the rule
+	// looks at the substring and never guesses what the writer meant.
+	t.Run("in the file", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"configs/api/dev.yml": "database:\n  url: see enc:v1 docs\n"})
+		file := filepath.Join(root, "configs", "api", "dev.yml")
+
+		_, err := load(t, root, devEnv())
+
+		if !fault.Is(err, config.ErrInvalidFile) {
+			t.Fatalf("Load() = %v, want ErrInvalidFile", err)
+		}
+		if want := invalidFile(file, "sealed text not alone", " key=database.url line=2"); err.Error() != want {
+			t.Errorf("Load().Error() = %q, want %q", err.Error(), want)
+		}
+		if strings.Contains(err.Error(), "docs") {
+			t.Errorf("Load().Error() = %q holds the text", err.Error())
+		}
+	})
+	t.Run("in a list item of the file", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"configs/api/dev.yml": "http:\n  origins:\n    - a\n    - see enc:v1 docs\n"})
+		file := filepath.Join(root, "configs", "api", "dev.yml")
+
+		_, err := load(t, root, devEnv())
+
+		if want := invalidFile(file, "sealed text not alone", " key=http.origins line=4"); err == nil || err.Error() != want {
+			t.Errorf("Load() = %v, want %q", err, want)
+		}
+	})
+	t.Run("in the environment", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"configs/api/dev.yml": ""})
+		env := devEnv()
+		env["DATABASE_URL"] = "see enc:v1 docs"
+
+		_, err := load(t, root, env)
+
+		wantSealedOutside(t, err, "Database.URL")
+		if strings.Contains(err.Error(), "docs") {
+			t.Errorf("Load().Error() = %q holds the text", err.Error())
+		}
+	})
 }
 
 func TestPurpose_IsTheYAMLPathFromTheFilesRoot(t *testing.T) {
@@ -560,7 +659,7 @@ func TestSecrets_Walk_CyclicPointer(t *testing.T) {
 func TestLoad_EmptyKeysVariable(t *testing.T) {
 	t.Parallel()
 	root := tree(t, map[string]string{"configs/api/dev.yml": ""})
-	want := "91101 Invalid service or section name option=WithKeysVariable"
+	want := "91101 Invalid call to config option=WithKeysVariable"
 
 	_, err := load(t, root, devEnv(), config.WithKeysVariable(""))
 	if !fault.Is(err, config.ErrInvalidCall) || err.Error() != want {

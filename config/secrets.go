@@ -4,7 +4,6 @@ import (
 	"encoding"
 	"reflect"
 	"strings"
-	"unicode"
 
 	"go.g3deon.com/pkgs/encryption"
 	"go.g3deon.com/pkgs/fault"
@@ -23,19 +22,19 @@ import (
 // It must call Purpose instead of copying the rule.
 func Purpose(key string) string { return "config:" + key }
 
-// trimInvisible removes what a person cannot see from both ends of a text: spaces, control
-// characters and format characters such as U+FEFF and U+200B. Both sides of the sealed-text rule use
-// it, so no prefix hides a seal from the check that opens it, nor from the one that refuses it
-// anywhere else.
-func trimInvisible(s string) string {
-	return strings.TrimFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
-	})
-}
+// sealedMarker is the prefix encryption.IsSealed tests. A text that holds it anywhere is either
+// exactly a sealed text or refused, whatever stands in front of it, so no invisible character (a
+// list of them is never complete) can hide a seal from the check that opens it or from the one that
+// refuses it anywhere else. The rule is the substring, never what the writer meant.
+const sealedMarker = "enc:"
 
-// sealedText answers the trimmed text and whether it is a sealed one.
+// holdsMarker reports whether s contains sealedMarker anywhere.
+func holdsMarker(s string) bool { return strings.Contains(s, sealedMarker) }
+
+// sealedText answers the text with surrounding spaces and line breaks trimmed (strings.TrimSpace
+// and nothing else) and whether that is a sealed text.
 func sealedText(s string) (string, bool) {
-	text := trimInvisible(s)
+	text := strings.TrimSpace(s)
 	return text, encryption.IsSealed(text)
 }
 
@@ -102,18 +101,17 @@ var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 // internals (time.Time, netip.Addr).
 //
 // A field autoenv never fills (env:"-", json:"-" without an env tag, unexported) is skipped: what it
-// holds was put there by the program, not read. visited holds the pointers followed, so a value
-// that points back to itself ends the walk instead of the program.
-func sealedField(v reflect.Value, path string, visited map[uintptr]bool) string {
+// holds was put there by the program, not read. A string that holds the marker anywhere is a field
+// holding a sealed text, or something that hides one.
+func sealedField(v reflect.Value, path string) string {
 	switch v.Kind() {
 	case reflect.Pointer:
-		if v.IsNil() || visited[v.Pointer()] {
+		if v.IsNil() {
 			return ""
 		}
-		visited[v.Pointer()] = true
-		return sealedField(v.Elem(), path, visited)
+		return sealedField(v.Elem(), path)
 	case reflect.String:
-		if _, sealed := sealedText(v.String()); sealed {
+		if holdsMarker(v.String()) {
 			return path
 		}
 	case reflect.Slice:
@@ -121,7 +119,7 @@ func sealedField(v reflect.Value, path string, visited map[uintptr]bool) string 
 			return ""
 		}
 		for i := range v.Len() {
-			if _, sealed := sealedText(v.Index(i).String()); sealed {
+			if holdsMarker(v.Index(i).String()) {
 				return path
 			}
 		}
@@ -138,7 +136,7 @@ func sealedField(v reflect.Value, path string, visited map[uintptr]bool) string 
 			if path != "" {
 				name = path + "." + name
 			}
-			if found := sealedField(v.Field(i), name, visited); found != "" {
+			if found := sealedField(v.Field(i), name); found != "" {
 				return found
 			}
 		}
@@ -160,7 +158,7 @@ func skippedByAutoenv(field reflect.StructField) bool {
 // refuseSealed is step 10: autoenv has filled the target, and a sealed text in it came from the
 // environment, .env or a default tag, where nothing opens it.
 func refuseSealed(target any) error {
-	if field := sealedField(reflect.ValueOf(target), "", map[uintptr]bool{}); field != "" {
+	if field := sealedField(reflect.ValueOf(target), ""); field != "" {
 		return fault.New(ErrSealedOutsideFile, "field", field)
 	}
 	return nil

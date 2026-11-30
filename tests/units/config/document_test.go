@@ -125,7 +125,7 @@ func TestDocument_ErrorsNeverHoldContent(t *testing.T) {
 		{"tag against its node", "http:\n  port: !!null s3cr3t\n"},
 		{"key with a space", "s3cr3t x: 1\n"},
 		{"sealed text as a key", "enc:v1:k1:s3cr3t: 1\n"},
-		{"sealed text as a key behind a byte order mark", "\"\u200benc:v1:k1:s3cr3t\": 1\n"},
+		{"sealed text as a key behind a zero width space", "\"\u200benc:v1:k1:s3cr3t\": 1\n"},
 		{"key with a control character", "\"s3cr3t\\x01\": 1\n"},
 		{"dotted key", "s3cr3t.x: 1\n"},
 		{"alias", "s3cr3t: &a 1\nb: *a\n"},

@@ -25,7 +25,7 @@ func TestLoad_InvalidService(t *testing.T) {
 			if !fault.Is(err, config.ErrInvalidCall) {
 				t.Fatalf("Load() = %v, want ErrInvalidCall", err)
 			}
-			want := "91101 Invalid service or section name service=" + tt.giveService
+			want := "91101 Invalid call to config service=" + tt.giveService
 			if err.Error() != want {
 				t.Errorf("Load().Error() = %q, want %q", err.Error(), want)
 			}
