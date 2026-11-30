@@ -135,6 +135,8 @@ func TestLoad_NotAMapping(t *testing.T) {
 	tests := []struct{ name, giveFile string }{
 		{"a list", "- a\n"},
 		{"a scalar", "hello\n"},
+		{"a list of a tagged scalar", "- !!binary aGk=\n"},
+		{"a scalar tagged null", "!!null 5\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

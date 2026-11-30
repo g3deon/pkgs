@@ -127,9 +127,14 @@ func TestLoadPart_WholeFileChecked(t *testing.T) {
 	t.Parallel()
 	root := tree(t, map[string]string{"configs/api/dev.yml": "http:\n  port: [1,\ndatabase:\n  pool: 5\n"})
 
+	file := filepath.Join(root, "configs", "api", "dev.yml")
+
 	_, err := loadPart(t, root, "database", map[string]string{"APP_ENV": "development"})
 
 	if !fault.Is(err, config.ErrInvalidFile) {
 		t.Fatalf("LoadPart() = %v, want ErrInvalidFile", err)
+	}
+	if want := invalidFile(file, "syntax", " line=1"); err.Error() != want {
+		t.Errorf("LoadPart().Error() = %q, want %q", err.Error(), want)
 	}
 }

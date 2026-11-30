@@ -44,6 +44,7 @@ func TestDocument_NullAndEmptyAreUnset(t *testing.T) {
 		{"null and empty list", "http:\n  port: ~\n  origins: []\n"},
 		{"empty string", "http:\n  port: \"\"\n"},
 		{"empty section", "http:\n"},
+		{"explicit null tag", "http:\n  port: !!null\n  origins: !!null ~\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,6 +83,18 @@ func TestDocument_Refusals(t *testing.T) {
 		{"http:\n  port: !!binary aGk=\n", "unsupported tag", " key=http.port line=2"},
 		{"http: !custom\n  port: 1\n", "unsupported tag", " key=http line=1"},
 		{"http:\n  origins:\n    - !custom a\n", "unsupported tag", " key=http.origins line=3"},
+		{"http:\n  port: !!null 5\n", "unsupported tag", " key=http.port line=2"},
+		{"http:\n  port: !!map 5\n", "unsupported tag", " key=http.port line=2"},
+		{"http:\n  port: !!seq 5\n", "unsupported tag", " key=http.port line=2"},
+		{"http: !!seq\n  port: 1\n", "unsupported tag", " key=http line=1"},
+		{"http: !!str\n  port: 1\n", "unsupported tag", " key=http line=1"},
+		{"http: !!null\n  port: 1\n", "unsupported tag", " key=http line=1"},
+		{"http:\n  origins: !!map [a]\n", "unsupported tag", " key=http.origins line=2"},
+		{"http:\n  origins: !!str [a]\n", "unsupported tag", " key=http.origins line=2"},
+		{"a b: 1\n", "invalid key", " line=1"},
+		{"\"a\\x01b\": 1\n", "invalid key", " line=1"},
+		{"http:\n  \"a\\nb\": 1\n", "invalid key", " key=http line=2"},
+		{"http:\n  \"a\\u00a0b\": 1\n", "invalid key", " key=http line=2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.wantReason+" "+strings.TrimSpace(tt.giveFile), func(t *testing.T) {
@@ -107,6 +120,9 @@ func TestDocument_ErrorsNeverHoldContent(t *testing.T) {
 		{"syntax", "token: [s3cr3t,\n"},
 		{"duplicate key", "http:\n  port: s3cr3t\n  port: s3cr3t\n"},
 		{"tag", "http:\n  port: !!binary s3cr3t\n"},
+		{"tag against its node", "http:\n  port: !!null s3cr3t\n"},
+		{"key with a space", "s3cr3t x: 1\n"},
+		{"key with a control character", "\"s3cr3t\\x01\": 1\n"},
 		{"dotted key", "s3cr3t.x: 1\n"},
 		{"alias", "s3cr3t: &a 1\nb: *a\n"},
 		{"value of the wrong type", "database:\n  pool: s3cr3t\n"},

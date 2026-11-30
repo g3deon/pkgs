@@ -110,11 +110,11 @@ The file is decoded into a `yaml.Node` tree, and the tree is converted into a `m
 |---|---|---|---|
 | `syntax` | the parser refused the text; its message is dropped | — | when the parser gave one (`yaml: line N:`) |
 | `several documents` | a second document (`---`), checked before the first is converted | — | the second document's |
-| `not a mapping` | the document is a list or a scalar | — | the value's |
-| `invalid key` | a key that is not a non-empty plain string scalar without a `.`: `1:`, `true:`, `"":`, `a.b:`, a complex `? [a]`, the merge key `<<` | the parent's path, when not the root | the key's |
+| `not a mapping` | the document is a list or a scalar (decided before its items are converted, so `- !!binary aGk=` is this and not `unsupported tag`) | — | the value's |
+| `invalid key` | a key that is not a non-empty plain string scalar without a `.`, whitespace or a control character: `1:`, `true:`, `"":`, `a.b:`, `a b:`, a complex `? [a]`, the merge key `<<` | the parent's path, when not the root | the key's |
 | `duplicate key` | the same key twice in one mapping | the key's path | the second key's |
 | `alias` | an alias (`*name`) anywhere | the path where it sits | the alias's |
-| `unsupported tag` | a node whose tag is not `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!timestamp`, `!!map` or `!!seq` (`!!binary`, `!custom`) | the path where it sits | the node's |
+| `unsupported tag` | a node whose tag is not `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!timestamp`, `!!map` or `!!seq` (`!!binary`, `!custom`), or a tag that contradicts its node: a non-empty scalar tagged `!!null` (`!!null 5`), a scalar tagged `!!map` or `!!seq`, a mapping or a sequence under any other tag, so a written value never vanishes | the path where it sits | the node's |
 | `not a section` | `LoadPart`'s section holds a scalar or a list | the section | the value's |
 
 The tree is walked in document order, a key before its value, and the first refusal is returned. A

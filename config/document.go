@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.yaml.in/yaml/v3"
@@ -43,18 +44,21 @@ func parseFile(path string, content []byte) (document, error) {
 		return document{}, invalidFile(path, "several documents", "", next.Line)
 	}
 
+	// The root's kind is checked before any child is converted, so a list of odd items is reported
+	// as a list and not as its first odd item.
 	node := root.Content[0]
+	if isNull(node) {
+		return emptyDocument(), nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return document{}, invalidFile(path, "not a mapping", "", node.Line)
+	}
 	converted, err := convert(path, node, "")
 	if err != nil {
 		return document{}, err
 	}
-	if converted == nil {
-		return emptyDocument(), nil
-	}
-	values, ok := converted.(map[string]any)
-	if !ok {
-		return document{}, invalidFile(path, "not a mapping", "", node.Line)
-	}
+	// convert answers a map for a mapping node.
+	values := converted.(map[string]any)
 
 	lines := make(map[string]int, len(values))
 	for i := 0; i < len(node.Content); i += 2 {
@@ -96,9 +100,29 @@ func syntaxLine(err error) int {
 	return line
 }
 
-// isNull is decided by the resolved tag, so a quoted "null" or "~" stays text.
+// nullTexts are the texts YAML reads as null.
+var nullTexts = map[string]bool{"": true, "~": true, "null": true, "Null": true, "NULL": true}
+
+// isNull is decided by the resolved tag, so a quoted "null" or "~" stays text. The text is checked
+// too: "!!null 5" is a value the writer typed, and reading it as unset would drop it silently.
 func isNull(node *yaml.Node) bool {
-	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null"
+	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null" && nullTexts[node.Value]
+}
+
+// tagFitsKind reports whether the node's tag does not contradict what the node is, which is how a
+// written value could vanish: "!!map 5" or "!!null 5" would otherwise be read as something other
+// than what the file says.
+func tagFitsKind(node *yaml.Node) bool {
+	tag := node.ShortTag()
+	switch node.Kind {
+	case yaml.MappingNode:
+		return tag == "!!map"
+	case yaml.SequenceNode:
+		return tag == "!!seq"
+	case yaml.ScalarNode:
+		return tag != "!!map" && tag != "!!seq" && (tag != "!!null" || nullTexts[node.Value])
+	}
+	return false
 }
 
 // supportedTags are the tags a setting may carry: what a settings file holds and nothing a decoder
@@ -116,7 +140,7 @@ func convert(file string, node *yaml.Node, path string) (any, error) {
 	if node.Kind == yaml.AliasNode {
 		return nil, invalidFile(file, "alias", path, node.Line)
 	}
-	if !supportedTags[node.ShortTag()] {
+	if !supportedTags[node.ShortTag()] || !tagFitsKind(node) {
 		return nil, invalidFile(file, "unsupported tag", path, node.Line)
 	}
 
@@ -167,8 +191,10 @@ func convertMapping(file string, node *yaml.Node, path string) (map[string]any, 
 }
 
 // validKey is a plain string scalar: a number, a boolean, a null, the merge key and a complex key
-// are not names, and a dot would make a path ambiguous.
+// are not names, a dot would make a path ambiguous, and whitespace or a control character is a
+// value pasted where a name belongs (and would split or forge a line of an error or a log).
 func validKey(key *yaml.Node) bool {
 	return key.Kind == yaml.ScalarNode && key.ShortTag() == "!!str" && key.Value != "" &&
-		!strings.Contains(key.Value, ".")
+		!strings.Contains(key.Value, ".") &&
+		strings.IndexFunc(key.Value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
 }

@@ -51,38 +51,38 @@ func LoadPart(service, section string, target any, opts ...Option) error {
 	return fill(target, stage, values)
 }
 
-// stage is everything Load and LoadPart read before autoenv fills the target.
-type stage struct {
+// stageInput is everything Load and LoadPart read before autoenv fills the target.
+type stageInput struct {
 	path        string
 	environment map[string]string
 	dotenv      map[string]string
 	doc         document
 }
 
-func readStage(service string, opts []Option) (stage, error) {
+func readStage(service string, opts []Option) (stageInput, error) {
 	o := newOptions(opts)
 	environment := readEnvironment(&o)
 
 	dir, dotenv, err := stageDir(service, environment, &o)
 	if err != nil {
-		return stage{}, err
+		return stageInput{}, err
 	}
 	path, err := stageFile(dir, environment, dotenv)
 	if err != nil {
-		return stage{}, err
+		return stageInput{}, err
 	}
 	content, err := readStageFile(path)
 	if err != nil {
-		return stage{}, err
+		return stageInput{}, err
 	}
 	doc, err := parseFile(path, content)
 	if err != nil {
-		return stage{}, err
+		return stageInput{}, err
 	}
-	return stage{path: path, environment: environment, dotenv: dotenv, doc: doc}, nil
+	return stageInput{path: path, environment: environment, dotenv: dotenv, doc: doc}, nil
 }
 
-func fill(target any, s stage, values map[string]any) error {
+func fill(target any, s stageInput, values map[string]any) error {
 	// autoenv's faults are returned as they are, so fault.CodeOf names the setting's real failure.
 	return autoenv.Load(target,
 		autoenv.WithEnvTagsOnly(),
