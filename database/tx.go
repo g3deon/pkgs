@@ -21,7 +21,9 @@ func (db *DB) txFrom(ctx context.Context) *sql.Tx {
 // when fn returns nil, and rolls back when fn returns an error or panics (the panic goes on).
 //
 // An InTx inside fn's context joins the outer transaction, with no savepoint: only the outermost
-// commits, so an inner InTx whose error the outer fn swallows is committed with the rest. fn's error
+// commits, so an inner InTx whose error the outer fn swallows is committed with the rest on SQLite.
+// PostgreSQL runs nothing more in a transaction after a failed statement, and its commit fails
+// (ErrQuery). fn's error
 // comes back unchanged, so a domain fault stays one. A failure to begin or commit comes back already
 // wrapped, because a use case calling [DB.Atomic] has no Wrap to call; a context that ended before
 // the commit is ErrCanceled or ErrTimeout.

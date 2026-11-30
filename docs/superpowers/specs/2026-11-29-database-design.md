@@ -291,6 +291,10 @@ PostgreSQL's key depends on index names following G3deon's convention; its engin
 serialization failure (`40001`) would map to `ErrConflict`; SQLite's immediate transactions never
 produce one.
 
+Superseded by `2026-11-30-turso-design.md`: `tursogo` is a `database/sql` driver on a local file
+only; it has no extended codes, needs `BEGIN IMMEDIATE` and foreign keys set per connection by the
+engine, and has no network errors.
+
 ## Fault codes
 
 Module `904`, defined once in `database` and shared by its engines (an engine that needs a code adds

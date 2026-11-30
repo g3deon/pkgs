@@ -44,11 +44,35 @@ check:
 bench pkg:
     cd tests/bench/{{pkg}} && go test -count=1 -v -run 'TestGates' ./... && go test -run '^$' -bench . -benchmem -count 5 ./...
 
-# Run every integration module under tests/integration (real engines on temporary files, no Docker).
+# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL).
 integration:
     #!/usr/bin/env bash
     set -euo pipefail
     for mod in $(find tests/integration -name go.mod -exec dirname {} \; | sort); do
         echo "== $mod"
+        case "$mod" in
+            tests/integration/postgres)
+                if [ -z "${POSTGRES_TEST_URL:-}" ]; then
+                    echo "   skipped: needs PostgreSQL (just integration-postgres starts one)"
+                    continue
+                fi ;;
+        esac
         (cd "$mod" && go test -race -count=1 -tags integration ./...)
     done
+
+# Run the PostgreSQL integration tests against a throwaway server in Docker (version: an image tag).
+integration-postgres version="18.7-alpine":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="pkgs-postgres-test-$$"
+    docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "postgres:{{version}}" >/dev/null
+    trap 'docker rm -f "$name" >/dev/null' EXIT
+    # Over TCP: the image's first start runs a temporary server on the socket only, then restarts.
+    for _ in $(seq 1 60); do
+        docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres && break
+        sleep 1
+    done
+    docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres
+    port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
+    export POSTGRES_TEST_URL="postgres://postgres:test@127.0.0.1:${port}/postgres?sslmode=disable"
+    cd tests/integration/postgres && go test -race -count=1 -tags integration ./...

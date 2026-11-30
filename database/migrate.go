@@ -147,7 +147,9 @@ func loadMigrations(ctx context.Context, db *DB, migrations fs.FS, op string) ([
 		return nil, nil, err
 	}
 	if _, err := db.Exec(ctx, createHistory, nil); err != nil {
-		return nil, nil, db.Wrap(err, "op", op)
+		// Two first migrators on PostgreSQL both pass IF NOT EXISTS, and the second fails on the
+		// catalog's unique index: that is a migrator that lost the race, not a duplicate record.
+		return nil, nil, fault.Wrap(db.Wrap(err, "op", op), ErrMigrate, "reason", "history table")
 	}
 	recorded, err := db.readHistory(ctx, op)
 	if err != nil {

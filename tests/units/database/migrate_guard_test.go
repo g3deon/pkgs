@@ -213,3 +213,22 @@ func TestMigrate_FileTimesOut_IsMigrateAndTimeout(t *testing.T) {
 		})
 	}
 }
+
+// A history table that cannot be created is a failed migration, whatever the engine said, so the
+// second of two first migrators fails as Migrate's doc promises; the engine's code stays in the chain.
+func TestMigrate_HistoryCreationFails_IsMigrate(t *testing.T) {
+	state := &fakeState{execErr: &engineError{kind: "unique", key: "pg_type.typname"}, execErrFor: "CREATE TABLE IF NOT EXISTS schema_migrations"}
+	db, _ := newDB(t, &fakeConnector{state: state}, fakeDialect{})
+
+	err := database.Migrate(context.Background(), db, oneFile)
+
+	if got := fault.CodeOf(err); got != database.ErrMigrate {
+		t.Errorf("CodeOf(Migrate()) = %v, want ErrMigrate", got)
+	}
+	if !fault.Is(err, database.ErrUniqueViolation) {
+		t.Errorf("Migrate() error = %v, want the engine's ErrUniqueViolation kept in the chain", err)
+	}
+	if _, err := database.MigrationStatus(context.Background(), db, oneFile); fault.CodeOf(err) != database.ErrMigrate {
+		t.Errorf("CodeOf(MigrationStatus()) = %v, want ErrMigrate", fault.CodeOf(err))
+	}
+}

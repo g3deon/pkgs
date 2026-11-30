@@ -105,7 +105,14 @@ The engines (`database/sqlite`, `database/postgres`, `database/turso`) share mod
 
 ### 905 snowflake
 
-To be filled.
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `90501` | `ErrInvalidID` | `InvalidArgument` | Invalid ID | `reason`: `Empty`, `Not a decimal number`, `Out of range`; never the text given |
+| `90502` | `ErrInvalidNode` | `InvalidArgument` | Invalid Snowflake node | `node`, `max` |
+| `90503` | `ErrClock` | `Internal` | The clock is outside the ID range | `now`, `from`, `until` (RFC 3339, UTC) |
+
+`90501` reaches clients as it is; `90502` and `90503` stop startup (`90503` is also `Next`'s panic
+value past July 2080).
 
 ### 906 password
 
@@ -113,7 +120,13 @@ To be filled.
 
 ### 907 telemetry
 
-To be filled.
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `90701` | `ErrInvalidConfig` | `InvalidArgument` | Invalid telemetry setting | `setting` (`Endpoint`, `Headers`, `SampleRatio`, `Service.Name`), `reason` |
+| `90702` | `ErrFlushTimeout` | `DeadlineExceeded` | Telemetry did not flush in time | `operation` (`flush`, `shutdown`) |
+| `90703` | `ErrShutdown` | `Internal` | Telemetry did not flush or stop cleanly | `operation`; wraps the providers' errors |
+
+No pair or text holds a setting's value: a header, or the endpoint.
 
 ### 908 messaging
 
