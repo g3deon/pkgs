@@ -16,10 +16,12 @@ suite; Atta's `tools/progress` and QLT-6). Not built yet.
 
 ## State (2026-11-29)
 
-The first release's first six packages are built, reviewed and merged (2026-11-29): `fault`,
-`logger`, `encryption`, `autoenv`, `fieldmask`, `database` + `qb` + `database/sqlite`. The SQLite
-engine wraps `mattn/go-sqlite3` (cgo), chosen by `tests/bench/sqlite`; it does not compile without
-cgo. Not tagged yet. The repository is `github.com/g3deon/pkgs`, public (founder,
+The first release is built, reviewed and merged (2026-11-29): `fault`, `logger`, `encryption`,
+`autoenv`, `config`, `fieldmask`, `httpserver`, `database` + `qb` + `database/sqlite`. The SQLite
+engine wraps `mattn/go-sqlite3` (cgo, chosen by `tests/bench/sqlite`); `httpserver` runs on `net/http`
+(the lead engineer's ruling on `tests/bench/httpserver`: Fiber in copy mode was 11.3% faster, `net/http`
+won on 1 module vs 17, cancellation on disconnect and over-limit delivery; awaiting the founder's
+confirmation). Not tagged yet. The repository is `github.com/g3deon/pkgs`, public (founder,
 2026-11-29), so `go get` needs no `GOPRIVATE`; it is not yet served by `go.g3deon.com`. It was started
 from a conversation in the `atta` repository, whose server needs `fault`, `config`, `logger`,
 `httpserver` and `database/sqlite`.
@@ -29,12 +31,9 @@ designer), approved by the founder, then is run by subagents with TDD: implement
 and final reviewers on Opus, both at high effort; several packages at once when they depend only on
 what is built. Agents' scratch (ledgers, briefs, review packages) lives in `.superpowers/`, ignored.
 
-**Next:** `config` (needs `encryption`, `autoenv`) and `httpserver` (needs `logger`, `fieldmask`), which
-finish the first release; then `telemetry` and the rest. Notes for them from the reviews: `config`
-trims before `encryption.IsSealed`, shares the purpose rule with `g3 seal`, checks a section's shape
-before `autoenv.Load`, and never names a value in its own errors; `httpserver` caps `updateMask`'s
-length, handles a nil parent under a covered path, and decides where runnable examples are shown
-(they live in `tests/`, so pkg.go.dev shows none). Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
+**Next:** the `go-import` entry for `go.g3deon.com/pkgs` (founder), then tags (`fault/v0.1.0`... with
+each `require` at a real version and no `replace`), then Atta adopts the first release; then
+`telemetry` and the rest of the table. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
 `Copy` and refusing embedded structs; cgo accepted for SQLite (fastest driver wins); sealed values are
 written by a `g3 seal` command in G3deon's tools repository. `config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from
 `APP_ENV`/`CONFIG_DIR`, plain secrets in stage files are forbidden by a written rule (not enforced in
