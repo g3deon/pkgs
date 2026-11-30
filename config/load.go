@@ -73,6 +73,10 @@ type stageInput struct {
 
 func readStage(service string, opts []Option) (stageInput, error) {
 	o := newOptions(opts)
+	// An empty name would read no keyring at all, and a sealed value would fail as if none were set.
+	if o.keysVariable == "" {
+		return stageInput{}, fault.New(ErrInvalidCall, "option", "WithKeysVariable")
+	}
 	environment := readEnvironment(&o)
 
 	dir, dotenvPath, dotenv, err := stageDir(service, environment, &o)

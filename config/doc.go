@@ -30,8 +30,12 @@
 //
 // A scalar in the stage file that starts with enc: is opened with the keyring in the
 // environment variable CONFIG_KEYS (WithKeysVariable renames it), under the purpose Purpose
-// gives for its key, so the value cannot be moved to another key. A sealed text that arrives any
-// other way is refused after the load. A secret has an env tag, and a yaml tag only when a stage
+// gives for its key, so the value cannot be moved to another key. The key is the setting's path
+// of YAML keys from the file's root joined by "." (database.url), a list item has its list's path
+// (http.origins), and a mapping inside a list has the list's path and its own keys, with no index
+// (a.b); Purpose's documentation is the whole rule, for the tool that seals a file's values. A
+// sealed text that arrives any other way is refused after the load, even behind spaces or invisible
+// characters such as a byte order mark. A secret has an env tag, and a yaml tag only when a stage
 // file holds it sealed.
 //
 // # Parts

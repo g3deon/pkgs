@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode"
 
-	"go.g3deon.com/pkgs/encryption"
 	"go.g3deon.com/pkgs/fault"
 	"go.yaml.in/yaml/v3"
 )
@@ -148,7 +147,7 @@ func (c *converter) noteSealed(node *yaml.Node, key string, replace func(string)
 	if node.Kind != yaml.ScalarNode {
 		return
 	}
-	if text := strings.TrimSpace(node.Value); encryption.IsSealed(text) {
+	if text, sealed := sealedText(node.Value); sealed {
 		c.sealed = append(c.sealed, sealedValue{key: key, line: node.Line, text: text, replace: replace})
 	}
 }
@@ -216,10 +215,19 @@ func (c *converter) convertMapping(node *yaml.Node, path string) (map[string]any
 }
 
 // validKey is a plain string scalar: a number, a boolean, a null, the merge key and a complex key
-// are not names, a dot would make a path ambiguous, and whitespace or a control character is a
-// value pasted where a name belongs (and would split or forge a line of an error or a log).
+// are not names, a dot would make a path ambiguous, and whitespace, a control character or a sealed
+// text is a value pasted where a name belongs (and would split or forge a line of an error or a
+// log, or show a secret in one).
 func validKey(key *yaml.Node) bool {
 	return key.Kind == yaml.ScalarNode && key.ShortTag() == "!!str" && key.Value != "" &&
 		!strings.Contains(key.Value, ".") &&
-		strings.IndexFunc(key.Value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
+		strings.IndexFunc(key.Value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0 &&
+		!isSealedKey(key.Value)
+}
+
+// isSealedKey is a sealed text where a name belongs: it is the secret itself, and autoenv would
+// quote it as an unknown key.
+func isSealedKey(key string) bool {
+	_, sealed := sealedText(key)
+	return sealed
 }

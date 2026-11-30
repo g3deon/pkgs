@@ -4,16 +4,40 @@ import (
 	"encoding"
 	"reflect"
 	"strings"
+	"unicode"
 
 	"go.g3deon.com/pkgs/encryption"
 	"go.g3deon.com/pkgs/fault"
 )
 
 // Purpose is what a sealed setting is bound to, so its text opens only under the key it was sealed
-// for. key is the setting's dotted path from the file's root, which does not depend on the service,
-// the stage or LoadPart. Writing a sealed value and opening it both use this, so a tool that seals
-// a file's values must call it instead of copying the rule.
+// for: seal a value for the setting at key with Purpose(key), as the stage file's loader opens it.
+//
+// key is the path of the setting from the stage file's root, made of the file's YAML keys (not Go
+// field names, not variable names) joined by ".": database.url for "database:\n  url: enc:...".
+// No key contains a "." (a dotted key is refused when the file is read), so the path is
+// unambiguous. A list item takes its list's path: http.origins for every item of
+// "http:\n  origins: [...]". A mapping inside a list takes the list's path and then its own keys,
+// with no index: "a: [{b: enc:...}]" is a.b. The path does not depend on LoadPart, the service,
+// the stage or the directory, so a tool that seals a file's value needs only the file and the key.
+// It must call Purpose instead of copying the rule.
 func Purpose(key string) string { return "config:" + key }
+
+// trimInvisible removes what a person cannot see from both ends of a text: spaces, control
+// characters and format characters such as U+FEFF and U+200B. Both sides of the sealed-text rule use
+// it, so no prefix hides a seal from the check that opens it, nor from the one that refuses it
+// anywhere else.
+func trimInvisible(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
+}
+
+// sealedText answers the trimmed text and whether it is a sealed one.
+func sealedText(s string) (string, bool) {
+	text := trimInvisible(s)
+	return text, encryption.IsSealed(text)
+}
 
 // sealedValue is a scalar of the stage file that holds a sealed text. text is trimmed already, and
 // replace puts the opened plaintext where the scalar sits.
@@ -76,15 +100,20 @@ var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 // A string kind is checked even when its type reads itself from text, but a struct that does is
 // opaque: what it kept is unexported, and reaching it would mean reading the standard library's
 // internals (time.Time, netip.Addr).
-func sealedField(v reflect.Value, path string) string {
+//
+// A field autoenv never fills (env:"-", json:"-" without an env tag, unexported) is skipped: what it
+// holds was put there by the program, not read. visited holds the pointers followed, so a value
+// that points back to itself ends the walk instead of the program.
+func sealedField(v reflect.Value, path string, visited map[uintptr]bool) string {
 	switch v.Kind() {
 	case reflect.Pointer:
-		if v.IsNil() {
+		if v.IsNil() || visited[v.Pointer()] {
 			return ""
 		}
-		return sealedField(v.Elem(), path)
+		visited[v.Pointer()] = true
+		return sealedField(v.Elem(), path, visited)
 	case reflect.String:
-		if encryption.IsSealed(strings.TrimSpace(v.String())) {
+		if _, sealed := sealedText(v.String()); sealed {
 			return path
 		}
 	case reflect.Slice:
@@ -92,7 +121,7 @@ func sealedField(v reflect.Value, path string) string {
 			return ""
 		}
 		for i := range v.Len() {
-			if encryption.IsSealed(strings.TrimSpace(v.Index(i).String())) {
+			if _, sealed := sealedText(v.Index(i).String()); sealed {
 				return path
 			}
 		}
@@ -102,14 +131,14 @@ func sealedField(v reflect.Value, path string) string {
 		}
 		for i := range v.NumField() {
 			field := v.Type().Field(i)
-			if !field.IsExported() && !(field.Anonymous && field.Type.Kind() == reflect.Struct) {
+			if skippedByAutoenv(field) {
 				continue
 			}
 			name := field.Name
 			if path != "" {
 				name = path + "." + name
 			}
-			if found := sealedField(v.Field(i), name); found != "" {
+			if found := sealedField(v.Field(i), name, visited); found != "" {
 				return found
 			}
 		}
@@ -117,10 +146,21 @@ func sealedField(v reflect.Value, path string) string {
 	return ""
 }
 
+// skippedByAutoenv mirrors the fields autoenv does not read: a dash in the env tag (or in the json
+// tag when there is no env tag), and an unexported field other than an embedded struct, which it
+// walks for its exported fields.
+func skippedByAutoenv(field reflect.StructField) bool {
+	envTag := field.Tag.Get("env")
+	if envTag == "-" || envTag == "" && field.Tag.Get("json") == "-" {
+		return true
+	}
+	return !field.IsExported() && !(field.Anonymous && field.Type.Kind() == reflect.Struct)
+}
+
 // refuseSealed is step 10: autoenv has filled the target, and a sealed text in it came from the
 // environment, .env or a default tag, where nothing opens it.
 func refuseSealed(target any) error {
-	if field := sealedField(reflect.ValueOf(target), ""); field != "" {
+	if field := sealedField(reflect.ValueOf(target), "", map[uintptr]bool{}); field != "" {
 		return fault.New(ErrSealedOutsideFile, "field", field)
 	}
 	return nil

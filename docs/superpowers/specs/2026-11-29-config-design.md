@@ -111,7 +111,7 @@ The file is decoded into a `yaml.Node` tree, and the tree is converted into a `m
 | `syntax` | the parser refused the text; its message is dropped | — | when the parser gave one (`yaml: line N:`) |
 | `several documents` | a second document (`---`), checked before the first is converted | — | the second document's |
 | `not a mapping` | the document is a list or a scalar (decided before its items are converted, so `- !!binary aGk=` is this and not `unsupported tag`) | — | the value's |
-| `invalid key` | a key that is not a non-empty plain string scalar without a `.`, whitespace or a control character: `1:`, `true:`, `"":`, `a.b:`, `a b:`, a complex `? [a]`, the merge key `<<` | the parent's path, when not the root | the key's |
+| `invalid key` | a key that is not a non-empty plain string scalar without a `.`, whitespace, a control character or a sealed text (`enc:`, after the trim below): `1:`, `true:`, `"":`, `a.b:`, `a b:`, a complex `? [a]`, the merge key `<<` | the parent's path, when not the root | the key's |
 | `duplicate key` | the same key twice in one mapping | the key's path | the second key's |
 | `alias` | an alias (`*name`) anywhere | the path where it sits | the alias's |
 | `unsupported tag` | a node whose tag is not `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!timestamp`, `!!map` or `!!seq` (`!!binary`, `!custom`), or a tag that contradicts its node: a non-empty scalar tagged `!!null` (`!!null 5`), a scalar tagged `!!map` or `!!seq`, a mapping or a sequence under any other tag, so a written value never vanishes | the path where it sits | the node's |
@@ -128,15 +128,15 @@ field has no `yaml` tag.
 
 ### Sealed settings
 
-- **Where:** only in the stage file. A scalar is sealed when its text, with surrounding spaces and
-  line breaks trimmed, passes `encryption.IsSealed` (it starts with `enc:`). The trimmed text is
+- **Where:** only in the stage file. A scalar is sealed when its text, with surrounding spaces, line breaks,
+  control characters and format characters (U+FEFF, U+200B) trimmed, passes `encryption.IsSealed` (it starts with `enc:`). One helper trims for the file's check and for the walk below. The trimmed text is
   opened, so `"  enc:v1:…"` and a block literal (`|`) are opened and never passed through. The
   plaintext replaces the scalar as it is. Any scalar can be sealed (`port: enc:v1:…` opens to
   `9090`). Keys are never sealed.
 - **The purpose rule** (shared with `g3 seal`): `Purpose(key)` = `"config:" + key`, where `key` is
   the dotted path of the setting from the **file's root**: `database.url` for
   `database:\n  url: enc:…`. A list item's key is its list's path (`http.origins`), so items move
-  within their list but not out of it. The path does not depend on `LoadPart`, the service, the
+  within their list but not out of it; a mapping inside a list takes the list's path and its own keys, with no index (`a: [{b: enc:…}]` is `a.b`). The path is made of YAML keys, not Go field or variable names. The path does not depend on `LoadPart`, the service, the
   stage or the directory, so `g3 seal configs/api/prod.yml database.url` needs nothing but the file
   and the key. It is unambiguous because a key with a `.` is refused. The `config:` prefix keeps a
   setting's purpose from ever equaling a column's (`users.national_id`) if a project reused a key
@@ -219,7 +219,7 @@ file's root, and `field` is a Go path (`Database.URL`).
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91101` | `ErrInvalidCall` | `Internal` | Invalid service or section name | `service`, or `section` |
+| `91101` | `ErrInvalidCall` | `Internal` | Invalid service or section name | `service`, `section`, or `option` (`WithKeysVariable`, given an empty name) |
 | `91102` | `ErrStage` | `InvalidArgument` | APP_ENV does not name a stage | `variable` (`APP_ENV`), `options` (`development,test,production`) |
 | `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory: the one the search started from, or the one `WithWorkingDir` gave when it cannot be made absolute; absent when the process's own cannot be read). The working directory is resolved only when `CONFIG_DIR` is relative or empty; when it cannot be, the fault wraps the `os` error |
 | `91104` | `ErrMissingFile` | `FailedPrecondition` | The stage's settings file is missing | `path` |

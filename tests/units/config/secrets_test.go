@@ -409,3 +409,247 @@ func TestLoadPart_PurposeFromFileRoot(t *testing.T) {
 		t.Errorf("URL = %q, want postgres://x", p.URL)
 	}
 }
+
+func TestSecrets_InvisiblePrefix(t *testing.T) {
+	t.Parallel()
+	prefixes := []struct{ name, give string }{{"byte order mark", "\ufeff"}, {"zero width space", "\u200b"}}
+	for _, prefix := range prefixes {
+		t.Run(prefix.name+" in the file", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t, map[string]string{
+				"configs/api/dev.yml": "database:\n  url: \"" + prefix.give + seal(t, "postgres://x", "database.url") + "\"\n",
+			})
+
+			s, err := load(t, root, devEnv())
+
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if s.Database.URL != "postgres://x" {
+				t.Errorf("URL = %q, want the opened plaintext, never ciphertext", s.Database.URL)
+			}
+		})
+		t.Run(prefix.name+" in the file, moved", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t, map[string]string{
+				"configs/api/dev.yml": "database:\n  url: \"" + prefix.give + seal(t, "x", "http.origins") + "\"\n",
+			})
+
+			_, err := load(t, root, devEnv())
+
+			if !fault.Is(err, config.ErrOpen) {
+				t.Errorf("Load() = %v, want ErrOpen", err)
+			}
+		})
+		t.Run(prefix.name+" in the environment", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t, map[string]string{"configs/api/dev.yml": ""})
+			env := devEnv()
+			env["DATABASE_URL"] = prefix.give + seal(t, "x", "database.url")
+
+			_, err := load(t, root, env)
+
+			wantSealedOutside(t, err, "Database.URL")
+		})
+		t.Run(prefix.name+" in a list of the environment", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t, map[string]string{"configs/api/dev.yml": ""})
+			env := devEnv()
+			env["WEB_ORIGINS"] = "https://a.example," + prefix.give + seal(t, "x", "http.origins")
+
+			_, err := load(t, root, env)
+
+			wantSealedOutside(t, err, "HTTP.Origins")
+		})
+	}
+}
+
+func TestPurpose_IsTheYAMLPathFromTheFilesRoot(t *testing.T) {
+	t.Parallel()
+	t.Run("keys, not Go or variable names", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{
+			"configs/api/dev.yml": "a:\n  b:\n    c: " + seal(t, "v", "a.b.c") + "\n",
+		})
+		var s struct {
+			Outer struct {
+				Inner struct {
+					Leaf string `env:"OUTER_INNER_LEAF" yaml:"c"`
+				} `yaml:"b"`
+			} `yaml:"a"`
+		}
+
+		err := config.Load("api", &s, config.WithWorkingDir(root), config.WithEnvironment(devEnv()))
+
+		if err != nil {
+			t.Fatalf("Load() = %v", err)
+		}
+		if s.Outer.Inner.Leaf != "v" {
+			t.Errorf("Leaf = %q, want v", s.Outer.Inner.Leaf)
+		}
+	})
+	// autoenv has no slice of structs, so a mapping inside a list ends in its refusal; the purpose
+	// the value was opened under still shows whether it was opened: ErrOpen names the path.
+	t.Run("a mapping inside a list takes the list's path and no index", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name     string
+			givePath string
+			wantOpen bool
+		}{
+			{"a.b opens", "a.b", false},
+			{"an index in the path does not", "a.0.b", true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				root := tree(t, map[string]string{
+					"configs/api/dev.yml": "a:\n  - b: " + seal(t, "v", tt.givePath) + "\n",
+				})
+
+				_, err := load(t, root, devEnv())
+
+				if got := fault.Is(err, config.ErrOpen); got != tt.wantOpen {
+					t.Fatalf("Load() = %v, ErrOpen is %v, want %v", err, got, tt.wantOpen)
+				}
+				if tt.wantOpen && !strings.Contains(err.Error(), " key=a.b line=2") {
+					t.Errorf("Load().Error() = %q, want it to name key=a.b line=2", err.Error())
+				}
+			})
+		}
+	})
+}
+
+type loop struct {
+	Self  *loop `env:"-"`
+	Token string
+}
+
+func TestSecrets_Walk_SkipsWhatAutoenvNeverFills(t *testing.T) {
+	t.Parallel()
+	sealed := seal(t, "x", "k")
+	root := tree(t, map[string]string{"configs/api/dev.yml": ""})
+	var s struct {
+		Kept   string `env:"-"`
+		hidden string
+		Other  string `json:"-"`
+	}
+	s.Kept, s.hidden, s.Other = sealed, sealed, sealed
+
+	err := config.Load("api", &s, config.WithWorkingDir(root), config.WithEnvironment(devEnv()))
+
+	if err != nil {
+		t.Errorf("Load() = %v, want nil: autoenv fills none of these fields", err)
+	}
+	_ = s.hidden
+}
+
+func TestSecrets_Walk_CyclicPointer(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{"configs/api/dev.yml": ""})
+	var l loop
+	l.Self = &l
+
+	err := config.Load("api", &l, config.WithWorkingDir(root), config.WithEnvironment(devEnv()))
+
+	if err != nil {
+		t.Errorf("Load() = %v, want nil", err)
+	}
+}
+
+func TestLoad_EmptyKeysVariable(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{"configs/api/dev.yml": ""})
+	want := "91101 Invalid service or section name option=WithKeysVariable"
+
+	_, err := load(t, root, devEnv(), config.WithKeysVariable(""))
+	if !fault.Is(err, config.ErrInvalidCall) || err.Error() != want {
+		t.Errorf("Load() = %v, want %q", err, want)
+	}
+	_, err = loadPart(t, root, "database", devEnv())
+	if err != nil {
+		t.Fatalf("LoadPart() = %v", err)
+	}
+	var p part
+	err = config.LoadPart("api", "database", &p, config.WithWorkingDir(root), config.WithEnvironment(devEnv()), config.WithKeysVariable(""))
+	if !fault.Is(err, config.ErrInvalidCall) || err.Error() != want {
+		t.Errorf("LoadPart() = %v, want %q", err, want)
+	}
+}
+
+func TestLoadPart_SectionsSharingAPrefix(t *testing.T) {
+	t.Parallel()
+	// "database" starts with "data": opening it for the section "data" would need the keyring.
+	root := tree(t, map[string]string{
+		"configs/api/dev.yml": "data:\n  note: hi\ndatabase:\n  url: " + seal(t, "u", "database.url") + "\n",
+	})
+	var data struct {
+		Note string `yaml:"note"`
+	}
+
+	err := config.LoadPart("api", "data", &data, config.WithWorkingDir(root),
+		config.WithEnvironment(map[string]string{"APP_ENV": "development"}))
+
+	if err != nil {
+		t.Fatalf("LoadPart() = %v", err)
+	}
+	if data.Note != "hi" {
+		t.Errorf("Note = %q, want hi", data.Note)
+	}
+}
+
+func TestSecrets_DocumentOrder_SecondFailureReported(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		giveFile string
+		wantRest string
+	}{
+		{
+			"the first opens, the second does not",
+			"database:\n  url: " + seal(t, "u", "database.url") + "\nhttp:\n  origins: [" + seal(t, "x", "database.url") + "]\n",
+			" key=http.origins line=4",
+		},
+		{
+			"both fail",
+			"database:\n  url: " + seal(t, "u", "http.port") + "\nhttp:\n  origins: [" + seal(t, "x", "database.url") + "]\n",
+			" key=database.url line=2",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := tree(t, map[string]string{"configs/api/dev.yml": tt.giveFile})
+			file := filepath.Join(root, "configs", "api", "dev.yml")
+
+			_, err := load(t, root, devEnv())
+
+			if !fault.Is(err, config.ErrOpen) {
+				t.Fatalf("Load() = %v, want ErrOpen", err)
+			}
+			if want := "91110 Cannot open a sealed setting path=" + file + tt.wantRest; !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("Load().Error() = %q, want it to start with %q", err.Error(), want)
+			}
+		})
+	}
+}
+
+func TestSecrets_Malformed_NoTextInTheError(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{"configs/api/dev.yml": "database:\n  url: enc:s3cr3t\n"})
+	file := filepath.Join(root, "configs", "api", "dev.yml")
+
+	_, err := load(t, root, devEnv())
+
+	if !fault.Is(err, config.ErrOpen) || !fault.Is(err, encryption.ErrMalformed) {
+		t.Fatalf("Load() = %v, want ErrOpen wrapping encryption.ErrMalformed", err)
+	}
+	want := "91110 Cannot open a sealed setting path=" + file + " key=database.url line=2: " +
+		"90902 The sealed value is malformed purpose=config:database.url reason=unknown version"
+	if err.Error() != want {
+		t.Errorf("Load().Error() = %q, want %q", err.Error(), want)
+	}
+	if strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("Load().Error() = %q holds the text", err.Error())
+	}
+}

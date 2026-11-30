@@ -33,7 +33,7 @@ func WithWorkingDir(dir string) Option {
 }
 
 // WithKeysVariable names the environment variable that holds the keyring for sealed settings,
-// instead of CONFIG_KEYS.
+// instead of CONFIG_KEYS. An empty name makes Load and LoadPart fail with ErrInvalidCall.
 func WithKeysVariable(name string) Option {
 	return func(o *options) { o.keysVariable = name }
 }
