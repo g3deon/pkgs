@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
+	"strings"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/fault"
@@ -96,9 +97,12 @@ func (c *poolConn) BeginTx(ctx context.Context, _ driver.TxOptions) (driver.Tx, 
 		// The driver checks the context again after the statement ran, so an error can come back with
 		// the transaction begun and the write lock held; database/sql would return the connection to the
 		// pool like that. Rolling back outside ctx, which has ended, fails when no transaction began,
-		// and that is ignored. The connection is not marked broken: a busy or canceled BEGIN is not a
-		// reason to discard it.
-		_, _ = c.ExecContext(context.Background(), "ROLLBACK", nil)
+		// and that is ignored. The connection is not marked broken for a busy or canceled BEGIN, only
+		// when the ROLLBACK of a begun transaction fails, as tx.Rollback does.
+		_, rerr := c.ExecContext(context.Background(), "ROLLBACK", nil)
+		if rerr != nil && !strings.Contains(rerr.Error(), "no transaction is active") {
+			c.broken = true
+		}
 		return nil, err
 	}
 	return &tx{conn: c}, nil

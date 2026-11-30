@@ -11,8 +11,8 @@
 // Only one process can use a file at a time: while one has it open, another's [Open] fails with
 // [database.ErrOpen]. The pool always keeps a connection, so the lock lasts as long as the
 // *database.DB, except when a ROLLBACK fails: that connection is discarded, and the lock is released
-// until the pool opens another. A migration command (cmd/migrate) therefore runs while the service is stopped, and two
-// replicas cannot share a volume.
+// until the pool opens another. A migration command (cmd/migrate) therefore runs while the service
+// is stopped, and two replicas cannot share a volume.
 //
 // Every pooled connection runs in WAL mode with foreign keys on, a 5 second busy timeout and
 // synchronous=NORMAL, and a transaction takes the write lock when it begins, so transactions that read
