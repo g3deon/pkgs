@@ -14,7 +14,7 @@ The README shows every test as a cell of a picture by area and requirement, pass
 failing, in the style of Atta's `docs/progress.svg` (drawn by `just progress` from one run of the
 suite; Atta's `tools/progress` and QLT-6). Not built yet.
 
-## State (2026-11-29)
+## State (2026-11-30)
 
 The first release is built, reviewed and merged (2026-11-29): `fault`, `logger`, `encryption`,
 `autoenv`, `config`, `fieldmask`, `httpserver`, `database` + `qb` + `database/sqlite`. The SQLite
@@ -26,6 +26,16 @@ disconnect and over-limit delivery; the API did not change). Not tagged yet. The
 from a conversation in the `atta` repository, whose server needs `fault`, `config`, `logger`,
 `httpserver` and `database/sqlite`.
 
+The fourth wave is built, reviewed and merged (2026-11-30): `telemetry` (OTLP/HTTP, off by default,
+no OpenTelemetry globals, logs over OTLP with the `v0` exporter), `database/turso` (`tursogo`, no cgo,
+a local file only, one process per file), `database/postgres` (pgx v5 through `database/sql`, no
+migration lock) and `snowflake` (the standard library won `tests/bench/snowflake`: the founder ruled
+that the median of three runs of pkgs ÷ bwmarrin decides, at most 1.10; it was 1.077). Snowflake keeps
+Twitter's epoch and the 41/10/12 layout, as `bwmarrin`'s copies in prima and agrotrack already store;
+the node is `SNOWFLAKE_NODE` per process in production, an exception to the three-stage-files rule
+still to be written in the `tools` repository's guide. The Go skills (`g3 skills` group `go`) are
+applied by designers, implementers and reviewers (founder, 2026-11-30).
+
 **How packages are built** (founder, 2026-11-29): each package gets a design and a plan (an Opus
 designer), approved by the founder, then is run by subagents with TDD: implementers on Sonnet, task
 and final reviewers on Opus, both at high effort; several packages at once when they depend only on
@@ -33,7 +43,7 @@ what is built. Agents' scratch (ledgers, briefs, review packages) lives in `.sup
 
 **Next:** the `go-import` entry for `go.g3deon.com/pkgs` (founder), then tags (`fault/v0.1.0`... with
 each `require` at a real version and no `replace`), then Atta adopts the first release; then
-`telemetry` and the rest of the table. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
+the rest of the table from `ids` (14) on. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
 `Copy` and refusing embedded structs; cgo accepted for SQLite (fastest driver wins); sealed values are
 written by a `g3 seal` command in G3deon's tools repository. `config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from
 `APP_ENV`/`CONFIG_DIR`, plain secrets in stage files are forbidden by a written rule (not enforced in
