@@ -202,6 +202,61 @@ goroutine: a spinning wait reads near 1, a sleeping one well below).
 (no module in a consumer's `go.sum`, no package globals). The library chosen can be replaced later
 only by a benchmark that shows the gain, and the API does not change.
 
+### Results
+
+Measured 2026-11-30 on an Apple M5 (darwin/arm64, 10 cores), Go 1.26.0, `bwmarrin/snowflake` v0.3.0
+(still the latest: `go list -m -versions` ends at v0.3.0). The module is `tests/bench/snowflake`; it
+imports the core module itself.
+
+**Gates and findings** (`TestGates`, the same lines in all three runs unless noted):
+
+```
+gate pkgs unique_increasing: pass          gate bwmarrin unique_increasing: pass
+gate pkgs rate_and_time: pass              gate bwmarrin rate_and_time: pass
+gate pkgs layout: pass                     gate bwmarrin layout: pass
+gate pkgs epoch_local: pass                gate bwmarrin epoch_local: pass
+finding pkgs exhaustion_cpu: 0.14, 0.18, 0.14      finding bwmarrin exhaustion_cpu: 1.00, 0.84, 1.00
+```
+
+Every gate passed for both candidates (bwmarrin's `epoch_local` passes only because the design's epoch
+is its default). `exhaustion_cpu` confirms the reading of the source: bwmarrin spins at exhaustion, this
+generator sleeps.
+
+**Medians** of `just bench snowflake` (`-count 5`), run 1 (the other two runs below). `B/op` and
+`allocs/op` are 0 for every `Next` benchmark.
+
+| Benchmark | pkgs ns/op | bwmarrin ns/op | B/op · allocs/op (both) |
+|---|---|---|---|
+| `Next` (scored) | 20.70 | 17.33 | 0 · 0 |
+| `NextContended` (scored) | 82.36 | 79.70 | 0 · 0 |
+| `NextSaturated` (finding) | 247.5 | 244.0 | 0 · 0 |
+| `NextParallelSaturated` (finding) | 244.4 | 244.0 | 0 · 0 |
+| `Parse` (finding) | 24.71 | 18.64 | 0 · 0 |
+| `Format` (finding) | 17.11 | 17.14 | 24 · 1 |
+
+Both saturated ones sit at the cap of 4096 IDs per millisecond (about 244 ns an ID), so neither
+generator is slower where it matters when IDs are demanded faster than the format allows.
+
+**Scores** (geometric mean of the medians of `Next` and `NextContended`), three runs one after another
+on a machine with a browser-free desktop but not idle (load average 1.5 to 3.6):
+
+| Run | pkgs | bwmarrin | pkgs ÷ bwmarrin |
+|---|---|---|---|
+| 1 | 41.29 | 37.16 | 1.111 |
+| 2 | 40.95 | 38.03 | 1.077 |
+| 3 | 40.95 | 38.50 | 1.064 |
+
+Three earlier runs, while the disk was almost full and another Go process ran, gave 1.118, 1.25 and
+1.09; they are not counted. The pkgs `NextContended` samples fall in two clusters (about 81
+and about 88 ns), so a single run's median can land in either: the verdict of one run is not stable.
+
+**Winner: the standard library (`pkgs`).** bwmarrin is faster in `Next` by about 15% and in
+`NextContended` by about 2 to 3%, and its score is ahead by 6 to 11%: it cleared the 10% margin in only
+one of three runs (run 1, 1.111), and the median ratio is 1.077. The rule's tie goes to the standard library (no module in a consumer's `go.sum`,
+no package globals, a generator that sleeps instead of spinning), so nothing is wrapped and the core
+stays as Task 2 wrote it. Replacing it later needs a benchmark that shows a stable gain, as the rule
+says.
+
 ## Fault codes
 
 Module `905`. Pairs never hold the text a client sent.
