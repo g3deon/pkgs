@@ -19,9 +19,9 @@ suite; Atta's `tools/progress` and QLT-6). Not built yet.
 The first release is built, reviewed and merged (2026-11-29): `fault`, `logger`, `encryption`,
 `autoenv`, `config`, `fieldmask`, `httpserver`, `database` + `qb` + `database/sqlite`. The SQLite
 engine wraps `mattn/go-sqlite3` (cgo, chosen by `tests/bench/sqlite`); `httpserver` was built on `net/http`
-and is being moved to Fiber v3 (founder, 2026-11-29: Fiber in copy mode was 11.3% faster in
+and then moved to Fiber v3 (founder, 2026-11-29: Fiber in copy mode was 11.3% faster in
 `tests/bench/httpserver`; the founder chose it over `net/http`'s fewer modules, cancellation on
-disconnect and over-limit delivery). Not tagged yet. The repository is `github.com/g3deon/pkgs`, public (founder,
+disconnect and over-limit delivery; the API did not change). Not tagged yet. The repository is `github.com/g3deon/pkgs`, public (founder,
 2026-11-29), so `go get` needs no `GOPRIVATE`; it is not yet served by `go.g3deon.com`. It was started
 from a conversation in the `atta` repository, whose server needs `fault`, `config`, `logger`,
 `httpserver` and `database/sqlite`.
