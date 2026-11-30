@@ -1,6 +1,9 @@
 package httpserver
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 // exchange is one request and its response as the engine sees them. It is the only door to the
 // engine: Ctx and the chain use this interface and never an engine's types, so replacing the engine
@@ -15,6 +18,8 @@ type exchange interface {
 	// param is the percent-decoded value of a path parameter of the matched route.
 	param(name string) string
 	context() context.Context
+	// body is the request body, which fails with a too-large error once more than limit bytes are read.
+	body(limit int64) io.Reader
 	// match finds the route of the request, nil when none serves it, and makes its parameters readable.
 	match() *route
 	// send writes the status, the headers set so far and the body, once.
@@ -26,6 +31,8 @@ type Ctx struct {
 	x     exchange
 	id    string
 	route *route
+	// bodyLimit is Config.BodyLimit, after defaults: the most Decode reads.
+	bodyLimit int64
 	// status is 0 until an answer is written; a second answer is refused and an error returned after
 	// one is only logged, so what the client received is what the log says.
 	status int

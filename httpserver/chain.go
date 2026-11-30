@@ -32,7 +32,7 @@ const (
 // every error and every panic.
 func (s *Server) serve(x exchange) {
 	start := time.Now()
-	c := &Ctx{x: x, id: newID()}
+	c := &Ctx{x: x, id: newID(), bodyLimit: s.cfg.BodyLimit}
 	// Always generated: a client's own X-Request-ID would let it write into every log line.
 	x.setHeader("X-Request-ID", c.id)
 	for _, h := range securityHeaders {

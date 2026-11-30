@@ -8,7 +8,11 @@ require (
 	go.g3deon.com/pkgs/logger v0.0.0
 )
 
+require go.g3deon.com/pkgs/fieldmask v0.0.0 // indirect
+
 replace go.g3deon.com/pkgs/fault => ../../../fault
+
+replace go.g3deon.com/pkgs/fieldmask => ../../../fieldmask
 
 replace go.g3deon.com/pkgs/httpserver => ../../../httpserver
 

@@ -2,6 +2,8 @@ package httpserver
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 )
@@ -35,6 +37,12 @@ func (e *engine) test(req *http.Request) (*http.Response, error) {
 // isAbort is net/http's deliberate, quiet abort of a response; the server recovers it silently.
 func isAbort(v any) bool { return v == http.ErrAbortHandler }
 
+// isTooLarge is the error of a body read past its limit.
+func isTooLarge(err error) bool {
+	var tooLarge *http.MaxBytesError
+	return errors.As(err, &tooLarge)
+}
+
 // muxPattern: ServeMux reads "/" as "every path", so the root route needs {$} to match only itself.
 func muxPattern(pattern string) string {
 	if pattern == "/" {
@@ -67,6 +75,10 @@ func (x *netExchange) setHeader(name, value string) { x.w.Header().Set(name, val
 func (x *netExchange) query(name string) string     { return x.r.URL.Query().Get(name) }
 func (x *netExchange) param(name string) string     { return x.r.PathValue(name) }
 func (x *netExchange) context() context.Context     { return x.r.Context() }
+
+// body is bounded by the standard library's reader, which also tells the server to close the
+// connection after the answer, so what the client still sends is not read.
+func (x *netExchange) body(limit int64) io.Reader { return http.MaxBytesReader(x.w, x.r.Body, limit) }
 
 func (x *netExchange) send(status int, body []byte) {
 	x.w.WriteHeader(status)
