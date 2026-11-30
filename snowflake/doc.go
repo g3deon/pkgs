@@ -9,4 +9,20 @@
 // so one ID has one spelling. The domain keeps plain int64 values; the ID type is for the edges.
 //
 // Every failure is a fault of module 905, and none carries the text a client sent.
+//
+// # Usage
+//
+// A program makes one Generator at startup and passes it where the domain asks for an ID generator
+// (Next() int64); Next panics only once the 41 bits of time run out, in July 2080.
+//
+//	gen, err := snowflake.New(snowflake.Config{Node: 7})
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	id := snowflake.ID(gen.Next())
+//	fmt.Println(id > 0, id.Node())
+//	// Output: true 7
+//
+// Runnable examples: tests/units/snowflake/example_test.go.
 package snowflake
