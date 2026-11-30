@@ -265,7 +265,7 @@ own error quotes the request, so it is replaced by the status text), not an enve
 256 KiB past `BodyLimit` is refused by fasthttp too, but its error goes through the chain: `90102`,
 `maxBytes`, the request ID, the security headers, one log line, with the method, target and `Origin`
 of the request that was sent (fasthttp resets a chunked request it refuses, so the engine keeps a
-copy of the headers of each chunked request, under a weak key, for that case); the engine then closes the connection
+copy of the headers of each chunked request, under a weak key, for that case, and drops it when the request ends); the engine then closes the connection
 with the rest unread, so **a client still sending may get a reset and lose that answer** (the
 guarantee is the server's answer and its log line; a body inside the 256 KiB margin is always
 answered).

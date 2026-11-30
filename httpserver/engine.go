@@ -8,10 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -32,11 +32,15 @@ type engine struct {
 	// cut ends base.
 	cut context.CancelFunc
 
-	// chunked keeps a copy of the headers of every chunked request, keyed by weak pointer to the
-	// header fasthttp reads into: when such a body is over the limit fasthttp resets the request
-	// before it reports it, and the copy is what is left of the method, target and origin. A weak
-	// key, with its cleanup, so a connection that died mid-body leaves nothing behind.
+	// chunked keeps a copy of the headers of each chunked request in flight, keyed by weak pointer
+	// to the header fasthttp reads into: when such a body is over the limit fasthttp resets the
+	// request before it reports it, and the copy is what is left of the method, target and origin.
+	// It is deleted when its request ends (see forget), so it holds at most one copy for each request
+	// in flight, and a request that never ended (the connection died mid-body) is swept when the
+	// pointer's object is gone. live is its size; sweepAt is the size that triggers the sweep.
 	chunked sync.Map
+	live    atomic.Int64
+	sweepAt atomic.Int64
 
 	// mu guards ln and stopped, which a shutdown can reach before or while serve starts.
 	mu      sync.Mutex
@@ -114,28 +118,58 @@ func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
 	return e
 }
 
+// firstSweep is how many copies may be held before a sweep looks for dead ones.
+const firstSweep = 1024
+
 // keepChunked copies the headers of a chunked request, whose body fasthttp may reset them with.
 func (e *engine) keepChunked(h *fasthttp.RequestHeader) {
 	saved := &fasthttp.RequestHeader{}
 	h.CopyTo(saved)
-	key := weak.Make(h)
-	if _, loaded := e.chunked.Swap(key, saved); !loaded {
-		runtime.AddCleanup(h, func(k weak.Pointer[fasthttp.RequestHeader]) { e.chunked.Delete(k) }, key)
+	if _, loaded := e.chunked.Swap(weak.Make(h), saved); !loaded && e.live.Add(1) > max(e.sweepAt.Load(), firstSweep) {
+		e.sweep()
 	}
 }
 
-// restored is the headers a chunked request had before fasthttp reset them, when it did, and nil
-// otherwise. A request that is intact still has headers (a Host or a Content-Length at least), so an
-// empty one is the proof, and a copy left by an earlier request on the same connection is not used.
-func (e *engine) restored(h *fasthttp.RequestHeader) *fasthttp.RequestHeader {
-	if h.Len() != 0 {
-		return nil
+// sweep drops the copies whose header is gone with its connection: a request that died mid-body has
+// no end to delete them at.
+func (e *engine) sweep() {
+	e.chunked.Range(func(k, _ any) bool {
+		if k.(weak.Pointer[fasthttp.RequestHeader]).Value() != nil {
+			return true
+		}
+		if _, ok := e.chunked.LoadAndDelete(k); ok {
+			e.live.Add(-1)
+		}
+		return true
+	})
+	e.sweepAt.Store(2 * e.live.Load())
+}
+
+// forget deletes the copy of a request that has ended, answered or not; most requests have none, and
+// they do not pay for looking.
+func (e *engine) forget(h *fasthttp.RequestHeader) {
+	if e.live.Load() > 0 {
+		e.take(h)
 	}
+}
+
+func (e *engine) take(h *fasthttp.RequestHeader) *fasthttp.RequestHeader {
 	saved, ok := e.chunked.LoadAndDelete(weak.Make(h))
 	if !ok {
 		return nil
 	}
+	e.live.Add(-1)
 	return saved.(*fasthttp.RequestHeader)
+}
+
+// restored is the headers a chunked request had before fasthttp reset them, when it did, and nil
+// otherwise. A request that is intact still has headers (a Host or a Content-Length at least), so an
+// empty one is the proof that this is the reset one.
+func (e *engine) restored(h *fasthttp.RequestHeader) *fasthttp.RequestHeader {
+	if h.Len() != 0 {
+		return nil
+	}
+	return e.take(h)
 }
 
 func paramCount(pattern string) int { return strings.Count(pattern, "{") }
@@ -157,6 +191,7 @@ func fiberPath(pattern string) string {
 // line or header that cannot be read, headers past 64 KiB, a read that timed out, a method Fiber does
 // not know) keep Fiber's plain-text answer: they are not requests, so they have no log line.
 func (e *engine) refused(c fiber.Ctx, err error) error {
+	defer e.forget(&c.RequestCtx().Request.Header)
 	var fe *fiber.Error
 	if !errors.As(err, &fe) {
 		return e.plain(c, http.StatusInternalServerError)
@@ -187,6 +222,7 @@ func (e *engine) plain(c fiber.Ctx, status int) error {
 // 500; what reaches here is an abort (http.ErrAbortHandler, which has no answer) or a failure of the
 // chain itself, and the connection is cut, which is what the client of either gets.
 func (e *engine) run(x *fiberExchange) {
+	defer e.forget(&x.c.RequestCtx().Request.Header)
 	defer func() {
 		if recover() != nil {
 			_ = x.c.RequestCtx().Conn().Close()

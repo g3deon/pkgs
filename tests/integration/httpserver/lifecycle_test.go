@@ -3,6 +3,7 @@
 package httpserver_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -675,6 +677,113 @@ func TestBodyLimit_ChunkedFarPastTheLimit_KeepsTheRequest(t *testing.T) {
 	lines := buf.find("http.request.failed")
 	if len(lines) != 1 || lines[0]["method"] != "POST" || lines[0]["route"] != "" || lines[0]["status"] != 400.0 {
 		t.Errorf("failed lines = %v, want one for POST with status 400", lines)
+	}
+}
+
+// The copy of a chunked request's headers lives only as long as its request: refusing chunked
+// bodies over and over, on connections that fasthttp serves from the same pooled objects, must not
+// leave anything behind (the heap is measured, after a collection).
+func TestBodyLimit_ChunkedRefusals_LeaveNothingBehind(t *testing.T) {
+	// One processor, so the pooled request objects are reused from one request to the next, which is
+	// where a copy that outlived its request would pile up.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	srv, _ := newServer(t, httpserver.Config{BodyLimit: 1024})
+	srv.Group("").Post("/x", func(c *httpserver.Ctx) error {
+		var in struct{}
+		if err := c.Decode(&in); err != nil {
+			return err
+		}
+		return c.JSON(201, in)
+	})
+	startServer(t, srv)
+	refuse := func(n int) {
+		for range n {
+			rawExchange(t, srv.Addr().String(), func(w io.Writer) {
+				_, _ = io.WriteString(w, "POST /x HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n")
+				chunk := "1000\r\n" + strings.Repeat("a", 4096) + "\r\n"
+				for range 100 {
+					if _, err := io.WriteString(w, chunk); err != nil {
+						return
+					}
+				}
+			})
+		}
+	}
+	heapObjects := func() uint64 {
+		time.Sleep(200 * time.Millisecond) // the connections' goroutines end after the client's read does
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapObjects
+	}
+	refuse(100)
+	before := heapObjects()
+
+	const refusals = 1000
+	refuse(refusals)
+	after := heapObjects()
+
+	t.Logf("heap objects: %d before, %d after", before, after)
+	// A copy left behind is a few objects for each refusal; the rest is noise.
+	if growth := int64(after) - int64(before); growth > refusals/10 {
+		t.Errorf("the heap grew by %d objects over %d refused chunked requests, want it flat", growth, refusals)
+	}
+}
+
+// A copy that outlived its request would answer for the next one on the same connection: here a
+// chunked request that completes, then a refusal whose headers are intact (Content-Length), from
+// another allowed origin and with another method. The answer and the log are the second one's own.
+func TestBodyLimit_ChunkedThenRefusal_OnOneConnection_KeepsEachOwnRequest(t *testing.T) {
+	const first, second = "http://localhost:3000", "http://localhost:4000"
+	srv, buf := newServer(t, httpserver.Config{BodyLimit: 1024, Origins: []string{first, second}})
+	handler := func(c *httpserver.Ctx) error {
+		var in struct{}
+		if err := c.Decode(&in); err != nil {
+			return err
+		}
+		return c.JSON(200, in)
+	}
+	srv.Group("").Post("/x", handler)
+	srv.Group("").Put("/x", handler)
+	startServer(t, srv)
+	conn, err := net.Dial("tcp", srv.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	br := bufio.NewReader(conn)
+
+	_, _ = io.WriteString(conn, "POST /x HTTP/1.1\r\nHost: x\r\nOrigin: "+first+"\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n")
+	res, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("first answer: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Access-Control-Allow-Origin") != first {
+		t.Fatalf("first answer = %d %v, want 200 for its own origin", res.StatusCode, res.Header)
+	}
+
+	// Headers only: the engine refuses on the declared length, before any of the body.
+	_, _ = io.WriteString(conn, "PUT /x HTTP/1.1\r\nHost: x\r\nOrigin: "+second+"\r\nContent-Type: application/json\r\nContent-Length: 1048576\r\n\r\n")
+	res, err = http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("second answer: %v", err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+
+	if res.StatusCode != 400 || !strings.Contains(string(raw), `"code":90102`) {
+		t.Errorf("second answer = %d %s, want a 400 with code 90102", res.StatusCode, raw)
+	}
+	if got := res.Header.Get("Access-Control-Allow-Origin"); got != second {
+		t.Errorf("Access-Control-Allow-Origin = %q, want the second request's own origin %q", got, second)
+	}
+	lines := buf.find("http.request.failed")
+	if len(lines) != 1 || lines[0]["method"] != "PUT" {
+		t.Errorf("failed lines = %v, want one, for PUT", lines)
 	}
 }
 
