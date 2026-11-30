@@ -5,8 +5,8 @@ go 1.26.0
 require (
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/valyala/fasthttp v1.78.0
-	go.g3deon.com/pkgs/fault v0.0.0
-	go.g3deon.com/pkgs/fieldmask v0.0.0
+	go.g3deon.com/pkgs/fault v0.1.0
+	go.g3deon.com/pkgs/fieldmask v0.1.0
 )
 
 require (
@@ -25,7 +25,3 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
-
-replace go.g3deon.com/pkgs/fault => ../fault
-
-replace go.g3deon.com/pkgs/fieldmask => ../fieldmask

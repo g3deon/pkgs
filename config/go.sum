@@ -1,2 +1,8 @@
+go.g3deon.com/pkgs/autoenv v0.1.0 h1:ZSsriJHDfVli7XgHSxI371tfGLrsrxew51+nq7CeFiE=
+go.g3deon.com/pkgs/autoenv v0.1.0/go.mod h1:8d5ENBmRYDOzyYKizXx+wvQrrgdZO84xALHaUmqzpgA=
+go.g3deon.com/pkgs/encryption v0.1.0 h1:3OQ/9FdQUvXn7o4wb1WMuMpAzBcs+U/4VV4DtxKRSHY=
+go.g3deon.com/pkgs/encryption v0.1.0/go.mod h1:Ga7ST+B5Bnvi5NzGUgOg3jGymnreaHA0IB+dg422jEo=
+go.g3deon.com/pkgs/fault v0.1.0 h1:VEgBfYIuOofEkLYnuZaxilUVafItiveYsOKxymQfYrA=
+go.g3deon.com/pkgs/fault v0.1.0/go.mod h1:KTB/+9K63JbJWNl80FaZXvMce+5YYP0atntgAVe0YoE=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=

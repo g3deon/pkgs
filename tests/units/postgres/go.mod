@@ -3,9 +3,9 @@ module go.g3deon.com/pkgs/tests/units/postgres
 go 1.26.0
 
 require (
-	go.g3deon.com/pkgs/database v0.0.0
-	go.g3deon.com/pkgs/database/postgres v0.0.0
-	go.g3deon.com/pkgs/fault v0.0.0
+	go.g3deon.com/pkgs/database v0.1.0
+	go.g3deon.com/pkgs/database/postgres v0.1.0
+	go.g3deon.com/pkgs/fault v0.1.0
 )
 
 require (

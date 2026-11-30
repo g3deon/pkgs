@@ -8,7 +8,7 @@ replace go.g3deon.com/pkgs/snowflake => ../../../snowflake
 
 require (
 	github.com/bwmarrin/snowflake v0.3.0
-	go.g3deon.com/pkgs/snowflake v0.0.0
+	go.g3deon.com/pkgs/snowflake v0.1.0
 )
 
-require go.g3deon.com/pkgs/fault v0.0.0 // indirect
+require go.g3deon.com/pkgs/fault v0.1.0 // indirect

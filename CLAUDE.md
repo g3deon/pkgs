@@ -21,8 +21,9 @@ The first release is built, reviewed and merged (2026-11-29): `fault`, `logger`,
 engine wraps `mattn/go-sqlite3` (cgo, chosen by `tests/bench/sqlite`); `httpserver` was built on `net/http`
 and then moved to Fiber v3 (founder, 2026-11-29: Fiber in copy mode was 11.3% faster in
 `tests/bench/httpserver`; the founder chose it over `net/http`'s fewer modules, cancellation on
-disconnect and over-limit delivery; the API did not change). Not tagged yet. The repository is `github.com/g3deon/pkgs`, public (founder,
-2026-11-29), so `go get` needs no `GOPRIVATE`; it is not yet served by `go.g3deon.com`. It was started
+disconnect and over-limit delivery; the API did not change). Ready to tag at `v0.1.0`: every published module requires its siblings at
+`v0.1.0` with no `replace`; the test modules keep theirs (2026-11-30). The repository is `github.com/g3deon/pkgs`, public (founder,
+2026-11-29), so `go get` needs no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs` (2026-11-30). It was started
 from a conversation in the `atta` repository, whose server needs `fault`, `config`, `logger`,
 `httpserver` and `database/sqlite`.
 
@@ -41,8 +42,8 @@ designer), approved by the founder, then is run by subagents with TDD: implement
 and final reviewers on Opus, both at high effort; several packages at once when they depend only on
 what is built. Agents' scratch (ledgers, briefs, review packages) lives in `.superpowers/`, ignored.
 
-**Next:** the `go-import` entry for `go.g3deon.com/pkgs` (founder), then tags (`fault/v0.1.0`... with
-each `require` at a real version and no `replace`), then Atta adopts the first release; then
+**Next:** the tags, `<module>/v0.1.0` for the thirteen modules on one commit (`fault` first, then what
+requires only `fault`, then the rest), then Atta adopts the first release; then
 the rest of the table from `ids` (14) on. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
 `Copy` and refusing embedded structs; cgo accepted for SQLite (fastest driver wins); sealed values are
 written by a `g3 seal` command in G3deon's tools repository. `config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from
@@ -56,8 +57,8 @@ v1); httpserver statuses come only from fault kinds, uploads are JSON.
   Fiber, OpenTelemetry, AWS, Redis or RabbitMQ in its `go.sum`.
 - **Import paths** `go.g3deon.com/pkgs/<package>`; the repository is meant to be
   `github.com/g3deon/pkgs`. `go.g3deon.com` already serves one repository per path
-  (`go.g3deon.com/autoenv` → `github.com/g3deon/autoenv`); it needs a `go-import` entry for `pkgs`,
-  which the founder adds.
+  (`go.g3deon.com/autoenv` → `github.com/g3deon/autoenv`); the `go-imports` Worker answers every path
+  under `/pkgs` with `github.com/g3deon/pkgs` (2026-11-30).
 - **Versions** are tagged per package: `fault/v1.0.0`, `httpserver/v1.2.0`.
 - **The same style everywhere:** G3deon's architecture rules (the `g3deon-architecture` skill): errors
   are `fault` codes, the `*slog.Logger` is injected, settings through `config`, tests under

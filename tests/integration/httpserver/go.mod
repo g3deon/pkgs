@@ -3,9 +3,9 @@ module go.g3deon.com/pkgs/tests/integration/httpserver
 go 1.26.0
 
 require (
-	go.g3deon.com/pkgs/fault v0.0.0
-	go.g3deon.com/pkgs/httpserver v0.0.0
-	go.g3deon.com/pkgs/logger v0.0.0
+	go.g3deon.com/pkgs/fault v0.1.0
+	go.g3deon.com/pkgs/httpserver v0.1.0
+	go.g3deon.com/pkgs/logger v0.1.0
 )
 
 require (
@@ -21,7 +21,7 @@ require (
 	github.com/tinylib/msgp v1.6.5 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasthttp v1.78.0 // indirect
-	go.g3deon.com/pkgs/fieldmask v0.0.0 // indirect
+	go.g3deon.com/pkgs/fieldmask v0.1.0 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect

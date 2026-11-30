@@ -10,6 +10,10 @@ github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/tursodatabase/turso-go-platform-libs v0.8.4 h1:pRMoTqvPU9a/ryf1+CcrNv/aB6BHABylN4GiOUf1nBI=
 github.com/tursodatabase/turso-go-platform-libs v0.8.4/go.mod h1:bo+Lpv5OYOX1gRV9L5DLKMsYxmDs56SkZwnCOLEFcxU=
+go.g3deon.com/pkgs/database v0.1.0 h1:5+Gt7dvA+liRKnRMBocdFwMt6qalbNJORhkWYwl/pWs=
+go.g3deon.com/pkgs/database v0.1.0/go.mod h1:5REZ/wrW0/6pN7UOvvIZcLNioxxGIikkY5SZBbrKKOA=
+go.g3deon.com/pkgs/fault v0.1.0 h1:VEgBfYIuOofEkLYnuZaxilUVafItiveYsOKxymQfYrA=
+go.g3deon.com/pkgs/fault v0.1.0/go.mod h1:KTB/+9K63JbJWNl80FaZXvMce+5YYP0atntgAVe0YoE=
 golang.org/x/sys v0.38.0 h1:3yZWxaJjBmCWXqhN1qh02AkOnCQ1poK6oF+a7xWL6Gc=
 golang.org/x/sys v0.38.0/go.mod h1:OgkHotnGiDImocRcuBABYBEXf8A9a87e/uXjp9XT3ks=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=

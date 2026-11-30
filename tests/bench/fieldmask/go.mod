@@ -4,10 +4,10 @@ go 1.26.0
 
 require (
 	go.g3deon.com/fieldmask v1.0.0
-	go.g3deon.com/pkgs/fieldmask v0.0.0
+	go.g3deon.com/pkgs/fieldmask v0.1.0
 )
 
-require go.g3deon.com/pkgs/fault v0.0.0 // indirect
+require go.g3deon.com/pkgs/fault v0.1.0 // indirect
 
 replace go.g3deon.com/pkgs/fieldmask => ../../../fieldmask
 

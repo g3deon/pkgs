@@ -1,2 +1,6 @@
 github.com/mattn/go-sqlite3 v1.14.53 h1:mnTM0owzUMrKuLo+0w51NUiB0ir2Fo7kFXlPt/l3BGs=
 github.com/mattn/go-sqlite3 v1.14.53/go.mod h1:6JTjA44L93a0QCyJef5YvlPoKXntQPjzWv5gtm9sB6w=
+go.g3deon.com/pkgs/database v0.1.0 h1:5+Gt7dvA+liRKnRMBocdFwMt6qalbNJORhkWYwl/pWs=
+go.g3deon.com/pkgs/database v0.1.0/go.mod h1:5REZ/wrW0/6pN7UOvvIZcLNioxxGIikkY5SZBbrKKOA=
+go.g3deon.com/pkgs/fault v0.1.0 h1:VEgBfYIuOofEkLYnuZaxilUVafItiveYsOKxymQfYrA=
+go.g3deon.com/pkgs/fault v0.1.0/go.mod h1:KTB/+9K63JbJWNl80FaZXvMce+5YYP0atntgAVe0YoE=
