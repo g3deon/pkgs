@@ -265,6 +265,69 @@ func TestExport_Failing_ResponseBodyNeverLogged(t *testing.T) {
 	}
 }
 
+// The OTLP/HTTP exporters retry 429, 502, 503 and 504, and word those errors differently
+// ("retry-able request failure: body: ..."), so the body is cut there too. The retry loop outlives
+// the flush, so the flush gets a short context and the test asserts it ends, not that it succeeds.
+func TestExport_FailingRetryable_ResponseBodyNeverLogged(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		giveStatus int
+	}{
+		{"too many requests", 429},
+		{"bad gateway", 502},
+		{"service unavailable", 503},
+		{"gateway timeout", 504},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := newCollector(t)
+			c.setStatus(tt.giveStatus)
+			c.echoAuthorization()
+			logger, capture := newLogCapture()
+			tel := newOnLogged(t, c.URL, "Authorization=Bearer%20s3cr3t", logger)
+			counter, err := tel.MeterProvider().Meter("orders").Int64Counter("orders.created")
+			if err != nil {
+				t.Fatalf("Int64Counter returned %v", err)
+			}
+			ctx := testContext(t)
+			flushCtx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+
+			endSpan(ctx, tel, "orders.createOrder")
+			counter.Add(ctx, 1)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = tel.ForceFlush(flushCtx)
+			}()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("ForceFlush did not end 2s after its context's deadline")
+			}
+
+			// The flush's one deadline is shared by the signals and an export that ends with it may be
+			// logged just after the flush returns, so the test waits for one failure to be logged: that
+			// is enough for it to check something.
+			deadline := time.Now().Add(3 * time.Second)
+			for len(withSignal(capture.records(t), "telemetry.export.failed", "traces"))+
+				len(withSignal(capture.records(t), "telemetry.export.failed", "metrics")) == 0 {
+				if time.Now().After(deadline) {
+					t.Fatal("no telemetry.export.failed was logged, so the test checks nothing")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			capture.mu.Lock()
+			defer capture.mu.Unlock()
+			if strings.Contains(capture.buf.String(), "s3cr3t") || strings.Contains(capture.buf.String(), "rejected") {
+				t.Errorf("the log holds text of the collector's answer: %s", capture.buf.String())
+			}
+		})
+	}
+}
+
 // Not parallel: it swaps the process's OpenTelemetry error handler, which is the one global state
 // the test must watch.
 //

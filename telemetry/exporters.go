@@ -43,14 +43,17 @@ func (s *exportState) record(ctx context.Context, log *slog.Logger, signal strin
 }
 
 // withoutResponseBody is the exporter's error text up to the collector's answer. The OTLP/HTTP
-// exporters append the response body ("401 Unauthorized (body: ...)"), and a gateway that refuses a
-// request may reflect the Authorization header into it, so no part of that text reaches a log line.
-// Masking only the configured value would not do: a server may echo part of it. The operation, the
-// URL and the status stay.
+// exporters append the response body, as "401 Unauthorized (body: ...)" or, for the statuses they
+// retry (429, 502, 503, 504), as "retry-able request failure: body: ...", and a gateway that refuses
+// a request may reflect the Authorization header into it, so no part of that text reaches a log
+// line. Masking only the configured value would not do: a server may echo part of it. The body is
+// the last part of the text in both forms; the operation, the URL and the status stay.
 func withoutResponseBody(err error) string {
-	text, _, found := strings.Cut(err.Error(), " (body:")
-	if found {
-		return text + " (response body omitted)"
+	text := err.Error()
+	for _, marker := range []string{" (body:", "body: "} {
+		if before, _, found := strings.Cut(text, marker); found {
+			return strings.TrimRight(before, " ") + " (response body omitted)"
+		}
 	}
 	return text
 }
