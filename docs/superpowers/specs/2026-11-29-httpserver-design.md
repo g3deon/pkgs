@@ -249,19 +249,23 @@ fault whose metadata has `retryAfter` also sets `Retry-After` to that value. Con
 `err.Error()` never reach an answer.
 
 **The handler's time.** `c.Context()` is the request's context with a deadline of `WriteTimeout`
-less a margin (`min(1s, WriteTimeout/10)`), so it ends while the connection can still be written
-to; past the write deadline the engine cuts the connection and a handler that went on would answer
-nobody while the log said `200`. When a handler returns with nothing answered and its context has
+less a margin (`min(1s, WriteTimeout/10)`), so a handler is told it has run out of time. Fasthttp
+arms the write deadline only when the handler returns, so an answer that is late still reaches the
+client (the `net/http` build cut the connection at the deadline, which is why the margin was
+there). When a handler returns with nothing answered and its context has
 ended, the chain answers by the truth: the deadline is `DeadlineExceeded` (`504`, `error` in the
 log); a context cancelled by anything else is `Canceled` (`499`, `warn`, nothing written), which on
 Fiber happens only when a shutdown past its deadline cuts the connections, since **a client that
 hangs up does not cancel the handler's context** (see "What Fiber cannot do"); what the handler
 returned is the cause. An expected fault the handler returns itself stands, as it is its own, true answer.
 `srv.Test` applies the same deadline. A request the engine refuses before the chain (a malformed
-line or header, `400`; headers over 64 KiB, `431`; a method token Fiber does not know, such as `FOO`,
-`501`) is answered by Fiber in plain text, not an envelope, and is not logged. A body more than
+line or header, `400`; headers over 64 KiB, `431`; a request not read in time, `408`; a method token
+Fiber does not know, such as `FOO`, `501`) is answered by Fiber in plain text with a fixed text (fasthttp's
+own error quotes the request, so it is replaced by the status text), not an envelope, and is not logged. A body more than
 256 KiB past `BodyLimit` is refused by fasthttp too, but its error goes through the chain: `90102`,
-`maxBytes`, the request ID, the security headers, one log line; the engine then closes the connection
+`maxBytes`, the request ID, the security headers, one log line, with the method, target and `Origin`
+of the request that was sent (fasthttp resets a chunked request it refuses, so the engine keeps a
+copy of the headers of each chunked request, under a weak key, for that case); the engine then closes the connection
 with the rest unread, so **a client still sending may get a reset and lose that answer** (the
 guarantee is the server's answer and its log line; a body inside the 256 KiB margin is always
 answered).
@@ -418,10 +422,11 @@ as `/health`. Neither runs the Authenticator.
   `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)`) or for serving to fail, then
   `Shutdown` with a fresh context; it returns `nil` on a clean stop. This is the whole lifecycle
   without fx; `fxhttpserver` will call `Start` and `Shutdown` from fx hooks.
-- The engine's read timeout also bounds reading headers (fasthttp has no separate header timeout, so
-  a slow header gets `ReadTimeout`, 15 s by default, where `net/http` was given `min(5s,
-  ReadTimeout)`), and the headers are at most 64 KiB (fasthttp's `ReadBufferSize`); `0` in `Config`
-  means the default, not "none".
+- The engine's read timeout also bounds reading headers: the headers get `min(5s, ReadTimeout)` and
+  the body the whole `ReadTimeout` from the end of the headers (fasthttp has no header timeout of its
+  own, so its `ReadTimeout` is set to the short bound and its `HeaderReceived` answers with the whole),
+  and the headers are at most 64 KiB (fasthttp's `ReadBufferSize`); `0` in `Config` means the
+  default, not "none".
 
 ### Config checks
 
@@ -434,7 +439,7 @@ prefix"`); a negative `BodyLimit` or timeout (`"negative"`).
 
 The founder chose Fiber v3 (2026-11-29) after the benchmark below; the package was first built and
 merged on `net/http`, and only `engine.go` changed to move it. The API above holds for either engine.
-Only `engine.go` imports Fiber (and fasthttp through it); other files may use `http.StatusX`
+Only `engine.go` imports Fiber and fasthttp (`httpserver/go.mod` requires both); other files may use `http.StatusX`
 constants, `http.ErrAbortHandler` and `Test`'s signature.
 
 | Concern | On Fiber v3 |
@@ -442,9 +447,9 @@ constants, `http.ErrAbortHandler` and `Test`'s signature.
 | Routing | `app.Add` with routes sorted by shape (fewest `{}` first) so literal-first holds; `{id}` written `:id`; `StrictRouting`, `CaseSensitive`, `DisableHeadAutoRegister`. Every route handler and Fiber's `ErrorHandler` call the chain, so the route is the one Fiber matched (none for 404 and 405, whose `Allow` header is removed) |
 | Param | `c.Params`, percent-decoded by the exchange (`UnescapePath` off: with it on, an encoded slash would split a segment before routing) |
 | Strings kept after the handler | `Immutable` off; the exchange copies every string it hands out (method, path, header, query, param, header lines) |
-| Path | read from `OriginalURL`, still escaped: Fiber's `Path()` is already cleaned of `..`, `.` and `//`, which the chain's unclean check must see |
-| Body limit | Fiber's `BodyLimit` is the limit plus 256 KiB; the exact limit is enforced where the body is read (the body is read raw, so a `Content-Encoding` is never inflated); a refusal past the margin goes through the chain as `90102` |
-| Server settings | `ReadTimeout`, `WriteTimeout`, `IdleTimeout` from `Config`; `ReadBufferSize` 64 KiB bounds the headers; fasthttp's logger is silent and Fiber's package logger is sent to `io.Discard`; no startup message |
+| Path | read from `OriginalURL`, still escaped (an absolute-form target, `GET http://host/path`, has its scheme and authority removed): Fiber's `Path()` is already cleaned of `..`, `.` and `//`, which the chain's unclean check must see |
+| Body limit | Fiber's `BodyLimit` is the limit plus 256 KiB (clamped, so a huge limit cannot overflow into Fiber's 4 MiB default); the exact limit is enforced where the body is read (the body is read raw, so a `Content-Encoding` is never inflated); a refusal past the margin goes through the chain as `90102` |
+| Server settings | `WriteTimeout`, `IdleTimeout` from `Config`; `ReadTimeout` is `min(5s, Config.ReadTimeout)` for the headers and, through `HeaderReceived`, the whole `Config.ReadTimeout` for the body; `ReadBufferSize` 64 KiB bounds the headers; `SecureErrorLogMessage` on; fasthttp's logger is silent and Fiber's package logger is sent to `io.Discard`; no startup message |
 | Peer | the connection's `RemoteAddr` (not `c.IP()`, which a proxy header can rewrite); the unspecified `0.0.0.0:0` of `Test`'s in-memory connection is no address, so `ClientIP` is `""` there |
 | `Test` | `app.Test(req, fiber.TestConfig{Timeout: 0})` |
 | Shutdown | `app.ShutdownWithContext(ctx)`, then, when it returns an error, every accepted connection closed and the handlers' contexts cancelled (fasthttp only stops waiting) |
@@ -474,7 +479,9 @@ What `net/http` did and the Fiber build does not; each has its test changed or r
   where `net/http` passed every method to it (`TestRoutes_UnknownMethodToken_AnsweredByTheEngine`).
   The methods Fiber knows and the package does not serve (`HEAD`, `OPTIONS`, `TRACE`) still get the
   envelope's `404`.
-- **A slow header** is bounded by `ReadTimeout` (15 s by default), not by `min(5s, ReadTimeout)`.
+- **The body limit's refusal comes before routing**: a body more than 256 KiB past the limit, sent
+  to a path that does not exist, gets the `400` (`90102`) and not the `404`, since fasthttp reads the
+  body before any handler.
 - **Modules:** 17 in a program's build against 1 for `net/http`; the cost of the choice, recorded.
 
 ## Benchmark: choosing the engine

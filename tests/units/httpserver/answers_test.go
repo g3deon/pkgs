@@ -364,3 +364,24 @@ func TestCtx_CorrelationID_MatchesHeader(t *testing.T) {
 		t.Errorf("CorrelationID() = %q, want the header's %q", got, want)
 	}
 }
+
+func TestSetHeader_AfterTheAnswer_DoesNothing(t *testing.T) {
+	srv, _ := serve(t, func(c *httpserver.Ctx) error {
+		if err := c.JSON(200, "ok"); err != nil {
+			return err
+		}
+		c.SetHeader("Content-Type", "text/html")
+		c.SetHeader("Vary", "X-Late")
+		c.SetHeader("X-Late", "yes")
+		return nil
+	})
+
+	res := do(t, srv, "GET", "/x", "")
+
+	if got := res.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	if res.Header.Get("X-Late") != "" || res.Header.Get("Vary") != "" {
+		t.Errorf("headers = %v, want none set after the answer", res.Header)
+	}
+}

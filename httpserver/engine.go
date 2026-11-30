@@ -4,15 +4,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"time"
+	"weak"
 
 	"github.com/gofiber/fiber/v3"
 	fiberlog "github.com/gofiber/fiber/v3/log"
+	"github.com/valyala/fasthttp"
 )
 
 // engine is Fiber v3 on fasthttp. It is the only file that names Fiber or fasthttp; the engine was
@@ -27,6 +32,12 @@ type engine struct {
 	// cut ends base.
 	cut context.CancelFunc
 
+	// chunked keeps a copy of the headers of every chunked request, keyed by weak pointer to the
+	// header fasthttp reads into: when such a body is over the limit fasthttp resets the request
+	// before it reports it, and the copy is what is left of the method, target and origin. A weak
+	// key, with its cleanup, so a connection that died mid-body leaves nothing behind.
+	chunked sync.Map
+
 	// mu guards ln and stopped, which a shutdown can reach before or while serve starts.
 	mu      sync.Mutex
 	ln      *tracking
@@ -35,6 +46,9 @@ type engine struct {
 
 // The settings the benchmark's gates passed with.
 const (
+	// readHeaderTimeout is how long a request has to send its headers, as net/http's own
+	// ReadHeaderTimeout was; fasthttp has no such setting, so it is its ReadTimeout (see newEngine).
+	readHeaderTimeout = 5 * time.Second
 	// maxHeaderBytes is more than any client of this edge sends, where fasthttp's default is 4 KiB
 	// and net/http's 1 MiB for each connection an attacker opens. fasthttp bounds it with its read
 	// buffer, so it is also the most it holds for one connection.
@@ -66,14 +80,27 @@ func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
 		// the exchange copies each one it hands out, where Immutable would copy all of them.
 		// The path is decoded by the exchange, parameter by parameter: with this on, an encoded slash
 		// would split a segment before routing.
-		UnescapePath:   false,
-		BodyLimit:      int(cfg.BodyLimit) + bodySlack,
+		UnescapePath: false,
+		// Clamped: Fiber reads the sum as an int and replaces one that is not positive with its own
+		// 4 MiB, so a huge limit must not wrap around into that.
+		BodyLimit:      int(min(cfg.BodyLimit, int64(math.MaxInt-bodySlack))) + bodySlack,
 		ReadBufferSize: maxHeaderBytes,
-		ReadTimeout:    cfg.ReadTimeout,
-		WriteTimeout:   cfg.WriteTimeout,
-		IdleTimeout:    cfg.IdleTimeout,
-		ErrorHandler:   e.refused,
+		// fasthttp reads the headers under its ReadTimeout and the body under the one HeaderReceived
+		// answers with, so the headers get the short bound and the body the whole of Config.ReadTimeout.
+		ReadTimeout:  min(readHeaderTimeout, cfg.ReadTimeout),
+		WriteTimeout: cfg.WriteTimeout,
+		IdleTimeout:  cfg.IdleTimeout,
+		ErrorHandler: e.refused,
 	})
+	// fasthttp's own messages quote the request it could not read; nothing it logs or answers may.
+	e.app.Server().SecureErrorLogMessage = true
+	// Fiber wraps this callback with its own when the server starts, and keeps ours.
+	e.app.Server().HeaderReceived = func(h *fasthttp.RequestHeader) fasthttp.RequestConfig {
+		if h.ContentLength() == -1 {
+			e.keepChunked(h)
+		}
+		return fasthttp.RequestConfig{ReadTimeout: cfg.ReadTimeout}
+	}
 	ordered := slices.Clone(routes)
 	slices.SortStableFunc(ordered, func(a, b *route) int {
 		return paramCount(a.pattern) - paramCount(b.pattern)
@@ -85,6 +112,30 @@ func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
 		})
 	}
 	return e
+}
+
+// keepChunked copies the headers of a chunked request, whose body fasthttp may reset them with.
+func (e *engine) keepChunked(h *fasthttp.RequestHeader) {
+	saved := &fasthttp.RequestHeader{}
+	h.CopyTo(saved)
+	key := weak.Make(h)
+	if _, loaded := e.chunked.Swap(key, saved); !loaded {
+		runtime.AddCleanup(h, func(k weak.Pointer[fasthttp.RequestHeader]) { e.chunked.Delete(k) }, key)
+	}
+}
+
+// restored is the headers a chunked request had before fasthttp reset them, when it did, and nil
+// otherwise. A request that is intact still has headers (a Host or a Content-Length at least), so an
+// empty one is the proof, and a copy left by an earlier request on the same connection is not used.
+func (e *engine) restored(h *fasthttp.RequestHeader) *fasthttp.RequestHeader {
+	if h.Len() != 0 {
+		return nil
+	}
+	saved, ok := e.chunked.LoadAndDelete(weak.Make(h))
+	if !ok {
+		return nil
+	}
+	return saved.(*fasthttp.RequestHeader)
 }
 
 func paramCount(pattern string) int { return strings.Count(pattern, "{") }
@@ -108,7 +159,7 @@ func fiberPath(pattern string) string {
 func (e *engine) refused(c fiber.Ctx, err error) error {
 	var fe *fiber.Error
 	if !errors.As(err, &fe) {
-		return c.SendStatus(http.StatusInternalServerError)
+		return e.plain(c, http.StatusInternalServerError)
 	}
 	switch fe.Code {
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
@@ -116,11 +167,19 @@ func (e *engine) refused(c fiber.Ctx, err error) error {
 		c.RequestCtx().Response.Header.Del(fiber.HeaderAllow)
 		e.run(&fiberExchange{c: c, e: e})
 	case http.StatusRequestEntityTooLarge:
-		e.run(&fiberExchange{c: c, e: e, tooLarge: true})
+		e.run(&fiberExchange{c: c, e: e, tooLarge: true, saved: e.restored(&c.RequestCtx().Request.Header)})
 	default:
-		return fiber.DefaultErrorHandler(c, fe)
+		// Fiber's own text is fasthttp's error, which quotes the request line or header it could not
+		// read: the status is kept, and the body is its standard text.
+		return e.plain(c, fe.Code)
 	}
 	return nil
+}
+
+func (e *engine) plain(c fiber.Ctx, status int) error {
+	c.Status(status)
+	c.Set(fiber.HeaderContentType, fiber.MIMETextPlainCharsetUTF8)
+	return c.SendString(http.StatusText(status))
 }
 
 // run is the chain for one request, and the only door to it: fasthttp does not recover a panic, so
@@ -205,24 +264,58 @@ type fiberExchange struct {
 	rt *route
 	// tooLarge is set when fasthttp refused the request for the size of its body.
 	tooLarge bool
+	// saved is the request's headers as they were, when fasthttp reset them while refusing its body:
+	// what the exchange reads is then read from it. nil otherwise.
+	saved *fasthttp.RequestHeader
+	// sent is set once the answer is written: a header set after it would change what the client
+	// already has, in this engine's buffers.
+	sent bool
 	// exceeded is set by the body reader the moment the limit is crossed.
 	exceeded bool
 }
 
-func (x *fiberExchange) method() string { return strings.Clone(x.c.Method()) }
+func (x *fiberExchange) method() string {
+	if x.saved != nil {
+		return string(x.saved.Method())
+	}
+	return strings.Clone(x.c.Method())
+}
 
 // path is read from the request target, as the client sent it: Fiber's own Path is already cleaned
 // of "..", "." and "//", which is exactly what unclean has to see.
 func (x *fiberExchange) path() string {
 	target := x.c.OriginalURL()
+	if x.saved != nil {
+		target = string(x.saved.RequestURI())
+	}
 	if i := strings.IndexByte(target, '?'); i >= 0 {
 		target = target[:i]
+	}
+	// An absolute-form target (a proxy's, "GET http://host/path") names the same path.
+	if !strings.HasPrefix(target, "/") {
+		if _, rest, ok := strings.Cut(target, "://"); ok {
+			target = "/"
+			if i := strings.IndexByte(rest, '/'); i >= 0 {
+				target = rest[i:]
+			}
+		}
 	}
 	return strings.Clone(target)
 }
 
-func (x *fiberExchange) header(name string) string { return strings.Clone(x.c.Get(name)) }
-func (x *fiberExchange) host() string              { return string(x.c.RequestCtx().Host()) }
+func (x *fiberExchange) header(name string) string {
+	if x.saved != nil {
+		return string(x.saved.Peek(name))
+	}
+	return strings.Clone(x.c.Get(name))
+}
+
+func (x *fiberExchange) host() string {
+	if x.saved != nil {
+		return string(x.saved.Host())
+	}
+	return string(x.c.RequestCtx().Host())
+}
 
 // peer is the connection's address, not Fiber's IP(), which can be rewritten by a proxy header. The
 // in-memory connection of Test reports 0.0.0.0:0, which no real peer has: it is no address at all.
@@ -235,7 +328,11 @@ func (x *fiberExchange) peer() string {
 }
 
 func (x *fiberExchange) headerValues(name string) []string {
-	lines := x.c.RequestCtx().Request.Header.PeekAll(name)
+	header := &x.c.RequestCtx().Request.Header
+	if x.saved != nil {
+		header = x.saved
+	}
+	lines := header.PeekAll(name)
 	out := make([]string, len(lines))
 	for i, line := range lines {
 		out[i] = string(line)
@@ -243,9 +340,16 @@ func (x *fiberExchange) headerValues(name string) []string {
 	return out
 }
 
-func (x *fiberExchange) setHeader(name, value string) { x.c.Set(name, value) }
+func (x *fiberExchange) setHeader(name, value string) {
+	if !x.sent {
+		x.c.Set(name, value)
+	}
+}
+
 func (x *fiberExchange) addHeader(name, value string) {
-	x.c.RequestCtx().Response.Header.Add(name, value)
+	if !x.sent {
+		x.c.RequestCtx().Response.Header.Add(name, value)
+	}
 }
 func (x *fiberExchange) query(name string) string { return strings.Clone(x.c.Query(name)) }
 
@@ -270,6 +374,7 @@ func (x *fiberExchange) bodyExceeded() bool { return x.exceeded }
 func (x *fiberExchange) oversized() bool    { return x.tooLarge }
 
 func (x *fiberExchange) send(status int, body []byte) {
+	x.sent = true
 	x.c.Status(status)
 	// A client that has left cannot be told; the request's log line still says what was answered.
 	_ = x.c.Send(body)

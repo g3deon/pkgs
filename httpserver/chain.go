@@ -30,9 +30,10 @@ const (
 	maxMethodBytes = 32
 )
 
-// handlerBudget is how long a handler has: Config.WriteTimeout less a margin, so its context ends
-// while the connection can still be written to. Past the write deadline the engine cuts the
-// connection, and a handler that went on would answer nobody while the log said 200.
+// handlerBudget is how long a handler has: Config.WriteTimeout less a margin, so that a handler is
+// told it has run out of time and a slow dependency is not waited for past what a client would. The
+// engine arms its write deadline only when the handler returns, so an answer that is late is still
+// written.
 func (s *Server) handlerBudget() time.Duration {
 	wt := s.cfg.WriteTimeout
 	return wt - min(time.Second, wt/10)

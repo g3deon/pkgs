@@ -62,8 +62,8 @@ type Ctx struct {
 	failed error
 }
 
-// Context ends a little before the server's write deadline, on its own: a handler that has not
-// answered by then cannot be answered to, so it should stop. It also ends when a shutdown past its
+// Context ends a little before Config.WriteTimeout, on its own: a handler that has not answered by
+// then has run out of its time, and is answered with a 504 when it returns. It also ends when a shutdown past its
 // deadline cuts the connections. It does not end when the client leaves: the engine does not tell a
 // handler, so a handler that waits on something slow keeps running until its deadline.
 func (c *Ctx) Context() context.Context { return c.ctx }
