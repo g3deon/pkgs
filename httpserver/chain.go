@@ -28,8 +28,8 @@ const (
 )
 
 // serve is the fixed chain for every request, matched or not: request ID, security headers, then
-// the part that can fail (recovery, routing) inside the log-and-answer step, which therefore sees
-// every error and every panic.
+// the part that can fail (recovery, origins, routing) inside the log-and-answer step, which therefore
+// sees every error and every panic.
 func (s *Server) serve(x exchange) {
 	start := time.Now()
 	c := &Ctx{x: x, id: newID(), bodyLimit: s.cfg.BodyLimit}
@@ -41,7 +41,7 @@ func (s *Server) serve(x exchange) {
 	s.finish(c, s.guarded(c), start)
 }
 
-// guarded is recovery around routing: a panic is an error like any other, with its stack for the log.
+// guarded is recovery around origins and routing: a panic is an error like any other, with its stack for the log.
 // The engine's own abort is not a failure: it is passed on, so the engine can cut the connection.
 func (s *Server) guarded(c *Ctx) (err error) {
 	defer func() {
@@ -52,6 +52,12 @@ func (s *Server) guarded(c *Ctx) (err error) {
 			err = fault.New(ErrPanic, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 		}
 	}()
+	// The origins step is before routing: a preflight names a path the client may not be able to
+	// call yet, and every answer to an allowed origin, a 404 included, must be readable by it.
+	var handled bool
+	if handled, err = s.checkOrigin(c); handled || err != nil {
+		return err
+	}
 	return s.dispatch(c)
 }
 
@@ -67,6 +73,9 @@ func (s *Server) dispatch(c *Ctx) error {
 		return fault.New(ErrRouteNotFound, "method", cut(method, maxMethodBytes), "path", cut(path, maxPathBytes))
 	}
 	c.route = rt
+	if err := s.authenticate(c); err != nil {
+		return err
+	}
 	return rt.handler(c)
 }
 

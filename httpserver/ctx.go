@@ -13,6 +13,8 @@ type exchange interface {
 	// path is the request path as the client sent it, still escaped.
 	path() string
 	header(name string) string
+	// host is the request's Host: what the client addressed, for comparing with an Origin.
+	host() string
 	setHeader(name, value string)
 	query(name string) string
 	// param is the percent-decoded value of a path parameter of the matched route.
@@ -38,6 +40,8 @@ type Ctx struct {
 	// status is 0 until an answer is written; a second answer is refused and an error returned after
 	// one is only logged, so what the client received is what the log says.
 	status int
+	// principal is the Authenticator's answer for a matched route; nil when anonymous.
+	principal Principal
 	// failed is an answer that could not be encoded; finish answers it when the handler returns nil.
 	failed error
 }

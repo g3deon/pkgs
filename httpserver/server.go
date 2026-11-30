@@ -14,6 +14,8 @@ type Server struct {
 	cfg  Config
 	log  *slog.Logger
 	opts options
+	// origins is Config.Origins as a set, built once.
+	origins map[string]struct{}
 
 	// mu guards routes and frozen; once builds the engine from them at the first request.
 	mu     sync.Mutex
@@ -28,6 +30,7 @@ type Option func(*options)
 
 type options struct {
 	ready []readyCheck
+	auth  Authenticator
 }
 
 // New validates cfg and returns a server with nothing bound. A nil logger panics: it is a program
@@ -39,7 +42,7 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*Server, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg.withDefaults(), log: logger}
+	s := &Server{cfg: cfg.withDefaults(), log: logger, origins: originSet(cfg.Origins)}
 	for _, opt := range opts {
 		opt(&s.opts)
 	}

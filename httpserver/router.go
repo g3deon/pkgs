@@ -70,8 +70,8 @@ func join(prefix, pattern string) string {
 	return prefix + pattern
 }
 
-// route is one mounted pattern. builtin marks /health and /ready, which log at debug and (from the
-// access task on) skip the authenticator.
+// route is one mounted pattern. builtin marks /health and /ready, which log at debug and skip the
+// authenticator.
 type route struct {
 	method, pattern string
 	segments        []segment

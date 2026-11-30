@@ -67,6 +67,7 @@ type netExchange struct {
 func (x *netExchange) method() string               { return x.r.Method }
 func (x *netExchange) path() string                 { return x.r.URL.EscapedPath() }
 func (x *netExchange) header(name string) string    { return x.r.Header.Get(name) }
+func (x *netExchange) host() string                 { return x.r.Host }
 func (x *netExchange) setHeader(name, value string) { x.w.Header().Set(name, value) }
 func (x *netExchange) query(name string) string     { return x.r.URL.Query().Get(name) }
 func (x *netExchange) param(name string) string     { return x.r.PathValue(name) }
