@@ -1,0 +1,107 @@
+package httpserver
+
+import (
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"go.g3deon.com/pkgs/fault"
+)
+
+// Config is the server's section of a program's configuration; config fills it. A zero field takes
+// the default its tag names, so the zero Config is a working server.
+type Config struct {
+	Address         string        `env:"HTTP_ADDRESS" yaml:"address" default:":8080"`
+	Origins         []string      `env:"WEB_ORIGINS" yaml:"origins"`
+	TrustedProxies  []string      `env:"HTTP_TRUSTED_PROXIES" yaml:"trustedProxies"`
+	BodyLimit       int64         `env:"HTTP_BODY_LIMIT" yaml:"bodyLimit" default:"1048576"`
+	ReadTimeout     time.Duration `env:"HTTP_READ_TIMEOUT" yaml:"readTimeout" default:"15s"`
+	WriteTimeout    time.Duration `env:"HTTP_WRITE_TIMEOUT" yaml:"writeTimeout" default:"30s"`
+	IdleTimeout     time.Duration `env:"HTTP_IDLE_TIMEOUT" yaml:"idleTimeout" default:"60s"`
+	ShutdownTimeout time.Duration `env:"HTTP_SHUTDOWN_TIMEOUT" yaml:"shutdownTimeout" default:"10s"`
+}
+
+// withDefaults fills what is zero. It runs after validate, so a negative value is never mistaken for
+// "unset".
+func (c Config) withDefaults() Config {
+	if c.Address == "" {
+		c.Address = ":8080"
+	}
+	if c.BodyLimit == 0 {
+		c.BodyLimit = 1 << 20
+	}
+	if c.ReadTimeout == 0 {
+		c.ReadTimeout = 15 * time.Second
+	}
+	if c.WriteTimeout == 0 {
+		c.WriteTimeout = 30 * time.Second
+	}
+	if c.IdleTimeout == 0 {
+		c.IdleTimeout = 60 * time.Second
+	}
+	if c.ShutdownTimeout == 0 {
+		c.ShutdownTimeout = 10 * time.Second
+	}
+	return c
+}
+
+// validate names the first bad setting by its yaml key and the reason, never its value: a setting
+// may hold something that must not reach a log.
+func (c Config) validate() error {
+	for _, origin := range c.Origins {
+		if reason := originReason(origin); reason != "" {
+			return invalidSetting("origins", reason)
+		}
+	}
+	for _, proxy := range c.TrustedProxies {
+		if _, err := netip.ParsePrefix(proxy); err == nil {
+			continue
+		}
+		if _, err := netip.ParseAddr(proxy); err != nil {
+			return invalidSetting("trustedProxies", "not an IP or CIDR prefix")
+		}
+	}
+	negatives := []struct {
+		setting string
+		value   int64
+	}{
+		{"bodyLimit", c.BodyLimit},
+		{"readTimeout", int64(c.ReadTimeout)},
+		{"writeTimeout", int64(c.WriteTimeout)},
+		{"idleTimeout", int64(c.IdleTimeout)},
+		{"shutdownTimeout", int64(c.ShutdownTimeout)},
+	}
+	for _, n := range negatives {
+		if n.value < 0 {
+			return invalidSetting(n.setting, "negative")
+		}
+	}
+	return nil
+}
+
+func invalidSetting(setting, reason string) error {
+	return fault.New(ErrInvalidConfig, "setting", setting, "reason", reason)
+}
+
+// originReason is "" for an origin that is exactly scheme://host[:port], in lowercase: the form a
+// browser sends in its Origin header, so a later exact comparison can work.
+func originReason(origin string) string {
+	if origin == "*" {
+		return "wildcard"
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		origin != strings.ToLower(origin) || origin != u.Scheme+"://"+u.Host {
+		return "not scheme://host[:port]"
+	}
+	if u.Scheme == "http" && !loopback(u.Hostname()) {
+		return "http outside loopback"
+	}
+	return ""
+}
+
+// loopback lets development use http without a stage setting: production hosts are never these.
+func loopback(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}

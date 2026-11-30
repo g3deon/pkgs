@@ -1,0 +1,88 @@
+package httpserver
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+)
+
+// engine is the standard library's net/http. It is the only file that names http.ResponseWriter,
+// *http.Request, http.ServeMux and http.Handler; the engine was chosen by tests/bench/httpserver,
+// and every other file reaches it through the exchange interface.
+type engine struct {
+	root http.Handler
+}
+
+// newEngine mounts every route on a ServeMux, whose precedence by specificity is the design's rule,
+// and hands each request, matched or not, to serve: the engine never answers on its own.
+func newEngine(routes []*route, serve func(exchange)) *engine {
+	mux := http.NewServeMux()
+	for _, rt := range routes {
+		mux.Handle(rt.method+" "+muxPattern(rt.pattern), found{rt})
+	}
+	return &engine{root: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serve(&netExchange{w: w, r: r, mux: mux})
+	})}
+}
+
+// test runs the handler on a recorder: the whole chain, with no listener and no timeout.
+func (e *engine) test(req *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	e.root.ServeHTTP(rec, req)
+	return rec.Result(), nil
+}
+
+// muxPattern: ServeMux reads "/" as "every path", so the root route needs {$} to match only itself.
+func muxPattern(pattern string) string {
+	if pattern == "/" {
+		return "/{$}"
+	}
+	return pattern
+}
+
+// found is what the mux holds for a route: serving it only records which route matched, so the
+// chain, not the mux, runs the handler.
+type found struct{ rt *route }
+
+func (f found) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	w.(*netExchange).route = f.rt
+}
+
+// netExchange is one request on net/http. It is also the ResponseWriter the mux is handed, so
+// found can reach it.
+type netExchange struct {
+	w     http.ResponseWriter
+	r     *http.Request
+	mux   *http.ServeMux
+	route *route
+}
+
+func (x *netExchange) method() string               { return x.r.Method }
+func (x *netExchange) path() string                 { return x.r.URL.EscapedPath() }
+func (x *netExchange) header(name string) string    { return x.r.Header.Get(name) }
+func (x *netExchange) setHeader(name, value string) { x.w.Header().Set(name, value) }
+func (x *netExchange) query(name string) string     { return x.r.URL.Query().Get(name) }
+func (x *netExchange) param(name string) string     { return x.r.PathValue(name) }
+func (x *netExchange) context() context.Context     { return x.r.Context() }
+
+func (x *netExchange) send(status int, body []byte) {
+	x.w.WriteHeader(status)
+	// A client that has left cannot be told; the request's log line still says what was answered.
+	_, _ = x.w.Write(body)
+}
+
+// match asks the mux first with Handler, which reports an empty pattern for no route or a wrong
+// method, so the mux's own plain-text 404 and 405 are never sent. Only then does it serve, which is
+// what sets the path values.
+func (x *netExchange) match() *route {
+	if _, pattern := x.mux.Handler(x.r); pattern == "" {
+		return nil
+	}
+	x.mux.ServeHTTP(x, x.r)
+	return x.route
+}
+
+// ResponseWriter, for the mux alone: found writes nothing.
+func (x *netExchange) Header() http.Header         { return x.w.Header() }
+func (x *netExchange) Write(b []byte) (int, error) { return x.w.Write(b) }
+func (x *netExchange) WriteHeader(status int)      { x.w.WriteHeader(status) }

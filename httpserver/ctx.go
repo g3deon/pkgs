@@ -1,0 +1,51 @@
+package httpserver
+
+import "context"
+
+// exchange is one request and its response as the engine sees them. It is the only door to the
+// engine: Ctx and the chain use this interface and never an engine's types, so replacing the engine
+// means rewriting engine.go alone.
+type exchange interface {
+	method() string
+	// path is the request path as the client sent it, still escaped.
+	path() string
+	header(name string) string
+	setHeader(name, value string)
+	query(name string) string
+	// param is the percent-decoded value of a path parameter of the matched route.
+	param(name string) string
+	context() context.Context
+	// match finds the route of the request, nil when none serves it, and makes its parameters readable.
+	match() *route
+	// send writes the status, the headers set so far and the body, once.
+	send(status int, body []byte)
+}
+
+// Ctx is a handler's view of one request and its answer. It is valid only during the handler.
+type Ctx struct {
+	x     exchange
+	id    string
+	route *route
+	// status is 0 until an answer is written; a second answer is refused and an error returned after
+	// one is only logged, so what the client received is what the log says.
+	status int
+}
+
+// Context is canceled when the client goes away.
+func (c *Ctx) Context() context.Context { return c.x.context() }
+
+func (c *Ctx) Method() string { return c.x.method() }
+
+// Param is the path segment of the matched route's {name}, percent-decoded; "" when the pattern has none.
+func (c *Ctx) Param(name string) string { return c.x.param(name) }
+
+// Query is the first value of the query parameter; "" when absent.
+func (c *Ctx) Query(name string) string { return c.x.query(name) }
+
+func (c *Ctx) Header(name string) string { return c.x.header(name) }
+
+// SetHeader sets a response header; it has no effect once an answer is written.
+func (c *Ctx) SetHeader(name, value string) { c.x.setHeader(name, value) }
+
+// CorrelationID is the request's generated ID, also its X-Request-ID answer header and its log key.
+func (c *Ctx) CorrelationID() string { return c.id }

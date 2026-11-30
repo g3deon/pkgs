@@ -54,7 +54,23 @@ Each package lists its codes here when it is designed.
 
 ### 901 httpserver
 
-To be filled.
+| Code | Var | Kind | Message | Details |
+|---|---|---|---|---|
+| `90101` | `ErrRouteNotFound` | `NotFound` | Route not found | pairs `method`, `path` (≤ 256 bytes) |
+| `90102` | `ErrInvalidBody` | `InvalidArgument` | The request body is invalid | `Fields` as in "Bodies"; metadata `maxBytes` when too large; pair `field` (≤ 64 bytes) for an unknown field |
+| `90103` | `ErrInvalidParameter` | `InvalidArgument` | A request parameter is invalid | `Fields{<parameter>: "Required" \| "Too long" \| "Not an integer"}` |
+| `90104` | `ErrUnauthenticated` | `Unauthenticated` | Authentication required | |
+| `90105` | `ErrPermissionDenied` | `PermissionDenied` | Permission denied | pair `permission` |
+| `90106` | `ErrCrossOrigin` | `PermissionDenied` | Cross-origin request refused | pair `origin` (≤ 256 bytes) |
+| `90107` | `ErrNotReady` | `Unavailable` | The service is not ready | pair `check`; wraps the check's error |
+| `90108` | `ErrPanic` | `Internal` | A handler panicked | pairs `panic`, `stack` |
+| `90109` | `ErrEncoding` | `Internal` | A value cannot be encoded or decoded as JSON | pair `type`; wraps the `encoding/json` error |
+| `90110` | `ErrInvalidConfig` | `InvalidArgument` | Invalid HTTP server setting | pairs `setting`, `reason` |
+| `90111` | `ErrListen` | `Internal` | Cannot listen on the address | pair `address`; wraps |
+| `90112` | `ErrShutdownTimeout` | `DeadlineExceeded` | The server did not stop in time | pair `timeout` |
+
+`90101`-`90106` reach clients as they are; `90107`-`90109` reach them as `10` or `12`; `90110`-`90112`
+are startup and shutdown errors that never reach a client.
 
 ### 902 logger
 
