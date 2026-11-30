@@ -105,7 +105,7 @@ func WithReadyCheck(name string, check func(context.Context) error) Option
 
 func (s *Server) Group(prefix string, mw ...Middleware) *Router
 func (s *Server) Routes() []Route                                    // every mounted route, sorted by pattern then method
-func (s *Server) Test(req *http.Request) (*http.Response, error)     // in memory, no listener, no timeout
+func (s *Server) Test(req *http.Request) (*http.Response, error)     // in memory, no listener, no socket deadline
 func (s *Server) Start() error                                       // binds (90111), then serves in the background
 func (s *Server) Addr() net.Addr                                     // the bound address after Start; nil before
 func (s *Server) Shutdown(ctx context.Context) error                 // graceful; 90112 past the deadline
@@ -248,6 +248,17 @@ DeadlineExceeded 504, Unavailable 503, Unimplemented 501, Internal 500, Aborted 
 fault whose metadata has `retryAfter` also sets `Retry-After` to that value. Context pairs, causes and
 `err.Error()` never reach an answer.
 
+**The handler's time.** `c.Context()` is the request's context with a deadline of `WriteTimeout`
+less a margin (`min(1s, WriteTimeout/10)`), so it ends while the connection can still be written
+to; past the write deadline the engine cuts the connection and a handler that went on would answer
+nobody while the log said `200`. When a handler returns with nothing answered and its context has
+ended, the chain answers by the truth: the deadline is `DeadlineExceeded` (`504`, `error` in the
+log), a client that left is `Canceled` (`499`, `warn`, nothing written); what the handler returned
+is the cause. An expected fault the handler returns itself stands, as it is its own, true answer.
+`srv.Test` applies the same deadline. A request the engine refuses before the chain (a malformed
+line or header, `400`; headers over 64 KiB, `431`) is answered by `net/http` in plain text, not an
+envelope, and is not logged.
+
 ### Logs
 
 One line per request, written when the answer is done, through the injected logger, with
@@ -259,6 +270,10 @@ One line per request, written when the answer is done, through the injected logg
 - `http.request.failed`: the same pairs and `"error", err`; `warn` for an expected fault, `error` for
   a failure, a plain error or a panic (whose fault carries the stack). An unmatched request has
   `route` `""`; its `path` is in the fault's pairs, cut to 256 bytes.
+- `http.request.aborted` at `warn` (`correlationID`) when a handler panics with `http.ErrAbortHandler`
+  (the engine's way of cutting a connection): the panic goes on to the engine, which writes no answer,
+  so this is the request's only line. `srv.Test` lets that panic out too.
+- A second `c.JSON`/`c.Page` that the handler ignores is still logged (`90113`; the first answer stands).
 - The client's address is not logged (it is personal data and nothing here needs it).
 - The server logs `http.server.listening` (`address`) at `info` after `Start` binds and
   `http.server.stopped` at `info` after `Shutdown`; a serving failure after `Start` is
@@ -268,7 +283,9 @@ One line per request, written when the answer is done, through the injected logg
 
 `c.Decode(&v)`:
 
-- The `Content-Type` media type must be `application/json` (parameters ignored).
+- The `Content-Type` media type must be `application/json` (parameters ignored, malformed ones too:
+  when the header does not parse, the text before the first `;`, trimmed and lowercased, is the type,
+  so `application/json; charset=` is accepted).
 - At most `BodyLimit` bytes are read; one more is `Too large` with metadata
   `{"maxBytes": "<limit>"}` (public: the client can act on it).
 - `encoding/json` with unknown fields refused, then nothing but whitespace may follow the value.
@@ -277,16 +294,19 @@ One line per request, written when the answer is done, through the injected logg
 | Body | `Fields` |
 |---|---|
 | wrong or missing `Content-Type` | `{"body": "Expected application/json"}` |
-| empty | `{"body": "Required"}` |
+| empty, or the value `null` (top level only; `{"bill":null}` is a body) | `{"body": "Required"}` |
 | over the limit | `{"body": "Too large"}` + metadata `maxBytes` |
 | not JSON, cut short | `{"body": "Malformed JSON"}` |
 | an unknown field | `{"body": "Unknown field"}`; the name, cut to 64 bytes, is the context pair `field` (logs only) |
-| a value of the wrong type | `{"<json path>": "Wrong type"}` (`ship.city`), or `{"body": ...}` when the whole value is |
+| a value of the wrong type | `{"<json path>": "Wrong type"}` (`ship.city`, the path cut to 64 bytes), or `{"body": ...}` when the whole value is |
 | more after the value | `{"body": "Trailing data"}` |
 
 - An error that a field's own `UnmarshalJSON`/`UnmarshalText` returns as a fault is returned
   unchanged (a domain type may validate itself).
 - `v` that is not a non-nil pointer is `ErrEncoding` (`500`): a bug.
+- A key that repeats is accepted and the last one wins (`encoding/json`'s rule).
+- The limit is detected by a flag the body reader sets when it is crossed, not by looking for
+  `http.MaxBytesError` in the decoder's error, so how a decoder wraps its errors cannot hide it.
 - `encoding/json` matches names case-insensitively, so `{"NAME": ...}` fills `Name` tagged `name`;
   strictness here is "nothing unknown", not "exact case" (`encoding/json/v2` would fix it; not now).
 
@@ -320,6 +340,8 @@ that `UpdateMask` leaves a nil parent nil and does not panic; the package's doc 
   reads what it needs from `c` (`c.Header("Authorization")`); no credential is `nil, nil`
   (anonymous); a bad one is the project's fault (an `Unauthenticated` code of its own module), which
   is answered like any error. Without `WithAuthenticator` every caller is anonymous.
+- A nil `Principal`, or one holding a nil pointer, map, slice, function or channel (`return lookup(token)`
+  with a `*User` that is nil for "no credential"), is anonymous.
 - `Authenticated()`: anonymous is `ErrUnauthenticated` (`401`).
 - `Require(p)`: anonymous is `ErrUnauthenticated`; `!Principal().Can(p)` is `ErrPermissionDenied`
   (`403`, pair `permission`).
@@ -332,27 +354,38 @@ that `UpdateMask` leaves a nil parent nil and does not panic; the package's doc 
 
 - `Config.Origins` is a list of exact origins, `scheme://host[:port]`, no path, no `*`. `https://`
   always; `http://` only when the host is `localhost`, `127.0.0.1` or `[::1]` (development), so the
-  rule needs no stage and production cannot be given an insecure origin.
+  rule needs no stage and production cannot be given an insecure origin. An origin written with its
+  scheme's default port (`https://x:443`, `http://x:80`) is refused (`reason` `"default port"`): a
+  browser never sends it, so the exact comparison could not match.
 - **Preflight** (`OPTIONS` with `Origin` and `Access-Control-Request-Method`): an allowed origin gets
   `204` with `Access-Control-Allow-Origin: <origin>`,
   `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE`,
   `Access-Control-Allow-Headers: Authorization, Content-Type`, `Access-Control-Max-Age: 600`,
   `Vary: Origin`; any other origin is `ErrCrossOrigin` (`403`).
-- **Any request with an allowed `Origin`** gets `Access-Control-Allow-Origin`, `Vary: Origin` and
+- **Any request with an allowed `Origin`** gets `Access-Control-Allow-Origin` and
   `Access-Control-Expose-Headers: X-Request-ID, Retry-After, Location`. No
   `Access-Control-Allow-Credentials`: tokens travel in headers, not cookies.
+- **`Vary: Origin` is on every answer** when `Config.Origins` is not empty, with or without an `Origin`
+  header, so a cache never hands an answer without `Access-Control-Allow-Origin` to an allowed origin.
+  It is added, not set: `Ctx.SetHeader("Vary", ...)` also adds, so a handler's own `Vary` keeps it.
 - **Cross-site writes** (`POST`, `PUT`, `PATCH`, `DELETE`) are refused with `ErrCrossOrigin` when
   `Sec-Fetch-Site` is present and neither `same-origin` nor `none`, or when it is absent and `Origin`
   is present and its host differs from `Host`, unless `Origin` is allowed. A request with neither
   header (the CLI, curl, another service) passes. This is the rule of Go's
   `http.CrossOriginProtection`, written here because the engine may not be `net/http`.
+- Behind a proxy that rewrites `Host`, the `Origin`-versus-`Host` fallback refuses writes from
+  browsers that send no `Sec-Fetch-Site`: the proxy must keep the client's `Host`.
 - The fault's pair `origin` is cut to 256 bytes.
 
 ### Client address
 
-`c.ClientIP()` is the peer's IP. When the peer is in `TrustedProxies` (IPs or CIDR prefixes), it is
-the rightmost `X-Forwarded-For` entry not in `TrustedProxies`, or the leftmost when all are; an entry
-that is not an IP makes the header ignored (the peer). IPv4-mapped IPv6 reads as IPv4.
+`c.ClientIP()` is the peer's IP. When the peer is in `TrustedProxies` (IPs or CIDR prefixes), it
+walks `X-Forwarded-For` (every header line, in order) from the right and is the first entry that is
+not in `TrustedProxies` either, written as an IP or as `ip:port`; when every entry is trusted it is
+the leftmost. An entry that cannot be read, reached before any untrusted one, gives the peer; entries
+to the left of the answer are never looked at, so a client's junk cannot hide an address (a client
+controls only what is left of what the proxy appended). IPv4-mapped IPv6 reads as IPv4; a request with
+no connection (`srv.Test` with `http.NewRequest`) has `""`.
 
 ### Health
 
@@ -368,19 +401,22 @@ as `/health`. Neither runs the Authenticator.
   `address`, wrapping the cause), then serves in a goroutine. Calling it twice panics.
 - `Shutdown(ctx)` stops accepting, waits for requests in flight until `ctx`'s deadline or
   `ShutdownTimeout`, whichever comes first; past it, it closes every connection and returns
-  `ErrShutdownTimeout`. Before `Start`, it returns `nil`.
+  `ErrShutdownTimeout` (pair `timeout`: the bound waited; pair `reason` `"context ended"` instead
+  when `ctx` was cancelled or had ended already and nothing was waited). After a forced close it
+  returns once serving has stopped, not once the handlers have: one that ignores its context may
+  still be running. Before `Start`, it returns `nil`.
 - `Run(ctx)` is `Start`, then waits for `ctx` to end (a program passes
   `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)`) or for serving to fail, then
   `Shutdown` with a fresh context; it returns `nil` on a clean stop. This is the whole lifecycle
   without fx; `fxhttpserver` will call `Start` and `Shutdown` from fx hooks.
-- The engine's read timeout also bounds reading headers; `0` in `Config` means the default, not
-  "none".
+- The engine's read timeout also bounds reading headers (`ReadHeaderTimeout` is `min(5s,
+  ReadTimeout)`, and `MaxHeaderBytes` 64 KiB); `0` in `Config` means the default, not "none".
 
 ### Config checks
 
 `New` refuses (`ErrInvalidConfig`, pairs `setting` (the `yaml` key) and `reason`, never the value): an
-origin that is not as above (`reason`: `"not scheme://host[:port]"`, `"wildcard"`, `"http outside
-loopback"`); a trusted proxy that is neither an IP nor a CIDR prefix (`"not an IP or CIDR
+origin that is not as above (`reason`: `"not scheme://host[:port]"`, `"wildcard"`, `"default
+port"`, `"http outside loopback"`); a trusted proxy that is neither an IP nor a CIDR prefix (`"not an IP or CIDR
 prefix"`); a negative `BodyLimit` or timeout (`"negative"`).
 
 ## Engine notes
@@ -434,9 +470,96 @@ would compare Fiber's parser with no parser at all.
 
 ### Results
 
-To be filled by the plan's Task 1: date, machine, Go and Fiber versions, gates and findings per
-engine, a table of median `ns/op`, `B/op`, `allocs/op` per benchmark and engine, the score, the
-winner, and the engine settings that passed the gates.
+Run 2026-11-29 with `just bench httpserver` (`tests/bench/httpserver`). Apple M5 (10 cores), 16 GiB,
+macOS 27.0.1 (Darwin 27.0.0), `go1.26.0 darwin/arm64`, Fiber `v3.7.0` (fasthttp `v1.78.0`), the
+standard library's `net/http` of that Go. The client and the server share the machine, so absolute
+numbers are for comparison only. `go test -bench ./...` runs the two packages one after the other
+(the `go` command forces benchmarks to run in series), so the engines never share the CPU.
+
+**Gates** (the same lines under `TestGates`, with the final settings below):
+
+```text
+gate fiber envelope_everywhere: pass           gate nethttp envelope_everywhere: pass
+gate fiber strings_stable: pass                gate nethttp strings_stable: pass
+gate fiber literal_beats_param: pass           gate nethttp literal_beats_param: pass
+gate fiber param_decoded: pass                 gate nethttp param_decoded: pass
+gate fiber graceful_shutdown: pass             gate nethttp graceful_shutdown: pass
+gate fiber shutdown_deadline: pass             gate nethttp shutdown_deadline: pass
+gate fiber in_memory_test: pass                gate nethttp in_memory_test: pass
+```
+
+**Findings:**
+
+| Finding | Fiber | net/http |
+|---|---|---|
+| `disconnect_cancels` (the handler's context ends within 1 s of the client closing) | **no** (`Ctx.Context()` is `context.Background()` unless set; a handler is not told within 1 s) | yes |
+| `modules` (modules compiled by a program that starts only that server, the bench's own module counted) | 17 | 1 |
+| `over_limit_delivery`, a body 1 byte over the limit: the answer the engine sent / the answer Go's `http.Client` received, of 20 | 20 / 20 | 20 / 20 |
+| the same, a body twice the limit | 20 / **12** (4 to 8 of 20 lost across runs) | 20 / 20 |
+
+`disconnect_cancels: no` is a recorded finding, not a gate (founder). Over-limit delivery: fasthttp
+refuses a body past `BodyLimit` after reading the headers and closes the connection with the rest
+unread; the operating system then resets it, and Go's client, still writing, can lose the `400`
+that was sent. With Fiber's own `BodyLimit` set to exactly the limit, `envelope_everywhere` failed
+on 3 to 7 of its 10 attempts for this reason (the answer was on the wire 30 of 30 times with a client
+that reads while it writes). Allowing the server 256 KiB past the limit, and refusing in the chain,
+makes the gate pass, the slack `net/http` is documented to drain before it closes; but it only moves
+the point where the reset happens: at twice the limit Fiber still loses answers and `net/http` does
+not.
+
+**Each gate can fail** (checked before trusting a pass): with Fiber's `Immutable` off and no
+copying, `strings_stable` fails (`187 of 200 kept triples changed, e.g. ["v8" "q6" "k6"]`); with the
+unclean-path check removed, `envelope_everywhere` fails on `net/http` (`status 307, want 404
+(Location "/orders/1")`) and on Fiber (`dot-dot segment: status 200, want 404`).
+
+**Benchmarks**: median of `-count 5`, over two runs (so 10 samples each). `Parallel` is `b.RunParallel`
+on 10 goroutines, one keep-alive connection each. `Fiber (copy)` is Fiber with `Immutable` off and
+the adaptor cloning every string it returns (the `strings_stable` gate passes either way).
+
+| Benchmark | net/http ns/op | Fiber ns/op | Fiber (copy) ns/op | net/http B/op, allocs | Fiber B/op, allocs | Fiber (copy) B/op, allocs |
+|---|---|---|---|---|---|---|
+| `GetJSON` serial | 28902 | 23406 | 23286 | 2825, 35 | 345, 9 | 314, 7 |
+| `GetJSON` parallel | 11688 | 10534 | 10677 | 2834, 35 | 347, 9 | 316, 7 |
+| `PostJSON` serial | 32902 | 28216 | 28226 | 5077, 64 | 2769, 34 | 2368, 31 |
+| `PostJSON` parallel | 12701 | 11016 | 10876 | 5069, 64 | 2778, 34 | 2376, 31 |
+| `ErrorPath` serial | 29140 | 23498 | 23394 | 2774, 36 | 297, 11 | 266, 9 |
+| `ErrorPath` parallel | 11555 | 10932 | 10308 | 2784, 36 | 299, 11 | 268, 9 |
+
+**Scores** (geometric mean of the three `Parallel` medians, ns/op): net/http **11971**, Fiber
+**10825**, Fiber (copy) 10618. Per run, net/http over Fiber: 1.116 and 1.101 (final settings); 1.109
+and 1.133 in two earlier runs with the over-limit slack not yet in place. Fiber's per-run scores
+move by up to 5% between runs (single samples of one benchmark vary by up to 30%), so the gap is
+real but its size is not known to better than a point or two.
+
+**The rule's reading.** "Within 10%" is read two ways: as the time the faster saves, against the
+slower's (`(slow - fast) / slow < 10%` ties), or as the slower being within 10% of the faster
+(`slow <= 1.10 x fast`). Fiber in `Immutable` mode saves `(11971 - 10825) / 11971 = 9.6%`, which ties
+under the first reading and loses by six tenths of a point under the second. Fiber in copy mode
+(`Immutable` off, the strings copied by the adaptor), which also passes every gate, scores 10618 and
+saves `(11971 - 10618) / 11971 = 11.3%`: net/http is 1.127 times slower, **outside the band under
+both readings**. The benchmark's rule, applied as written to the best Fiber configuration, picks
+Fiber.
+
+**Winner: `net/http`, a ruling of the controller, not the rule's result.** Where the findings differ
+the engines are not equal, and the controller chose `net/http` on them, overriding a narrow Fiber win:
+one module instead of 17 in a program's `go.sum`, a handler's context that ends when the client
+leaves (Fiber's does not), and over-limit answers that arrive at twice the limit too (20 of 20 against
+12 of 20). Fiber's gain is in allocations (up to 8 times fewer bytes per request, 1.8 times on the
+300-byte `POST`) and 9 to 11% of the time of a request that is already 12 µs over loopback. **This
+choice awaits the founder's confirmation.** The API hides the engine, so if the founder values the
+gain over those findings, Fiber passes every gate with the settings below and only `engine.go`
+changes.
+
+**Settings that passed the gates**
+
+| | `net/http` (chosen) | Fiber v3.7.0 (not chosen) |
+|---|---|---|
+| Server | `http.Server{ReadHeaderTimeout: 5s, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; its `ErrorLog` discarded | `fiber.Config{StrictRouting, CaseSensitive, DisableHeadAutoRegister, Immutable: true, ReadTimeout: 15s, WriteTimeout: 30s, IdleTimeout: 60s}`; `UnescapePath` off (the adaptor decodes each parameter itself) |
+| Routing | `http.ServeMux` with `METHOD /a/{id}` patterns; `mux.Handler(r)` asked first, so an unmatched or wrong-method request is answered by the chain, never by the mux | `app.Add` with routes sorted most specific first (fewest `{}`), `{id}` written `:id`; `ErrorHandler` sends Fiber's 404, 405 and 413 through the chain |
+| Unclean paths (`//`, `.`, `..`) | the chain refuses them before the mux can answer `307` | the chain refuses them from `OriginalURL`, since `Path()` is already normalized (without this a `..` path reached the handler) |
+| Body limit | `http.MaxBytesReader` at the exact limit | `BodyLimit` = limit + 256 KiB (see over-limit delivery); the exact limit is enforced where the body is read |
+| Test | the handler on an `httptest.ResponseRecorder` | `app.Test(req, fiber.TestConfig{Timeout: 0})` (no timeout) |
+| Serve, stop | `Serve(ln)`; `Shutdown(ctx)`, then `Close()` when it returns an error | `Listener(ln, ListenConfig{DisableStartupMessage: true})`; `ShutdownWithContext(ctx)`, then every accepted connection closed when it returns an error, because fasthttp only stops waiting |
 
 ## Fault codes
 
@@ -455,10 +578,11 @@ Module `901`, added to `docs/ERRORS.md` (`### 901 httpserver`).
 | `90109` | `ErrEncoding` | `Internal` | A value cannot be encoded or decoded as JSON | pair `type`; wraps the `encoding/json` error |
 | `90110` | `ErrInvalidConfig` | `InvalidArgument` | Invalid HTTP server setting | pairs `setting`, `reason` |
 | `90111` | `ErrListen` | `Internal` | Cannot listen on the address | pair `address`; wraps |
-| `90112` | `ErrShutdownTimeout` | `DeadlineExceeded` | The server did not stop in time | pair `timeout` |
+| `90112` | `ErrShutdownTimeout` | `DeadlineExceeded` | The server did not stop in time | pair `timeout` (the bound waited), or `reason` when the context had already ended |
+| `90113` | `ErrAlreadyAnswered` | `Internal` | The request is already answered | |
 
 `90101`–`90106` reach clients as they are; `90107`–`90109` reach them as `10` or `12`; `90110`–`90112`
-are startup and shutdown errors that never reach a client.
+are startup and shutdown errors that never reach a client; `90113` is a handler bug (a second `c.JSON` or `c.Page` after an answer; the first answer stands, the fault is logged).
 
 ## Files
 
@@ -466,7 +590,7 @@ are startup and shutdown errors that never reach a client.
 httpserver/go.mod          module go.g3deon.com/pkgs/httpserver, go 1.26.0; requires fault, fieldmask
                            (replace ../fault, ../fieldmask until tagged) and the winning engine
 httpserver/doc.go          the package's doc comment and its usage block (see "Examples")
-httpserver/faults.go       the twelve codes
+httpserver/faults.go       the thirteen codes
 httpserver/config.go       Config, its defaults and checks
 httpserver/server.go       Server, New, options, Group, Routes, Test
 httpserver/router.go       Router, Handler, Middleware, patterns and precedence
