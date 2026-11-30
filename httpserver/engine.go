@@ -77,8 +77,15 @@ func (x *netExchange) param(name string) string     { return x.r.PathValue(name)
 func (x *netExchange) context() context.Context     { return x.r.Context() }
 
 // body is bounded by the standard library's reader, which also tells the server to close the
-// connection after the answer, so what the client still sends is not read.
-func (x *netExchange) body(limit int64) io.Reader { return http.MaxBytesReader(x.w, x.r.Body, limit) }
+// connection after the answer, so what the client still sends is not read. A server's request always
+// has a body; one built with http.NewRequest and no reader has none, and reading it would panic.
+func (x *netExchange) body(limit int64) io.Reader {
+	b := x.r.Body
+	if b == nil {
+		b = http.NoBody
+	}
+	return http.MaxBytesReader(x.w, b, limit)
+}
 
 func (x *netExchange) send(status int, body []byte) {
 	x.w.WriteHeader(status)

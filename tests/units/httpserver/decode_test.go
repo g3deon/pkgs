@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"encoding/json"
 	"maps"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -109,6 +110,30 @@ func TestDecode_Refused(t *testing.T) {
 				t.Errorf("metadata = %v, want none", res.Env.Error.Metadata)
 			}
 		})
+	}
+}
+
+func TestDecode_NilRequestBody_Required(t *testing.T) {
+	srv, _ := serveDecode(t, httpserver.Config{})
+	// Unlike httptest.NewRequest, http.NewRequest leaves Body nil when given no reader.
+	req, err := http.NewRequest("POST", "/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", jsonType)
+
+	res, err := srv.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	var env envelope
+	if err := json.NewDecoder(res.Body).Decode(&env); err != nil {
+		t.Fatalf("answer is not an envelope (status %d): %v", res.StatusCode, err)
+	}
+	if res.StatusCode != 400 || env.Error == nil || env.Error.Fields["body"] != "Required" {
+		t.Errorf("answer = %d %+v, want 400 with body: Required", res.StatusCode, env.Error)
 	}
 }
 

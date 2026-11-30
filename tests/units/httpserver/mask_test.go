@@ -112,8 +112,8 @@ func TestUpdateMask_Unknown(t *testing.T) {
 
 func TestUpdateMask_TooLong_Refused(t *testing.T) {
 	srv, _ := servePatch(t)
-	over := strings.Repeat("a,", 512) + "a" // 1025 bytes
-	at := strings.Repeat("a,", 511) + "aa"  // 1024 bytes
+	over := strings.Repeat("a,", 512) + "a"     // 1025 bytes
+	at := strings.Repeat("name,", 204) + "name" // 1024 bytes of one valid path, repeated
 
 	overRes := patch(t, srv, "?updateMask="+url.QueryEscape(over), `{}`)
 	atRes := patch(t, srv, "?updateMask="+url.QueryEscape(at), `{}`)
@@ -122,8 +122,13 @@ func TestUpdateMask_TooLong_Refused(t *testing.T) {
 	if want := map[string]string{"updateMask": "Too long"}; !maps.Equal(overRes.Env.Error.Fields, want) {
 		t.Errorf("fields = %v, want %v", overRes.Env.Error.Fields, want)
 	}
-	// Exactly the cap goes on to the mask, which refuses "aa" as unknown: not for being long.
-	wantCode(t, atRes, 400, 91601)
+	if len(at) != 1024 || len(over) != 1025 {
+		t.Fatalf("test masks have %d and %d bytes, want 1024 and 1025", len(at), len(over))
+	}
+	// Exactly the cap is not too long: it reaches the mask and is applied.
+	if atRes.Status != 200 {
+		t.Errorf("a mask of exactly 1024 bytes: status = %d, want 200 (body %q)", atRes.Status, atRes.Body)
+	}
 }
 
 func TestUpdateMask_CoveredPathUnderNilParent_NoPanic(t *testing.T) {
