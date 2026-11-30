@@ -37,12 +37,6 @@ func (e *engine) test(req *http.Request) (*http.Response, error) {
 // isAbort is net/http's deliberate, quiet abort of a response; the server recovers it silently.
 func isAbort(v any) bool { return v == http.ErrAbortHandler }
 
-// isTooLarge is the error of a body read past its limit.
-func isTooLarge(err error) bool {
-	var tooLarge *http.MaxBytesError
-	return errors.As(err, &tooLarge)
-}
-
 // muxPattern: ServeMux reads "/" as "every path", so the root route needs {$} to match only itself.
 func muxPattern(pattern string) string {
 	if pattern == "/" {
@@ -66,6 +60,8 @@ type netExchange struct {
 	r     *http.Request
 	mux   *http.ServeMux
 	route *route
+	// exceeded is set by the body reader the moment the limit is crossed.
+	exceeded bool
 }
 
 func (x *netExchange) method() string               { return x.r.Method }
@@ -84,7 +80,25 @@ func (x *netExchange) body(limit int64) io.Reader {
 	if b == nil {
 		b = http.NoBody
 	}
-	return http.MaxBytesReader(x.w, b, limit)
+	return &limitedBody{r: http.MaxBytesReader(x.w, b, limit), x: x}
+}
+
+func (x *netExchange) bodyExceeded() bool { return x.exceeded }
+
+// limitedBody records the limit being crossed from the error Read itself returns, before any
+// decoder can wrap or replace it.
+type limitedBody struct {
+	r io.Reader
+	x *netExchange
+}
+
+func (l *limitedBody) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		l.x.exceeded = true
+	}
+	return n, err
 }
 
 func (x *netExchange) send(status int, body []byte) {

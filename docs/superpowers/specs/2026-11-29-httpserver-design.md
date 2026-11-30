@@ -268,7 +268,9 @@ One line per request, written when the answer is done, through the injected logg
 
 `c.Decode(&v)`:
 
-- The `Content-Type` media type must be `application/json` (parameters ignored).
+- The `Content-Type` media type must be `application/json` (parameters ignored, malformed ones too:
+  when the header does not parse, the text before the first `;`, trimmed and lowercased, is the type,
+  so `application/json; charset=` is accepted).
 - At most `BodyLimit` bytes are read; one more is `Too large` with metadata
   `{"maxBytes": "<limit>"}` (public: the client can act on it).
 - `encoding/json` with unknown fields refused, then nothing but whitespace may follow the value.
@@ -277,16 +279,19 @@ One line per request, written when the answer is done, through the injected logg
 | Body | `Fields` |
 |---|---|
 | wrong or missing `Content-Type` | `{"body": "Expected application/json"}` |
-| empty | `{"body": "Required"}` |
+| empty, or the value `null` (top level only; `{"bill":null}` is a body) | `{"body": "Required"}` |
 | over the limit | `{"body": "Too large"}` + metadata `maxBytes` |
 | not JSON, cut short | `{"body": "Malformed JSON"}` |
 | an unknown field | `{"body": "Unknown field"}`; the name, cut to 64 bytes, is the context pair `field` (logs only) |
-| a value of the wrong type | `{"<json path>": "Wrong type"}` (`ship.city`), or `{"body": ...}` when the whole value is |
+| a value of the wrong type | `{"<json path>": "Wrong type"}` (`ship.city`, the path cut to 64 bytes), or `{"body": ...}` when the whole value is |
 | more after the value | `{"body": "Trailing data"}` |
 
 - An error that a field's own `UnmarshalJSON`/`UnmarshalText` returns as a fault is returned
   unchanged (a domain type may validate itself).
 - `v` that is not a non-nil pointer is `ErrEncoding` (`500`): a bug.
+- A key that repeats is accepted and the last one wins (`encoding/json`'s rule).
+- The limit is detected by a flag the body reader sets when it is crossed, not by looking for
+  `http.MaxBytesError` in the decoder's error, so how a decoder wraps its errors cannot hide it.
 - `encoding/json` matches names case-insensitively, so `{"NAME": ...}` fills `Name` tagged `name`;
   strictness here is "nothing unknown", not "exact case" (`encoding/json/v2` would fix it; not now).
 

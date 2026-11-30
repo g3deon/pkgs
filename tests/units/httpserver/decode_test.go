@@ -28,6 +28,17 @@ type checkedName string
 
 func (n *checkedName) UnmarshalJSON([]byte) error { return fault.New(errInvalidOrder) }
 
+// checkedCode validates itself through UnmarshalText, which encoding/json calls for a JSON string.
+type checkedCode string
+
+func (c *checkedCode) UnmarshalText([]byte) error { return fault.New(errInvalidOrder) }
+
+// longPath has a field whose JSON name is 80 bytes, so the path of a wrong type under it is one a
+// client could make long only through the type: the answer's key must still be bounded.
+type longPath struct {
+	V int `json:"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"`
+}
+
 // serveDecode mounts POST /x, whose handler decodes the body into an order and returns it.
 func serveDecode(t *testing.T, cfg httpserver.Config) (*httpserver.Server, *syncBuffer) {
 	t.Helper()
@@ -72,6 +83,50 @@ func TestDecode_TrailingWhitespace_Valid(t *testing.T) {
 	}
 }
 
+func TestDecode_MediaType_Valid(t *testing.T) {
+	tests := []string{
+		"application/json",
+		"Application/JSON",
+		"application/json; charset=utf-8",
+		// A parameter that does not parse is ignored like any other: only the media type decides.
+		"application/json; charset=",
+		"application/json;",
+		" application/json ;charset",
+	}
+	srv, _ := serveDecode(t, httpserver.Config{})
+	for _, give := range tests {
+		t.Run(give, func(t *testing.T) {
+			res := do(t, srv, "POST", "/x", `{"name":"a"}`, "Content-Type", give)
+
+			if res.Status != 200 {
+				t.Errorf("status = %d, want 200 (body %q)", res.Status, res.Body)
+			}
+		})
+	}
+}
+
+func TestDecode_NestedNull_Valid(t *testing.T) {
+	srv, _ := serveDecode(t, httpserver.Config{})
+
+	res := do(t, srv, "POST", "/x", `{"name":"a","bill":null}`, "Content-Type", jsonType)
+
+	if res.Status != 200 {
+		t.Errorf("status = %d, want 200: only a body that is null itself is empty (body %q)", res.Status, res.Body)
+	}
+}
+
+// Characterization: encoding/json accepts a repeated key, and the last one wins.
+func TestDecode_DuplicateKeys_LastWins(t *testing.T) {
+	srv, _ := serveDecode(t, httpserver.Config{})
+
+	res := do(t, srv, "POST", "/x", `{"name":"first","name":"last"}`, "Content-Type", jsonType)
+
+	var got order
+	if err := json.Unmarshal(res.Env.Data, &got); err != nil || res.Status != 200 || got.Name != "last" {
+		t.Errorf("answer = %d %q, want 200 with name last", res.Status, res.Body)
+	}
+}
+
 func TestDecode_Refused(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -89,6 +144,9 @@ func TestDecode_Refused(t *testing.T) {
 		{"wrong type", jsonType, `{"qty":"two"}`, map[string]string{"qty": "Wrong type"}},
 		{"nested wrong type", jsonType, `{"ship":{"city":5}}`, map[string]string{"ship.city": "Wrong type"}},
 		{"whole value wrong type", jsonType, `[1]`, map[string]string{"body": "Wrong type"}},
+		{"null", jsonType, `null`, map[string]string{"body": "Required"}},
+		{"null between blanks", jsonType, " \t\nnull\r\n ", map[string]string{"body": "Required"}},
+		{"text with an empty parameter", "text/plain; charset=", `{}`, map[string]string{"body": "Expected application/json"}},
 		{"second value", jsonType, `{"name":"a"} {"name":"b"}`, map[string]string{"body": "Trailing data"}},
 		{"garbage after", jsonType, `{"name":"a"} x`, map[string]string{"body": "Trailing data"}},
 	}
@@ -172,6 +230,29 @@ func TestDecode_TooLarge_ValueThenWhitespace(t *testing.T) {
 	}
 }
 
+func TestDecode_LongWrongTypePath_Cut(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	srv.Group("").Post("/x", func(c *httpserver.Ctx) error {
+		var v longPath
+		if err := c.Decode(&v); err != nil {
+			return err
+		}
+		return c.JSON(200, v)
+	})
+
+	res := do(t, srv, "POST", "/x", `{"`+strings.Repeat("v", 80)+`":"no"}`, "Content-Type", jsonType)
+
+	wantCode(t, res, 400, 90102)
+	if len(res.Env.Error.Fields) != 1 {
+		t.Fatalf("fields = %v, want one entry", res.Env.Error.Fields)
+	}
+	for key, reason := range res.Env.Error.Fields {
+		if len(key) != 64 || reason != "Wrong type" {
+			t.Errorf("fields = {%d bytes: %q}, want a 64-byte key and Wrong type", len(key), reason)
+		}
+	}
+}
+
 func TestDecode_LongUnknownField_CutInLog(t *testing.T) {
 	srv, buf := serveDecode(t, httpserver.Config{})
 	body := `{"` + strings.Repeat("x", 10000) + `":1}`
@@ -194,10 +275,13 @@ func TestDecode_LongUnknownField_CutInLog(t *testing.T) {
 func TestDecode_Refused_NeverLogsValues(t *testing.T) {
 	srv, buf := serveDecode(t, httpserver.Config{})
 
-	do(t, srv, "POST", "/x", `{"name":"secret-value" "qty":1}`, "Content-Type", jsonType)
+	res := do(t, srv, "POST", "/x", `{"name":"secret-value" "qty":1}`, "Content-Type", jsonType)
 
 	if raw := buf.b.String(); strings.Contains(raw, "secret-value") {
 		t.Errorf("the log repeats a value of the body: %s", raw)
+	}
+	if strings.Contains(res.Body, "secret-value") {
+		t.Errorf("the answer repeats a value of the body: %q", res.Body)
 	}
 }
 
@@ -214,6 +298,23 @@ func TestDecode_FaultFromUnmarshal_Unchanged(t *testing.T) {
 	})
 
 	res := do(t, srv, "POST", "/x", `{"name":"a"}`, "Content-Type", jsonType)
+
+	wantCode(t, res, 400, 30104)
+}
+
+func TestDecode_FaultFromUnmarshalText_Unchanged(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	srv.Group("").Post("/x", func(c *httpserver.Ctx) error {
+		var v struct {
+			Code checkedCode `json:"code"`
+		}
+		if err := c.Decode(&v); err != nil {
+			return err
+		}
+		return c.JSON(200, v)
+	})
+
+	res := do(t, srv, "POST", "/x", `{"code":"a"}`, "Content-Type", jsonType)
 
 	wantCode(t, res, 400, 30104)
 }
@@ -235,19 +336,9 @@ func TestDecode_NotPointer_Internal(t *testing.T) {
 	}
 }
 
-func TestQueryInt(t *testing.T) {
-	tests := []struct {
-		giveQuery  string
-		want       int
-		wantFields map[string]string
-	}{
-		{"", 10, nil},
-		{"?n=", 10, nil},
-		{"?n=5", 5, nil},
-		{"?n=-3", -3, nil},
-		{"?n=five", 0, map[string]string{"n": "Not an integer"}},
-		{"?n=99999999999999999999", 0, map[string]string{"n": "Not an integer"}},
-	}
+// serveQueryInt mounts GET /x, which answers the integer of ?n= with a default of 10.
+func serveQueryInt(t *testing.T) *httpserver.Server {
+	t.Helper()
 	srv, _ := newServer(t, httpserver.Config{})
 	srv.Group("").Get("/x", func(c *httpserver.Ctx) error {
 		n, err := c.QueryInt("n", 10)
@@ -256,23 +347,54 @@ func TestQueryInt(t *testing.T) {
 		}
 		return c.JSON(200, n)
 	})
+	return srv
+}
+
+func TestQueryInt_Valid(t *testing.T) {
+	tests := []struct {
+		name      string
+		giveQuery string
+		want      int
+	}{
+		{"absent takes the default", "", 10},
+		{"empty takes the default", "?n=", 10},
+		{"positive", "?n=5", 5},
+		{"negative", "?n=-3", -3},
+	}
+	srv := serveQueryInt(t)
 	for _, tt := range tests {
-		t.Run(tt.giveQuery, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			res := do(t, srv, "GET", "/x"+tt.giveQuery, "")
 
-			if tt.wantFields != nil {
-				wantCode(t, res, 400, 90103)
-				if !maps.Equal(res.Env.Error.Fields, tt.wantFields) {
-					t.Errorf("fields = %v, want %v", res.Env.Error.Fields, tt.wantFields)
-				}
-				return
-			}
 			var got int
 			if err := json.Unmarshal(res.Env.Data, &got); err != nil || res.Status != 200 {
 				t.Fatalf("answer = %d %q, want 200 with a number", res.Status, res.Body)
 			}
 			if got != tt.want {
 				t.Errorf("n = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestQueryInt_Refused(t *testing.T) {
+	tests := []struct {
+		name      string
+		giveQuery string
+	}{
+		{"word", "?n=five"},
+		{"past int", "?n=99999999999999999999"},
+		{"decimal", "?n=1.5"},
+		{"hex", "?n=0x10"},
+	}
+	srv := serveQueryInt(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := do(t, srv, "GET", "/x"+tt.giveQuery, "")
+
+			wantCode(t, res, 400, 90103)
+			if want := map[string]string{"n": "Not an integer"}; !maps.Equal(res.Env.Error.Fields, want) {
+				t.Errorf("fields = %v, want %v", res.Env.Error.Fields, want)
 			}
 		})
 	}

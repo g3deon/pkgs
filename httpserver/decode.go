@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,9 +30,13 @@ const (
 )
 
 // Decode reads the body, a JSON value, into v, which must be a non-nil pointer. It is strict: the
-// media type must be application/json, at most Config.BodyLimit bytes are read, unknown fields are
-// refused and only whitespace may follow the value. Every refusal is ErrInvalidBody with one entry in
-// Fields; no value of the body is ever put in an error, because a body may hold what must not be logged.
+// media type must be application/json (its parameters are ignored, even malformed ones), at most
+// Config.BodyLimit bytes are read, unknown fields are refused and only whitespace may follow the value.
+// A body that is the value null is as empty as no body at all, so a handler never gets an empty
+// request. Every refusal is ErrInvalidBody with one entry in Fields; no value of the body is ever put
+// in an error, because a body may hold what must not be logged.
+//
+// A key that repeats is not refused: encoding/json keeps the last one.
 //
 // A fault that a field's own UnmarshalJSON or UnmarshalText returns is passed on as it is, so a
 // domain type may validate itself. encoding/json matches names without regard to case, so a name
@@ -40,12 +45,22 @@ func (c *Ctx) Decode(v any) error {
 	if rv := reflect.ValueOf(v); rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fault.New(ErrEncoding, "type", fmt.Sprintf("%T", v))
 	}
-	if media, _, err := mime.ParseMediaType(c.x.header("Content-Type")); err != nil || media != "application/json" {
+	if mediaType(c.x.header("Content-Type")) != "application/json" {
 		return invalidBody("Expected application/json")
 	}
 	dec := json.NewDecoder(c.x.body(c.bodyLimit))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	// The value is read whole first: decoding straight into v would leave it untouched for null, which
+	// is how an empty request would reach the handler.
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return c.decodeFailure(err)
+	}
+	if string(raw) == "null" {
+		return invalidBody("Required")
+	}
+	into := json.NewDecoder(bytes.NewReader(raw))
+	into.DisallowUnknownFields()
+	if err := into.Decode(v); err != nil {
 		return c.decodeFailure(err)
 	}
 	// A second read must find the end: the limit holds for what follows the value too.
@@ -53,10 +68,21 @@ func (c *Ctx) Decode(v any) error {
 	switch err := dec.Decode(&extra); {
 	case err == io.EOF:
 		return nil
-	case isTooLarge(err):
+	case c.x.bodyExceeded():
 		return c.tooLarge()
 	}
 	return invalidBody("Trailing data")
+}
+
+// mediaType is the Content-Type's media type, lowercase. A parameter that does not parse (charset=)
+// makes mime.ParseMediaType refuse the whole header, so the text before the first ";" is used: only
+// the type decides, as the parameters are ignored.
+func mediaType(contentType string) string {
+	if media, _, err := mime.ParseMediaType(contentType); err == nil {
+		return media
+	}
+	media, _, _ := strings.Cut(contentType, ";")
+	return strings.ToLower(strings.TrimSpace(media))
 }
 
 // decodeFailure turns what encoding/json reports into one entry of Fields, never carrying the
@@ -64,14 +90,15 @@ func (c *Ctx) Decode(v any) error {
 func (c *Ctx) decodeFailure(err error) error {
 	var typeErr *json.UnmarshalTypeError
 	switch {
+	// First: a body cut at the limit can fail in any way, and the size is what the client can act on.
+	case c.x.bodyExceeded():
+		return c.tooLarge()
 	case fault.Is(err, fault.CodeOf(err)):
 		return err
-	case isTooLarge(err):
-		return c.tooLarge()
 	case errors.Is(err, io.EOF):
 		return invalidBody("Required")
 	case errors.As(err, &typeErr):
-		return invalidField(fieldOrBody(typeErr.Field), "Wrong type")
+		return invalidField(cut(fieldOrBody(typeErr.Field), maxFieldBytes), "Wrong type")
 	case strings.HasPrefix(err.Error(), unknownFieldPrefix):
 		name := strings.TrimPrefix(err.Error(), unknownFieldPrefix)
 		if unquoted, uerr := strconv.Unquote(name); uerr == nil {

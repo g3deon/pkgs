@@ -18,8 +18,10 @@ type exchange interface {
 	// param is the percent-decoded value of a path parameter of the matched route.
 	param(name string) string
 	context() context.Context
-	// body is the request body, which fails with a too-large error once more than limit bytes are read.
+	// body is the request body, which fails once more than limit bytes are read; bodyExceeded then
+	// reports it. A flag, not the error's type: how an error is wrapped is the decoder's business.
 	body(limit int64) io.Reader
+	bodyExceeded() bool
 	// match finds the route of the request, nil when none serves it, and makes its parameters readable.
 	match() *route
 	// send writes the status, the headers set so far and the body, once.
