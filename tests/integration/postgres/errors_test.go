@@ -166,11 +166,12 @@ func TestUniqueViolation_RoleWithoutSelect_KeyFromIndexName(t *testing.T) {
 		name      string
 		giveID    int
 		giveEmail string
-		wantKey   string
+		giveKey   string
+		wantKeyed bool
 	}{
-		{name: "duplicate email, key from the index name", giveID: 2, giveEmail: "a@x.com", wantKey: "users.email"},
+		{name: "duplicate email, key from the index name", giveID: 2, giveEmail: "a@x.com", giveKey: "users.email", wantKeyed: true},
 		// users_pkey follows no <table>_<column>_key name, and the server gives no Detail to this role.
-		{name: "duplicate id, no key", giveID: 1, giveEmail: "b@x.com"},
+		{name: "duplicate id, no key", giveID: 1, giveEmail: "b@x.com", giveKey: "users.id", wantKeyed: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -179,11 +180,8 @@ func TestUniqueViolation_RoleWithoutSelect_KeyFromIndexName(t *testing.T) {
 			if !fault.Is(err, database.ErrUniqueViolation) {
 				t.Fatalf("insert error = %v, want ErrUniqueViolation", err)
 			}
-			if tt.wantKey != "" && !database.IsUniqueViolation(err, tt.wantKey) {
-				t.Errorf("IsUniqueViolation(%v, %q) = false", err, tt.wantKey)
-			}
-			if tt.wantKey == "" && database.IsUniqueViolation(err, "users.id") {
-				t.Errorf("IsUniqueViolation(%v, users.id) = true", err)
+			if got := database.IsUniqueViolation(err, tt.giveKey); got != tt.wantKeyed {
+				t.Errorf("IsUniqueViolation(%v, %q) = %v, want %v", err, tt.giveKey, got, tt.wantKeyed)
 			}
 		})
 	}
