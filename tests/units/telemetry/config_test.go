@@ -45,6 +45,14 @@ func TestNew_InvalidConfig(t *testing.T) {
 			invalidPrefix + "setting=Headers reason=entry 1 is not key=value"},
 		{"header with a bad escape", telemetry.Config{Headers: "k=%zz"}, api,
 			invalidPrefix + "setting=Headers reason=entry 1 is not key=value"},
+		{"header in the colon form", telemetry.Config{Headers: "Authorization: Basic abc="}, api,
+			invalidPrefix + "setting=Headers reason=entry 1 is not key=value"},
+		{"header value with a line break", telemetry.Config{Headers: "k=a%0D%0Ab"}, api,
+			invalidPrefix + "setting=Headers reason=entry 1 is not key=value"},
+		{"header value with a NUL", telemetry.Config{Headers: "a=b,k=%00"}, api,
+			invalidPrefix + "setting=Headers reason=entry 2 is not key=value"},
+		{"header key with a space inside", telemetry.Config{Headers: "x team=core"}, api,
+			invalidPrefix + "setting=Headers reason=entry 1 is not key=value"},
 		{"negative ratio", telemetry.Config{SampleRatio: -0.1}, api,
 			invalidPrefix + "setting=SampleRatio reason=must be from 0 to 1"},
 		{"ratio above one", telemetry.Config{SampleRatio: 1.5}, api,
@@ -82,6 +90,8 @@ func TestNew_InvalidConfig_NeverEchoesValue(t *testing.T) {
 		giveConfig telemetry.Config
 	}{
 		{"malformed headers", telemetry.Config{Headers: "Authorization=Bearer%20s3cr3t,broken"}},
+		{"headers in the colon form", telemetry.Config{Headers: "Authorization: Basic czNjcjN0"}},
+		{"header value with a line break", telemetry.Config{Headers: "k=s3cr3t%0D%0Ab"}},
 		{"endpoint credentials", telemetry.Config{Endpoint: "https://user:s3cr3t@otel.example.com"}},
 	}
 	for _, tt := range tests {
@@ -112,6 +122,7 @@ func TestNew_ValidConfig(t *testing.T) {
 		{"zero Config", telemetry.Config{}},
 		{"endpoint with a path prefix", telemetry.Config{Endpoint: "https://otlp.example.com/otlp/"}},
 		{"empty headers", telemetry.Config{Headers: ""}},
+		{"header value with a tab inside", telemetry.Config{Headers: "k=a%09b"}},
 		{"headers trimmed and decoded", telemetry.Config{Headers: "Authorization=Basic%20abc, x-team = core"}},
 		{"ratio zero", telemetry.Config{SampleRatio: 0}},
 		{"ratio one", telemetry.Config{SampleRatio: 1}},

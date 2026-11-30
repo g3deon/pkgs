@@ -89,9 +89,38 @@ func isLoopback(host string) bool {
 	return err == nil && addr.Unmap().IsLoopback()
 }
 
+// isHeaderName is true for an RFC 9110 token. A key that is not one (the "Authorization: Basic x"
+// colon form read as a key, say) would pass New and then fail every export with the entry's text in
+// the net/http error, a secret in a log line.
+func isHeaderName(key string) bool {
+	if key == "" {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isHeaderValue is true for a value net/http sends: no control character but the tab.
+func isHeaderValue(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if c := value[i]; (c < ' ' && c != '\t') || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // parseHeaders reads OpenTelemetry's header format: key=value pairs separated by commas, spaces
 // around each trimmed, values percent-decoded. Empty text is no headers; in any other text an empty
-// entry is refused. A failure names the entry's position, never its text, which may be a secret.
+// entry is refused, and so is a key that is not a header name or a value net/http would refuse. A failure names the entry's position, never its text, which may be a secret.
 func parseHeaders(text string) (map[string]string, error) {
 	headers := map[string]string{}
 	if text == "" {
@@ -101,7 +130,7 @@ func parseHeaders(text string) (map[string]string, error) {
 		key, value, found := strings.Cut(entry, "=")
 		key = strings.TrimSpace(key)
 		decoded, err := url.PathUnescape(strings.TrimSpace(value))
-		if !found || key == "" || err != nil {
+		if !found || !isHeaderName(key) || err != nil || !isHeaderValue(decoded) {
 			return nil, invalidSetting("Headers", "entry "+strconv.Itoa(i+1)+" is not key=value")
 		}
 		headers[key] = decoded

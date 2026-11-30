@@ -33,7 +33,13 @@
 //	if err != nil {
 //		panic(err)
 //	}
-//	defer tel.Shutdown(context.Background())
+//	defer func() {
+//		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+//		defer cancel()
+//		if err := tel.Shutdown(ctx); err != nil {
+//			slog.Warn("telemetry.shutdownFailed", "error", err)
+//		}
+//	}()
 //
 //	tracer := telemetry.NewTracer(tel.TracerProvider(), "orders")
 //	ctx, span := tracer.Start(context.Background(), "orders.createOrder", "orderID", 42)

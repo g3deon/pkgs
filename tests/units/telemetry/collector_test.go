@@ -26,6 +26,7 @@ type collector struct {
 	mu        sync.Mutex
 	status    int
 	hanging   bool
+	echoAuth  bool
 	released  chan struct{}
 	release1  sync.Once
 	requested []string
@@ -51,6 +52,14 @@ func (c *collector) setStatus(code int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.status = code
+}
+
+// echoAuthorization makes every answer carry the request's Authorization header in its body, as a
+// proxy or a gateway that reflects what it refused does.
+func (c *collector) echoAuthorization() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.echoAuth = true
 }
 
 // hang makes every later request wait until release or the end of the test.
@@ -85,7 +94,7 @@ func (c *collector) serve(w http.ResponseWriter, r *http.Request) {
 			c.logs = append(c.logs, req)
 		}
 	}
-	hanging, status := c.hanging, c.status
+	hanging, status, echoAuth := c.hanging, c.status, c.echoAuth
 	c.mu.Unlock()
 
 	if hanging {
@@ -96,6 +105,9 @@ func (c *collector) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-protobuf")
 	w.WriteHeader(status)
+	if echoAuth {
+		_, _ = io.WriteString(w, "rejected Authorization: "+r.Header.Get("Authorization"))
+	}
 }
 
 // readBody returns the request's bytes, gunzipped when the exporter compressed them; a body that

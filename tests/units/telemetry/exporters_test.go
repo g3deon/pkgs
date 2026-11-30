@@ -209,6 +209,62 @@ func TestExport_Failing_HeadersNeverLogged(t *testing.T) {
 	}
 }
 
+// The collector's answer is not ours to log: a gateway that refuses a request may reflect the
+// Authorization header into its body, and the exporters put that body in their error text.
+func TestExport_Failing_ResponseBodyNeverLogged(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		giveStatus  int
+		wantInError string
+	}{
+		{"bad request", 400, "400"},
+		{"unauthorized", 401, "401"},
+		{"forbidden", 403, "403"},
+		{"server error", 500, "500"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := newCollector(t)
+			c.setStatus(tt.giveStatus)
+			c.echoAuthorization()
+			logger, capture := newLogCapture()
+			ctx := testContext(t)
+			tel := newOnLogged(t, c.URL, "Authorization=Bearer%20s3cr3t", logger)
+			counter, err := tel.MeterProvider().Meter("orders").Int64Counter("orders.created")
+			if err != nil {
+				t.Fatalf("Int64Counter returned %v", err)
+			}
+
+			endSpan(ctx, tel, "orders.createOrder")
+			counter.Add(ctx, 1)
+			if err := tel.ForceFlush(ctx); err != nil {
+				t.Fatalf("ForceFlush returned %v, want nil", err)
+			}
+
+			for _, signal := range []string{"traces", "metrics"} {
+				failed := withSignal(capture.records(t), "telemetry.export.failed", signal)
+				if len(failed) != 1 {
+					t.Fatalf("telemetry.export.failed for %s logged %d times, want 1", signal, len(failed))
+				}
+				text, _ := failed[0]["error"].(string)
+				if !strings.Contains(text, tt.wantInError) {
+					t.Errorf("%s error = %q, want the status %s kept in it", signal, text, tt.wantInError)
+				}
+				if !strings.Contains(text, c.URL) {
+					t.Errorf("%s error = %q, want the URL kept in it", signal, text)
+				}
+			}
+			capture.mu.Lock()
+			defer capture.mu.Unlock()
+			if strings.Contains(capture.buf.String(), "s3cr3t") || strings.Contains(capture.buf.String(), "rejected") {
+				t.Errorf("the log holds text of the collector's answer: %s", capture.buf.String())
+			}
+		})
+	}
+}
+
 // Not parallel: it swaps the process's OpenTelemetry error handler, which is the one global state
 // the test must watch.
 //

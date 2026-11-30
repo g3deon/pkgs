@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 
 	sdklog "go.opentelemetry.io/otel/sdk/log"
@@ -35,10 +36,23 @@ func (s *exportState) record(ctx context.Context, log *slog.Logger, signal strin
 
 	switch {
 	case failed:
-		log.WarnContext(ctx, "telemetry.export.failed", "signal", signal, "error", err)
+		log.WarnContext(ctx, "telemetry.export.failed", "signal", signal, "error", withoutResponseBody(err))
 	case recovered > 0:
 		log.InfoContext(ctx, "telemetry.export.recovered", "signal", signal, "failures", recovered)
 	}
+}
+
+// withoutResponseBody is the exporter's error text up to the collector's answer. The OTLP/HTTP
+// exporters append the response body ("401 Unauthorized (body: ...)"), and a gateway that refuses a
+// request may reflect the Authorization header into it, so no part of that text reaches a log line.
+// Masking only the configured value would not do: a server may echo part of it. The operation, the
+// URL and the status stay.
+func withoutResponseBody(err error) string {
+	text, _, found := strings.Cut(err.Error(), " (body:")
+	if found {
+		return text + " (response body omitted)"
+	}
+	return text
 }
 
 // The wrappers report a failed export as done: the SDK would hand it to OpenTelemetry's global error
