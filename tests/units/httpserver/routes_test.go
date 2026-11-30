@@ -95,6 +95,24 @@ func TestRoutes_Unmatched_404(t *testing.T) {
 	}
 }
 
+// Fiber answers a method token it does not know (not one of its table of methods) with a plain-text
+// 501 before any handler, the chain included. It is the engine's one answer that is neither an
+// envelope nor logged, and what a method it does know (TRACE, CONNECT) gets is the envelope's 404.
+func TestRoutes_UnknownMethodToken_AnsweredByTheEngine(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{})
+	srv.Group("").Get("/orders", func(c *httpserver.Ctx) error { return c.JSON(200, "ok") })
+
+	res := do(t, srv, "FOO", "/orders", "")
+
+	if res.Status != 501 || res.Env.Error != nil {
+		t.Errorf("FOO: answer = %d %q, want the engine's plain 501", res.Status, res.Body)
+	}
+	if lines := buf.Lines(); len(lines) != 0 {
+		t.Errorf("log = %v, want no line for a request the chain never saw", lines)
+	}
+	wantCode(t, do(t, srv, "TRACE", "/orders", ""), 404, 90101)
+}
+
 func TestRoutes_InvalidPattern_Panics(t *testing.T) {
 	tests := []struct{ givePattern string }{
 		{"orders"}, {"/orders/"}, {"/a//b"}, {"/a/{}"}, {"/a/{1x}"}, {"/a/*"}, {"/a/{id}x"},

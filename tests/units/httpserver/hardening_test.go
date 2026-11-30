@@ -37,10 +37,10 @@ func TestJSON_SecondAnswerIgnored_IsStillLogged(t *testing.T) {
 func TestPanic_AbortHandler_IsLoggedAsAborted(t *testing.T) {
 	srv, buf := serve(t, func(c *httpserver.Ctx) error { panic(http.ErrAbortHandler) })
 
-	func() {
-		defer func() { _ = recover() }()
-		_, _ = srv.Test(httptest.NewRequest("GET", "/x", nil))
-	}()
+	res, _ := srv.Test(httptest.NewRequest("GET", "/x", nil))
+	if res != nil {
+		defer res.Body.Close()
+	}
 
 	line := oneLine(t, buf)
 	if line["msg"] != "http.request.aborted" || line["level"] != "WARN" {
@@ -102,37 +102,4 @@ func TestHandlerContext_ExpectedFaultAfterTheDeadlineStands(t *testing.T) {
 	srv.Group("").Get("/x", slow(ended, fault.New(errOrderNotFound)))
 
 	wantCode(t, do(t, srv, "GET", "/x", ""), 404, 30101)
-}
-
-func TestHandlerContext_ClientGone_Is499Warn(t *testing.T) {
-	tests := []struct {
-		name    string
-		giveRet error
-	}{
-		{"returns nil", nil},
-		{"returns a failure of its own", errors.New("driver: operation was canceled")},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			srv, buf := newServer(t, httpserver.Config{})
-			ctx, hangUp := context.WithCancel(context.Background())
-			defer hangUp()
-			srv.Group("").Get("/x", func(c *httpserver.Ctx) error {
-				hangUp()
-				<-c.Context().Done()
-				return tt.giveRet
-			})
-
-			res, err := srv.Test(httptest.NewRequest("GET", "/x", nil).WithContext(ctx))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer res.Body.Close()
-
-			line := oneLine(t, buf)
-			if line["msg"] != "http.request.failed" || line["level"] != "WARN" || line["status"] != 499.0 {
-				t.Errorf("log = %v, want one WARN http.request.failed with status 499", line)
-			}
-		})
-	}
 }

@@ -4,170 +4,347 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"time"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/gofiber/fiber/v3"
+	fiberlog "github.com/gofiber/fiber/v3/log"
 )
 
-// engine is the standard library's net/http. It is the only file that names http.Server,
-// http.ResponseWriter, *http.Request, http.ServeMux and http.Handler; the engine was chosen by
-// tests/bench/httpserver, and every other file reaches it through the exchange interface.
+// engine is Fiber v3 on fasthttp. It is the only file that names Fiber or fasthttp; the engine was
+// chosen by tests/bench/httpserver, and every other file reaches it through the exchange interface.
 type engine struct {
-	root http.Handler
-	srv  *http.Server
+	app   *fiber.App
+	chain func(exchange)
+
+	// base is the context of every request: a client leaving cannot cancel it (fasthttp does not
+	// tell a handler), so it ends only when a shutdown has to cut the connections.
+	base context.Context
+	// cut ends base.
+	cut context.CancelFunc
+
+	// mu guards ln and stopped, which a shutdown can reach before or while serve starts.
+	mu      sync.Mutex
+	ln      *tracking
+	stopped bool
 }
 
-// The settings the benchmark's gates passed with. A slow header is never a request a program wants to
-// wait for, whatever its read timeout for a body; and 64 KiB of headers is more than any client of
-// this edge sends, where net/http's default is 1 MiB for each connection an attacker opens.
+// The settings the benchmark's gates passed with.
 const (
-	readHeaderTimeout = 5 * time.Second
-	maxHeaderBytes    = 64 << 10
+	// maxHeaderBytes is more than any client of this edge sends, where fasthttp's default is 4 KiB
+	// and net/http's 1 MiB for each connection an attacker opens. fasthttp bounds it with its read
+	// buffer, so it is also the most it holds for one connection.
+	maxHeaderBytes = 64 << 10
+	// bodySlack is how far past BodyLimit fasthttp reads before it refuses a request and closes the
+	// connection with the rest unread: a reset that can discard the answer. The exact limit is
+	// enforced where the body is read, so a body inside the slack is answered with the envelope; one
+	// past it is refused by fasthttp (see oversized) and its answer may be lost on the wire.
+	bodySlack = 256 << 10
 )
 
-// newEngine mounts every route on a ServeMux, whose precedence by specificity is the design's rule,
-// and hands each request, matched or not, to serve: the engine never answers on its own.
+// quietFiber makes Fiber's own package logger print nothing: its sites that remain reachable (an
+// error handler that failed, a shutdown hook) are about clients or about Fiber, not about this
+// program, and the request's log line is the only record. fasthttp's logger is already silent.
+var quietFiber sync.Once
+
+// newEngine registers every route on Fiber, most specific first because Fiber matches in registration
+// order, and hands each request to serve, matched or not: the engine never answers on its own, except
+// for what fasthttp refuses before any handler (see the error handler).
 func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
-	mux := http.NewServeMux()
-	for _, rt := range routes {
-		mux.Handle(rt.method+" "+muxPattern(rt.pattern), found{rt})
-	}
-	root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serve(&netExchange{w: w, r: r, mux: mux})
+	quietFiber.Do(func() { fiberlog.SetOutput(io.Discard) })
+	base, cut := context.WithCancel(context.Background())
+	e := &engine{chain: serve, base: base, cut: cut}
+	e.app = fiber.New(fiber.Config{
+		StrictRouting:           true,
+		CaseSensitive:           true,
+		DisableHeadAutoRegister: true,
+		// Immutable stays off: Fiber's strings point into a buffer it reuses for the next request, and
+		// the exchange copies each one it hands out, where Immutable would copy all of them.
+		// The path is decoded by the exchange, parameter by parameter: with this on, an encoded slash
+		// would split a segment before routing.
+		UnescapePath:   false,
+		BodyLimit:      int(cfg.BodyLimit) + bodySlack,
+		ReadBufferSize: maxHeaderBytes,
+		ReadTimeout:    cfg.ReadTimeout,
+		WriteTimeout:   cfg.WriteTimeout,
+		IdleTimeout:    cfg.IdleTimeout,
+		ErrorHandler:   e.refused,
 	})
-	return &engine{root: root, srv: &http.Server{
-		Handler: root,
-		// net/http gives the headers ReadHeaderTimeout alone when it is set, and ReadTimeout only from
-		// the end of them, so a ReadTimeout below it would not bound a trickle of headers.
-		ReadHeaderTimeout: min(readHeaderTimeout, cfg.ReadTimeout),
-		MaxHeaderBytes:    maxHeaderBytes,
-		ReadTimeout:       cfg.ReadTimeout,
-		WriteTimeout:      cfg.WriteTimeout,
-		IdleTimeout:       cfg.IdleTimeout,
-		// net/http's own lines (a bad request line, a TLS probe) are about clients, not about this
-		// program; the request log line is the only record, and a client must not write to the log.
-		ErrorLog: log.New(io.Discard, "", 0),
-	}}
+	ordered := slices.Clone(routes)
+	slices.SortStableFunc(ordered, func(a, b *route) int {
+		return paramCount(a.pattern) - paramCount(b.pattern)
+	})
+	for _, rt := range ordered {
+		e.app.Add([]string{rt.method}, fiberPath(rt.pattern), func(c fiber.Ctx) error {
+			e.run(&fiberExchange{c: c, e: e, rt: rt})
+			return nil
+		})
+	}
+	return e
 }
 
-// serve answers on ln until it is shut down (nil) or fails.
-func (e *engine) serve(ln net.Listener) error {
-	if err := e.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		return err
+func paramCount(pattern string) int { return strings.Count(pattern, "{") }
+
+// fiberPath writes a pattern's {name} segments as :name.
+func fiberPath(pattern string) string {
+	segments := strings.Split(pattern, "/")
+	for i, s := range segments {
+		if strings.HasPrefix(s, "{") {
+			segments[i] = ":" + strings.Trim(s, "{}")
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
+// refused is what Fiber and fasthttp call when they refuse a request before a route runs. No route
+// and a wrong method go through the chain like any request (it answers both with 90101); a body past
+// the limit goes through it too, marked, so the answer is the one Decode gives. The rest (a request
+// line or header that cannot be read, headers past 64 KiB, a read that timed out, a method Fiber does
+// not know) keep Fiber's plain-text answer: they are not requests, so they have no log line.
+func (e *engine) refused(c fiber.Ctx, err error) error {
+	var fe *fiber.Error
+	if !errors.As(err, &fe) {
+		return c.SendStatus(http.StatusInternalServerError)
+	}
+	switch fe.Code {
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+		// Fiber names the methods that would have served the path; the chain's 404 does not.
+		c.RequestCtx().Response.Header.Del(fiber.HeaderAllow)
+		e.run(&fiberExchange{c: c, e: e})
+	case http.StatusRequestEntityTooLarge:
+		e.run(&fiberExchange{c: c, e: e, tooLarge: true})
+	default:
+		return fiber.DefaultErrorHandler(c, fe)
 	}
 	return nil
 }
 
-// shutdown stops accepting and waits for the requests in flight until ctx ends; then it cuts every
-// connection and returns ctx's error, because Shutdown alone would leave them running.
-func (e *engine) shutdown(ctx context.Context) error {
-	err := e.srv.Shutdown(ctx)
-	if err != nil {
-		_ = e.srv.Close()
+// run is the chain for one request, and the only door to it: fasthttp does not recover a panic, so
+// one that got out of the chain would end the program. The chain recovers a handler's panic into a
+// 500; what reaches here is an abort (http.ErrAbortHandler, which has no answer) or a failure of the
+// chain itself, and the connection is cut, which is what the client of either gets.
+func (e *engine) run(x *fiberExchange) {
+	defer func() {
+		if recover() != nil {
+			_ = x.c.RequestCtx().Conn().Close()
+		}
+	}()
+	e.chain(x)
+}
+
+// serve answers on ln until it is shut down (nil) or fails.
+func (e *engine) serve(ln net.Listener) error {
+	e.mu.Lock()
+	if e.stopped {
+		e.mu.Unlock()
+		_ = ln.Close()
+		return nil
+	}
+	e.ln = &tracking{Listener: ln, conns: map[net.Conn]struct{}{}}
+	tracked := e.ln
+	e.mu.Unlock()
+	err := e.app.Listener(tracked, fiber.ListenConfig{DisableStartupMessage: true})
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// Closing the listener is how a shutdown stops serving, and what Serve reports then is not a failure.
+	if e.stopped {
+		return nil
 	}
 	return err
 }
 
-// test runs the handler on a recorder: the whole chain, with no listener and no timeout.
-func (e *engine) test(req *http.Request) (*http.Response, error) {
-	rec := httptest.NewRecorder()
-	e.root.ServeHTTP(rec, req)
-	return rec.Result(), nil
+// shutdown stops accepting and waits for the requests in flight until ctx ends; then it cuts every
+// connection and the handlers' contexts, and returns ctx's error, because fasthttp's shutdown only
+// stops waiting.
+func (e *engine) shutdown(ctx context.Context) error {
+	e.mu.Lock()
+	e.stopped = true
+	tracked := e.ln
+	e.mu.Unlock()
+	err := e.app.ShutdownWithContext(ctx)
+	// fasthttp closes the listener it knows; one that serve had not yet handed it (a shutdown right
+	// after Start) is closed here, which also ends its Accept loop. The second close's error is moot.
+	if tracked != nil {
+		_ = tracked.Close()
+	}
+	// Neither is a failure of the stop: a second Shutdown finds the listener already closed, and one
+	// before serving began finds nothing running.
+	if errors.Is(err, fiber.ErrNotRunning) || errors.Is(err, net.ErrClosed) {
+		err = nil
+	}
+	if err != nil {
+		if tracked != nil {
+			tracked.closeAll()
+		}
+		e.cut()
+	}
+	return err
 }
 
-// isAbort is net/http's deliberate, quiet abort of a response; the server recovers it silently.
+// test runs the request through the whole chain over an in-memory connection, with no timeout. The
+// request's own context is not seen by the handler: the connection is Fiber's, not the request's.
+func (e *engine) test(req *http.Request) (*http.Response, error) {
+	return e.app.Test(req, fiber.TestConfig{Timeout: 0})
+}
+
+// isAbort is net/http's deliberate, quiet abort of a response, which a handler can still ask for: the
+// chain logs it and passes it on, and run cuts the connection.
 func isAbort(v any) bool { return v == http.ErrAbortHandler }
 
-// muxPattern: ServeMux reads "/" as "every path", so the root route needs {$} to match only itself.
-func muxPattern(pattern string) string {
-	if pattern == "/" {
-		return "/{$}"
-	}
-	return pattern
-}
-
-// found is what the mux holds for a route: serving it only records which route matched, so the
-// chain, not the mux, runs the handler.
-type found struct{ rt *route }
-
-func (f found) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
-	w.(*netExchange).route = f.rt
-}
-
-// netExchange is one request on net/http. It is also the ResponseWriter the mux is handed, so
-// found can reach it.
-type netExchange struct {
-	w     http.ResponseWriter
-	r     *http.Request
-	mux   *http.ServeMux
-	route *route
+// fiberExchange is one request on Fiber. Every string it hands out is a copy: Fiber's point into
+// buffers it reuses once the handler returns, and a string that reaches a log line or a fault's
+// pairs can outlive it.
+type fiberExchange struct {
+	c fiber.Ctx
+	e *engine
+	// rt is the route Fiber matched; nil when it matched none.
+	rt *route
+	// tooLarge is set when fasthttp refused the request for the size of its body.
+	tooLarge bool
 	// exceeded is set by the body reader the moment the limit is crossed.
 	exceeded bool
 }
 
-func (x *netExchange) method() string            { return x.r.Method }
-func (x *netExchange) path() string              { return x.r.URL.EscapedPath() }
-func (x *netExchange) header(name string) string { return x.r.Header.Get(name) }
-func (x *netExchange) host() string              { return x.r.Host }
-func (x *netExchange) peer() string              { return x.r.RemoteAddr }
-func (x *netExchange) headerValues(name string) []string {
-	return x.r.Header.Values(name)
-}
-func (x *netExchange) setHeader(name, value string) { x.w.Header().Set(name, value) }
-func (x *netExchange) addHeader(name, value string) { x.w.Header().Add(name, value) }
-func (x *netExchange) query(name string) string     { return x.r.URL.Query().Get(name) }
-func (x *netExchange) param(name string) string     { return x.r.PathValue(name) }
-func (x *netExchange) context() context.Context     { return x.r.Context() }
+func (x *fiberExchange) method() string { return strings.Clone(x.c.Method()) }
 
-// body is bounded by the standard library's reader, which also tells the server to close the
-// connection after the answer, so what the client still sends is not read. A server's request always
-// has a body; one built with http.NewRequest and no reader has none, and reading it would panic.
-func (x *netExchange) body(limit int64) io.Reader {
-	b := x.r.Body
-	if b == nil {
-		b = http.NoBody
+// path is read from the request target, as the client sent it: Fiber's own Path is already cleaned
+// of "..", "." and "//", which is exactly what unclean has to see.
+func (x *fiberExchange) path() string {
+	target := x.c.OriginalURL()
+	if i := strings.IndexByte(target, '?'); i >= 0 {
+		target = target[:i]
 	}
-	return &limitedBody{r: http.MaxBytesReader(x.w, b, limit), x: x}
+	return strings.Clone(target)
 }
 
-func (x *netExchange) bodyExceeded() bool { return x.exceeded }
+func (x *fiberExchange) header(name string) string { return strings.Clone(x.c.Get(name)) }
+func (x *fiberExchange) host() string              { return string(x.c.RequestCtx().Host()) }
 
-// limitedBody records the limit being crossed from the error Read itself returns, before any
-// decoder can wrap or replace it.
+// peer is the connection's address, not Fiber's IP(), which can be rewritten by a proxy header. The
+// in-memory connection of Test reports 0.0.0.0:0, which no real peer has: it is no address at all.
+func (x *fiberExchange) peer() string {
+	addr, ok := x.c.RequestCtx().RemoteAddr().(*net.TCPAddr)
+	if !ok || addr == nil || addr.IP == nil || addr.IP.IsUnspecified() {
+		return ""
+	}
+	return addr.String()
+}
+
+func (x *fiberExchange) headerValues(name string) []string {
+	lines := x.c.RequestCtx().Request.Header.PeekAll(name)
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		out[i] = string(line)
+	}
+	return out
+}
+
+func (x *fiberExchange) setHeader(name, value string) { x.c.Set(name, value) }
+func (x *fiberExchange) addHeader(name, value string) {
+	x.c.RequestCtx().Response.Header.Add(name, value)
+}
+func (x *fiberExchange) query(name string) string { return strings.Clone(x.c.Query(name)) }
+
+// param decodes here: Fiber keeps the escapes of a parameter unless UnescapePath is on.
+func (x *fiberExchange) param(name string) string {
+	v, err := url.PathUnescape(x.c.Params(name))
+	if err != nil {
+		return ""
+	}
+	return strings.Clone(v)
+}
+
+func (x *fiberExchange) context() context.Context { return x.e.base }
+
+// body is what fasthttp already read, raw: Fiber's Body() would inflate a Content-Encoding the
+// client chose, and a few bytes can inflate to more than the limit.
+func (x *fiberExchange) body(limit int64) io.Reader {
+	return &limitedBody{b: x.c.RequestCtx().Request.Body(), left: limit, x: x}
+}
+
+func (x *fiberExchange) bodyExceeded() bool { return x.exceeded }
+func (x *fiberExchange) oversized() bool    { return x.tooLarge }
+
+func (x *fiberExchange) send(status int, body []byte) {
+	x.c.Status(status)
+	// A client that has left cannot be told; the request's log line still says what was answered.
+	_ = x.c.Send(body)
+}
+
+// match is the route Fiber already matched. The chain asks only for a path that is clean and a
+// method it serves, so a route Fiber found for any other request is never used.
+func (x *fiberExchange) match() *route { return x.rt }
+
+// errBodyTooLarge is what the body reader returns past the limit; the decoder reports the size from
+// the flag, so it never leaves the package.
+var errBodyTooLarge = errors.New("httpserver: body over the limit")
+
+// limitedBody reads a body held in memory up to limit bytes, and fails on the next read when more
+// remain, as http.MaxBytesReader does: the decoder can tell a body of exactly the limit from one
+// that is longer.
 type limitedBody struct {
-	r io.Reader
-	x *netExchange
+	b    []byte
+	left int64
+	x    *fiberExchange
 }
 
 func (l *limitedBody) Read(p []byte) (int, error) {
-	n, err := l.r.Read(p)
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	if len(l.b) == 0 {
+		return 0, io.EOF
+	}
+	if l.left == 0 {
 		l.x.exceeded = true
+		return 0, errBodyTooLarge
 	}
-	return n, err
+	n := copy(p, l.b[:min(int64(len(l.b)), l.left)])
+	l.b = l.b[n:]
+	l.left -= int64(n)
+	return n, nil
 }
 
-func (x *netExchange) send(status int, body []byte) {
-	x.w.WriteHeader(status)
-	// A client that has left cannot be told; the request's log line still says what was answered.
-	_, _ = x.w.Write(body)
+// tracking remembers the connections it accepted so they can be closed past a shutdown deadline.
+type tracking struct {
+	net.Listener
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
 }
 
-// match asks the mux first with Handler, which reports an empty pattern for no route or a wrong
-// method, so the mux's own plain-text 404 and 405 are never sent. Only then does it serve, which is
-// what sets the path values.
-func (x *netExchange) match() *route {
-	if _, pattern := x.mux.Handler(x.r); pattern == "" {
-		return nil
+func (l *tracking) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
 	}
-	x.mux.ServeHTTP(x, x.r)
-	return x.route
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	tc := &trackedConn{Conn: c, l: l}
+	l.conns[tc] = struct{}{}
+	return tc, nil
 }
 
-// ResponseWriter, for the mux alone: found writes nothing.
-func (x *netExchange) Header() http.Header         { return x.w.Header() }
-func (x *netExchange) Write(b []byte) (int, error) { return x.w.Write(b) }
-func (x *netExchange) WriteHeader(status int)      { x.w.WriteHeader(status) }
+func (l *tracking) closeAll() {
+	l.mu.Lock()
+	conns := make([]net.Conn, 0, len(l.conns))
+	for c := range l.conns {
+		conns = append(conns, c)
+	}
+	l.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+type trackedConn struct {
+	net.Conn
+	l *tracking
+}
+
+func (c *trackedConn) Close() error {
+	c.l.mu.Lock()
+	delete(c.l.conns, c)
+	c.l.mu.Unlock()
+	return c.Conn.Close()
+}

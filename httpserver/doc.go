@@ -1,8 +1,8 @@
 // Package httpserver is the HTTP edge of a G3deon program: routes, a JSON envelope, error answers
 // decided by a fault's kind, one log line per request and security headers on every answer. A
 // handler is a func(*Ctx) error that reads the request through the Ctx, answers with c.JSON or
-// c.Page, and returns any error it gets; the engine underneath (the standard library's net/http) is
-// never named by a handler, so it can be replaced without touching one.
+// c.Page, and returns any error it gets; the engine underneath (Fiber v3, on fasthttp) is never named
+// by a handler, so it can be replaced without touching one.
 //
 // # Every answer is an envelope
 //
@@ -40,18 +40,26 @@
 // and 400, never 405, a redirect or 413.
 //
 // The one exception is a request the engine refuses before the chain sees it: a malformed request
-// line or header is answered by net/http itself with a plain-text 400, and headers over 64 KiB with a
-// plain-text 431. They are not envelopes and are not logged.
+// line or header is answered by Fiber itself with a plain-text 400, headers over 64 KiB with a
+// plain-text 431, a method it does not know with 501. They are not envelopes and are not logged. A
+// body more than 256 KiB past Config.BodyLimit is refused by the engine too, but the chain answers
+// it like any body over the limit (400, 90102, one log line); the engine then closes the connection
+// with the rest of the body unread, so a client that is still sending may get a reset and lose the
+// answer. A body inside that margin is always answered.
 //
 // # Time
 //
-// Ctx.Context ends when the client leaves and also, a little before Config.WriteTimeout (a tenth of
-// it, at most a second), on its own, so a handler that stops with its context can still be answered
-// to. A handler that has answered nothing when its context ended is answered by the truth: 504
-// (an error in the log) for the deadline, 499 (a warning, nothing written) for a client that left; an
-// expected fault the handler returns itself still stands. A handler that ignores its context keeps
-// running after the connection is cut, so every call it makes should take it.
+// Ctx.Context ends a little before Config.WriteTimeout (a tenth of it, at most a second), on its own,
+// so a handler that stops with its context can still be answered to. A handler that has answered
+// nothing when its context ended is answered by the truth: 504 (an error in the log) for the deadline;
+// an expected fault the handler returns itself still stands.
 //
+// On this engine a handler's context ends only at that deadline or when a shutdown, past its own
+// deadline, cuts the connections (then it is cancelled: 499, a warning, nothing written). A client
+// that hangs up does not cancel it, because fasthttp does not tell a handler: work that should stop
+// when nobody waits for it needs its own bound. A handler that ignores its context keeps running
+// after the connection is cut, so every call it makes should take it.
+
 // # Behind a proxy
 //
 // Behind a proxy that rewrites Host, a browser that sends no Sec-Fetch-Site has its Origin compared

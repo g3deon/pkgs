@@ -252,15 +252,15 @@ func TestPanic_AnswersInternal(t *testing.T) {
 func TestPanic_AbortHandler_IsNotAnswered(t *testing.T) {
 	srv, buf := serve(t, func(c *httpserver.Ctx) error { panic(http.ErrAbortHandler) })
 
-	var got any
-	func() {
-		defer func() { got = recover() }()
-		_, _ = srv.Test(httptest.NewRequest("GET", "/x", nil))
-	}()
+	res, err := srv.Test(httptest.NewRequest("GET", "/x", nil))
+	if res != nil {
+		defer res.Body.Close()
+	}
 
-	// net/http's own quiet abort: the connection is cut and nothing is logged as a panic.
-	if got != http.ErrAbortHandler {
-		t.Errorf("recovered %v, want http.ErrAbortHandler re-panicked", got)
+	// The connection is cut with nothing written, and Fiber's Test reports that as an error; the
+	// server itself stays up (a panic that left the chain would end the program).
+	if err == nil {
+		t.Errorf("Test = %v, want an error for a connection cut without an answer", res)
 	}
 	for _, line := range buf.Lines() {
 		if e, ok := line["error"].(map[string]any); ok && e["code"] == 90108.0 {

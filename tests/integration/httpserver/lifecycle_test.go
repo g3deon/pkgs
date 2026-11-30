@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -453,35 +454,6 @@ func TestWriteDeadline_HandlerEndsFirstAndClientGetsTheAnswer(t *testing.T) {
 	}
 }
 
-func TestClientHangsUp_Logs499Warn(t *testing.T) {
-	srv, buf := newServer(t, httpserver.Config{})
-	entered := make(chan struct{}, 1)
-	srv.Group("").Get("/blocked", func(c *httpserver.Ctx) error {
-		entered <- struct{}{}
-		<-c.Context().Done()
-		return c.Context().Err()
-	})
-	base := startServer(t, srv)
-	ctx, hangUp := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(ctx, "GET", base+"/blocked", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() { _, _ = freshClient(t).Do(req) }()
-	<-entered
-
-	hangUp()
-
-	deadline := time.Now().Add(3 * time.Second)
-	for len(buf.find("http.request.failed")) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	lines := buf.find("http.request.failed")
-	if len(lines) != 1 || lines[0]["status"] != 499.0 || lines[0]["level"] != "WARN" {
-		t.Errorf("failed lines = %v, want one WARN with status 499", lines)
-	}
-}
-
 func TestReadTimeout_AlsoBoundsTheHeaders(t *testing.T) {
 	srv, _ := newServer(t, httpserver.Config{ReadTimeout: 300 * time.Millisecond})
 	startServer(t, srv)
@@ -523,5 +495,111 @@ func TestHeaders_OverTheCapAreRefused(t *testing.T) {
 	// net/http's own answer, in plain text: the request never reached the chain.
 	if res.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
 		t.Errorf("status = %d, want 431", res.StatusCode)
+	}
+}
+
+// A body far past the limit is refused by the engine itself, which closes the connection with the
+// rest unread, so the client may lose the answer. What holds on every engine is that the server
+// answers it with the envelope and logs it once, and that a client that does get an answer got 400.
+func TestBodyLimit_FarPastTheLimit_RefusedAndLoggedOnce(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{BodyLimit: 1024})
+	srv.Group("").Post("/x", func(c *httpserver.Ctx) error {
+		var in struct{}
+		if err := c.Decode(&in); err != nil {
+			return err
+		}
+		return c.JSON(201, in)
+	})
+	base := startServer(t, srv)
+	body := strings.NewReader(`{"name":"` + strings.Repeat("a", 2<<20) + `"}`)
+
+	res, err := freshClient(t).Post(base+"/x", "application/json", body)
+	if err == nil {
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 400 || !strings.Contains(string(raw), `"code":90102`) {
+			t.Errorf("answer = %d %s, want 400 with code 90102", res.StatusCode, raw)
+		}
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for len(buf.find("http.request.failed")) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	lines := buf.find("http.request.failed")
+	if len(lines) != 1 || lines[0]["status"] != 400.0 || lines[0]["level"] != "WARN" {
+		t.Errorf("failed lines = %v, want one WARN with status 400", lines)
+	}
+}
+
+// Fiber reuses the buffers a request's strings point into: what a handler reads must still be what
+// the client sent on the next request of the same connection, even after the handler returned.
+func TestKeepAlive_StringsSurviveTheNextRequest(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	type seen struct{ id, q, h string }
+	var mu sync.Mutex
+	var kept []seen
+	srv.Group("").Get("/items/{id}", func(c *httpserver.Ctx) error {
+		mu.Lock()
+		defer mu.Unlock()
+		kept = append(kept, seen{c.Param("id"), c.Query("q"), c.Header("X-Probe")})
+		return c.JSON(200, "ok")
+	})
+	base := startServer(t, srv)
+	client := freshClient(t)
+
+	const requests = 50
+	for i := range requests {
+		// The same length every time, so the engine's buffer is overwritten in place.
+		n := fmt.Sprintf("%04d", i)
+		req, err := http.NewRequest("GET", base+"/items/id"+n+"?q=query"+n, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Probe", "probe"+n)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for i, got := range kept {
+		n := fmt.Sprintf("%04d", i)
+		want := seen{"id" + n, "query" + n, "probe" + n}
+		if got != want {
+			t.Errorf("request %d read %+v, want %+v", i, got, want)
+		}
+	}
+}
+
+// A handler that outlives the shutdown's deadline is told: its context ends when the connections are
+// cut, since a client leaving cannot end it on this engine.
+func TestShutdown_Forced_EndsTheHandlersContext(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{ShutdownTimeout: 100 * time.Millisecond})
+	entered := make(chan struct{}, 1)
+	ended := make(chan struct{})
+	srv.Group("").Get("/blocked", func(c *httpserver.Ctx) error {
+		entered <- struct{}{}
+		<-c.Context().Done()
+		close(ended)
+		return nil
+	})
+	base := startServer(t, srv)
+	go func() { _, _ = get(freshClient(t), base+"/blocked") }()
+	<-entered
+
+	err := srv.Shutdown(context.Background())
+
+	if !fault.Is(err, httpserver.ErrShutdownTimeout) {
+		t.Fatalf("Shutdown = %v, want ErrShutdownTimeout", err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Error("the handler's context did not end after the forced close")
 	}
 }

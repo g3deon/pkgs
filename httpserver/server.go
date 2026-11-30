@@ -108,8 +108,10 @@ func (s *Server) engine() *engine {
 
 // Test sends req through the whole chain in memory: no listener and no socket deadline (the handler's
 // context still ends before Config.WriteTimeout). net/http's types are here because a test speaks HTTP
-// and they belong to no engine. A handler that panics with http.ErrAbortHandler, the engine's way of
-// cutting a connection, panics out of Test too: there is no connection to cut.
+// and they belong to no engine. What happens on a connection has no answer here, and Test reports it
+// as an error: a handler that panics with http.ErrAbortHandler (the connection is cut), and a body
+// past Config.BodyLimit plus 256 KiB, which the engine refuses before the chain (over the wire that
+// is the 400 of Decode). req's own context is not seen by the handler.
 func (s *Server) Test(req *http.Request) (*http.Response, error) {
 	return s.engine().test(req)
 }
