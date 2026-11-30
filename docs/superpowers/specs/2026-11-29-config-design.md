@@ -110,11 +110,12 @@ The file is decoded into a `yaml.Node` tree, and the tree is converted into a `m
 |---|---|---|---|
 | `syntax` | the parser refused the text; its message is dropped | — | when the parser gave one (`yaml: line N:`) |
 | `several documents` | a second document (`---`), checked before the first is converted | — | the second document's |
-| `not a mapping` | the document is a list or a scalar | — | the value's |
-| `invalid key` | a key that is not a non-empty plain string scalar without a `.`: `1:`, `true:`, `"":`, `a.b:`, a complex `? [a]`, the merge key `<<` | the parent's path, when not the root | the key's |
+| `not a mapping` | the document is a list or a scalar (decided before its items are converted, so `- !!binary aGk=` is this and not `unsupported tag`) | — | the value's |
+| `invalid key` | a key that is not a non-empty plain string scalar without a `.`, whitespace, a control character or `enc:` anywhere in it: `1:`, `true:`, `"":`, `a.b:`, `a b:`, a complex `? [a]`, the merge key `<<` | the parent's path, when not the root | the key's |
 | `duplicate key` | the same key twice in one mapping | the key's path | the second key's |
 | `alias` | an alias (`*name`) anywhere | the path where it sits | the alias's |
-| `unsupported tag` | a node whose tag is not `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!timestamp`, `!!map` or `!!seq` (`!!binary`, `!custom`) | the path where it sits | the node's |
+| `sealed text not alone` | a scalar that holds `enc:` anywhere but is not exactly a sealed text once trimmed with `strings.TrimSpace` | the scalar's path (a list item's is its list's) | the scalar's |
+| `unsupported tag` | a node whose tag is not `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!timestamp`, `!!map` or `!!seq` (`!!binary`, `!custom`), or a tag that contradicts its node: a non-empty scalar tagged `!!null` (`!!null 5`), a scalar tagged `!!map` or `!!seq`, a mapping or a sequence under any other tag, so a written value never vanishes | the path where it sits | the node's |
 | `not a section` | `LoadPart`'s section holds a scalar or a list | the section | the value's |
 
 The tree is walked in document order, a key before its value, and the first refusal is returned. A
@@ -129,14 +130,14 @@ field has no `yaml` tag.
 ### Sealed settings
 
 - **Where:** only in the stage file. A scalar is sealed when its text, with surrounding spaces and
-  line breaks trimmed, passes `encryption.IsSealed` (it starts with `enc:`). The trimmed text is
+  line breaks trimmed (`strings.TrimSpace` and nothing else), passes `encryption.IsSealed` (it starts with `enc:`). A scalar that holds `enc:` anywhere and is not exactly a sealed text in that sense (`"\u034fenc:v1:…"`, `see enc:v1 docs`) is refused as `sealed text not alone`, because a list of invisible characters can never be complete: the rule is the substring. The walk below applies the same substring rule to values. The trimmed text is
   opened, so `"  enc:v1:…"` and a block literal (`|`) are opened and never passed through. The
   plaintext replaces the scalar as it is. Any scalar can be sealed (`port: enc:v1:…` opens to
   `9090`). Keys are never sealed.
 - **The purpose rule** (shared with `g3 seal`): `Purpose(key)` = `"config:" + key`, where `key` is
   the dotted path of the setting from the **file's root**: `database.url` for
   `database:\n  url: enc:…`. A list item's key is its list's path (`http.origins`), so items move
-  within their list but not out of it. The path does not depend on `LoadPart`, the service, the
+  within their list but not out of it; a mapping inside a list takes the list's path and its own keys, with no index (`a: [{b: enc:…}]` is `a.b`). The path is made of YAML keys, not Go field or variable names. The path does not depend on `LoadPart`, the service, the
   stage or the directory, so `g3 seal configs/api/prod.yml database.url` needs nothing but the file
   and the key. It is unambiguous because a key with a `.` is refused. The `config:` prefix keeps a
   setting's purpose from ever equaling a column's (`users.national_id`) if a project reused a key
@@ -156,11 +157,12 @@ field has no `yaml` tag.
 - **Anywhere else, a sealed text is refused.** After `autoenv.Load` succeeds, `config` walks the
   filled target's values. It visits exported fields and embedded structs, follows non-nil pointers,
   enters nested structs that do not read themselves from text, and checks string-kind values and
-  slices of them. The first value whose trimmed text passes `IsSealed` is `ErrSealedOutsideFile`,
+  slices of them. The first value that holds `enc:` anywhere is `ErrSealedOutsideFile`,
   naming its Go `field`. That value came from the environment, `.env` or a `default` tag, where
   nothing opens it, and a field must never hold ciphertext. This walk reads values, not names: it
-  does not repeat `autoenv`'s naming rules. A plain setting cannot start with `enc:`
-  (`encryption`'s design), so a plaintext that does is refused too. A string type that reads itself
+  does not repeat `autoenv`'s naming rules. A plain setting cannot hold `enc:`
+  (`encryption`'s design), so a plaintext that does is refused too. Fields `autoenv` never fills
+  (`env:"-"`, `json:"-"` without an env tag, unexported) are skipped. A string type that reads itself
   from text (`type Secret string` with `UnmarshalText`) is still a string and is checked. **Limit:**
   a *struct* type that reads itself from text (its pointer implements `encoding.TextUnmarshaler`) is
   opaque. `config` cannot see what it kept, so it is not checked. Such a type that holds secrets
@@ -219,9 +221,9 @@ file's root, and `field` is a Go path (`Database.URL`).
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91101` | `ErrInvalidCall` | `Internal` | Invalid service or section name | `service`, or `section` |
+| `91101` | `ErrInvalidCall` | `Internal` | Invalid call to config | `service`, `section`, or `option` (`WithKeysVariable`, given an empty name) |
 | `91102` | `ErrStage` | `InvalidArgument` | APP_ENV does not name a stage | `variable` (`APP_ENV`), `options` (`development,test,production`) |
-| `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory) |
+| `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory: the one the search started from, or the one `WithWorkingDir` gave when it cannot be made absolute; absent when the process's own cannot be read). The working directory is resolved only when `CONFIG_DIR` is relative or empty; when it cannot be, the fault wraps the `os` error |
 | `91104` | `ErrMissingFile` | `FailedPrecondition` | The stage's settings file is missing | `path` |
 | `91105` | `ErrUnreadableFile` | `Internal` | Cannot read the stage's settings file | `path`; wraps the `os` error |
 | `91106` | `ErrInvalidFile` | `InvalidArgument` | The stage's settings file is invalid | `path`, `reason`, `key` (when known), `line` (when known) |

@@ -117,7 +117,25 @@ To be filled.
 
 ### 911 config
 
-To be filled.
+Pairs never hold a setting's value, a scalar's text, a key that is not valid, a keyring or a
+plaintext. A file path is named (`path`, `from`), even when `CONFIG_DIR`'s text is part of it; the
+values of `APP_ENV` and `CONFIG_DIR` themselves never are. `key` is the dotted path from the file's
+root (`database.url`), `field` the Go path (`Database.URL`). `autoenv`'s faults (`915xx`) are
+returned as they are, not wrapped in a `911` code.
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91101` | `ErrInvalidCall` | `Internal` | Invalid call to config | `service`, `section`, or `option` (`WithKeysVariable`, given an empty name) |
+| `91102` | `ErrStage` | `InvalidArgument` | APP_ENV does not name a stage | `variable` (`APP_ENV`), `options` (`development,test,production`) |
+| `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory: the one the search started from, or the one `WithWorkingDir` gave when it cannot be made absolute; absent when the process's own cannot be read). The working directory is resolved only when `CONFIG_DIR` is relative or empty; when it cannot be, the fault wraps the `os` error |
+| `91104` | `ErrMissingFile` | `FailedPrecondition` | The stage's settings file is missing | `path` |
+| `91105` | `ErrUnreadableFile` | `Internal` | Cannot read the stage's settings file | `path`; wraps the `os` error |
+| `91106` | `ErrInvalidFile` | `InvalidArgument` | The stage's settings file is invalid | `path`, `reason`, `key` (when known), `line` (when known) |
+| `91107` | `ErrInvalidKeys` | `InvalidArgument` | The configuration keyring is invalid | `variable`; wraps encryption's `90901` |
+| `91108` | `ErrKeysInFile` | `InvalidArgument` | The configuration keyring is in a file | `variable`, `path` (the `.env`) |
+| `91109` | `ErrNoKeys` | `InvalidArgument` | A sealed setting needs the configuration keyring | `variable`, `key`, `line` |
+| `91110` | `ErrOpen` | `InvalidArgument` | Cannot open a sealed setting | `path`, `key`, `line`; wraps `90902`, `90903` or `90904` |
+| `91111` | `ErrSealedOutsideFile` | `InvalidArgument` | A sealed value came from outside the stage's file | `field` |
 
 ### 912 notify
 
