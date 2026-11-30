@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"runtime"
+	"strings"
 
 	tursogo "turso.tech/database/tursogo"
 
@@ -22,6 +23,11 @@ type Config struct {
 // library that cannot load, included.
 func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, error) {
 	if cfg.Path == "" {
+		return nil, fault.New(database.ErrOpen, "path", cfg.Path)
+	}
+	// The driver cuts a path at its first '?' and reads the rest as options (a VFS, encryption, the
+	// experimental features) without ever unescaping it, so the file opened would not be the one named.
+	if strings.Contains(cfg.Path, "?") {
 		return nil, fault.New(database.ErrOpen, "path", cfg.Path)
 	}
 	// Written out although it is the driver's default: the engine's contract should not move with it.

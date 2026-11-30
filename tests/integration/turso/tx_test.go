@@ -4,11 +4,14 @@ package turso_test
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/database/qb"
+	"go.g3deon.com/pkgs/database/turso"
 	"go.g3deon.com/pkgs/fault"
 )
 
@@ -99,5 +102,65 @@ func TestInTx_FailedCommit_ConnectionLeftClean(t *testing.T) {
 		if err != nil {
 			t.Fatalf("round %d: InTx() error = %v", i, err)
 		}
+	}
+}
+
+// database/sql throws away a transaction's connection when its context ends, unless the driver's
+// connection can reset itself and say it is valid. The pool holds one connection after Open: losing it
+// would release the file's lock, and another process could take the file from under the service.
+func TestInTx_ContextEndsInside_FileStaysLocked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "held.db")
+	db, err := turso.Open(context.Background(), turso.Config{Path: path}, discard())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	err = db.InTx(ctx, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+
+	if err == nil {
+		t.Fatal("InTx() = nil, want the context's error")
+	}
+	if code, output := runChild(t, roleOpenHeld, path); code != 0 {
+		t.Errorf("child exit code = %d, want 0 (the file is still held after the context ended); output:\n%s", code, output)
+	}
+	if err := db.Ping(context.Background()); err != nil {
+		t.Errorf("Ping() after the context ended: %v", err)
+	}
+}
+
+// A ROLLBACK that fails leaves no way to know the connection is outside a transaction, so it must not
+// go back to the pool. The only failing ROLLBACK a test can cause is one with no transaction to end:
+// fn ends it itself, so COMMIT and the ROLLBACK after it both fail, and the pool throws the connection
+// away. With one connection in the pool, that releases the file's lock.
+func TestInTx_RollbackFails_ConnectionDiscarded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "held.db")
+	db, err := turso.Open(context.Background(), turso.Config{Path: path}, discard())
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer db.Close()
+	if code, output := runChild(t, roleOpenHeld, path); code != 0 {
+		t.Fatalf("child exit code = %d before the test starts, want 0 (the file is held); output:\n%s", code, output)
+	}
+
+	err = db.InTx(context.Background(), func(ctx context.Context) error {
+		_, err := db.Exec(ctx, qb.Raw("ROLLBACK"), nil)
+		return db.Wrap(err)
+	})
+
+	if err == nil {
+		t.Fatal("InTx() = nil, want COMMIT to fail with no transaction left")
+	}
+	if code, output := runChild(t, roleOpenHeld, path); code == 0 {
+		t.Errorf("child could not open the file after the failed rollback, want the connection discarded; output:\n%s", output)
+	}
+	if err := db.Ping(context.Background()); err != nil {
+		t.Errorf("Ping() after the discard: %v", err)
 	}
 }

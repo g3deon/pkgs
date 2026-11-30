@@ -58,12 +58,31 @@ type driverConn interface {
 // forwarded as they are (promoted from the embedded connection), transactions and the ping are not.
 type poolConn struct {
 	driverConn
+	// broken is set when a ROLLBACK failed: the connection may still be inside a transaction, and the
+	// pool must throw it away instead of handing it on. database/sql holds the connection's lock when it
+	// calls the methods below, as it does around Commit and Rollback.
+	broken bool
 }
 
 var (
-	_ driver.ConnBeginTx = (*poolConn)(nil)
-	_ driver.Pinger      = (*poolConn)(nil)
+	_ driver.ConnBeginTx     = (*poolConn)(nil)
+	_ driver.Pinger          = (*poolConn)(nil)
+	_ driver.SessionResetter = (*poolConn)(nil)
+	_ driver.Validator       = (*poolConn)(nil)
 )
+
+// ResetSession and IsValid exist together for one reason: database/sql discards a transaction's
+// connection when the transaction's context ends, unless the driver offers both. A timeout inside a
+// transaction would then close the pool's only connection, and Turso's lock on the file with it. Nothing
+// is left to reset: the transaction is rolled back before the connection returns to the pool.
+func (c *poolConn) ResetSession(context.Context) error {
+	if c.broken {
+		return driver.ErrBadConn
+	}
+	return nil
+}
+
+func (c *poolConn) IsValid() bool { return !c.broken }
 
 func (c *poolConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
@@ -99,12 +118,18 @@ type tx struct {
 func (t *tx) Commit() error {
 	_, err := t.conn.ExecContext(context.Background(), "COMMIT", nil)
 	if err != nil {
-		_, _ = t.conn.ExecContext(context.Background(), "ROLLBACK", nil)
+		// The rollback's own error is dropped for the commit's, but not forgotten: the connection is
+		// marked so the pool discards it.
+		_ = t.Rollback()
 	}
 	return err
 }
 
+// Rollback marks the connection broken when ROLLBACK fails: it may still be inside the transaction.
 func (t *tx) Rollback() error {
 	_, err := t.conn.ExecContext(context.Background(), "ROLLBACK", nil)
+	if err != nil {
+		t.conn.broken = true
+	}
 	return err
 }

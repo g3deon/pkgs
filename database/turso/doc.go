@@ -16,7 +16,10 @@
 // Every pooled connection runs in WAL mode with foreign keys on, a 5 second busy timeout and
 // synchronous=NORMAL, and a transaction takes the write lock when it begins, so transactions that read
 // and then write wait for their turn instead of failing with "database snapshot is stale". These are
-// fixed, not settings; the driver's own defaults give none of them but WAL.
+// fixed, not settings; the driver's own defaults give none of them but WAL and the busy timeout.
+//
+// A Path with a '?' is refused with [database.ErrOpen]: the driver would read what follows as its own
+// options and open another file, where the SQLite engine opens the file named.
 //
 // Declare time columns TIMESTAMP and write times in UTC, as with the SQLite engine. Turso refuses
 // WITHOUT ROWID tables.

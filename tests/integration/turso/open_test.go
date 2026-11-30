@@ -57,6 +57,25 @@ func TestOpen_EmptyPath_ErrOpen(t *testing.T) {
 	}
 }
 
+// The driver cuts the path at the first '?' and reads the rest as its options (a VFS, encryption, the
+// experimental features), never unescaping it, so such a path would open a different file than the one
+// named. The SQLite engine opens that file; this one refuses, rather than open another.
+func TestOpen_PathWithQuestionMark_ErrOpenAndNoFile(t *testing.T) {
+	dir := t.TempDir()
+
+	db, err := turso.Open(context.Background(), turso.Config{Path: filepath.Join(dir, "app?x.db")}, discard())
+
+	if !fault.Is(err, database.ErrOpen) {
+		t.Errorf("Open() error = %v, want ErrOpen", err)
+	}
+	if db != nil {
+		t.Errorf("Open() db = %v, want nil", db)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("the directory holds %v (%v) after a refused Open, want nothing", entries, err)
+	}
+}
+
 func TestOpen_MissingDirectory_ErrOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing", "x.db")
 
