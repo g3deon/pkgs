@@ -121,3 +121,21 @@ func validPort(u *url.URL) bool {
 func loopback(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
+
+// proxyPrefixes is TrustedProxies as prefixes: a bare IP is a prefix of its whole length, and an
+// IPv4-mapped one is written as IPv4, the form ClientIP compares. validate has accepted every entry.
+func proxyPrefixes(list []string) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(list))
+	for _, entry := range list {
+		p, err := netip.ParsePrefix(entry)
+		if err != nil {
+			ip := netip.MustParseAddr(entry)
+			p = netip.PrefixFrom(ip, ip.BitLen())
+		}
+		if a := p.Addr(); a.Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+		}
+		out = append(out, p)
+	}
+	return out
+}

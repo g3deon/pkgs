@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"io"
+	"net/netip"
 	"strings"
 )
 
@@ -16,6 +17,10 @@ type exchange interface {
 	header(name string) string
 	// host is the request's Host: what the client addressed, for comparing with an Origin.
 	host() string
+	// peer is the connection's remote address, "ip:port"; "" for a request that has no connection.
+	peer() string
+	// headerValues is every line of a header, in order: header gives only the first.
+	headerValues(name string) []string
 	setHeader(name, value string)
 	// addHeader keeps the values already set under name.
 	addHeader(name, value string)
@@ -40,6 +45,8 @@ type Ctx struct {
 	route *route
 	// bodyLimit is Config.BodyLimit, after defaults: the most Decode reads.
 	bodyLimit int64
+	// trusted is Config.TrustedProxies, parsed once.
+	trusted []netip.Prefix
 	// status is 0 until an answer is written; a second answer is refused and an error returned after
 	// one is only logged, so what the client received is what the log says.
 	status int
@@ -74,3 +81,59 @@ func (c *Ctx) SetHeader(name, value string) {
 
 // CorrelationID is the request's generated ID, also its X-Request-ID answer header and its log key.
 func (c *Ctx) CorrelationID() string { return c.id }
+
+// ClientIP is the peer's IP; when the peer is a trusted proxy, the address it says the request came
+// from: the rightmost X-Forwarded-For entry that is not a trusted proxy too (a client can forge what
+// is on the left, never what a proxy of ours appended), or the leftmost when every entry is. A header
+// with an entry that is not an IP is ignored whole, and "" is returned for a request with no
+// connection. It is personal data: nothing in this package logs it.
+func (c *Ctx) ClientIP() string {
+	peer, ok := peerIP(c.x.peer())
+	if !ok {
+		return ""
+	}
+	if !c.isTrusted(peer) {
+		return peer.String()
+	}
+	var chain []netip.Addr
+	// Every line: a proxy that adds its own header line leaves the client's forged one first.
+	for _, line := range c.x.headerValues("X-Forwarded-For") {
+		for entry := range strings.SplitSeq(line, ",") {
+			ip, err := netip.ParseAddr(strings.TrimSpace(entry))
+			if err != nil {
+				return peer.String()
+			}
+			chain = append(chain, canonical(ip))
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		if !c.isTrusted(chain[i]) {
+			return chain[i].String()
+		}
+	}
+	if len(chain) > 0 {
+		return chain[0].String()
+	}
+	return peer.String()
+}
+
+func (c *Ctx) isTrusted(ip netip.Addr) bool {
+	for _, p := range c.trusted {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func peerIP(remote string) (netip.Addr, bool) {
+	if ap, err := netip.ParseAddrPort(remote); err == nil {
+		return canonical(ap.Addr()), true
+	}
+	ip, err := netip.ParseAddr(remote)
+	return canonical(ip), err == nil
+}
+
+// canonical is the form Prefix.Contains compares: IPv4-mapped IPv6 reads as IPv4, and a zone, which
+// no prefix has, is dropped.
+func canonical(ip netip.Addr) netip.Addr { return ip.Unmap().WithZone("") }

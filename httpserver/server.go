@@ -5,17 +5,20 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sync"
 )
 
-// Server is the HTTP edge: routes, the chain and, from the lifecycle task on, a listener.
+// Server is the HTTP edge: routes, the chain and a listener.
 type Server struct {
 	cfg  Config
 	log  *slog.Logger
 	opts options
 	// origins is Config.Origins as a set, built once.
 	origins map[string]struct{}
+	// trusted is Config.TrustedProxies, parsed once.
+	trusted []netip.Prefix
 
 	// mu guards routes and frozen; once builds the engine from them at the first request.
 	mu     sync.Mutex
@@ -23,6 +26,8 @@ type Server struct {
 	frozen bool
 	once   sync.Once
 	eng    *engine
+
+	life lifecycle
 }
 
 // Option configures a Server.
@@ -42,7 +47,7 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*Server, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg.withDefaults(), log: logger, origins: originSet(cfg.Origins)}
+	s := &Server{cfg: cfg.withDefaults(), log: logger, origins: originSet(cfg.Origins), trusted: proxyPrefixes(cfg.TrustedProxies)}
 	for _, opt := range opts {
 		opt(&s.opts)
 	}
@@ -96,7 +101,7 @@ func (s *Server) engine() *engine {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.frozen = true
-		s.eng = newEngine(s.routes, s.serve)
+		s.eng = newEngine(s.routes, s.serve, s.cfg)
 	})
 	return s.eng
 }

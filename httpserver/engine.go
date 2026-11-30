@@ -4,27 +4,63 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"time"
 )
 
-// engine is the standard library's net/http. It is the only file that names http.ResponseWriter,
-// *http.Request, http.ServeMux and http.Handler; the engine was chosen by tests/bench/httpserver,
-// and every other file reaches it through the exchange interface.
+// engine is the standard library's net/http. It is the only file that names http.Server,
+// http.ResponseWriter, *http.Request, http.ServeMux and http.Handler; the engine was chosen by
+// tests/bench/httpserver, and every other file reaches it through the exchange interface.
 type engine struct {
 	root http.Handler
+	srv  *http.Server
 }
+
+// readHeaderTimeout is fixed: it is the setting the benchmark's gates passed with, and a slow header
+// is never a request a program wants to wait for, whatever its read timeout for a body.
+const readHeaderTimeout = 5 * time.Second
 
 // newEngine mounts every route on a ServeMux, whose precedence by specificity is the design's rule,
 // and hands each request, matched or not, to serve: the engine never answers on its own.
-func newEngine(routes []*route, serve func(exchange)) *engine {
+func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
 	mux := http.NewServeMux()
 	for _, rt := range routes {
 		mux.Handle(rt.method+" "+muxPattern(rt.pattern), found{rt})
 	}
-	return &engine{root: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serve(&netExchange{w: w, r: r, mux: mux})
-	})}
+	})
+	return &engine{root: root, srv: &http.Server{
+		Handler:           root,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
+		// net/http's own lines (a bad request line, a TLS probe) are about clients, not about this
+		// program; the request log line is the only record, and a client must not write to the log.
+		ErrorLog: log.New(io.Discard, "", 0),
+	}}
+}
+
+// serve answers on ln until it is shut down (nil) or fails.
+func (e *engine) serve(ln net.Listener) error {
+	if err := e.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// shutdown stops accepting and waits for the requests in flight until ctx ends; then it cuts every
+// connection and returns ctx's error, because Shutdown alone would leave them running.
+func (e *engine) shutdown(ctx context.Context) error {
+	err := e.srv.Shutdown(ctx)
+	if err != nil {
+		_ = e.srv.Close()
+	}
+	return err
 }
 
 // test runs the handler on a recorder: the whole chain, with no listener and no timeout.
@@ -64,10 +100,14 @@ type netExchange struct {
 	exceeded bool
 }
 
-func (x *netExchange) method() string               { return x.r.Method }
-func (x *netExchange) path() string                 { return x.r.URL.EscapedPath() }
-func (x *netExchange) header(name string) string    { return x.r.Header.Get(name) }
-func (x *netExchange) host() string                 { return x.r.Host }
+func (x *netExchange) method() string            { return x.r.Method }
+func (x *netExchange) path() string              { return x.r.URL.EscapedPath() }
+func (x *netExchange) header(name string) string { return x.r.Header.Get(name) }
+func (x *netExchange) host() string              { return x.r.Host }
+func (x *netExchange) peer() string              { return x.r.RemoteAddr }
+func (x *netExchange) headerValues(name string) []string {
+	return x.r.Header.Values(name)
+}
 func (x *netExchange) setHeader(name, value string) { x.w.Header().Set(name, value) }
 func (x *netExchange) addHeader(name, value string) { x.w.Header().Add(name, value) }
 func (x *netExchange) query(name string) string     { return x.r.URL.Query().Get(name) }

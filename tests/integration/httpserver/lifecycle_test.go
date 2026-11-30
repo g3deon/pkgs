@@ -1,0 +1,403 @@
+//go:build integration
+
+package httpserver_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/httpserver"
+	"go.g3deon.com/pkgs/logger"
+)
+
+// syncBuffer is the logger's writer: requests and the lifecycle log from their own goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+// lines decodes every JSON line written so far.
+func (s *syncBuffer) lines() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []map[string]any
+	for raw := range strings.SplitSeq(s.b.String(), "\n") {
+		if raw == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			panic("log line is not JSON: " + raw)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// find returns the lines whose msg is msg.
+func (s *syncBuffer) find(msg string) []map[string]any {
+	var out []map[string]any
+	for _, l := range s.lines() {
+		if l["msg"] == msg {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// newServer builds a server on a free loopback port, with a debug JSON log in the returned buffer.
+// Nothing is started.
+func newServer(t *testing.T, cfg httpserver.Config, opts ...httpserver.Option) (*httpserver.Server, *syncBuffer) {
+	t.Helper()
+	if cfg.Address == "" {
+		cfg.Address = "127.0.0.1:0"
+	}
+	buf := &syncBuffer{}
+	log, err := logger.New(buf, logger.Config{Level: "debug"})
+	if err != nil {
+		t.Fatalf("logger.New: %v", err)
+	}
+	srv, err := httpserver.New(cfg, log, opts...)
+	if err != nil {
+		t.Fatalf("httpserver.New: %v", err)
+	}
+	return srv, buf
+}
+
+// startServer starts srv and stops it when the test ends, whatever the test did to it.
+func startServer(t *testing.T, srv *httpserver.Server) string {
+	t.Helper()
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+	return "http://" + srv.Addr().String()
+}
+
+// freshClient has its own transport, so no kept-alive connection from another request is reused.
+func freshClient(t *testing.T) *http.Client {
+	t.Helper()
+	tr := &http.Transport{}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr, Timeout: 5 * time.Second}
+}
+
+type answer struct {
+	Status int
+	Body   string
+}
+
+func get(client *http.Client, url string) (answer, error) {
+	res, err := client.Get(url)
+	if err != nil {
+		return answer{}, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return answer{res.StatusCode, string(body)}, err
+}
+
+func TestStart_ServesAndLogsListening(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{})
+	if srv.Addr() != nil {
+		t.Errorf("Addr before Start = %v, want nil", srv.Addr())
+	}
+
+	base := startServer(t, srv)
+
+	if srv.Addr() == nil {
+		t.Fatal("Addr after Start is nil")
+	}
+	res, err := get(freshClient(t), base+"/health")
+	if err != nil || res.Status != 200 {
+		t.Fatalf("GET /health = %+v, %v, want 200", res, err)
+	}
+	lines := buf.find("http.server.listening")
+	if len(lines) != 1 {
+		t.Fatalf("%d listening lines, want 1: %v", len(lines), buf.lines())
+	}
+	if lines[0]["level"] != "INFO" || lines[0]["address"] != srv.Addr().String() {
+		t.Errorf("line = %v, want INFO with the bound address %s", lines[0], srv.Addr())
+	}
+}
+
+func TestStart_AddressTaken(t *testing.T) {
+	first, _ := newServer(t, httpserver.Config{})
+	startServer(t, first)
+	second, _ := newServer(t, httpserver.Config{Address: first.Addr().String()})
+
+	err := second.Start()
+
+	if !fault.Is(err, httpserver.ErrListen) {
+		t.Fatalf("Start = %v, want ErrListen", err)
+	}
+	if want := "address=" + first.Addr().String(); !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+	if second.Addr() != nil {
+		t.Errorf("Addr after a failed Start = %v, want nil", second.Addr())
+	}
+}
+
+func TestStart_Twice_Panics(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	startServer(t, srv)
+
+	defer func() {
+		if recover() == nil {
+			t.Error("the second Start did not panic")
+		}
+	}()
+	_ = srv.Start()
+}
+
+func TestShutdown_BeforeStart_Nil(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{})
+
+	if err := srv.Shutdown(context.Background()); err != nil {
+		t.Errorf("Shutdown before Start = %v, want nil", err)
+	}
+	if lines := buf.lines(); len(lines) != 0 {
+		t.Errorf("log = %v, want nothing: nothing was stopped", lines)
+	}
+}
+
+// slowRoute mounts GET /slow: it reports entering on entered, then waits d.
+func slowRoute(srv *httpserver.Server, entered chan<- struct{}, d time.Duration) {
+	srv.Group("").Get("/slow", func(c *httpserver.Ctx) error {
+		entered <- struct{}{}
+		time.Sleep(d)
+		return c.JSON(200, "finished")
+	})
+}
+
+// blockedRoute mounts GET /blocked: it reports entering, then waits for the request's context to end
+// (the connection closing) or five seconds.
+func blockedRoute(srv *httpserver.Server, entered chan<- struct{}) {
+	srv.Group("").Get("/blocked", func(c *httpserver.Ctx) error {
+		entered <- struct{}{}
+		select {
+		case <-c.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+		return nil
+	})
+}
+
+func TestShutdown_WaitsForInFlight(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{})
+	entered := make(chan struct{}, 1)
+	slowRoute(srv, entered, 300*time.Millisecond)
+	base := startServer(t, srv)
+	inFlight := make(chan answer, 1)
+	go func() {
+		res, err := get(freshClient(t), base+"/slow")
+		if err != nil {
+			res = answer{Body: err.Error()}
+		}
+		inFlight <- res
+	}()
+	<-entered
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+
+	if err != nil {
+		t.Fatalf("Shutdown = %v, want nil", err)
+	}
+	if res := <-inFlight; res.Status != 200 || !strings.Contains(res.Body, `"finished"`) {
+		t.Errorf("the request in flight got %+v, want 200 with its body", res)
+	}
+	if res, err := get(freshClient(t), base+"/health"); err == nil {
+		t.Errorf("a new request got %+v, want a connection error", res)
+	}
+	if lines := buf.find("http.server.stopped"); len(lines) != 1 || lines[0]["level"] != "INFO" {
+		t.Errorf("stopped lines = %v, want one at INFO", lines)
+	}
+}
+
+func TestShutdown_Twice_LogsOnce(t *testing.T) {
+	srv, buf := newServer(t, httpserver.Config{})
+	startServer(t, srv)
+
+	for range 2 {
+		if err := srv.Shutdown(context.Background()); err != nil {
+			t.Fatalf("Shutdown = %v, want nil", err)
+		}
+	}
+
+	if lines := buf.find("http.server.stopped"); len(lines) != 1 {
+		t.Errorf("%d stopped lines, want 1", len(lines))
+	}
+}
+
+func TestShutdown_Deadline(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	entered := make(chan struct{}, 1)
+	blockedRoute(srv, entered)
+	base := startServer(t, srv)
+	go func() { _, _ = get(freshClient(t), base+"/blocked") }()
+	<-entered
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := srv.Shutdown(ctx)
+
+	if !fault.Is(err, httpserver.ErrShutdownTimeout) {
+		t.Fatalf("Shutdown = %v, want ErrShutdownTimeout", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("Shutdown took %v, want it to give up near its 100ms deadline", took)
+	}
+}
+
+func TestShutdown_ConfigTimeoutWins(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{ShutdownTimeout: 100 * time.Millisecond})
+	entered := make(chan struct{}, 1)
+	blockedRoute(srv, entered)
+	base := startServer(t, srv)
+	go func() { _, _ = get(freshClient(t), base+"/blocked") }()
+	<-entered
+
+	start := time.Now()
+	err := srv.Shutdown(context.Background())
+
+	if !fault.Is(err, httpserver.ErrShutdownTimeout) {
+		t.Fatalf("Shutdown = %v, want ErrShutdownTimeout", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("Shutdown took %v, want it to give up near ShutdownTimeout (100ms)", took)
+	}
+	if want := "timeout=100ms"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+}
+
+// waitAddr polls until the server is bound: Run starts it from its own goroutine.
+func waitAddr(t *testing.T, srv *httpserver.Server) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if addr := srv.Addr(); addr != nil {
+			return "http://" + addr.String()
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the server never bound")
+	return ""
+}
+
+func TestRun_StopsOnCancel(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() { ran <- srv.Run(ctx) }()
+	base := waitAddr(t, srv)
+	if res, err := get(freshClient(t), base+"/health"); err != nil || res.Status != 200 {
+		t.Fatalf("GET /health = %+v, %v, want 200", res, err)
+	}
+
+	cancel()
+
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run did not return within 1 s of its context ending")
+	}
+}
+
+func TestRun_ReturnsWhenShutDownFromOutside(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{})
+	ran := make(chan error, 1)
+	go func() { ran <- srv.Run(context.Background()) }()
+	waitAddr(t, srv)
+
+	if err := srv.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown = %v, want nil", err)
+	}
+
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run did not return after the server was shut down")
+	}
+}
+
+func TestRun_AddressTaken(t *testing.T) {
+	first, _ := newServer(t, httpserver.Config{})
+	startServer(t, first)
+	second, _ := newServer(t, httpserver.Config{Address: first.Addr().String()})
+
+	err := second.Run(context.Background())
+
+	if !fault.Is(err, httpserver.ErrListen) {
+		t.Errorf("Run = %v, want ErrListen", err)
+	}
+}
+
+func TestBodyLimit_OverTheWire(t *testing.T) {
+	srv, _ := newServer(t, httpserver.Config{BodyLimit: 1024})
+	srv.Group("").Post("/x", func(c *httpserver.Ctx) error {
+		var in struct {
+			Name string `json:"name"`
+		}
+		if err := c.Decode(&in); err != nil {
+			return err
+		}
+		return c.JSON(201, in)
+	})
+	base := startServer(t, srv)
+	body := `{"name":"` + strings.Repeat("a", 4096) + `"}`
+
+	res, err := freshClient(t).Post(base+"/x", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+
+	var got struct {
+		Error struct {
+			Code   int
+			Fields map[string]string
+		}
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("answer %q: %v", raw, err)
+	}
+	if res.StatusCode != 400 || got.Error.Code != 90102 || got.Error.Fields["body"] != "Too large" {
+		t.Errorf("answer = %d %s, want 400 with code 90102 and body: Too large", res.StatusCode, raw)
+	}
+}
+
+// decode reads an answer's body as JSON into v.
+func decode(res *http.Response, v any) error {
+	return json.NewDecoder(res.Body).Decode(v)
+}
