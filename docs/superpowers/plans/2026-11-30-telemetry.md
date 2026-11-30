@@ -26,6 +26,18 @@
 - Files `snake_case.go`; comments say why, never what; English.
 - Every test run uses `-race`. `just check` (from the repository root) passes at the end of each task; it needs no Docker and no cgo.
 
+## Pre-flight rulings (2026-11-30)
+
+The controller's rulings on conflicts found before Task 1; the spec is the authority. Each one is repeated in the task it affects, marked **Pre-flight ruling**.
+
+- **R1 (`go.mod`, all tasks).** The OpenTelemetry list in Global Constraints is the module's state at the end of Task 3, not Task 1's: `go mod tidy` drops what no file imports yet. A task that first imports an OpenTelemetry module adds it with `go get <module>@v1.47.0` (`otlploghttp@v0.23.0`) before `go mod tidy`, so tidy never picks a newer release. Tasks 2, 3 and 4 may change `telemetry/go.mod`, `telemetry/go.sum`, `tests/units/telemetry/go.mod` and `tests/units/telemetry/go.sum`.
+- **R2 (empty `Headers`, Task 1).** `Headers` `""` means no headers (the valid cases `Config{}` and `Headers ""`); `parseHeaders("")` returns an empty map and no error. Any other text refuses an empty entry (`"a=b,"` is `entry 2 is not key=value`).
+- **R3 (`SampleRatio` in on-path tests, Tasks 3 and 4).** A literal `Config` has `SampleRatio` 0, which keeps no new trace; the `default:"1"` tag is `config`'s, not `New`'s. Every on-path test sets `SampleRatio: 1` unless it tests the ratio, and `New` never treats 0 as unset.
+- **R4 (`telemetry.stopped`, Tasks 1 and 3).** The first `Shutdown` logs `telemetry.stopped` at info if and only if it returns nil, on or off; later calls log nothing. (A call on the spec's "`Shutdown` logs `telemetry.stopped` at info once", read with `ErrShutdown`'s "did not flush or stop cleanly"; reversible.)
+- **R5 (`signalURL`, Tasks 1 and 3).** `signalURL` is written in Task 3, where `TestNew_On_EndpointPathIsPrefix` and `TestNew_On_ExportsThreeSignals` test it, not in Task 1, where nothing would call or test it.
+- **R6 (shared test helpers, Tasks 1, 3 and 4).** One helper per need, never a copy: Task 1 writes the JSON log capture (a `*slog.Logger` at debug into a buffer, and a reader of its records) in `telemetry_test.go`; Task 3 writes `closedEndpoint(t) string` (listen on `127.0.0.1:0`, close, return `http://` + address) in `collector_test.go`; later tasks reuse both.
+- **R7 (`doc.go` usage block, Task 4).** The block is the `Example` body copied as it is (`findOrder` stays), not rewritten as `r.db.Exec`; only the `// Output:` comment may be left out (the `fmt.Println(span.Err(findOrder(ctx, 42)))` line stays: it is the `span.Err` call the block exists to show).
+
 ## Review Focus
 
 - A machine where `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_SAMPLER=always_off`, `OTEL_EXPORTER_OTLP_HEADERS` or `OTEL_SERVICE_NAME` are set: the `Config` still wins on every one (Task 3 test `TestNew_On_OTELVariablesDoNotOverride`).
@@ -44,9 +56,9 @@
 
 **Interfaces:**
 - Consumes: `fault.Define`, `fault.New`, `fault.Is`.
-- Produces: `type Config struct{ Enabled bool; Endpoint string; Headers string; SampleRatio float64 }` with the spec's tags; `type Service struct{ Name, Version, Environment string }`; `func New(cfg Config, service Service, logger *slog.Logger) (*Telemetry, error)`; methods `TracerProvider() trace.TracerProvider`, `MeterProvider() metric.MeterProvider`, `LoggerProvider() log.LoggerProvider`, `ForceFlush(ctx context.Context) error`, `Shutdown(ctx context.Context) error`; `func Propagator() propagation.TextMapPropagator`; vars `ErrInvalidConfig`, `ErrFlushTimeout`, `ErrShutdown` (spec's table). Internally, for Task 3: `func (c Config) validate(s Service) error`, `func signalURL(endpoint, path string) string` (base `http://localhost:4318` when empty, trailing `/` trimmed, then `path`: `"/v1/traces"`, `"/v1/metrics"`, `"/v1/logs"`), `func parseHeaders(text string) (map[string]string, error)`.
+- Produces: `type Config struct{ Enabled bool; Endpoint string; Headers string; SampleRatio float64 }` with the spec's tags; `type Service struct{ Name, Version, Environment string }`; `func New(cfg Config, service Service, logger *slog.Logger) (*Telemetry, error)`; methods `TracerProvider() trace.TracerProvider`, `MeterProvider() metric.MeterProvider`, `LoggerProvider() log.LoggerProvider`, `ForceFlush(ctx context.Context) error`, `Shutdown(ctx context.Context) error`; `func Propagator() propagation.TextMapPropagator`; vars `ErrInvalidConfig`, `ErrFlushTimeout`, `ErrShutdown` (spec's table). Internally, for Task 3: `func (c Config) validate(s Service) error`, `func parseHeaders(text string) (map[string]string, error)`. (**Pre-flight ruling R5:** `signalURL` is not written here; Task 3 writes it.)
 
-- [ ] **Step 1: Create both `go.mod` files** as in Global Constraints and `telemetry/doc.go` (what it builds, off by default, no globals; the usage block is added in Task 4).
+- [ ] **Step 1: Create both `go.mod` files** as in Global Constraints and `telemetry/doc.go` (what it builds, off by default, no globals; the usage block is added in Task 4). **Pre-flight ruling R1:** add only the OpenTelemetry modules this task imports (`otel`, `otel/trace`, `otel/metric`, `otel/log`), each with `go get <module>@v1.47.0`, then `go mod tidy`; the SDK and the exporters come with Task 3.
 
 - [ ] **Step 2: Write the failing tests in `config_test.go`**
 
@@ -97,6 +109,10 @@ func TestNew_Off_KeepsRemoteParent(t *testing.T)
 
 func TestNew_Off_LogsDisabled(t *testing.T)
 // JSON slog handler at debug into a buffer → exactly one record, msg "telemetry.disabled", level "DEBUG".
+// Pre-flight ruling R4: then Shutdown(ctx) twice, both nil → exactly two records in all, the second
+// msg "telemetry.stopped", level "INFO".
+// Pre-flight ruling R6: the JSON log capture written for this test is the one helper every later
+// test that reads log lines uses.
 
 func TestNew_NilLogger_Panics(t *testing.T)
 // recover() value == "telemetry: New needs a logger".
@@ -112,7 +128,7 @@ Expected: FAIL (undefined `telemetry.New`, ...).
 
 - [ ] **Step 5: Implement `faults.go`, `config.go`, `telemetry.go`**
 
-`validate` checks in order Endpoint (parse, scheme, host, user info, query/fragment), Headers (syntax), then `headers need https` (Headers non-empty, scheme `http`, host neither `localhost` nor a loopback IP by `netip`), SampleRatio, Service.Name and returns the first failure via one helper `invalidSetting(setting, reason string) error`, as `httpserver`'s does. `url.Parse` failing is `not a URL`. `parseHeaders` splits on `,`, skips nothing (an empty entry is refused), splits each at the first `=`, trims spaces, `url.PathUnescape`s the value. When off, `New` keeps `tracenoop.NewTracerProvider()`, `metricnoop.NewMeterProvider()`, `lognoop.NewLoggerProvider()` and nil SDK providers, so `ForceFlush`/`Shutdown` return nil. `Propagator` returns `propagation.TraceContext{}`.
+`validate` checks in order Endpoint (parse, scheme, host, user info, query/fragment), Headers (syntax), then `headers need https` (Headers non-empty, scheme `http`, host neither `localhost` nor a loopback IP by `netip`), SampleRatio, Service.Name and returns the first failure via one helper `invalidSetting(setting, reason string) error`, as `httpserver`'s does. `url.Parse` failing is `not a URL`. `parseHeaders` splits on `,`, skips nothing (an empty entry is refused), splits each at the first `=`, trims spaces, `url.PathUnescape`s the value. **Pre-flight ruling R2:** `parseHeaders("")` is an empty map and nil (no headers), before any split; only a non-empty text has its empty entries refused. When off, `New` keeps `tracenoop.NewTracerProvider()`, `metricnoop.NewMeterProvider()`, `lognoop.NewLoggerProvider()` and nil SDK providers, so `ForceFlush`/`Shutdown` return nil. **Pre-flight ruling R4:** the first `Shutdown` logs `telemetry.stopped` at info, on the off path too, and later calls log nothing (a `sync.Once`, which Task 3 keeps). `Propagator` returns `propagation.TraceContext{}`.
 
 - [ ] **Step 6: Run and see them pass**
 
@@ -133,6 +149,7 @@ git commit -m "feat(telemetry): settings, codes and the off path"
 **Files:**
 - Create: `telemetry/tracer.go`, `telemetry/attributes.go`
 - Create: `tests/units/telemetry/tracer_test.go`, `tests/units/telemetry/attributes_test.go`
+- Modify (**Pre-flight ruling R1**): `telemetry/go.mod`, `telemetry/go.sum`, `tests/units/telemetry/go.mod`, `tests/units/telemetry/go.sum`. The test module gets `go.opentelemetry.io/otel/sdk` (for `sdktrace` and `tracetest`) with `go get go.opentelemetry.io/otel/sdk@v1.47.0`, then `go mod tidy`.
 
 **Interfaces:**
 - Consumes: `fault.CodeOf`, `Code.Number`, `Code.Kind`, `Code.Expected`, `Code.Message`.
@@ -222,17 +239,20 @@ git commit -m "feat(telemetry): Tracer.Start and Span.Err"
 ### Task 3: The "on" path over OTLP/HTTP, flush and shutdown
 
 **Files:**
-- Modify: `telemetry/telemetry.go`
+- Modify: `telemetry/telemetry.go`, `telemetry/config.go` (`signalURL`, **Pre-flight ruling R5**)
 - Create: `tests/units/telemetry/collector_test.go`
 - Modify: `tests/units/telemetry/telemetry_test.go` (the on-path tests below)
+- Modify (**Pre-flight ruling R1**): `telemetry/go.mod`, `telemetry/go.sum`, `tests/units/telemetry/go.mod`, `tests/units/telemetry/go.sum`. `telemetry` gets `otel/sdk`, `otel/sdk/metric`, `otel/sdk/log`, `otlptracehttp`, `otlpmetrichttp` with `go get <module>@v1.47.0` and `otlploghttp` with `go get go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.23.0`, then `go mod tidy`; after this task its `go.mod` is the full list in Global Constraints.
 
 **Interfaces:**
-- Consumes: Task 1's `validate`, `signalURL`, `parseHeaders`; Task 2's `NewTracer`.
-- Produces: the SDK providers behind the same methods; for Task 4 the exporters are created in one place each (`newTraceExporter`, `newMetricExporter`, `newLogExporter`) so Task 4 wraps them there.
+- Consumes: Task 1's `validate`, `parseHeaders`; Task 2's `NewTracer`; Task 1's JSON log capture helper (**Pre-flight ruling R6**).
+- Produces: `func signalURL(endpoint, path string) string` (**Pre-flight ruling R5**, moved here from Task 1: base `http://localhost:4318` when empty, trailing `/` trimmed, then `path`: `"/v1/traces"`, `"/v1/metrics"`, `"/v1/logs"`); the SDK providers behind the same methods; for Task 4 the exporters are created in one place each (`newTraceExporter`, `newMetricExporter`, `newLogExporter`) so Task 4 wraps them there; the test helper `closedEndpoint(t) string` in `collector_test.go` (**Pre-flight ruling R6**).
 
-`collector_test.go` (test helper, no tests of its own): `type collector` on `httptest.NewServer`, `newCollector(t) *collector` (registers `srv.Close`, then a cleanup that releases a hang, so the release runs first); `srv.URL` as the endpoint; `setStatus(code int)` (default 200, answered with `Content-Type: application/x-protobuf` and an empty body, which the exporters read as a full success); `hang()` makes every later request wait until cleanup or `release()`; records per request the path and headers, and decodes the gzip body with `proto.Unmarshal` into `coltracepb.ExportTraceServiceRequest`, `colmetricpb.ExportMetricsServiceRequest` or `collogspb.ExportLogsServiceRequest` by path suffix; accessors `paths() []string`, `header(path, name string) string`, `spanNames() []string`, `metricNames() []string`, `logBodies() []string`, `resourceAttr(path, key string) string`. Guarded by a mutex.
+`collector_test.go` (test helper, no tests of its own): `type collector` on `httptest.NewServer`, `newCollector(t) *collector` (registers `srv.Close`, then a cleanup that releases a hang, so the release runs first); `srv.URL` as the endpoint; `setStatus(code int)` (default 200, answered with `Content-Type: application/x-protobuf` and an empty body, which the exporters read as a full success); `hang()` makes every later request wait until cleanup or `release()`; records per request the path and headers, and decodes the gzip body with `proto.Unmarshal` into `coltracepb.ExportTraceServiceRequest`, `colmetricpb.ExportMetricsServiceRequest` or `collogspb.ExportLogsServiceRequest` by path suffix; accessors `paths() []string`, `header(path, name string) string`, `spanNames() []string`, `metricNames() []string`, `logBodies() []string`, `resourceAttr(path, key string) string`. Guarded by a mutex. Also `closedEndpoint(t) string` (**Pre-flight ruling R6**): listen on `127.0.0.1:0`, close the listener, return `"http://" + addr`; `TestNew_On_NoIOAtNew` here and `TestExport_CollectorDown_NeverBlocks` in Task 4 both use it.
 
 - [ ] **Step 1: Write the failing tests in `telemetry_test.go`**
+
+**Pre-flight ruling R3:** every test below builds its `Config` with `SampleRatio: 1` unless it says otherwise (`TestNew_On_SampleRatioZero`); `New` never reads 0 as "unset". **Pre-flight ruling R4:** `telemetry.stopped` is logged by the first `Shutdown` if and only if it returns nil.
 
 ```go
 func TestNew_On_ExportsThreeSignals(t *testing.T)
@@ -290,7 +310,7 @@ Expected: FAIL (spans never reach the collector: the providers are still no-ops 
 
 - [ ] **Step 3: Implement the on path in `telemetry.go`**
 
-Exporters with `WithEndpointURL(signalURL(cfg.Endpoint, "/v1/<signal>"))`, `WithHeaders(parsed)` (always, an empty map too, so `OTEL_EXPORTER_OTLP_HEADERS` never applies), `WithCompression(GzipCompression)`, `WithTimeout(10 * time.Second)`, created with `context.Background()` (they dial nothing). Resource `resource.NewSchemaless(...)` with the three attributes. `sdktrace.NewTracerProvider(WithBatcher(exp), WithResource(res), WithSampler(ParentBased(TraceIDRatioBased(cfg.SampleRatio))))`; `sdkmetric.NewMeterProvider(WithReader(NewPeriodicReader(exp)), WithResource(res))`; `sdklog.NewLoggerProvider(WithProcessor(NewBatchProcessor(exp)), WithResource(res))`. `ForceFlush`/`Shutdown` call the three in turn with `ctx`; when `ctx.Err() != nil` afterwards the result is `fault.New(ErrFlushTimeout, "operation", op)`, else any errors are `fault.Wrap(errors.Join(errs...), ErrShutdown, "operation", op)`. `Shutdown` runs under a `sync.Once` keeping its result for the first caller and nil for later ones; it logs `telemetry.stopped` only when it returns nil. Once `Shutdown` has started, `ForceFlush` returns nil without calling the providers (the SDK's metric reader would answer `ErrReaderShutdown`). `New` logs `telemetry.started` with `endpoint` (the base URL) and `sampleRatio`.
+Write `signalURL` in `config.go` (**Pre-flight ruling R5**). Exporters with `WithEndpointURL(signalURL(cfg.Endpoint, "/v1/<signal>"))`, `WithHeaders(parsed)` (always, an empty map too, so `OTEL_EXPORTER_OTLP_HEADERS` never applies), `WithCompression(GzipCompression)`, `WithTimeout(10 * time.Second)`, created with `context.Background()` (they dial nothing). Resource `resource.NewSchemaless(...)` with the three attributes. `sdktrace.NewTracerProvider(WithBatcher(exp), WithResource(res), WithSampler(ParentBased(TraceIDRatioBased(cfg.SampleRatio))))`; `sdkmetric.NewMeterProvider(WithReader(NewPeriodicReader(exp)), WithResource(res))`; `sdklog.NewLoggerProvider(WithProcessor(NewBatchProcessor(exp)), WithResource(res))`. `ForceFlush`/`Shutdown` call the three in turn with `ctx`; when `ctx.Err() != nil` afterwards the result is `fault.New(ErrFlushTimeout, "operation", op)`, else any errors are `fault.Wrap(errors.Join(errs...), ErrShutdown, "operation", op)`. `Shutdown` runs under a `sync.Once` keeping its result for the first caller and nil for later ones; it logs `telemetry.stopped` only when it returns nil. Once `Shutdown` has started, `ForceFlush` returns nil without calling the providers (the SDK's metric reader would answer `ErrReaderShutdown`). `New` logs `telemetry.started` with `endpoint` (the base URL) and `sampleRatio`.
 
 - [ ] **Step 4: Run and see them pass**
 
@@ -311,14 +331,15 @@ git commit -m "feat(telemetry): providers over OTLP/HTTP, flush and shutdown"
 **Files:**
 - Create: `telemetry/exporters.go`, `tests/units/telemetry/exporters_test.go`, `tests/units/telemetry/example_test.go`
 - Modify: `telemetry/telemetry.go` (wrap the three exporters), `telemetry/doc.go` (usage block)
+- Modify, only if `go mod tidy` changes them (**Pre-flight ruling R1**): `telemetry/go.mod`, `telemetry/go.sum`, `tests/units/telemetry/go.mod`, `tests/units/telemetry/go.sum`; any OpenTelemetry module added is pinned with `go get <module>@v1.47.0` first.
 
 **Interfaces:**
-- Consumes: Task 3's `newTraceExporter`, `newMetricExporter`, `newLogExporter`; the collector helper.
+- Consumes: Task 3's `newTraceExporter`, `newMetricExporter`, `newLogExporter`; the collector helper and `closedEndpoint` (Task 3), the JSON log capture (Task 1), the test codes `errOrderNotFound`/`errPaymentsDown` (Task 2's `tracer_test.go`; `Example` uses them and never calls `fault.Define` again, which would panic on a duplicate number). **Pre-flight ruling R6:** no new copy of any of these helpers.
 - Produces: unexported wrappers embedding `sdktrace.SpanExporter`, `sdkmetric.Exporter`, `sdklog.Exporter`, each overriding its export method (`ExportSpans`, `Export`, `Export`) and sharing `type exportState struct{ mu sync.Mutex; failures int }` per signal with `func (s *exportState) record(ctx context.Context, log *slog.Logger, signal string, err error)`.
 
 - [ ] **Step 1: Write the failing tests in `exporters_test.go`**
 
-`ForceFlush` flushes all three providers and the metric reader posts even with no instrument (measured), so a failing collector also logs a `metrics` failure: every count below is of records with the named `signal`.
+`ForceFlush` flushes all three providers and the metric reader posts even with no instrument (measured), so a failing collector also logs a `metrics` failure: every count below is of records with the named `signal`. **Pre-flight ruling R3:** every `Config` below has `Enabled: true` and `SampleRatio: 1`, or no span reaches the exporter.
 
 ```go
 func TestExport_Failing_LogsOncePerOutage(t *testing.T)
@@ -364,7 +385,7 @@ Expected: FAIL (no `telemetry.export.failed` line; the global handler is called)
 
 Each wrapper calls the inner export; on error it calls `record` and returns nil (the failure is handled here, so the SDK and its global handler never see it); on success it calls `record` with nil. `record` logs `telemetry.export.failed` (warn, `signal`, `error`) when `failures` goes from 0 to 1, and `telemetry.export.recovered` (info, `signal`, `failures`) when a success follows failures, then resets to 0. Use the `...Context` log calls with the export's `ctx`.
 
-- [ ] **Step 5: Copy the `Example` body into `doc.go`** as its one usage block (an indented block, the call to `findOrder` written as a repository's `r.db.Exec`), naming `tests/units/telemetry/example_test.go`, as `docs/CONVENTIONS.md` asks. The doc also says: off by default (`OTEL_ENABLED`), which `OTEL_*` variables the SDK still reads, no globals, and `Shutdown` last with its own timeout.
+- [ ] **Step 5: Copy the `Example` body into `doc.go`** as its one usage block (an indented block), naming `tests/units/telemetry/example_test.go`, as `docs/CONVENTIONS.md` asks. **Pre-flight ruling R7:** the block is the `Example` body as it is, `findOrder` included, not rewritten as `r.db.Exec`: the spec's Files row says `doc.go` holds "the usage block of tests/units/telemetry/example_test.go", `docs/CONVENTIONS.md` says it is copied and a reviewer checks the two read alike, and `httpserver/doc.go` copies its `Example` line for line; only the `// Output:` comment may be left out (the `fmt.Println(span.Err(findOrder(ctx, 42)))` line stays: it is the `span.Err` call the block exists to show). The doc also says: off by default (`OTEL_ENABLED`), which `OTEL_*` variables the SDK still reads, no globals, and `Shutdown` last with its own timeout.
 
 - [ ] **Step 6: Run and see them pass**
 
