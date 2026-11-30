@@ -221,7 +221,7 @@ file's root, and `field` is a Go path (`Database.URL`).
 |---|---|---|---|---|
 | `91101` | `ErrInvalidCall` | `Internal` | Invalid service or section name | `service`, or `section` |
 | `91102` | `ErrStage` | `InvalidArgument` | APP_ENV does not name a stage | `variable` (`APP_ENV`), `options` (`development,test,production`) |
-| `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory) |
+| `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory: the one the search started from, or the one `WithWorkingDir` gave when it cannot be made absolute; absent when the process's own cannot be read). The working directory is resolved only when `CONFIG_DIR` is relative or empty; when it cannot be, the fault wraps the `os` error |
 | `91104` | `ErrMissingFile` | `FailedPrecondition` | The stage's settings file is missing | `path` |
 | `91105` | `ErrUnreadableFile` | `Internal` | Cannot read the stage's settings file | `path`; wraps the `os` error |
 | `91106` | `ErrInvalidFile` | `InvalidArgument` | The stage's settings file is invalid | `path`, `reason`, `key` (when known), `line` (when known) |

@@ -64,27 +64,23 @@ func readEnvironment(o *options) map[string]string {
 // CONFIG_DIR means an image or an installed program, whose environment comes from its platform: no
 // walk, and no .env, since one in some parent of the working directory must not reach it.
 func stageDir(service string, environment map[string]string, o *options) (dir string, dotenv map[string]string, err error) {
-	// Without a working directory nothing below can be located, and no spec'd code names that
-	// failure: the missing directory is its closest.
-	wd := o.workingDir
-	if wd == "" {
-		if wd, err = os.Getwd(); err != nil {
-			return "", nil, fault.Wrap(err, ErrNoConfigDir, "service", service)
-		}
-	}
-	if wd, err = filepath.Abs(wd); err != nil {
-		return "", nil, fault.Wrap(err, ErrNoConfigDir, "service", service)
+	configDir := environment[configDirVariable]
+	if filepath.IsAbs(configDir) {
+		// An image's process may run where its working directory cannot be resolved, and needs none.
+		return configDir, map[string]string{}, nil
 	}
 
-	if configDir := environment[configDirVariable]; configDir != "" {
-		if !filepath.IsAbs(configDir) {
-			configDir = filepath.Join(wd, configDir)
-		}
-		return configDir, map[string]string{}, nil
+	wd, err := workingDir(service, o)
+	if err != nil {
+		return "", nil, err
+	}
+	if configDir != "" {
+		return filepath.Join(wd, configDir), map[string]string{}, nil
 	}
 
 	for d := wd; ; d = filepath.Dir(d) {
 		candidate := filepath.Join(d, "configs", service)
+		// Any Stat error, not only a missing directory, means this one is not it: the walk goes on.
 		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
 			dotenv, err = autoenv.ReadFile(filepath.Join(d, ".env"))
 			return candidate, dotenv, err
@@ -93,6 +89,24 @@ func stageDir(service string, environment map[string]string, o *options) (dir st
 			return "", nil, fault.New(ErrNoConfigDir, "service", service, "from", wd)
 		}
 	}
+}
+
+// workingDir is only called when a relative path or the walk needs it. Without one nothing can be
+// located, and no spec'd code names that failure: the missing directory is its closest. The
+// directory is named when it is known, which is when WithWorkingDir gave it.
+func workingDir(service string, o *options) (string, error) {
+	wd := o.workingDir
+	if wd == "" {
+		var err error
+		if wd, err = os.Getwd(); err != nil {
+			return "", fault.Wrap(err, ErrNoConfigDir, "service", service)
+		}
+	}
+	abs, err := filepath.Abs(wd)
+	if err != nil {
+		return "", fault.Wrap(err, ErrNoConfigDir, "service", service, "from", o.workingDir)
+	}
+	return abs, nil
 }
 
 // stageFile is the path of the file APP_ENV names. There is no default stage: a production process

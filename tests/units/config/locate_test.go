@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,6 +93,57 @@ func TestLoad_ConfigDir_OverridesAndSkipsDotenv(t *testing.T) {
 			}
 			if s.HTTP.Port != tt.wantPort || s.Token != tt.wantToken {
 				t.Errorf("Load() = port %d token %q, want %d %q", s.HTTP.Port, s.Token, tt.wantPort, tt.wantToken)
+			}
+		})
+	}
+}
+
+// Not parallel: it changes the process's working directory, and removes it so that nothing can
+// resolve it.
+func TestLoad_WorkingDir_ResolvedOnlyWhenNeeded(t *testing.T) {
+	root := tree(t, map[string]string{"etc/atta/dev.yml": "http:\n  port: 2\n"})
+	gone := t.TempDir()
+	t.Chdir(gone)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("this platform still resolves a removed working directory")
+	}
+	tests := []struct {
+		name         string
+		giveConfig   string
+		giveWorkDir  string
+		wantFrom     string
+		wantResolves bool
+	}{
+		{"absolute CONFIG_DIR needs none", root + "/etc/atta", "", "", true},
+		{"relative CONFIG_DIR needs it", "etc/atta", "", "", false},
+		{"no CONFIG_DIR needs it", "", "", "", false},
+		{"a relative working directory is named", "", "rel", " from=rel", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var s settings
+			opts := []config.Option{config.WithEnvironment(map[string]string{"APP_ENV": "development", "CONFIG_DIR": tt.giveConfig})}
+			if tt.giveWorkDir != "" {
+				opts = append(opts, config.WithWorkingDir(tt.giveWorkDir))
+			}
+
+			err := config.Load("api", &s, opts...)
+
+			if tt.wantResolves {
+				if err != nil || s.HTTP.Port != 2 {
+					t.Fatalf("Load() = port %d, %v, want port 2 and no error", s.HTTP.Port, err)
+				}
+				return
+			}
+			if !fault.Is(err, config.ErrNoConfigDir) {
+				t.Fatalf("Load() = %v, want ErrNoConfigDir", err)
+			}
+			want := "91103 No configuration directory for the service service=api" + tt.wantFrom
+			if !strings.HasPrefix(err.Error(), want+": ") {
+				t.Errorf("Load().Error() = %q, want prefix %q", err.Error(), want+": ")
 			}
 		})
 	}
@@ -205,5 +257,26 @@ func TestLoad_DotenvFault_ReturnedAsIs(t *testing.T) {
 
 	if got := fault.CodeOf(err); got != autoenv.ErrInvalidFile {
 		t.Errorf("fault.CodeOf(Load()) = %v, want autoenv.ErrInvalidFile (err %v)", got, err)
+	}
+	if strings.Contains(err.Error(), "not a line") {
+		t.Errorf("Load().Error() = %q holds the refused line", err.Error())
+	}
+}
+
+func TestLoad_ConfigDirInDotenv_IsIgnored(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{
+		"configs/api/dev.yml": "http:\n  port: 1\n",
+		"etc/atta/dev.yml":    "http:\n  port: 2\n",
+		".env":                "APP_ENV=development\nCONFIG_DIR=etc/atta\n",
+	})
+
+	s, err := load(t, root, map[string]string{})
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if s.HTTP.Port != 1 {
+		t.Errorf("Port = %d, want 1: CONFIG_DIR in .env must not move the stage files", s.HTTP.Port)
 	}
 }

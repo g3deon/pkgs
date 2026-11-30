@@ -132,10 +132,14 @@ func TestLoad_Syntax(t *testing.T) {
 
 func TestLoad_NotAMapping(t *testing.T) {
 	t.Parallel()
-	for _, giveFile := range []string{"- a\n", "hello\n"} {
-		t.Run(giveFile, func(t *testing.T) {
+	tests := []struct{ name, giveFile string }{
+		{"a list", "- a\n"},
+		{"a scalar", "hello\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			root := tree(t, map[string]string{"configs/api/dev.yml": giveFile})
+			root := tree(t, map[string]string{"configs/api/dev.yml": tt.giveFile})
 			file := filepath.Join(root, "configs", "api", "dev.yml")
 
 			_, err := load(t, root, map[string]string{"APP_ENV": "development"})
