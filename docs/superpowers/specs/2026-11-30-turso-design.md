@@ -76,7 +76,8 @@ The same surface as `database/sqlite`, so a program switches engines by its comp
 
 - `Open` opens the file (created if missing; its directory must exist) through the engine's connector,
   keeps `max(2, GOMAXPROCS)` idle connections (as `sqlite`), pings, logs `database.opened` (info,
-  `path`, as `sqlite`). An empty `Path` is `ErrOpen` without touching the disk; any other
+  `path`, as `sqlite`). An empty `Path`, and one containing `?` (the driver cuts the DSN there and reads the rest as options, so
+  it would open another file), are `ErrOpen` without touching the disk; any other
   failure, including a file another process holds and a library that cannot load, is
   `fault.Wrap(err, database.ErrOpen, "path", cfg.Path)` with nothing left open.
 - **Every connection** the pool opens runs `PRAGMA foreign_keys=ON` and `PRAGMA synchronous=NORMAL`,
@@ -90,7 +91,8 @@ The same surface as `database/sqlite`, so a program switches engines by its comp
   `fault.New(database.ErrOpen, "panic", <the panic's text>)`, in `Open`'s ping and in `database/sql`'s
   background opener alike.
 - The pool sets no idle time or lifetime, so it never drops to zero connections and the file's lock
-  lasts as long as the `*DB` (with none open, another process could take it).
+  lasts as long as the `*DB` (with none open, another process could take it), except when a ROLLBACK
+  fails: that connection is discarded and the lock is released until the pool opens another.
 - **The dialect:** `Name` `"turso"`, `Placeholder` `"?"`, `Classify` below. It implements
   `database.MigrationGuard`: `PRAGMA foreign_keys=OFF` before, the check below in the transaction,
   `PRAGMA foreign_keys=ON` after (`database` discards the connection if that fails).
@@ -98,8 +100,9 @@ The same surface as `database/sqlite`, so a program switches engines by its comp
   table (`sqlite_schema` joined with `pragma_foreign_key_list`, grouped by table and key `id`, columns
   in `seq` order; a key whose `to` is empty text names the parent's primary key, from `pragma_table_info`
   where `pk > 0`, in `pk` order) and, per key, runs
-  `SELECT 1 FROM "child" WHERE "c1" IS NOT NULL AND … AND NOT EXISTS (SELECT 1 FROM "parent" WHERE "p1" = "child"."c1" AND …) LIMIT 1`
-  (identifiers quoted with `"`, a `"` inside doubled). A row, a missing parent table, or a parent
+  `SELECT 1 FROM "child" AS c WHERE c."c1" IS NOT NULL AND … AND NOT EXISTS (SELECT 1 FROM "parent" AS p WHERE p."p1" = c."c1" AND …) LIMIT 1`
+  (identifiers quoted with `"`, a `"` inside doubled; both tables aliased, or a key that references its
+  own table would compare each row with itself). A row, a missing parent table, or a parent
   without the columns to compare is `fault.New(database.ErrMigrate, "table", child)`: the child table
   only, never a row's values. A reference with any NULL column is not checked (SQLite's rule).
 - `doc.go` says: the driver and its version; no cgo, but a glibc loader and `libgcc_s` at run time
