@@ -3,7 +3,7 @@ module go.g3deon.com/pkgs/telemetry
 go 1.26.0
 
 require (
-	go.g3deon.com/pkgs/fault v0.0.0
+	go.g3deon.com/pkgs/fault v0.1.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.23.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.47.0
@@ -34,5 +34,3 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-replace go.g3deon.com/pkgs/fault => ../fault
