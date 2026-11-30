@@ -54,8 +54,10 @@ func (db *DB) inTx(
 		if done {
 			return
 		}
-		// ErrTxDone: database/sql already rolled back on its own when ctx ended.
-		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		// ErrTxDone: database/sql already rolled back on its own when ctx ended. Once ctx ended a
+		// rollback may also fail for the context's sake (PostgreSQL's driver closes the connection when
+		// it cancels a statement, and the server ends the transaction): no warning either.
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) && ctx.Err() == nil {
 			db.logger.WarnContext(ctx, "database.rollback.failed", "error", err)
 		}
 	}()

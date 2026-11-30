@@ -207,6 +207,26 @@ func TestInTx_RollbackFails_LogsAndReturnsFnError(t *testing.T) {
 	}
 }
 
+// A rollback after fn's context ended fails for the context's sake (PostgreSQL's driver closes the
+// connection when it cancels a statement), and database/sql rolls back on its own then: it is no
+// warning. Repeated, because database/sql's own rollback races the deferred one.
+func TestInTx_ContextEndedRollbackFails_NoWarning(t *testing.T) {
+	for range 50 {
+		db, state, buf := newFakeDB(t)
+		state.rollbackErr = &engineError{kind: "closed"}
+		ctx, cancel := context.WithCancel(context.Background())
+
+		_ = db.InTx(ctx, func(context.Context) error {
+			cancel()
+			return fault.New(errOrderNotFound)
+		})
+
+		if hasLog(buf, "database.rollback.failed", "WARN") {
+			t.Fatalf("log = %s, want no rollback warning once the context ended", buf)
+		}
+	}
+}
+
 // hasLog reports whether buf, one JSON object per line, has a line with the message and level.
 func hasLog(buf *bytes.Buffer, msg, level string) bool {
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
