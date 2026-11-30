@@ -1,6 +1,6 @@
 # httpserver: design
 
-Status: proposed, 2026-11-29.
+Status: approved by the founder, 2026-11-29. A client hanging up is a benchmark finding, not a gate; statuses come only from fault kinds (no 405/413/415); uploads are JSON (founder).
 
 ## Intent
 

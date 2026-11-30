@@ -36,7 +36,9 @@ before `autoenv.Load`, and never names a value in its own errors; `httpserver` c
 length, handles a nil parent under a covered path, and decides where runnable examples are shown
 (they live in `tests/`, so pkg.go.dev shows none). Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
 `Copy` and refusing embedded structs; cgo accepted for SQLite (fastest driver wins); sealed values are
-written by a `g3 seal` command in G3deon's tools repository.
+written by a `g3 seal` command in G3deon's tools repository. `config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from
+`APP_ENV`/`CONFIG_DIR`, plain secrets in stage files are forbidden by a written rule (not enforced in
+v1); httpserver statuses come only from fault kinds, uploads are JSON.
 
 ## Decisions taken with the founder (2026-11-29)
 

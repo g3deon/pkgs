@@ -1,6 +1,6 @@
 # config: design
 
-Status: proposed, 2026-11-29.
+Status: approved by the founder, 2026-11-29. Stage and directory only from `APP_ENV` and `CONFIG_DIR`; a plain secret in a stage file is forbidden by a written rule, not enforced in v1 (founder).
 
 ## Intent
 
