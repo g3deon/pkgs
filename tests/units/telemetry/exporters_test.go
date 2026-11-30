@@ -211,6 +211,11 @@ func TestExport_Failing_HeadersNeverLogged(t *testing.T) {
 
 // Not parallel: it swaps the process's OpenTelemetry error handler, which is the one global state
 // the test must watch.
+//
+// The SDK reaches that handler only from its background paths (the batch processor's drain on
+// shutdown, its timer, the periodic reader's ticker); ForceFlush hands the export error back to its
+// caller instead. So the test ends a span and shuts down without a flush: the drain on shutdown is
+// the export that would call the handler were the exporter not wrapped.
 func TestExport_Failing_GlobalHandlerSilent(t *testing.T) {
 	previous := otel.GetErrorHandler()
 	var calls atomic.Int32
@@ -220,13 +225,18 @@ func TestExport_Failing_GlobalHandlerSilent(t *testing.T) {
 	c := newCollector(t)
 	c.setStatus(500)
 	ctx := testContext(t)
-	tel := newOnLogged(t, c.URL, "", discardLogger())
+	logger, capture := newLogCapture()
+	tel := newOnLogged(t, c.URL, "", logger)
 
 	endSpan(ctx, tel, "orders.createOrder")
-	if err := tel.ForceFlush(ctx); err != nil {
-		t.Fatalf("ForceFlush returned %v, want nil", err)
+	if err := tel.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown returned %v, want nil", err)
 	}
 
+	// Without this the test could pass because nothing was exported at all.
+	if len(withSignal(capture.records(t), "telemetry.export.failed", "traces")) == 0 {
+		t.Fatal("the shutdown drain did not export the span, so the test checks nothing")
+	}
 	if got := calls.Load(); got != 0 {
 		t.Errorf("the global error handler was called %d times, want 0", got)
 	}
