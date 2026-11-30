@@ -184,8 +184,9 @@ func (t *Telemetry) MeterProvider() metric.MeterProvider { return t.meter }
 
 func (t *Telemetry) LoggerProvider() log.LoggerProvider { return t.logs }
 
-// ForceFlush exports what is pending, now. With nothing to export it returns nil, and so it does
-// once Shutdown has started (the metric reader would answer that it is shut down).
+// ForceFlush exports what is pending, now. An off Telemetry has nothing to export and returns nil
+// whatever the context, and so it does once Shutdown has started (the metric reader would answer
+// that it is shut down).
 func (t *Telemetry) ForceFlush(ctx context.Context) error {
 	if t.stopping.Load() {
 		return nil
@@ -209,8 +210,12 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 
 // drive runs step on the three providers in turn, all of them even after a failure, so that a
 // failing metric callback does not keep the spans from leaving. A context that is done afterwards
-// is a timeout whatever each provider said about it.
+// is a timeout whatever each provider said about it. Off there are no providers, so there is
+// nothing to time out and a done context is not an error.
 func (t *Telemetry) drive(ctx context.Context, operation string, step func(provider, context.Context) error) error {
+	if len(t.sdk) == 0 {
+		return nil
+	}
 	var errs []error
 	for _, p := range t.sdk {
 		if err := step(p, ctx); err != nil {

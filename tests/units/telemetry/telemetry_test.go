@@ -161,6 +161,40 @@ func TestNew_Off_LogsDisabled(t *testing.T) {
 	}
 }
 
+// An off Telemetry has nothing to export, so a context that is already done is not a timeout.
+func TestOff_DoneContext_ForceFlushReturnsNil(t *testing.T) {
+	t.Parallel()
+	tel, err := telemetry.New(telemetry.Config{}, telemetry.Service{Name: "api"}, discardLogger())
+	if err != nil {
+		t.Fatalf("New returned %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := tel.ForceFlush(ctx); err != nil {
+		t.Errorf("ForceFlush on a cancelled context returned %v, want nil", err)
+	}
+}
+
+func TestOff_DoneContext_ShutdownReturnsNilAndLogsStopped(t *testing.T) {
+	t.Parallel()
+	logger, capture := newLogCapture()
+	tel, err := telemetry.New(telemetry.Config{}, telemetry.Service{Name: "api"}, logger)
+	if err != nil {
+		t.Fatalf("New returned %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := tel.Shutdown(ctx); err != nil {
+		t.Errorf("Shutdown on a cancelled context returned %v, want nil", err)
+	}
+	got := capture.records(t)
+	if len(got) != 2 || got[1]["msg"] != "telemetry.stopped" || got[1]["level"] != "INFO" {
+		t.Errorf("after Shutdown the records are %v, want telemetry.disabled then telemetry.stopped at INFO", got)
+	}
+}
+
 func TestNew_NilLogger_Panics(t *testing.T) {
 	t.Parallel()
 	const want = "telemetry: New needs a logger"
