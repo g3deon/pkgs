@@ -47,15 +47,20 @@ func (s *exportState) record(ctx context.Context, log *slog.Logger, signal strin
 // retry (429, 502, 503, 504), as "retry-able request failure: body: ...", and a gateway that refuses
 // a request may reflect the Authorization header into it, so no part of that text reaches a log
 // line. Masking only the configured value would not do: a server may echo part of it. The body is
-// the last part of the text in both forms; the operation, the URL and the status stay.
+// the last part of the text in both forms; the operation, the URL and the status stay. The cut is at
+// the earliest marker, because a body (a proxy forwarding its upstream's answer) may hold either one.
 func withoutResponseBody(err error) string {
 	text := err.Error()
+	cut := -1
 	for _, marker := range []string{" (body:", "body: "} {
-		if before, _, found := strings.Cut(text, marker); found {
-			return strings.TrimRight(before, " ") + " (response body omitted)"
+		if i := strings.Index(text, marker); i >= 0 && (cut < 0 || i < cut) {
+			cut = i
 		}
 	}
-	return text
+	if cut < 0 {
+		return text
+	}
+	return strings.TrimRight(text[:cut], " ") + " (response body omitted)"
 }
 
 // The wrappers report a failed export as done: the SDK would hand it to OpenTelemetry's global error

@@ -106,7 +106,9 @@ func (c *collector) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-protobuf")
 	w.WriteHeader(status)
 	if echoAuth {
-		_, _ = io.WriteString(w, "rejected Authorization: "+r.Header.Get("Authorization"))
+		// The trailing "(body: ...)" is a proxy forwarding its upstream's answer: the exporter's own
+		// marker then appears inside the body too, and must not move the cut past the token.
+		_, _ = io.WriteString(w, "rejected Authorization: "+r.Header.Get("Authorization")+" (body: upstream)")
 	}
 }
 
