@@ -1,13 +1,32 @@
 package config_test
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"go.g3deon.com/pkgs/config"
+	"go.g3deon.com/pkgs/encryption"
 )
+
+// keysText is a keyring with one key, k1, of the bytes 0x00 to 0x1f.
+var keysText = "k1:" + base64.StdEncoding.EncodeToString([]byte{
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+	16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+})
+
+// seal is what `g3 seal` writes for the setting at key: the plaintext under keysText's key and
+// config.Purpose(key).
+func seal(t *testing.T, plaintext, key string) string {
+	t.Helper()
+	ring, err := encryption.NewKeyring(keysText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ring.Seal(plaintext, config.Purpose(key))
+}
 
 type settings struct {
 	Stage string `env:"APP_ENV"`

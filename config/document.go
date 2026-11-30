@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.g3deon.com/pkgs/encryption"
 	"go.g3deon.com/pkgs/fault"
 	"go.yaml.in/yaml/v3"
 )
@@ -16,6 +17,8 @@ import (
 type document struct {
 	values map[string]any
 	lines  map[string]int
+	// sealed holds the scalars that are sealed texts, in document order.
+	sealed []sealedValue
 }
 
 // parseFile decodes a stage file through a yaml.Node tree and not into a map, because the decoder
@@ -53,7 +56,8 @@ func parseFile(path string, content []byte) (document, error) {
 	if node.Kind != yaml.MappingNode {
 		return document{}, invalidFile(path, "not a mapping", "", node.Line)
 	}
-	converted, err := convert(path, node, "")
+	c := converter{file: path}
+	converted, err := c.convert(node, "")
 	if err != nil {
 		return document{}, err
 	}
@@ -64,7 +68,7 @@ func parseFile(path string, content []byte) (document, error) {
 	for i := 0; i < len(node.Content); i += 2 {
 		lines[node.Content[i].Value] = node.Content[i+1].Line
 	}
-	return document{values: values, lines: lines}, nil
+	return document{values: values, lines: lines, sealed: c.sealed}, nil
 }
 
 func emptyDocument() document {
@@ -132,10 +136,28 @@ var supportedTags = map[string]bool{
 	"!!timestamp": true, "!!map": true, "!!seq": true,
 }
 
+// converter walks a stage file's tree, and collects the sealed scalars it passes.
+type converter struct {
+	file   string
+	sealed []sealedValue
+}
+
+// noteSealed records a scalar whose trimmed text is sealed. key is the path of the setting, which
+// for a list item is its list's, and replace puts the plaintext into the slot the item came from.
+func (c *converter) noteSealed(node *yaml.Node, key string, replace func(string)) {
+	if node.Kind != yaml.ScalarNode {
+		return
+	}
+	if text := strings.TrimSpace(node.Value); encryption.IsSealed(text) {
+		c.sealed = append(c.sealed, sealedValue{key: key, line: node.Line, text: text, replace: replace})
+	}
+}
+
 // convert turns a node into what autoenv takes, refusing as it goes, in document order. path is the
 // dotted path of the node (empty for the root); a refusal names it, and never a key that is not
 // valid or a scalar's text, since either may be a secret pasted into the file.
-func convert(file string, node *yaml.Node, path string) (any, error) {
+func (c *converter) convert(node *yaml.Node, path string) (any, error) {
+	file := c.file
 	// An alias is refused before its tag is read, since ShortTag would answer with its target's.
 	if node.Kind == yaml.AliasNode {
 		return nil, invalidFile(file, "alias", path, node.Line)
@@ -154,20 +176,22 @@ func convert(file string, node *yaml.Node, path string) (any, error) {
 		items := make([]any, len(node.Content))
 		for i, item := range node.Content {
 			// An item has no key of its own: a refusal names the list.
-			value, err := convert(file, item, path)
+			value, err := c.convert(item, path)
 			if err != nil {
 				return nil, err
 			}
 			items[i] = value
+			c.noteSealed(item, path, func(plaintext string) { items[i] = plaintext })
 		}
 		return items, nil
 	case yaml.MappingNode:
-		return convertMapping(file, node, path)
+		return c.convertMapping(node, path)
 	}
 	return nil, invalidFile(file, "unsupported tag", path, node.Line)
 }
 
-func convertMapping(file string, node *yaml.Node, path string) (map[string]any, error) {
+func (c *converter) convertMapping(node *yaml.Node, path string) (map[string]any, error) {
+	file := c.file
 	values := make(map[string]any, len(node.Content)/2)
 	for i := 0; i < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
@@ -181,11 +205,12 @@ func convertMapping(file string, node *yaml.Node, path string) (map[string]any, 
 		if _, dup := values[key.Value]; dup {
 			return nil, invalidFile(file, "duplicate key", child, key.Line)
 		}
-		converted, err := convert(file, value, child)
+		converted, err := c.convert(value, child)
 		if err != nil {
 			return nil, err
 		}
 		values[key.Value] = converted
+		c.noteSealed(value, child, func(plaintext string) { values[key.Value] = plaintext })
 	}
 	return values, nil
 }

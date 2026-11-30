@@ -60,33 +60,35 @@ func readEnvironment(o *options) map[string]string {
 	return environment
 }
 
-// stageDir finds the directory of the stage files, and the .env file's variables that go with it.
+// stageDir finds the directory of the stage files, and the .env file's path and variables that go
+// with it (both empty when none is read).
 // CONFIG_DIR means an image or an installed program, whose environment comes from its platform: no
 // walk, and no .env, since one in some parent of the working directory must not reach it.
-func stageDir(service string, environment map[string]string, o *options) (dir string, dotenv map[string]string, err error) {
+func stageDir(service string, environment map[string]string, o *options) (dir, dotenvPath string, dotenv map[string]string, err error) {
 	configDir := environment[configDirVariable]
 	if filepath.IsAbs(configDir) {
 		// An image's process may run where its working directory cannot be resolved, and needs none.
-		return configDir, map[string]string{}, nil
+		return configDir, "", map[string]string{}, nil
 	}
 
 	wd, err := workingDir(service, o)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	if configDir != "" {
-		return filepath.Join(wd, configDir), map[string]string{}, nil
+		return filepath.Join(wd, configDir), "", map[string]string{}, nil
 	}
 
 	for d := wd; ; d = filepath.Dir(d) {
 		candidate := filepath.Join(d, "configs", service)
 		// Any Stat error, not only a missing directory, means this one is not it: the walk goes on.
 		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
-			dotenv, err = autoenv.ReadFile(filepath.Join(d, ".env"))
-			return candidate, dotenv, err
+			dotenvPath = filepath.Join(d, ".env")
+			dotenv, err = autoenv.ReadFile(dotenvPath)
+			return candidate, dotenvPath, dotenv, err
 		}
 		if filepath.Dir(d) == d {
-			return "", nil, fault.New(ErrNoConfigDir, "service", service, "from", wd)
+			return "", "", nil, fault.New(ErrNoConfigDir, "service", service, "from", wd)
 		}
 	}
 }
