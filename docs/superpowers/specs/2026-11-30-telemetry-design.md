@@ -126,8 +126,10 @@ func (s Span) End()
     prefix: `https://otlp.example.com/otlp` sends to `/otlp/v1/traces`, `/otlp/v1/metrics`,
     `/otlp/v1/logs`.
   - `Headers`: OpenTelemetry's format, `key=value` pairs separated by commas, spaces around each
-    trimmed, values percent-decoded (`Authorization=Basic%20abc`). An entry without `=`, an empty key
-    or a bad escape is refused with reason `entry <n> is not key=value` (1-based), never its text.
+    trimmed, values percent-decoded (`Authorization=Basic%20abc`). An entry without `=`, a key that is
+    not an HTTP token (the curl form `Authorization: Basic x` reads as one), a bad escape or a decoded
+    value with a control character other than tab is refused with reason `entry <n> is not key=value`
+    (1-based), never its text.
   - `SampleRatio`: from 0 to 1, NaN refused. It is the share of new traces kept; a trace whose
     parent was sampled is always kept (parent-based), so a trace is never cut in the middle. `0` keeps
     no new trace (the zero `Config` is off anyway).
@@ -158,8 +160,10 @@ twice. Per signal (`traces`, `metrics`, `logs`):
 - the first success after failures logs `telemetry.export.recovered` at info with `signal` and
   `failures` (how many exports failed in between).
 
-So a collector down for an hour costs two lines per signal. The error text is the exporter's (it names
-the URL and the status, never the headers). The batches of a failed export are lost; the program never
+So a collector down for an hour costs two lines per signal. The error text is the exporter's up to the
+collector's answer: it names the operation, the URL and the status; the response body is cut out
+(`(response body omitted)`), because a gateway may reflect the request's headers into it, and the
+request's headers are never in the text. The batches of a failed export are lost; the program never
 waits for the collector, except in `ForceFlush` and `Shutdown`, which wait at most for their context.
 
 `New` logs `telemetry.started` at info with `endpoint` and `sampleRatio` when on, and
