@@ -33,10 +33,7 @@ type Service struct {
 // validate runs whether telemetry is on or off, so a typo fails in development before a stage turns
 // it on. It returns the first failure and never puts a setting's value in it.
 func (c Config) validate(s Service) error {
-	endpoint := c.Endpoint
-	if endpoint == "" {
-		endpoint = defaultEndpoint
-	}
+	endpoint := endpointOrDefault(c.Endpoint)
 	u, err := url.Parse(endpoint)
 	switch {
 	case err != nil:
@@ -64,6 +61,19 @@ func (c Config) validate(s Service) error {
 		return invalidSetting("Service.Name", "required")
 	}
 	return nil
+}
+
+func endpointOrDefault(endpoint string) string {
+	if endpoint == "" {
+		return defaultEndpoint
+	}
+	return endpoint
+}
+
+// signalURL is where one signal goes: the endpoint is a base, so a collector behind a path prefix
+// ("https://host/otlp/") gets "/otlp/v1/traces".
+func signalURL(endpoint, path string) string {
+	return strings.TrimSuffix(endpointOrDefault(endpoint), "/") + path
 }
 
 func invalidSetting(setting, reason string) error {
