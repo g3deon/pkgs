@@ -120,7 +120,8 @@ func isHeaderValue(value string) bool {
 
 // parseHeaders reads OpenTelemetry's header format: key=value pairs separated by commas, spaces
 // around each trimmed, values percent-decoded. Empty text is no headers; in any other text an empty
-// entry is refused, and so is a key that is not a header name or a value net/http would refuse. A failure names the entry's position, never its text, which may be a secret.
+// entry is refused, and so is a key that is not a header name or a value net/http would refuse. A
+// failure names the entry's position, never its text, which may be a secret.
 func parseHeaders(text string) (map[string]string, error) {
 	headers := map[string]string{}
 	if text == "" {

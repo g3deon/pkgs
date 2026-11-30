@@ -128,7 +128,8 @@ func (s Span) End()
   - `Headers`: OpenTelemetry's format, `key=value` pairs separated by commas, spaces around each
     trimmed, values percent-decoded (`Authorization=Basic%20abc`). An entry without `=`, a key that is
     not an HTTP token (the curl form `Authorization: Basic x` reads as one), a bad escape or a decoded
-    value with a control character other than tab is refused with reason `entry <n> is not key=value` (1-based), never its text.
+    value with a control character other than tab is refused with reason `entry <n> is not key=value`
+    (1-based), never its text.
   - `SampleRatio`: from 0 to 1, NaN refused. It is the share of new traces kept; a trace whose
     parent was sampled is always kept (parent-based), so a trace is never cut in the middle. `0` keeps
     no new trace (the zero `Config` is off anyway).
