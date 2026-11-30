@@ -87,31 +87,33 @@ func (t *Telemetry) start(cfg Config, service Service) error {
 	if err != nil {
 		return err
 	}
-	traceExporter, err := newTraceExporter(cfg.Endpoint, headers)
+	traceInner, err := newTraceExporter(cfg.Endpoint, headers)
 	if err != nil {
 		return err
 	}
-	metricExporter, err := newMetricExporter(cfg.Endpoint, headers)
+	metricInner, err := newMetricExporter(cfg.Endpoint, headers)
 	if err != nil {
 		return err
 	}
-	logExporter, err := newLogExporter(cfg.Endpoint, headers)
+	logInner, err := newLogExporter(cfg.Endpoint, headers)
 	if err != nil {
 		return err
 	}
 
+	// Each exporter is wrapped so that a failed export is logged here once per outage and never
+	// reaches OpenTelemetry's global error handler.
 	res := newResource(service)
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(traceExporter),
+		sdktrace.WithBatcher(&traceExporter{SpanExporter: traceInner, log: t.logger}),
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))),
 	)
 	mp := sdkmetric.NewMeterProvider(
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExporter)),
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&metricExporter{Exporter: metricInner, log: t.logger})),
 		sdkmetric.WithResource(res),
 	)
 	lp := sdklog.NewLoggerProvider(
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter)),
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(&logExporter{Exporter: logInner, log: t.logger})),
 		sdklog.WithResource(res),
 	)
 	t.tracer, t.meter, t.logs = tp, mp, lp

@@ -1,0 +1,78 @@
+package telemetry
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+)
+
+// exportState counts one signal's consecutive failed exports, so an outage is logged when it starts
+// and when it ends, not once per batch.
+type exportState struct {
+	mu       sync.Mutex
+	failures int
+}
+
+// record logs the first failure of an outage and the first success after it. The lock is released
+// before logging: a handler is not ours to hold a lock across.
+func (s *exportState) record(ctx context.Context, log *slog.Logger, signal string, err error) {
+	s.mu.Lock()
+	var failed bool
+	var recovered int
+	if err != nil {
+		s.failures++
+		failed = s.failures == 1
+	} else {
+		recovered = s.failures
+		s.failures = 0
+	}
+	s.mu.Unlock()
+
+	switch {
+	case failed:
+		log.WarnContext(ctx, "telemetry.export.failed", "signal", signal, "error", err)
+	case recovered > 0:
+		log.InfoContext(ctx, "telemetry.export.recovered", "signal", signal, "failures", recovered)
+	}
+}
+
+// The wrappers report a failed export as done: the SDK would hand it to OpenTelemetry's global error
+// handler, which prints to stderr, and the failure is already logged here.
+
+type traceExporter struct {
+	sdktrace.SpanExporter
+	log   *slog.Logger
+	state exportState
+}
+
+func (e *traceExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	e.state.record(ctx, e.log, "traces", e.SpanExporter.ExportSpans(ctx, spans))
+	return nil
+}
+
+type metricExporter struct {
+	sdkmetric.Exporter
+	log   *slog.Logger
+	state exportState
+}
+
+func (e *metricExporter) Export(ctx context.Context, rm *metricdata.ResourceMetrics) error {
+	e.state.record(ctx, e.log, "metrics", e.Exporter.Export(ctx, rm))
+	return nil
+}
+
+type logExporter struct {
+	sdklog.Exporter
+	log   *slog.Logger
+	state exportState
+}
+
+func (e *logExporter) Export(ctx context.Context, records []sdklog.Record) error {
+	e.state.record(ctx, e.log, "logs", e.Exporter.Export(ctx, records))
+	return nil
+}
