@@ -222,8 +222,8 @@ Every gate passed for both candidates (bwmarrin's `epoch_local` passes only beca
 is its default). `exhaustion_cpu` confirms the reading of the source: bwmarrin spins at exhaustion, this
 generator sleeps.
 
-**Medians** of `just bench snowflake` (`-count 5`), run 1 (the other two runs below). `B/op` and
-`allocs/op` are 0 for every `Next` benchmark.
+**Medians** of `just bench snowflake` (`-count 5`), run 1; the scored benchmarks of runs 2 and 3 follow
+the table. `B/op` and `allocs/op` are 0 for every `Next` benchmark.
 
 | Benchmark | pkgs ns/op | bwmarrin ns/op | B/op · allocs/op (both) |
 |---|---|---|---|
@@ -237,25 +237,42 @@ generator sleeps.
 Both saturated ones sit at the cap of 4096 IDs per millisecond (about 244 ns an ID), so neither
 generator is slower where it matters when IDs are demanded faster than the format allows.
 
-**Scores** (geometric mean of the medians of `Next` and `NextContended`), three runs one after another
-on a machine with a browser-free desktop but not idle (load average 1.5 to 3.6):
+Scored medians of the three clean runs, ns/op (Next, NextContended):
 
-| Run | pkgs | bwmarrin | pkgs ÷ bwmarrin |
-|---|---|---|---|
-| 1 | 41.29 | 37.16 | 1.111 |
-| 2 | 40.95 | 38.03 | 1.077 |
-| 3 | 40.95 | 38.50 | 1.064 |
+| Run | pkgs Next | pkgs NextContended | bwmarrin Next | bwmarrin NextContended |
+|---|---|---|---|---|
+| 1 | 20.70 | 82.36 | 17.33 | 79.70 |
+| 2 | 20.63 | 81.27 | 18.02 | 80.26 |
+| 3 | 20.65 | 81.21 | 18.64 | 79.53 |
+
+**Scores** (geometric mean of the medians of `Next` and `NextContended`), three runs one after another
+(load average 1.5 to 3.6):
+
+| Run | pkgs | bwmarrin | pkgs ÷ bwmarrin | bwmarrin ÷ pkgs |
+|---|---|---|---|---|
+| 1 | 41.29 | 37.16 | 1.111 | 0.900 |
+| 2 | 40.95 | 38.03 | 1.077 | 0.929 |
+| 3 | 40.95 | 38.50 | 1.064 | 0.940 |
 
 Three earlier runs, while the disk was almost full and another Go process ran, gave 1.118, 1.25 and
-1.09; they are not counted. The pkgs `NextContended` samples fall in two clusters (about 81
-and about 88 ns), so a single run's median can land in either: the verdict of one run is not stable.
+1.09; they were set aside after their results were seen, so they are recorded here and decide nothing.
+(The one of them kept in full, 41.82 against 37.40, has pkgs `NextContended` samples of 81 to 88 ns;
+in the three clean runs they all fall between 78 and 83 ns.)
 
-**Winner: the standard library (`pkgs`).** bwmarrin is faster in `Next` by about 15% and in
-`NextContended` by about 2 to 3%, and its score is ahead by 6 to 11%: it cleared the 10% margin in only
-one of three runs (run 1, 1.111), and the median ratio is 1.077. The rule's tie goes to the standard library (no module in a consumer's `go.sum`,
-no package globals, a generator that sleeps instead of spinning), so nothing is wrapped and the core
-stays as Task 2 wrote it. Replacing it later needs a benchmark that shows a stable gain, as the rule
-says.
+**Verdict: pending the founder's ruling.** The rule above does not say how many runs decide, and does
+not say whether "within 10%" is measured against pkgs' score (pkgs ÷ bwmarrin at most 1.10) or
+against bwmarrin's (bwmarrin ÷ pkgs at least 0.90). The same data reads three ways:
+
+- One run (the rule as written): run 1 decides. pkgs ÷ bwmarrin is 1.111, over 1.10, so bwmarrin wins;
+  bwmarrin ÷ pkgs is 0.900, on the line to within rounding.
+- The median of three runs: the median ratio is 1.077, within 10%, so the standard library wins.
+- Two of three runs: runs 2 and 3 are within 10%, so the standard library wins.
+
+bwmarrin is faster in `Next` by about 10 to 16% and in `NextContended` by about 1 to 3%. Every gate
+passes for both candidates in every run. Nothing is wrapped until the ruling: `snowflake/` stays as
+Task 2 wrote it. The ruling is written here as the protocol, then the verdict follows from it; if
+bwmarrin wins, Task 3 Step 6 follows (wrapping bwmarrin, the range check P12,
+`TestNext_SequenceExhausted_RealClock`, and the Intent, Generation and Calls sections).
 
 ## Fault codes
 
