@@ -32,9 +32,9 @@ Each line is a real choice; the build follows the default until the founder rule
    context may leave an incomplete upload on the server, which AWS bills for. Default: the `s3` doc
    asks for a bucket lifecycle rule (`AbortIncompleteMultipartUpload`, 1 day); the driver aborts
    with a fresh 30 s context when it can.
-8. **Memory per `Put` on `s3`.** Default `PartSizeMiB` 8 and `Concurrency` 2: at most about 24 MiB of
-   parts per upload in flight, objects of unknown length up to 78 GiB (10 000 parts). Larger objects
-   need a larger part size.
+8. **Memory per `Put` on `s3`.** Default `PartSizeMiB` 8 and `Concurrency` 2: parts of 8 MiB, two
+   in flight, objects of unknown length up to 78 GiB (10 000 parts). The peak live heap per upload is
+   measured by the benchmark (Results), not assumed. Larger objects need a larger part size.
 9. **`memory` has no size limit.** Default: none; it is for tests and single-process programs.
 10. **MinIO for tests.** The official MinIO images are no longer published on Docker Hub or quay.io
     (pulls are denied). Default: Chainguard's image pinned by digest,
@@ -208,8 +208,8 @@ keys by bytes (`a/b` matches `a/bc`).
 **Probed against MinIO** (2026-12-01, the pinned image): refuses `a//b` and `.`/`..` segments (400),
 a segment of 256 bytes (400; 255 is accepted), a key over 1024 bytes (the client refuses it first);
 accepts a 1024-byte key of 256 segments, `trail/`, control bytes, `\`, `%41`, `.hidden`. The table
-above is stricter than MinIO on every point where they differ, so no key we accept is refused by
-MinIO.
+above is stricter than MinIO on every point probed; the suite's `Keys/Accepted` against MinIO
+confirms that no key we accept is refused.
 
 ### Content types
 
@@ -328,8 +328,10 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   and `Rename` failing because the target is a non-empty directory are `ErrKeyConflict`. A target
   that is an empty directory (left by a crash or a race) is removed and the rename retried.
 - **Empty directories.** `Delete` removes the file, then each parent directory that became empty, up
-  to the root (stopping at the first that is not). `Put` retries `MkdirAll` + `Rename` up to three
-  times when a concurrent `Delete` removed the directory in between (`ENOENT`).
+  to the root (stopping at the first that is not). `Put` retries `MkdirAll` + `Rename` when a
+  concurrent `Delete` removed the directory in between (`ENOENT`), until the context ends (at most
+  100 times without a deadline, then `ErrStorage`). `List` skips a directory that vanishes while it
+  walks.
 - **Leftovers.** `Open` removes files in `.tmp` older than one hour (a crashed `Put`), and logs
   `objectstore.tempFiles.removed` (debug, `count`) when there were any. Several processes may share
   a root: renames are atomic, and an hour is far past any `Put`.
@@ -392,14 +394,19 @@ empty `Region` take the defaults first, as `password` does):
 | `Concurrency` | 1–64 | `below the minimum`, `above the maximum` |
 
 **Behaviour.** Every `Put` is an unknown-length multipart upload through the library's upload path
-(parts of `PartSizeMiB`, `Concurrency` at a time; a body under one part becomes a single `PUT`), so
-memory per upload is bounded by about `PartSizeMiB × (Concurrency + 1)`, never the object. The body
+(parts of `PartSizeMiB`, `Concurrency` at a time; whether a body under one part becomes a single
+`PUT` is recorded by the benchmark task for each library), so memory per upload is a few parts,
+never the object; the benchmark measures the peak. The body
 is wrapped to count bytes (`Size`) and to record its own errors (`ErrBodyRead`). `Get` makes the
 request before it returns (minio-go's `GetObject` is lazy: the probe got `NoSuchKey` only from the
 first `Read`, so with minio-go `Get` calls `Stat` on the object first). `List` pages through
 `ListObjectsV2` and stops the library's paging when the loop breaks. Request and response checksums
-are set to "when required" (the AWS SDK's default since 2025 adds trailing checksums that some
-S3-compatible stores have refused; TLS protects the bytes). `Open` logs `objectstore.opened` (info:
+are set to "when required", on the client and on the upload manager (the AWS SDK's default since
+2025 adds trailing checksums that some S3-compatible stores have refused; TLS protects the bytes).
+**Retries:** 3 attempts in all, backoff capped at 1 s, for 5xx, `SlowDown`, `RequestTimeout` and
+connection failures, set explicitly in either library (the AWS SDK defaults to 3 attempts with up to
+20 s backoff, minio-go to 10 retries): a store that is down answers `ErrUnavailable` in seconds, and
+the caller's context bounds it anyway. `Open` logs `objectstore.opened` (info:
 `driver` `s3`, `bucket`, `host`); nothing per call.
 
 **Error mapping** (the context's error first, as above):
@@ -473,13 +480,14 @@ with `PartSize` 8 MiB and `Concurrency` 2, path-style, checksums when required, 
 
 **Gates** (printed `gate <candidate> <name>: pass|FAIL <why>` by `TestGates`; never fail the run):
 `roundtrip` (1 KiB, 1 MiB, 32 MiB: bytes, size and content type back intact); `streams` (a 64 MiB
-unknown-length `Put` keeps the live heap within `8 MiB × 3 + 8 MiB`, measured as the suite does);
+unknown-length `Put` keeps the live heap growth under half the object, 32 MiB, measured as the suite
+does; the peak itself is recorded as a finding and sets the integration test's bound);
 `not_found` (a missing key is recognised from `Get`, after the driver's forcing, and from `Stat`);
 `no_secret` (with a wrong secret, the error's text and its `%+v` hold no byte of the secret).
 
-**Scored benchmarks** (against the throwaway MinIO): `PutUnknown/1KiB`, `/1MiB`, `/32MiB`;
-`Get/1KiB`, `/1MiB`, `/32MiB` (read to the end); `Stat`; `List100` (one page). **Findings**, recorded
-and not scored: `PutKnown/*` (each library's native known-length path: the AWS SDK's `PutObject`
+**Scored benchmarks** (against the throwaway MinIO; named `S3/...` in each candidate's package):
+`S3/PutUnknown/1KiB`, `/1MiB`, `/32MiB`; `S3/Get/1KiB`, `/1MiB`, `/32MiB` (read to the end); `S3/Stat`;
+`S3/List100` (one page). **Findings**, recorded and not scored: the `streams` peak, `S3/PutKnown/*` (each library's native known-length path: the AWS SDK's `PutObject`
 with a seekable body, minio-go's `PutObject` with the size), B/op and allocs/op, a probe binary's
 size per library, the module count.
 
@@ -561,7 +569,8 @@ MinIO for `bench-readme`), and when to redraw `docs/progress.svg` and `docs/benc
   is `Internal`.
 - `local`: `fsync` of the file and of its directory on every `Put`, permissions `0600`/`0700`, no
   setting for either; temporary files older than an hour removed at `Open`.
-- `s3`: checksums when required; the bucket is checked at `Open`; static credentials.
+- `s3`: checksums when required; 3 attempts with backoff capped at 1 s; the bucket is checked at
+  `Open`; static credentials.
 - MinIO tests skip without the variable (the brief; PostgreSQL's integration module fails instead).
 
 ## Founder decisions
