@@ -457,15 +457,17 @@ DOP (214) would show 0 allocations and hide the cost of the other numeric codes.
 
 ```text
 currency/go.mod             module go.g3deon.com/pkgs/currency, go 1.26.0; require go.g3deon.com/pkgs/fault v0.1.0, no replace
+currency/go.sum             its checksums
 currency/doc.go             package doc, the 903 table, the usage block copied from Example
 currency/faults.go          the three codes
 currency/currency.go        Currency, info, Parse, FromNumeric, accessors
 currency/encoding.go        AppendText, MarshalText, UnmarshalText, Value, Scan
 currency/table.go           generated; never edited by hand
-tools/currencytable/        the generator package; iso4217/list-one.xml, iso4217/list-three.xml
-tools/cmd/currencytable/    main.go: -one, -three, -out
+tools/currencytable/        the generator package: command.go (Command: the flags -one, -three, -previous,
+                            -allow, -out), read.go, table.go, render.go; iso4217/list-one.xml, iso4217/list-three.xml
+tools/cmd/currencytable/    main.go: calls currencytable.Command
 tests/units/tools/          currencytable_test.go (+ testdata/currencytable/ fixtures)
-tests/units/currency/       go.mod, currency_test.go, table_test.go, encoding_test.go, allocs_test.go, example_test.go
+tests/units/currency/       go.mod, currency_test.go, table_test.go, encoding_test.go, allocs_test.go, fuzz_test.go, example_test.go
 tests/bench/currency/       go.mod, go.sum, benchkit/, pkgs/, gomoney/
 docs/superpowers/handoff/currency.md  what the founder adds after merging
 ```

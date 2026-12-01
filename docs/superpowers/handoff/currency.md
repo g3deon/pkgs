@@ -15,6 +15,23 @@ Under the `ids` row, in the same format:
 | `currency` | ISO 4217 currencies as a database stores them: numeric code in the column, alphabetic code on the wire |
 ```
 
+Also change the sentence at the end of README's "Install" section (`README.md`, line 352 on this
+branch). It reads today:
+
+```markdown
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); the first fourteen are at `v0.1.0` today and `ids` gets its tag when it is merged.
+```
+
+With `currency` it should read:
+
+```markdown
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); the first fourteen are at `v0.1.0` today, and `ids` and `currency` get their tags when they are merged.
+```
+
+Other packages built in parallel may change the same sentence: when merging, join the lists (add
+`currency` to whatever names the others add) instead of taking either side whole, and once a package
+is tagged, count it in the "first N" and drop it from the list.
+
 ## 2. The progress picture
 
 After merging, on a machine with cgo:
@@ -77,10 +94,11 @@ currency-download:
 
 ## 6. CLAUDE.md
 
-**"State":** add one line:
+**"State":** add one line, **once the tag of section 7 is made** (the line says it is tagged; if you
+do not tag yet, paste it with "Built, not merged or tagged yet." instead, or "Merged, not tagged yet."):
 
 ```markdown
-`currency` (20, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-currency-design.md`) is a `uint16` numeric code over a table generated from SIX's ISO 4217 lists one (2026-09-17) and three (2026-01-01), with faults of module `903`; go-money failed the gates. Built, not merged or tagged yet.
+`currency` (20, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-currency-design.md`) is a `uint16` numeric code over a table generated from SIX's ISO 4217 lists one (2026-09-17) and three (2026-01-01), with faults of module `903`; go-money failed the gates. Merged; tagged `currency/v0.1.0`.
 ```
 
 **The packages table:** replace row 20 with:
