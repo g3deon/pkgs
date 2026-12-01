@@ -99,7 +99,9 @@
 //   - A reply that cannot be read, or a code that fits nowhere (a 2xx where another was expected):
 //     notify.ErrProtocol, reason "unparsable reply" or "unexpected reply code". Also ErrProtocol:
 //     "reply too long" (more than 1 MiB without a line end), "no supported AUTH mechanism",
-//     "unexpected AUTH challenge" (a 334 where a final reply was due) and "unexpected failure".
+//     "unexpected AUTH challenge" (a 334 where a final reply was due) and "unexpected failure" (an
+//     error with no type to tell it by, such as crypto/tls's "too many ignored records" after the
+//     handshake: errors are told apart by type, never by text).
 //   - A refused dial, a server that hangs up, or a network error: notify.ErrUnavailable, wrapping it.
 //     That includes a hang-up that comes before the TLS handshake began (a server that drops instead of
 //     answering STARTTLS) or after it completed (at the EHLO over TLS). So does a TLS error after the

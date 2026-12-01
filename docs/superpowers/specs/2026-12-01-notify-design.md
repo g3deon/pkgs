@@ -520,7 +520,11 @@ TLS error: an alert or a record that is not TLS is a failed handshake only while
 under way. After it completed, at any stage up to the final dot, the same error (a server that
 writes plain text where a record is due, a late alert) is `ErrUnavailable` at that stage, wrapping
 it (its text is fixed), and after the final dot `ErrMaybeSent`. No `reason` word is needed: every
-TLS error type that `fail` tells apart has a fixed text, so none is closed away.
+TLS error type that `fail` tells apart has a fixed text, so none is closed away. A few `crypto/tls`
+errors after the handshake have no type at all (`tls: too many ignored records`, a handshake message
+after the handshake); the driver tells errors apart by type and never by text, so these are
+`ErrProtocol`, reason `unexpected failure`, with no cause. They are rare and need a misbehaving
+server.
 
 **MIME**, built by the driver with the standard library (`mime`, `mime/quotedprintable`,
 `mime/multipart`):

@@ -109,6 +109,8 @@ func fail(ctx context.Context, p progress, err error) error {
 		// the connection failed at this stage, as a hang-up does. Its text is fixed, so it is kept.
 		return fault.Wrap(err, notify.ErrUnavailable, "stage", p.stage)
 	}
+	// What is left has no type to tell it by (crypto/tls returns a few plain errors after the
+	// handshake). Errors are told apart by type, never by text, so it is named for what it is.
 	return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonUnexpectedFailed)
 }
 
