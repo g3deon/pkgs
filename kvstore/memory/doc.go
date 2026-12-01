@@ -12,10 +12,11 @@
 // entries are removed when Get finds one and by a sweep: every Set, every SetIfAbsent that stores and
 // every Increment that is not refused counts (Get and Delete do not), and when the writes since the
 // last sweep reach the larger of 1024 and the entries that sweep left, the write first removes every
-// expired entry. The store therefore holds at most about twice its live entries
+// expired entry: the 1024th counted write since the last sweep (or since New) sweeps
+// before it stores its own entry. The store therefore holds at most about twice its live entries
 // plus 1024, at O(1) amortized cost per write. A Go map does not shrink, so its capacity stays at the
 // high-water mark. Len reports the entries held, expired ones not yet swept included, so a test can
-// check the bound.
+// check the bound; after Close it is 0.
 //
 // It passes the conformance suite, kvstoretest.Run, like every implementation.
 //

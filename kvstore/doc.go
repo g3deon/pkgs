@@ -75,7 +75,14 @@
 // client as it is; a caller that passes client text checks MaxKeyBytes first. Every other code is the
 // program's. 91001 to 91004 and 91008 are expected faults (fault.Expected); 91005 to 91007 are not.
 //
-// A refused Increment (91002) leaves the value and its expiry unchanged.
+// A refused Increment (91002) leaves the value and its expiry unchanged. A decimal outside int64
+// ("9223372036854775808") is "Not an integer", since it is no int64; only the largest int64 itself is
+// "Overflow".
+//
+// A fault that wraps a cause (91004, 91005 and the network error of 91006) reads as the fault's text,
+// then ": " and the cause's text, as in "91004 The key-value store call was canceled op=get: context
+// canceled". A call that fails returns the zero values: nil and false from Get, false from
+// SetIfAbsent, 0 from Increment.
 //
 // # Usage
 //

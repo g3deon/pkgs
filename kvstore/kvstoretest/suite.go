@@ -169,6 +169,7 @@ var tests = []struct {
 	{name: "emptyAndNilValue", run: emptyAndNilValue},
 	{name: "binaryValue", run: binaryValue},
 	{name: "binaryKeys", run: binaryKeys},
+	{name: "keysDifferAfterNUL", run: keysDifferAfterNUL},
 	{name: "limits", run: limits},
 	{name: "ttlNotPositive", run: ttlNotPositive},
 	{name: "ttlMax", run: ttlMax},
@@ -250,6 +251,18 @@ func binaryKeys(t *testing.T, e *env) {
 		e.key("ключ"),
 		padTo(e.prefix, kvstore.MaxKeyBytes),
 	}
+	for i, key := range keys {
+		e.set(t, key, []byte{byte(i)}, long)
+	}
+	for i, key := range keys {
+		e.wantValue(t, key, []byte{byte(i)})
+	}
+}
+
+// keysDifferAfterNUL catches a store that treats a key as a C string: each of these keys is a prefix
+// of, or equal to, another one up to its first NUL byte, and each must still hold its own value.
+func keysDifferAfterNUL(t *testing.T, e *env) {
+	keys := []string{e.key("a"), e.key("a\x00b"), e.key("a\x00c"), e.key("a\x00")}
 	for i, key := range keys {
 		e.set(t, key, []byte{byte(i)}, long)
 	}
@@ -492,6 +505,10 @@ func notCounter(t *testing.T, e *env) {
 		{name: "negative zero", giveValue: "-0", wantReason: "Not an integer"},
 		{name: "decimal", giveValue: "1.0", wantReason: "Not an integer"},
 		{name: "empty", giveValue: "", wantReason: "Not an integer"},
+		// A decimal outside int64 is not an int64 at all, so it is not a counter; only the largest
+		// int64 itself is one that cannot go up.
+		{name: "above int64", giveValue: "9223372036854775808", wantReason: "Not an integer"},
+		{name: "below int64", giveValue: "-9223372036854775809", wantReason: "Not an integer"},
 		{name: "largest int64", giveValue: "9223372036854775807", wantReason: "Overflow"},
 	}
 	for _, tt := range tests {
