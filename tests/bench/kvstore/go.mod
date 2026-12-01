@@ -10,6 +10,18 @@ require (
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	go.g3deon.com/pkgs/fault v0.1.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
+)
+
+require (
+	go.g3deon.com/pkgs/kvstore v0.0.0
+	go.g3deon.com/pkgs/kvstore/redis v0.0.0
+)
+
+replace (
+	go.g3deon.com/pkgs/fault => ../../../fault
+	go.g3deon.com/pkgs/kvstore => ../../../kvstore
+	go.g3deon.com/pkgs/kvstore/redis => ../../../kvstore/redis
 )
