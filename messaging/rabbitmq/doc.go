@@ -31,11 +31,17 @@
 // never the setting's value.
 //
 // Then ctx is checked (messaging.ErrCanceled or messaging.ErrTimeout, pair "op" "open"), the broker is
-// dialed, and the durable topic exchange is declared. ctx bounds the TCP connection and the AMQP
-// handshake, and nothing stays open when Open fails:
+// dialed, and the durable topic exchange is declared. ctx bounds the TCP connection, the AMQP
+// handshake, the declaration of the exchange and the switch to confirm mode: a broker that goes silent
+// after the handshake still lets ctx end Open (messaging.ErrTimeout or messaging.ErrCanceled, pair "op"
+// "open"). Nothing stays open when Open fails:
 //
-//   - A broker that cannot be reached, or that refuses the login ("username or password not allowed"), is
-//     messaging.ErrUnavailable with the pairs "host" (host:port) and "vhost", wrapping the dial's error.
+//   - A broker that cannot be reached, or that refuses the handshake, is messaging.ErrUnavailable with
+//     the pairs "host" (host:port) and "vhost". A network failure is wrapped as it came. A refusal by
+//     the broker is never wrapped as the broker wrote it, since its text may name the user (for a
+//     vhost the user cannot open it does): the cause is one of the fixed reasons "username or password
+//     not allowed", "no access to this vhost" (also a vhost that does not exist), "no shared
+//     authentication mechanism" and "refused by the broker".
 //   - An exchange that exists with other arguments is messaging.ErrTopology with the pair "exchange",
 //     wrapping the broker's PRECONDITION_FAILED.
 //
@@ -50,8 +56,9 @@
 // (messaging.ErrClosed, pair "op" "publish"). It returns nil only after the broker confirmed the
 // message, which for a quorum queue means a majority of replicas have it, so every call costs one round
 // trip; concurrent calls share one channel. A refusal by the broker is messaging.ErrPublish with the
-// pairs "topic" and "reason" "nacked". When ctx ends while the confirmation is awaited, the message may
-// still reach the queues. A topic no queue is bound to is accepted and dropped by the broker, and Publish
+// pairs "topic" and "reason" "nacked". ctx is checked on entry and while the confirmation is awaited,
+// and when it ends then the message may still reach the queues; a write blocked by the broker's flow
+// control (a memory alarm) is bound only by the connection, not by ctx. A topic no queue is bound to is accepted and dropped by the broker, and Publish
 // returns nil for it.
 //
 // # Topology
@@ -144,8 +151,12 @@
 // messaging.ErrShutdownTimeout wrapping ctx's error with the pair "inFlight" (the handlers still
 // running); with none running, an ended ctx is no failure and Close returns nil. RabbitMQ redelivers
 // what was left unacknowledged, and the late acknowledgement of a handler that ignored its context is
-// lost and logged. A Close after the first returns nil at once. Without a deadline in ctx, releasing
-// the connection takes at most 5 s, and a failure of the connection's own goodbye is not Close's.
+// lost and logged. Close calls that overlap: the earliest deadline ends the handlers, and every call
+// that overlaps returns messaging.ErrShutdownTimeout if any handler was interrupted (the same fault,
+// also for a call whose own ctx has not ended); the connection is released, and the closing line
+// logged, once. A Close that does not overlap one in progress, made after the first returned, returns
+// nil at once. Without a deadline in ctx, releasing the connection takes at most 5 s, and a failure of
+// the connection's own goodbye is not Close's.
 //
 // # Usage
 //

@@ -417,3 +417,62 @@ func TestClose_ExpiredContext(t *testing.T) {
 		t.Errorf("Close(expired ctx, a handler running) error = %v, want ErrShutdownTimeout", err)
 	}
 }
+
+// Two Close calls that overlap: the earliest deadline ends the handlers, and every overlapping call
+// returns ErrShutdownTimeout, also the one whose own deadline was far away.
+func TestClose_Overlapping(t *testing.T) {
+	for _, longFirst := range []bool{true, false} {
+		name := "short deadline first"
+		if longFirst {
+			name = "long deadline first"
+		}
+		t.Run(name, func(t *testing.T) {
+			queue := fmt.Sprintf("sub.overlap%v", longFirst)
+			deleteQueues(t, queue)
+			b := open(t, nil, nil)
+			started, release := make(chan struct{}, 1), make(chan struct{})
+			var once sync.Once
+			t.Cleanup(func() { once.Do(func() { close(release) }) })
+			subscribeWith(t, b, queue, []string{"sub.created"}, func(context.Context, messaging.Message) error {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-release // ignores its context, as a handler may
+				return nil
+			})
+			if err := b.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.created"}); err != nil {
+				t.Fatalf("Publish() error = %v", err)
+			}
+			<-started
+
+			long, cancelLong := context.WithTimeout(t.Context(), time.Minute)
+			defer cancelLong()
+			short, cancelShort := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			defer cancelShort()
+			first, second := short, long
+			if longFirst {
+				first, second = long, short
+			}
+			firstDone := make(chan error, 1)
+			go func() { firstDone <- b.Close(first) }()
+			waitClosing(t, b, queue)
+			secondDone := make(chan error, 1)
+			go func() { secondDone <- b.Close(second) }()
+
+			for who, done := range map[string]chan error{"first": firstDone, "second": secondDone} {
+				select {
+				case err := <-done:
+					if !fault.Is(err, messaging.ErrShutdownTimeout) || !strings.Contains(err.Error(), "inFlight=1") {
+						t.Errorf("%s Close() error = %v, want ErrShutdownTimeout with inFlight=1", who, err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("%s Close() did not return: the short deadline did not end the handlers", who)
+				}
+			}
+			if err := b.Close(t.Context()); err != nil {
+				t.Errorf("Close() after both returned = %v, want nil", err)
+			}
+		})
+	}
+}

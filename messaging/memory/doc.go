@@ -16,7 +16,12 @@
 //     copies.
 //   - Close stops delivering, waits for running handlers until its context ends, and cancels their
 //     contexts when it does (ErrShutdownTimeout). While it waits, Subscribe is refused and Publish is
-//     accepted (a running handler may publish a follow-up), though nothing more is delivered.
+//     accepted (a running handler may publish a follow-up), though nothing more is delivered. When
+//     Close calls overlap, the earliest deadline ends the handlers and every overlapping call returns
+//     ErrShutdownTimeout if a handler was interrupted, whichever deadline it was.
+//   - Dead letters are kept for the broker's life, up to 1 MiB each (the message's size limit), and
+//     stay readable through DeadLetters after Close. A long-lived broker that dead-letters a lot
+//     grows without bound, which a test's broker never does.
 //
 // # What it does not do
 //
@@ -30,7 +35,8 @@
 //
 // Wait returns once nothing is queued, running or waiting for a retry, or when its context ends
 // (ErrCanceled or ErrTimeout with the pair "op" "wait"). A test publishes, calls Wait and then reads
-// what its handlers did, with no sleep. A message retried with the default delays keeps Wait waiting
+// what its handlers did, with no sleep. A handler that calls Wait blocks until its own context ends,
+// because it counts itself as running: Wait cannot return while the handler that called it has not. A message retried with the default delays keeps Wait waiting
 // for 1 s, 10 s and so on, so a test that checks a retry sets short RetryDelays.
 //
 // # Logs

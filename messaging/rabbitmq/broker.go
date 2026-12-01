@@ -66,6 +66,12 @@ type Broker struct {
 	state state
 	sess  *session
 	subs  map[string]*subscription // by queue; nil while its Subscribe is still declaring
+
+	// Set by the first Close and read by the calls that overlap it: done closes when that Close has
+	// finished, cut when a deadline ended the handlers, and cutErr is then what every Close returns.
+	done   chan struct{}
+	cut    chan struct{}
+	cutErr error
 }
 
 var _ messaging.Broker = (*Broker)(nil)
@@ -74,9 +80,10 @@ var _ messaging.Broker = (*Broker)(nil)
 // returns a Broker. A zero field of cfg takes its default; a setting out of range is ErrInvalidConfig
 // with the pair "setting" ("URL", "Exchange", "Concurrency", "HandlerTimeout" or "RetryDelays") and a
 // fixed "reason", never the value. A broker that cannot be reached, or refuses the login, is
-// ErrUnavailable with the pairs "host" and "vhost" wrapping the dial's error; an exchange that exists
+// ErrUnavailable with the pairs "host" and "vhost", wrapping a network error as it came and a refusal of
+// the handshake as a fixed reason (never the broker's text, which may name the user); an exchange that exists
 // with other arguments is ErrTopology with the pair "exchange". An ended ctx is ErrCanceled or
-// ErrTimeout (pair "op" "open"). The URL, the user and the password never appear in an error or a log
+// ErrTimeout (pair "op" "open"), also while the exchange is being declared. The URL, the user and the password never appear in an error or a log
 // line, and nothing stays open when Open fails. It panics on a nil logger, a wiring bug.
 func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Broker, error) {
 	if logger == nil {
@@ -109,16 +116,30 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Broker, error)
 		subs:   make(map[string]*subscription),
 	}
 	b.stop, b.stopFunc = context.WithCancel(context.Background())
-	conn, err := b.dial(ctx, uri)
+	conn, disarm, err := b.dial(ctx, uri)
 	if err != nil {
 		b.stopFunc()
 		return nil, err
 	}
+	// ctx keeps its hold on the socket until the exchange is declared and confirm mode is on, so a broker
+	// that goes silent after the handshake still lets ctx end Open.
 	pub, err := b.declare(conn)
+	interrupted := !disarm() // after this ctx no longer closes the connection: Close does
+	if ctxErr := endedBy(ctx); err != nil && ctxErr != nil {
+		// The socket was closed under the declaration, which surfaces as a closed-connection error.
+		b.stopFunc()
+		_ = conn.Close()
+		return nil, endedContext("open", ctxErr)
+	}
 	if err != nil {
 		b.stopFunc()
 		_ = conn.Close()
 		return nil, err
+	}
+	if interrupted {
+		b.stopFunc()
+		_ = conn.Close()
+		return nil, endedContext("open", ctx.Err())
 	}
 	b.sess = &session{conn: conn, pub: pub}
 	logger.InfoContext(ctx, "messaging.broker.opened", "host", b.host, "exchange", cfg.Exchange)
@@ -136,16 +157,28 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Broker, error)
 //     Close returns ErrShutdownTimeout wrapping ctx's error, with the pair "inFlight". RabbitMQ
 //     redelivers what was left unacknowledged; a handler that ignores its context runs on, and its late
 //     acknowledgement is lost and logged (messaging.message.ackFailed).
-//   - Closed: Publish and Subscribe return ErrClosed. A Close after the first returns nil at once.
+//   - Closes that overlap: the earliest deadline ends the handlers, and every Close call that overlaps
+//     returns ErrShutdownTimeout (the same fault, wrapping the context error of the call whose deadline
+//     it was) if any handler was interrupted, also one whose own ctx has not ended. A call never returns
+//     nil for handlers another call's deadline cut. The connection is released, and the closing line
+//     logged, once.
+//   - Closed: Publish and Subscribe return ErrClosed. A Close that does not overlap one in progress,
+//     made after the first returned, returns nil.
 //
 // Without a deadline in ctx, closing the connection takes at most 5 s.
 func (b *Broker) Close(ctx context.Context) error {
 	b.mu.Lock()
-	if b.state != open {
+	switch b.state {
+	case closed:
 		b.mu.Unlock()
 		return nil
+	case closing:
+		done := b.done
+		b.mu.Unlock()
+		return b.joinClose(ctx, done)
 	}
 	b.state = closing
+	b.done, b.cut = make(chan struct{}), make(chan struct{})
 	subs := make([]*subscription, 0, len(b.subs))
 	for _, s := range b.subs {
 		if s != nil { // nil: a Subscribe still declaring, which notices the state and starts nothing
@@ -167,19 +200,15 @@ func (b *Broker) Close(ctx context.Context) error {
 		b.workers.Wait()
 	}()
 
-	var shutdown error
 	select {
 	case <-drained:
+	case <-b.cut: // another Close call's deadline ended the handlers
 	case <-ctx.Done():
-		// With no handler running there is nothing the deadline cut short: the workers are leaving, and
-		// what they have not acknowledged the broker redelivers.
-		b.stopFunc()
-		if inFlight := b.running.Load(); inFlight > 0 {
-			shutdown = fault.Wrap(ctx.Err(), messaging.ErrShutdownTimeout, "inFlight", inFlight)
-		}
+		b.cutHandlers(ctx)
 	}
 	b.mu.Lock()
 	b.state = closed
+	shutdown := b.cutErr
 	b.mu.Unlock()
 	b.stopFunc()
 
@@ -191,7 +220,36 @@ func (b *Broker) Close(ctx context.Context) error {
 	// handlers drained, is not Close's.
 	_ = sess.conn.CloseDeadline(deadline)
 	b.logger.InfoContext(ctx, "messaging.broker.closed", "host", b.host, "exchange", b.cfg.Exchange)
+	close(b.done)
 	return shutdown
+}
+
+// joinClose is a Close that began while another one was waiting. It returns when that one has
+// finished, with what it found; if its own ctx ends first, its deadline may be the one that ends the
+// handlers.
+func (b *Broker) joinClose(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+	case <-ctx.Done():
+		b.cutHandlers(ctx)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cutErr
+}
+
+// cutHandlers is what a Close deadline does: cancel the handlers' contexts and, if any was running,
+// record ErrShutdownTimeout for every Close call to return. Only the first deadline records. With no
+// handler running there is nothing the deadline cut short: the workers are leaving, and what they have
+// not acknowledged the broker redelivers.
+func (b *Broker) cutHandlers(ctx context.Context) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.stopFunc()
+	if inFlight := b.running.Load(); inFlight > 0 && b.cutErr == nil {
+		b.cutErr = fault.Wrap(ctx.Err(), messaging.ErrShutdownTimeout, "inFlight", inFlight)
+		close(b.cut)
+	}
 }
 
 // current is the live session, or the fault of the call that cannot have one. ctx is for the wait that
@@ -217,8 +275,10 @@ func (b *Broker) unavailable(err error) error {
 }
 
 // dial opens the connection, bounded by ctx for both the TCP connect and the AMQP handshake. The
-// library's recovery stays off: the broker has its own loop.
-func (b *Broker) dial(ctx context.Context, uri amqp.URI) (*amqp.Connection, error) {
+// library's recovery stays off: the broker has its own loop. On success it also returns disarm, which
+// ends ctx's hold on the socket (a canceled ctx closes it until then) and reports whether ctx had not
+// fired yet; the caller calls it once the connection is set up.
+func (b *Broker) dial(ctx context.Context, uri amqp.URI) (*amqp.Connection, func() bool, error) {
 	timeout := defaultHandshakeTimeout
 	if uri.ConnectionTimeout > 0 {
 		timeout = time.Duration(uri.ConnectionTimeout) * time.Millisecond
@@ -248,19 +308,43 @@ func (b *Broker) dial(ctx context.Context, uri amqp.URI) (*amqp.Connection, erro
 		return c, nil
 	}}
 	conn, err := amqp.DialConfig(b.cfg.URL, config)
-	// After the handshake ctx no longer closes the connection: Close does.
-	interrupted := stop != nil && !stop()
 	if err != nil {
-		if ctxErr := endedBy(ctx); ctxErr != nil {
-			return nil, endedContext("open", ctxErr)
+		if stop != nil {
+			stop()
 		}
-		return nil, b.unavailable(err)
+		if ctxErr := endedBy(ctx); ctxErr != nil {
+			return nil, nil, endedContext("open", ctxErr)
+		}
+		return nil, nil, b.unavailable(handshakeCause(err))
 	}
-	if interrupted {
-		_ = conn.Close()
-		return nil, endedContext("open", ctx.Err())
+	return conn, stop, nil
+}
+
+// The reasons of a refused handshake, fixed words: the broker's own text may name the user ("access to
+// vhost refused for user ...").
+const (
+	reasonCredentials = "username or password not allowed"
+	reasonMechanism   = "no shared authentication mechanism"
+	reasonVhost       = "no access to this vhost"
+	reasonRefused     = "refused by the broker"
+)
+
+// handshakeCause is the cause an unavailable fault carries for err, the failure of the dial. An AMQP
+// refusal of the handshake becomes a fixed reason; a network error carries no secret and stays.
+func handshakeCause(err error) error {
+	var amqpErr *amqp.Error
+	if !errors.As(err, &amqpErr) {
+		return err
 	}
-	return conn, nil
+	switch {
+	case errors.Is(err, amqp.ErrCredentials):
+		return errors.New(reasonCredentials)
+	case errors.Is(err, amqp.ErrSASL):
+		return errors.New(reasonMechanism)
+	case errors.Is(err, amqp.ErrVhost), amqpErr.Code == amqp.NotAllowed:
+		return errors.New(reasonVhost)
+	}
+	return errors.New(reasonRefused)
 }
 
 // declare opens the publishing channel, declares the exchange and puts the channel in confirm mode.

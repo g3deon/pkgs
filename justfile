@@ -178,9 +178,12 @@ integration-postgres version="18.7-alpine":
     cd tests/integration/postgres && go test -race -count=1 -tags integration ./...
 
 # Run the RabbitMQ integration tests against a throwaway broker in Docker (version: an image tag; flags: extra go test flags, e.g. -count=5).
-integration-rabbitmq version="4.3.4-alpine" *flags="":
+[positional-arguments]
+integration-rabbitmq version="4.3.4-alpine" *flags:
     #!/usr/bin/env bash
     set -euo pipefail
+    # $1 is the version and the rest are go test's flags, passed on as they came ("-run 'A|B'" needs it).
+    shift
     name="pkgs-rabbitmq-test-$$"
     docker run -d --rm --name "$name" -e RABBITMQ_DEFAULT_USER=test -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1::5672 "rabbitmq:{{version}}" >/dev/null
     trap 'docker rm -f "$name" >/dev/null' EXIT
@@ -193,4 +196,4 @@ integration-rabbitmq version="4.3.4-alpine" *flags="":
     docker exec "$name" rabbitmq-diagnostics -q check_port_connectivity >/dev/null
     port=$(docker port "$name" 5672/tcp | head -1 | sed 's/.*://')
     export RABBITMQ_TEST_URL="amqp://test:test@127.0.0.1:${port}/"
-    cd tests/integration/rabbitmq && go test -race -count=1 -tags integration {{flags}} ./...
+    cd tests/integration/rabbitmq && go test -race -count=1 -tags integration "$@" ./...

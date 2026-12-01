@@ -443,7 +443,14 @@ never reaches an error.
      `fault.Wrap(ctx.Err(), ErrShutdownTimeout, "inFlight", n)`. RabbitMQ redelivers any delivery left
      unacked. A handler that ignores its context runs on, and its late ack is lost and logged.
   5. **Closed.** `Publish` and `Subscribe` return `ErrClosed`, and the publisher and the connection are
-     released. A `Close` after the first returns nil.
+     released. A `Close` that does not overlap one in progress, made after the first returned, returns
+     nil.
+
+  **Overlapping `Close` calls.** The earliest deadline ends the handlers (step 4), and every `Close` call
+  that overlaps returns the same `ErrShutdownTimeout` if any handler was interrupted, also a call whose
+  own ctx has not ended: a call never returns nil for handlers another call's deadline cut. With no
+  handler running, an ended ctx is no failure. The connection is released, and `messaging.broker.closed`
+  logged, once.
 
   Memory drops what is still queued or waiting for a retry. It is a process's memory, and a test calls
   `Wait` first.
@@ -559,9 +566,13 @@ ends (`ErrTimeout`/`ErrCanceled` with pair `reason` "waiting for the broker").
 - `amqp.ParseURI` checks the URL. The schemes are `amqp` and `amqps`; a bad URL is `ErrInvalidConfig`
   `setting=URL`, with a fixed reason and no cause. The parser's error is not trusted to leave the
   password out.
-- The dial respects `ctx`. Its failure is `ErrUnavailable`, with pairs `host` (host:port) and `vhost`,
-  wrapping the dial error. A refused login reads `username or password not allowed`, with no password,
-  and a test proves it.
+- `ctx` bounds the dial, the handshake, the exchange declaration and the switch to confirm mode, so a
+  broker that goes silent after the handshake still lets `ctx` end `Open`. Its failure is
+  `ErrUnavailable`, with pairs `host` (host:port) and `vhost`. A network error is wrapped as it came; a
+  refusal of the handshake by the broker is wrapped as a fixed reason, never the broker's text, which
+  may name the user: `username or password not allowed`, `no access to this vhost` (a vhost that does
+  not exist too), `no shared authentication mechanism` or `refused by the broker`. Tests prove it for a
+  wrong password and a wrong vhost.
 - The URL, the user and the password never appear in an error or a log.
 - The heartbeat is amqp091's default.
 
@@ -594,7 +605,7 @@ A success logs nothing: the use case logs its own `completed` (config-and-loggin
 | `90804` | `ErrClosed` | `FailedPrecondition` | The broker is closed | `op` (`publish`, `subscribe`) |
 | `90805` | `ErrCanceled` | `Canceled` | The messaging call was canceled | `op`, `reason` when waiting for the broker; wraps the context's error |
 | `90806` | `ErrTimeout` | `DeadlineExceeded` | The messaging call timed out | `op`, `reason` when waiting for the broker; wraps the context's error |
-| `90807` | `ErrUnavailable` | `Unavailable` | The message broker is unavailable | `host`, `vhost`; wraps the dial error |
+| `90807` | `ErrUnavailable` | `Unavailable` | The message broker is unavailable | `host`, `vhost`; wraps a network error, or a fixed reason for a refused handshake |
 | `90808` | `ErrPublish` | `Internal` | The broker refused the message | `topic`, `reason` (`nacked`) |
 | `90809` | `ErrTopology` | `Internal` | Cannot declare the broker topology | `exchange` or `queue`; wraps the broker's error |
 | `90810` | `ErrPanic` | `Internal` | A message handler panicked | `panic`, `stack` |

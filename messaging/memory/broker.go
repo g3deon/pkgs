@@ -43,6 +43,7 @@ type Broker struct {
 	queued  int                 // messages waiting in all queues
 	running int                 // handlers running
 	changed chan struct{}       // closed and cleared by signal; nil while nobody waits
+	cut     error               // the ErrShutdownTimeout of the Close whose deadline ended the handlers
 }
 
 // retry is a message waiting for its delay to pass before going back to its queue.
@@ -148,7 +149,12 @@ func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) erro
 //   - If ctx ends before the handlers have returned, their contexts are canceled and Close returns
 //     ErrShutdownTimeout with the pair "inFlight". A handler that ignores its context runs on; the
 //     delivery is dropped when it returns.
-//   - Closed: Publish and Subscribe are refused (ErrClosed). A Close after the first returns nil.
+//   - Closes that overlap: the earliest deadline ends the handlers, and every Close call that overlaps
+//     returns ErrShutdownTimeout (the same fault, wrapping the context error of the call whose deadline
+//     it was) if any handler was interrupted, also one whose own ctx has not ended. A call never returns
+//     nil for handlers another call's deadline cut.
+//   - Closed: Publish and Subscribe are refused (ErrClosed). A Close that does not overlap one in
+//     progress, made after the first returned, returns nil.
 func (b *Broker) Close(ctx context.Context) error {
 	b.mu.Lock()
 	switch b.state {
@@ -162,16 +168,21 @@ func (b *Broker) Close(ctx context.Context) error {
 			q.ready.Broadcast() // idle workers end
 		}
 	}
-	err := b.await(ctx, func() bool { return b.running == 0 })
+	// Another call's deadline may end the wait: b.cut is then set and signaled.
+	err := b.await(ctx, func() bool { return b.running == 0 || b.cut != nil })
+	if err != nil && b.cut == nil {
+		b.cut = fault.Wrap(err, messaging.ErrShutdownTimeout, "inFlight", b.running)
+		b.signal() // wakes the overlapping calls
+	}
 	b.state = closed
-	inFlight := b.running
+	cut := b.cut
 	b.mu.Unlock()
 
 	// Cancel in both cases: after the deadline it tells the handlers to stop, and after a drain it
 	// only releases the context.
 	b.stopFunc()
-	if err != nil {
-		return fault.Wrap(err, messaging.ErrShutdownTimeout, "inFlight", inFlight)
+	if cut != nil {
+		return cut
 	}
 	b.workers.Wait() // every handler has returned, so the workers are on their way out
 	return nil
@@ -257,6 +268,7 @@ func (b *Broker) dropPending() {
 	}
 	b.queued = 0
 	for r := range b.retries {
+		// Only frees the timer early: the retry is forgotten below, so a late fire finds nothing.
 		r.timer.Stop()
 		delete(b.retries, r)
 	}

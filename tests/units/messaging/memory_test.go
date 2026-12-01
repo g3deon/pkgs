@@ -356,13 +356,24 @@ func TestMemory_CloseDropsWhatIsQueued(t *testing.T) {
 		}
 		return nil
 	})
-	subscribe(t, b, "drop.failing", "drop.failed", failWith(failure))
+	// Concurrency is 1: the worker takes "marker" only after it has settled "retry", whose retry then
+	// waits an hour. A handler that signals on the marker is the proof that the retry is pending.
+	markerStarted := make(chan struct{})
+	subscribe(t, b, "drop.failing", "drop.failed", func(_ context.Context, msg messaging.Message) error {
+		if msg.ID == "marker" {
+			close(markerStarted)
+			return nil
+		}
+		return failure
+	})
 
 	publish(t, b, messaging.Message{ID: "first", Topic: "drop.done"})
 	<-started // Concurrency is 1: the next two wait in the queue
 	publish(t, b, messaging.Message{ID: "second", Topic: "drop.done"})
 	publish(t, b, messaging.Message{ID: "third", Topic: "drop.done"})
 	publish(t, b, messaging.Message{ID: "retry", Topic: "drop.failed"}) // fails and waits an hour
+	publish(t, b, messaging.Message{ID: "marker", Topic: "drop.failed"})
+	<-markerStarted
 
 	closed := make(chan error, 1)
 	go func() { closed <- b.Close(context.Background()) }()
@@ -384,11 +395,77 @@ func TestMemory_CloseDropsWhatIsQueued(t *testing.T) {
 	}
 
 	// Close dropped the queued messages and the pending retry, so nothing is left to wait for.
-	wait(t, b)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := b.Wait(ctx); err != nil {
+		t.Errorf("Wait() error = %v, want nil: the pending retry was not dropped", err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if !slices.Equal(handled, []string{"first"}) {
 		t.Errorf("handled = %v, want only [first]", handled)
+	}
+}
+
+// Two Close calls that overlap: the earliest deadline ends the handlers, and every overlapping call
+// returns ErrShutdownTimeout, also the one whose own deadline was far away.
+func TestMemory_OverlappingCloses(t *testing.T) {
+	t.Parallel()
+	for _, longFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "long deadline first", false: "short deadline first"}[longFirst], func(t *testing.T) {
+			t.Parallel()
+			b := newMemory(t, messaging.Config{}, discard())
+			started, release := make(chan struct{}), make(chan struct{})
+			subscribe(t, b, "overlap.queue", "overlap.done", func(ctx context.Context, _ messaging.Message) error {
+				close(started)
+				<-ctx.Done() // the shortest deadline cancels it
+				<-release
+				return ctx.Err()
+			})
+			publish(t, b, messaging.Message{ID: "evt-1", Topic: "overlap.done"})
+			<-started
+
+			long, cancelLong := context.WithTimeout(context.Background(), time.Minute)
+			defer cancelLong()
+			short, cancelShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancelShort()
+			first, second := long, short
+			if !longFirst {
+				first, second = short, long
+			}
+
+			firstDone := make(chan error, 1)
+			go func() { firstDone <- b.Close(first) }()
+			// The first call is waiting once a Subscribe is refused.
+			probeDeadline := time.Now().Add(5 * time.Second)
+			for {
+				err := b.Subscribe(context.Background(), messaging.Subscription{Queue: "overlap.probe", Topics: []string{"overlap.probe"}, Handler: failWith(nil)})
+				if fault.Is(err, messaging.ErrClosed) {
+					break
+				}
+				if time.Now().After(probeDeadline) {
+					t.Fatalf("Close never began; Subscribe error = %v", err)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			secondDone := make(chan error, 1)
+			go func() { secondDone <- b.Close(second) }()
+
+			for name, done := range map[string]chan error{"first": firstDone, "second": secondDone} {
+				select {
+				case err := <-done:
+					if !fault.Is(err, messaging.ErrShutdownTimeout) || !strings.Contains(err.Error(), "inFlight=1") {
+						t.Errorf("%s Close() error = %v, want code %d with inFlight=1", name, err, messaging.ErrShutdownTimeout.Number())
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("%s Close() did not return: the short deadline did not end the handlers", name)
+				}
+			}
+			close(release)
+			if err := b.Close(context.Background()); err != nil {
+				t.Errorf("Close() after both returned = %v, want nil", err)
+			}
+		})
 	}
 }
 

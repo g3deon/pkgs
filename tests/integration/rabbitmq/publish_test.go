@@ -209,3 +209,106 @@ func TestClose_ThenPublish(t *testing.T) {
 		t.Errorf("logs = %q, want messaging.broker.closed", logs.String())
 	}
 }
+
+// A vhost the user may not open: RabbitMQ's refusal names the user, which an error must not carry.
+func TestOpen_WrongVhost(t *testing.T) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		t.Fatalf("RABBITMQ_TEST_URL is not a URL: %v", err)
+	}
+	user := u.User.Username()
+	u.Path, u.RawPath = "/no-such-vhost", ""
+	logger, logs := jsonLogger()
+	cfg := testConfig(t, func(c *rabbitmq.Config) { c.URL = u.String() })
+
+	ctx, cancel := context.WithTimeout(t.Context(), callTimeout)
+	defer cancel()
+	b, err := rabbitmq.Open(ctx, cfg, logger)
+	if err == nil {
+		b.Close(ctx)
+		t.Fatal("Open() = nil error with a vhost the user cannot open")
+	}
+	if !fault.Is(err, messaging.ErrUnavailable) {
+		t.Fatalf("Open() error = %v, want ErrUnavailable", err)
+	}
+	if want := "vhost=no-such-vhost"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want the pair %s", err, want)
+	}
+	t.Logf("error = %q", err)
+	for what, text := range map[string]string{"error": err.Error(), "log line": logLine(err), "logs": logs.String()} {
+		if strings.Contains(text, user) {
+			t.Errorf("the %s names the user %q: %q", what, user, text)
+		}
+		if strings.Contains(text, "NOT_ALLOWED") {
+			t.Errorf("the %s carries the broker's text: %q", what, text)
+		}
+	}
+}
+
+// A queue that refuses what is published to it: the broker nacks, and Publish says so.
+func TestPublish_Nacked(t *testing.T) {
+	b := open(t, nil, nil)
+	ch := adminChannel(t)
+	queue := fmt.Sprintf("pkgs-test-%d-nack", exchangeCount.Add(1))
+	// A queue that holds no message and rejects what it is sent, instead of dropping the oldest.
+	if _, err := ch.QueueDeclare(queue, false, false, true, false, amqp.Table{"x-max-length": int32(0), "x-overflow": "reject-publish"}); err != nil {
+		t.Fatalf("declare the full queue: %v", err)
+	}
+	if err := ch.QueueBind(queue, "order.paid", b.exchange, false, nil); err != nil {
+		t.Fatalf("bind the full queue: %v", err)
+	}
+
+	err := b.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "order.paid"})
+	if !fault.Is(err, messaging.ErrPublish) {
+		t.Fatalf("Publish() error = %v, want ErrPublish", err)
+	}
+	for _, want := range []string{"topic=order.paid", "reason=nacked"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want the pair %s", err, want)
+		}
+	}
+}
+
+// A broker that completes the handshake and then goes silent: ctx must still end Open, since the
+// exchange declaration waits for an answer that never comes.
+func TestOpen_BrokerStallsAfterHandshake(t *testing.T) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		t.Fatalf("RABBITMQ_TEST_URL is not a URL: %v", err)
+	}
+	u.Host = newStallingProxy(t, u.Host).Addr()
+	cfg := testConfig(t, func(c *rabbitmq.Config) { c.URL = u.String() })
+
+	cases := []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		code fault.Code
+	}{
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(t.Context(), 300*time.Millisecond)
+		}, messaging.ErrTimeout},
+		{"cancel", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(300*time.Millisecond, cancel)
+			return ctx, cancel
+		}, messaging.ErrCanceled},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := c.ctx()
+			defer cancel()
+			start := time.Now()
+			b, err := rabbitmq.Open(ctx, cfg, discard())
+			if err == nil {
+				b.Close(ctx)
+				t.Fatal("Open() = nil error on a broker that went silent")
+			}
+			if !fault.Is(err, c.code) || !strings.Contains(err.Error(), "op=open") {
+				t.Errorf("Open() error = %v, want code %d with op=open", err, c.code.Number())
+			}
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Errorf("Open() took %v, want it to return soon after ctx ended", elapsed)
+			}
+		})
+	}
+}

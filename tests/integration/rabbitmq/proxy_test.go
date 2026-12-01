@@ -3,6 +3,8 @@
 package rabbitmq_test
 
 import (
+	"bufio"
+	"encoding/binary"
 	"io"
 	"net"
 	"sync"
@@ -13,8 +15,9 @@ import (
 // proxy forwards TCP connections to a target and can cut them, which is how the tests lose a
 // connection the way a network does: the server never says goodbye.
 type proxy struct {
-	ln net.Listener
-	wg sync.WaitGroup
+	ln    net.Listener
+	wg    sync.WaitGroup
+	stall bool // the broker's bytes stop after connection.open-ok: the handshake completes, nothing else
 
 	mu     sync.Mutex
 	closed bool // no new connection is accepted or kept
@@ -23,13 +26,19 @@ type proxy struct {
 
 // newProxy listens on a free local port and forwards to target ("host:port"). The cleanup stops it and
 // waits for every goroutine it started.
-func newProxy(t *testing.T, target string) *proxy {
+func newProxy(t *testing.T, target string) *proxy { return startProxy(t, target, false) }
+
+// newStallingProxy is a proxy to a broker that completes the AMQP handshake and then says nothing: it
+// forwards the broker's frames up to connection.open-ok and drops every one after it.
+func newStallingProxy(t *testing.T, target string) *proxy { return startProxy(t, target, true) }
+
+func startProxy(t *testing.T, target string, stall bool) *proxy {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	p := &proxy{ln: ln, conns: make(map[net.Conn]struct{})}
+	p := &proxy{ln: ln, stall: stall, conns: make(map[net.Conn]struct{})}
 	p.wg.Go(func() { p.accept(target) })
 	t.Cleanup(func() {
 		p.Close()
@@ -77,7 +86,11 @@ func (p *proxy) accept(target string) {
 			continue
 		}
 		p.wg.Go(func() { pipe(server, client) })
-		p.wg.Go(func() { pipe(client, server) })
+		if p.stall {
+			p.wg.Go(func() { pipeUntilOpenOK(client, server) })
+		} else {
+			p.wg.Go(func() { pipe(client, server) })
+		}
 	}
 }
 
@@ -101,4 +114,35 @@ func pipe(dst, src net.Conn) {
 	io.Copy(dst, src)
 	dst.Close()
 	src.Close()
+}
+
+// pipeUntilOpenOK copies the broker's frames to the client up to and including connection.open-ok
+// (class 10, method 41, on channel 0), then reads and drops everything, so the broker never blocks and
+// the client never hears from it again.
+func pipeUntilOpenOK(dst, src net.Conn) {
+	defer dst.Close()
+	defer src.Close()
+	r := bufio.NewReader(src)
+	stalled := false
+	for {
+		header := make([]byte, 7) // type, channel, size
+		if _, err := io.ReadFull(r, header); err != nil {
+			return
+		}
+		frame := make([]byte, 7+binary.BigEndian.Uint32(header[3:])+1) // payload and the frame-end octet
+		copy(frame, header)
+		if _, err := io.ReadFull(r, frame[7:]); err != nil {
+			return
+		}
+		if stalled {
+			continue
+		}
+		if _, err := dst.Write(frame); err != nil {
+			return
+		}
+		isMethod := header[0] == 1 && binary.BigEndian.Uint16(header[1:3]) == 0
+		if isMethod && binary.BigEndian.Uint16(frame[7:9]) == 10 && binary.BigEndian.Uint16(frame[9:11]) == 41 {
+			stalled = true
+		}
+	}
 }

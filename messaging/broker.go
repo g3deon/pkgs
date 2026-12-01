@@ -26,6 +26,7 @@ type Broker interface {
 	Publisher
 	Subscriber
 	// Close stops taking messages, waits for running handlers until ctx ends, then releases the
-	// connection.
+	// connection. When calls overlap, the earliest deadline ends the handlers and every overlapping
+	// call returns ErrShutdownTimeout if a handler was interrupted.
 	Close(ctx context.Context) error
 }

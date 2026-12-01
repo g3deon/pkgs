@@ -15,7 +15,8 @@ import (
 //
 // The checks run in this order: the message as messaging.PrepareMessage says (ErrInvalidMessage), ctx
 // (ErrCanceled or ErrTimeout, pair "op" "publish"), the broker's state (ErrClosed). When ctx ends while
-// the confirmation is awaited, the message may still reach the queues.
+// the confirmation is awaited, the message may still reach the queues. ctx is not consulted by a write
+// the broker's flow control (a memory alarm) holds back: that wait is bound only by the connection.
 func (b *Broker) Publish(ctx context.Context, msg messaging.Message) error {
 	msg, err := messaging.PrepareMessage(msg)
 	if err != nil {
