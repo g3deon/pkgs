@@ -11,23 +11,6 @@ import (
 	"go.g3deon.com/pkgs/messaging/messagingtest"
 )
 
-func ExampleRecorder() {
-	// A use case asks for a messaging.Publisher; its test gives it a Recorder and reads back what it sent.
-	payOrder := func(ctx context.Context, events messaging.Publisher, orderID string) error {
-		body := fmt.Sprintf(`{"orderID":%q}`, orderID)
-		return events.Publish(ctx, messaging.Message{ID: "evt-1", Topic: "order.paid", Body: []byte(body)})
-	}
-
-	var events messagingtest.Recorder
-	if err := payOrder(context.Background(), &events, "7"); err != nil {
-		fmt.Println(err)
-		return
-	}
-	sent := events.Messages()[0]
-	fmt.Println(sent.Topic, sent.ID, string(sent.Body))
-	// Output: order.paid evt-1 {"orderID":"7"}
-}
-
 func TestRecorder_Keeps(t *testing.T) {
 	t.Parallel()
 	var r messagingtest.Recorder

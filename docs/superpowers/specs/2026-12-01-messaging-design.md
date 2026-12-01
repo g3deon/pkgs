@@ -507,6 +507,11 @@ redeclared with other arguments fails with `ErrTopology`, naming the queue and w
   - Every other header with a string (or `[]byte`) value is kept. The broker's own bookkeeping
     (`x-death`, `x-first-death-*`, `x-last-death-*`) and non-text values are dropped, so a retry never
     carries them back.
+  - So a delivered message's `Headers` are exactly what the publisher set: `x-messaging-topic` and
+    `x-messaging-attempt` are consumed into `Topic` and `Attempt`, and no `x-messaging-*` key reaches a
+    handler. (A dead letter read through a driver's own means, such as the harness's `DeadLetters`, keeps
+    `x-messaging-topic`, `-attempt`, `-reason`, `-error` and `-queue`.) The conformance suite compares
+    the maps exactly, on every attempt.
 
 **Channels.**
 - **Publishing.** One channel in confirm mode serves every `Publish` (amqp091's channel is safe for

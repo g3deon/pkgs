@@ -25,14 +25,17 @@
 //	fmt.Println(sent.Topic, sent.ID, string(sent.Body))
 //	// Output: order.paid evt-1 {"orderID":"7"}
 //
-// Runnable example: tests/units/messaging/recorder_test.go.
+// Runnable example: tests/units/messaging/example_test.go.
 //
 // # RunConformance
 //
 // An implementation passes a function that builds a Harness: a broker made with the settings the subtest
 // asks for, and a way to read a queue's dead letters. The function registers its own cleanup with t
 // (Close, and removing what the broker declared), and the harness's DeadLetters must keep working after
-// Broker is closed. The suite calls it once per subtest, runs the subtests one after another, and gives
+// Broker is closed. The suite polls DeadLetters and reads it again after Close, so a read must not
+// consume: a RabbitMQ harness browses q.dlq and never gets and acks from it. Many subtests close the
+// broker themselves, to see their handlers' final counts, so the cleanup's Close is a second Close and
+// must expect nil. The suite calls it once per subtest, runs the subtests one after another, and gives
 // each its own queue and topic names (conf-<8 random hex>.<purpose> and conf-<8 random hex>.<event>ed),
 // so one shared broker serves them all. While waiting for Close to begin, a few subtests also subscribe
 // to throwaway queues named conf-<hex>.probe<n>, which no one publishes to.
@@ -55,17 +58,18 @@
 //
 // The subtests, by name:
 //
-//   - RoundTrip: the handler sees the published ID, topic, body and header, and Attempt 1.
+//   - RoundTrip: the handler sees the published ID, topic and body, Attempt 1, and exactly the headers
+//     the publisher set (no x-messaging-* key).
 //   - GeneratedID: a message published without an ID arrives with 32 lowercase hex characters.
 //   - PublishIgnoresAttempt: a message published with Attempt 7 reaches the handler with Attempt 1.
 //   - FanOut: two queues on one topic each get the message once.
 //   - OnlySubscribedTopics: a queue gets only the topics it subscribed to.
 //   - PublishWithoutSubscriber: Publish to a topic nobody subscribed to returns nil.
 //   - EachMessageOnceWithoutFailures: 100 messages are each handled exactly once.
-//   - RetryThenSuccess: a handler that fails twice sees attempts 1, 2, 3 with the same ID, after the
-//     delays, and nothing is dead-lettered.
+//   - RetryThenSuccess: a handler that fails twice sees attempts 1, 2, 3 with the same ID and exactly
+//     the published headers every time, after the delays, and nothing is dead-lettered.
 //   - RetryStaysInItsQueue: a retry goes back to the failing queue only, not to every queue bound to
-//     the topic.
+//     the topic (checked with Concurrency 1 and a marker message published after the retry).
 //   - ExhaustedDeadLetter: three failures give one dead letter with Attempt 3, HeaderReason
 //     "exhausted", HeaderError the number of the last error's code, HeaderQueue the queue, and the
 //     original body and headers.
@@ -80,10 +84,12 @@
 //     can.
 //   - SubscribeContextOnlyBoundsDeclaration: cancelling Subscribe's context after it returns does not
 //     stop consumption.
-//   - CloseWaitsForHandlers: Close returns only after a running handler has returned.
+//   - CloseWaitsForHandlers: Close returns only after a running handler has returned, and the handler's
+//     context does not end while Close waits.
 //   - CloseLetsHandlersPublish: during Close, a running handler's Publish returns nil.
-//   - CloseDeadline: when Close's context ends first, Close returns ErrShutdownTimeout and the handler's
-//     context is canceled.
+//   - CloseDeadline: when Close's context ends first, Close returns ErrShutdownTimeout wrapping
+//     context.DeadlineExceeded, the handler's context is canceled, Publish and Subscribe return
+//     ErrClosed and a second Close returns nil.
 //   - ClosedBroker: after Close, Publish and Subscribe return ErrClosed and a second Close returns nil.
 //   - SubscribeWhileClosing: while Close waits, Subscribe returns ErrClosed and Publish returns nil.
 //   - InvalidMessage, InvalidSubscription: the validation faults, and one queue subscribed twice.

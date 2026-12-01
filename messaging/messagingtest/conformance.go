@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +19,11 @@ import (
 // Harness is what RunConformance needs from an implementation.
 type Harness struct {
 	Broker messaging.Broker
-	// DeadLetters returns every message dead-lettered from queue so far, oldest first. It must keep
-	// working after Broker is closed.
+	// DeadLetters returns every message dead-lettered from queue so far, oldest first. The suite polls
+	// it until a dead letter shows up and reads it again after Broker is closed, so a read must not
+	// consume: a RabbitMQ harness browses q.dlq (a get it nacks back with requeue, or a copy it keeps),
+	// it never gets and acks, or the next read would find the queue empty. It must keep working after
+	// Broker is closed.
 	DeadLetters func(ctx context.Context, queue string) ([]messaging.Message, error)
 }
 
@@ -32,7 +36,9 @@ type subtest struct {
 
 // RunConformance runs the semantics every Broker must keep; the package documentation lists them.
 // newHarness is called once per subtest with the settings that subtest needs. It returns a fresh broker
-// and registers its own cleanup with t: Close, and removing what it declared.
+// and registers its own cleanup with t: Close, and removing what it declared. Many subtests close the
+// broker themselves to see its handlers' final counts, so the cleanup's Close is a second Close, which
+// must return nil: the cleanup expects nil and fails the test otherwise.
 func RunConformance(t *testing.T, newHarness func(t *testing.T, cfg messaging.Config) Harness) {
 	t.Helper()
 	for _, st := range subtests {
@@ -72,7 +78,7 @@ var subtests = []subtest{
 	{name: "PublishWithoutSubscriber", run: testPublishWithoutSubscriber},
 	{name: "EachMessageOnceWithoutFailures", run: testEachMessageOnce},
 	{name: "RetryThenSuccess", run: testRetryThenSuccess},
-	{name: "RetryStaysInItsQueue", run: testRetryStaysInItsQueue},
+	{name: "RetryStaysInItsQueue", cfg: func(cfg *messaging.Config) { cfg.Concurrency = 1 }, run: testRetryStaysInItsQueue},
 	{name: "ExhaustedDeadLetter", run: testExhaustedDeadLetter},
 	{name: "PermanentDeadLetter", run: testPermanentDeadLetter},
 	{name: "InvalidArgumentDeadLetter", run: testInvalidArgumentDeadLetter},
@@ -96,17 +102,22 @@ func testRoundTrip(c *conf) {
 	var p probe
 	c.subscribe(queue, []string{topic}, p.handler(nil))
 
-	c.publish(messaging.Message{ID: "id-1", Topic: topic, Body: []byte("hello"), Headers: map[string]string{"x-correlation-id": "c1"}})
+	c.publish(messaging.Message{ID: "id-1", Topic: topic, Body: []byte("hello"), Headers: publishedHeaders()})
 	eventually(c.t, "the message to be handled", func() bool { return p.count() >= 1 })
 
 	got := p.snapshot()[0].msg
 	if got.ID != "id-1" || got.Topic != topic || string(got.Body) != "hello" || got.Attempt != 1 {
 		c.t.Errorf("handler saw %+v, want ID id-1, topic %s, body hello, attempt 1", got, topic)
 	}
-	if got.Headers["x-correlation-id"] != "c1" {
-		c.t.Errorf("handler saw headers %v, want x-correlation-id=c1", got.Headers)
+	// Exactly what the publisher set: the broker consumes the package's own x-messaging-* headers.
+	if !maps.Equal(got.Headers, publishedHeaders()) {
+		c.t.Errorf("handler saw headers %v, want exactly %v", got.Headers, publishedHeaders())
 	}
 }
+
+// publishedHeaders is the header set of the messages that check what a delivery's headers are. Each
+// call returns a new map, so a subtest never compares a map with the one it published.
+func publishedHeaders() map[string]string { return map[string]string{"x-correlation-id": "c1"} }
 
 func testGeneratedID(c *conf) {
 	queue, topic := c.n.queue("generated"), c.n.topic("creat")
@@ -231,7 +242,7 @@ func testRetryThenSuccess(c *conf) {
 		return nil
 	}))
 
-	c.publish(messaging.Message{ID: "id-1", Topic: topic})
+	c.publish(messaging.Message{ID: "id-1", Topic: topic, Headers: publishedHeaders()})
 	eventually(c.t, "the third attempt to finish", func() bool { return p.finished() >= 3 })
 	c.closeBroker()
 
@@ -245,6 +256,10 @@ func testRetryThenSuccess(c *conf) {
 	for i, cl := range calls {
 		if cl.msg.ID != "id-1" {
 			c.t.Errorf("attempt %d saw ID %q, want id-1 every time", i+1, cl.msg.ID)
+		}
+		// A retry carries no header the broker added for the attempt, the topic or a death.
+		if !maps.Equal(cl.msg.Headers, publishedHeaders()) {
+			c.t.Errorf("attempt %d saw headers %v, want exactly %v", i+1, cl.msg.Headers, publishedHeaders())
 		}
 	}
 	// From the failing handler's return to the next attempt's start, at least 80% of the step: a
@@ -284,14 +299,21 @@ func testRetryStaysInItsQueue(c *conf) {
 	c.subscribe(c.n.queue("b"), []string{topic}, b.handler(nil))
 
 	c.publish(messaging.Message{ID: "id-1", Topic: topic})
-	// A's second attempt is the retry; a retry fanned out again would have reached B by now, or is
-	// handled before Close returns.
 	eventually(c.t, "queue a's second attempt to finish", func() bool { return a.finished() >= 2 })
-	eventually(c.t, "queue b to handle the message", func() bool { return b.count() >= 1 })
+
+	// B has one handler (Concurrency 1) and takes its queue in order, so a copy of the retry fanned out
+	// to B before the marker is queued ahead of it and is handled before it: once B has handled the
+	// marker, B has seen every copy that was queued before it. A broker that reorders weakens this check
+	// (a late copy may slip past the marker) but never makes it fail on a correct one.
+	c.publish(messaging.Message{ID: "marker", Topic: topic})
+	eventually(c.t, "queue b to handle the marker", func() bool { return b.countID("marker") >= 1 })
 	c.closeBroker()
 
-	if a.count() != 2 || b.count() != 1 {
-		c.t.Errorf("handled %d times in queue a and %d in queue b, want 2 and 1: a retry belongs to its own queue", a.count(), b.count())
+	if got := b.countID("id-1"); got != 1 {
+		c.t.Errorf("queue b handled id-1 %d times, want once: a retry belongs to its own queue", got)
+	}
+	if got := a.countID("id-1"); got != 2 {
+		c.t.Errorf("queue a handled id-1 %d times, want twice", got)
 	}
 }
 
@@ -509,10 +531,19 @@ func (b *blocker) signal() {
 func testCloseWaitsForHandlers(c *conf) {
 	queue, topic := c.n.queue("drain"), c.n.topic("creat")
 	b := newBlocker(c)
-	var returned atomic.Bool
-	c.subscribe(queue, []string{topic}, func(context.Context, messaging.Message) error {
+	var returned, canceledEarly atomic.Bool
+	c.subscribe(queue, []string{topic}, func(ctx context.Context, _ messaging.Message) error {
 		b.signal()
-		<-b.gate.open
+		select {
+		case <-b.gate.open:
+		case <-ctx.Done():
+			// Close may cancel the handlers only when its own deadline passes, which this test never reaches.
+			canceledEarly.Store(true)
+			return ctx.Err()
+		}
+		// Some work after the gate, so a Close that returns as soon as the gate opens, or a little late
+		// without waiting, still returns before the handler has.
+		time.Sleep(50 * time.Millisecond)
 		returned.Store(true)
 		return nil
 	})
@@ -520,8 +551,9 @@ func testCloseWaitsForHandlers(c *conf) {
 	receive(c.t, "the handler to start", b.started, pollCap)
 
 	closed := c.closeAsync(callTimeout)
+	c.waitClosing()
 	// A Close that returns while a handler runs fails at once, and one that waits passes this window;
-	// the window is not a wait for anything to happen.
+	// the window starts once Close has begun, and is not a wait for anything to happen.
 	select {
 	case err := <-closed:
 		c.t.Fatalf("Close() returned %v while a handler was running", err)
@@ -534,6 +566,9 @@ func testCloseWaitsForHandlers(c *conf) {
 	}
 	if !returned.Load() {
 		c.t.Error("Close() returned before the handler did")
+	}
+	if canceledEarly.Load() {
+		c.t.Error("the handler's context ended while Close waited: it may end only at Close's deadline")
 	}
 }
 
@@ -590,11 +625,23 @@ func testCloseDeadline(c *conf) {
 	if !fault.Is(err, messaging.ErrShutdownTimeout) {
 		c.t.Errorf("Close() error = %v, want code %d", err, messaging.ErrShutdownTimeout.Number())
 	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		c.t.Errorf("Close() error = %v, want it to wrap context.DeadlineExceeded", err)
+	}
 	receive(c.t, "the handler's context to end after the deadline", ctxEnded, time.Second)
+	// A Close that gave up is a closed broker, though a handler still runs.
+	c.expectClosed()
 }
 
 func testClosedBroker(c *conf) {
 	c.closeBroker()
+	c.expectClosed()
+}
+
+// expectClosed checks a broker whose Close has returned: Publish and Subscribe refuse, a second Close
+// is nil.
+func (c *conf) expectClosed() {
+	c.t.Helper()
 	sub := messaging.Subscription{
 		Queue:   c.n.queue("late"),
 		Topics:  []string{c.n.topic("creat")},

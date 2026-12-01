@@ -43,7 +43,8 @@ const (
 )
 
 // Message is one event. On Publish, ID, Topic, Body and Headers are the caller's; on delivery, Attempt
-// says which try this is.
+// says which try this is, and Headers are exactly what the publisher set: the package's own
+// x-messaging- headers are consumed by the broker and never reach a handler.
 type Message struct {
 	ID      string            // unique per event, what consumers deduplicate on; Publish fills an empty one
 	Topic   string            // the event's name, <thing>.<verb>ed ("order.paid")

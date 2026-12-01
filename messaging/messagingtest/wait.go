@@ -138,6 +138,17 @@ func (p *probe) finished() int {
 	return n
 }
 
+// countID is how many runs saw a message with this ID.
+func (p *probe) countID(id string) int {
+	n := 0
+	for _, c := range p.snapshot() {
+		if c.msg.ID == id {
+			n++
+		}
+	}
+	return n
+}
+
 func (p *probe) snapshot() []call {
 	p.mu.Lock()
 	defer p.mu.Unlock()

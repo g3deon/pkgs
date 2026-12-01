@@ -73,8 +73,11 @@
 // text, never the message or its pairs) and HeaderQueue ("x-messaging-queue"). A published message may
 // not set a header whose key starts with "x-messaging-", is "x-death" or starts with "x-first-death-"
 // or "x-last-death-", in any case: RabbitMQ writes the last three itself and a delivery drops them,
-// so memory and RabbitMQ give a handler the same headers. Publish ignores Message.Attempt (the broker
-// numbers the attempts), and a delivery's is 1 or more.
+// so memory and RabbitMQ give a handler the same headers. A delivered message's Headers are exactly
+// what the publisher set: the broker consumes HeaderTopic and HeaderAttempt (into Topic and Attempt)
+// and a handler never sees an "x-messaging-" key. Only a dead letter, read through a driver's own
+// means, keeps them, with HeaderReason, HeaderError and HeaderQueue. Publish ignores Message.Attempt
+// (the broker numbers the attempts), and a delivery's is 1 or more.
 //
 // # Handlers
 //
