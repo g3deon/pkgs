@@ -103,10 +103,16 @@ func (m *mover) send(ctx context.Context, key string, msg messaging.Message) err
 			return err
 		}
 	}
-	// Nothing from an earlier move may be taken for this one's return.
+	// Nothing from an earlier move may be taken for this one's return. A closed returns channel is not
+	// an empty one: amqp091-go v1.17.0 marks a channel closed before it closes its NotifyReturn
+	// channels, so the channel can close after the IsClosed check above, and a read of a closed channel
+	// never blocks, so it would spin here forever with the mutex held.
 	for drained := false; !drained; {
 		select {
-		case <-m.returns:
+		case _, ok := <-m.returns:
+			if !ok {
+				return m.closedChannel()
+			}
 		default:
 			drained = true
 		}
@@ -126,9 +132,21 @@ func (m *mover) send(ctx context.Context, key string, msg messaging.Message) err
 		return errNacked
 	}
 	select {
-	case <-m.returns:
+	case _, ok := <-m.returns:
+		if !ok {
+			// Closed, not returned: the channel went down after the confirmation, and nothing says
+			// whether the move was routed. The caller gives the delivery back, which may leave a copy.
+			return m.closedChannel()
+		}
 		return errUnroutable
 	default:
 		return nil
 	}
+}
+
+// closedChannel discards the channel whose returns closed under a move and is the move's failure. The
+// mutex is held.
+func (m *mover) closedChannel() error {
+	m.discard()
+	return m.b.unavailable(amqp.ErrClosed)
 }

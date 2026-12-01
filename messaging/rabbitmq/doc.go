@@ -43,7 +43,9 @@
 //     not allowed", "no access to this vhost" (also a vhost that does not exist), "no shared
 //     authentication mechanism" and "refused by the broker".
 //   - An exchange that exists with other arguments is messaging.ErrTopology with the pair "exchange",
-//     wrapping the broker's PRECONDITION_FAILED.
+//     wrapping the fixed reason "topology conflict". A refusal of the broker's is never wrapped as it
+//     wrote it: the reasons are "topology conflict" (PRECONDITION_FAILED), "access refused" and
+//     "not found", and "refused by the broker" for any other.
 //
 // The URL, the user and the password never appear in an error or a log line. Open logs
 // "messaging.broker.opened" (info) with host and exchange, and Close "messaging.broker.closed" with the
@@ -69,12 +71,15 @@
 //
 //	queue           arguments
 //	--------------  -----------------------------------------------------------------------------
-//	q.dlq           x-queue-type=quorum
+//	q.dlq           x-queue-type=quorum, x-delivery-limit=-1 (unlimited)
 //	q.retry.<delay> x-queue-type=quorum, x-message-ttl=<ms>, x-dead-letter-exchange="",
 //	                x-dead-letter-routing-key=q, x-dead-letter-strategy=at-least-once,
 //	                x-overflow=reject-publish
 //	q               x-queue-type=quorum, x-dead-letter-exchange="",
 //	                x-dead-letter-routing-key=q.dlq, x-delivery-limit=20
+//
+// q.dlq has no delivery limit, so an operator who reads dead letters with a get and a reject with
+// requeue any number of times never has the broker drop a parked message.
 //
 // There is one delay queue per distinct delay of RetryDelays, named q.retry.<n>s for a whole number of
 // seconds and q.retry.<n>ms otherwise (q.retry.1s, q.retry.600s, q.retry.100ms).
@@ -106,8 +111,8 @@
 // messaging.ErrTimeout, pair "op" "subscribe"). It declares the topology above, in that order, and
 // starts Concurrency workers behind a consumer with a prefetch of Concurrency, so the broker never hands
 // the process more messages than it can run at once. A queue that exists with other arguments, or a
-// refusal of the exchange, is messaging.ErrTopology with the pair "queue" (or "exchange"), wrapping the
-// broker's PRECONDITION_FAILED. A Subscribe that fails after Close began is messaging.ErrClosed. ctx
+// refusal of the exchange, is messaging.ErrTopology with the pair "queue" (or "exchange"), wrapping a
+// fixed reason as Open's are ("topology conflict" for PRECONDITION_FAILED), never the broker's text. A Subscribe that fails after Close began is messaging.ErrClosed. ctx
 // bounds only the declaration: the workers run until Close. The driver adds bindings and never removes
 // them: dropping a topic from the code leaves its binding until an operator removes it, and changing
 // RetryDelays leaves the old delay queues, which empty themselves, until an operator deletes them.
@@ -144,12 +149,15 @@
 // Close moves the broker through two states. While closing, Subscribe returns messaging.ErrClosed and
 // Publish is still accepted (a running handler may publish a follow-up event); the consumers are
 // cancelled and the deliveries already prefetched but not started go back to their queues with nack and
-// requeue, uncounted. Close waits for the running handlers, whose handler contexts end only if Close's
-// ctx does first. When the handlers have returned, the broker is closed: Publish and Subscribe return
-// messaging.ErrClosed and the connection is released; Close returns nil. When ctx ends first, the
-// handlers' contexts are cancelled, the connection is released, and Close returns
-// messaging.ErrShutdownTimeout wrapping ctx's error with the pair "inFlight" (the handlers still
-// running); with none running, an ended ctx is no failure and Close returns nil. RabbitMQ redelivers
+// requeue, uncounted. A delivery is in flight from the moment a worker receives it to its last
+// acknowledgement, nack or reject: its handler, its move to a delay queue or q.dlq and the
+// acknowledgement after it, or the nack of one given back. Close waits for every delivery in flight,
+// whose handler contexts end only if Close's ctx does first. When they have finished, the broker is
+// closed: Publish and Subscribe return messaging.ErrClosed and the connection is released; Close
+// returns nil. When ctx ends first, the handlers' contexts are cancelled, the connection is released,
+// and Close returns messaging.ErrShutdownTimeout wrapping ctx's error with the pair "inFlight" (the
+// deliveries still in flight); with none in flight, an ended ctx is no failure and Close returns nil,
+// and it never returns nil while a worker still holds a delivery. RabbitMQ redelivers
 // what was left unacknowledged, and the late acknowledgement of a handler that ignored its context is
 // lost and logged. Close calls that overlap: the earliest deadline ends the handlers, and every call
 // that overlaps returns messaging.ErrShutdownTimeout if any handler was interrupted (the same fault,

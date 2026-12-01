@@ -14,8 +14,9 @@
 //   - A failed handler is retried in its own queue after the step's delay, with Attempt+1, and then
 //     dead-lettered as messaging's documentation says. DeadLetters gives a queue's dead letters, as
 //     copies.
-//   - Close stops delivering, waits for running handlers until its context ends, and cancels their
-//     contexts when it does (ErrShutdownTimeout). While it waits, Subscribe is refused and Publish is
+//   - Close stops delivering, waits for the deliveries in flight (taken by a worker and not yet settled:
+//     the handler and what follows it) until its context ends, and cancels the handlers' contexts when
+//     it does (ErrShutdownTimeout). While it waits, Subscribe is refused and Publish is
 //     accepted (a running handler may publish a follow-up), though nothing more is delivered. When
 //     Close calls overlap, the earliest deadline ends the handlers and every overlapping call returns
 //     ErrShutdownTimeout if a handler was interrupted, whichever deadline it was.

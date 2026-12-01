@@ -142,13 +142,15 @@ func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) erro
 	return nil
 }
 
-// Close stops delivering, waits for running handlers until ctx ends, and releases the workers.
+// Close stops delivering, waits for the deliveries in flight until ctx ends, and releases the workers.
+// A delivery is in flight from the moment a worker takes it to the end of its settlement (the handler,
+// then its retry, dead letter or give-back), and Close never returns nil while one is.
 //
 //   - Closing: Subscribe is refused (ErrClosed), Publish is accepted and dropped, and what is queued or
 //     waiting for a retry is dropped: this is a process's memory, so a test calls Wait first.
 //   - If ctx ends before the handlers have returned, their contexts are canceled and Close returns
-//     ErrShutdownTimeout with the pair "inFlight". A handler that ignores its context runs on; the
-//     delivery is dropped when it returns.
+//     ErrShutdownTimeout with the pair "inFlight" (the deliveries in flight). A handler that ignores
+//     its context runs on; the delivery is dropped when it returns.
 //   - Closes that overlap: the earliest deadline ends the handlers, and every Close call that overlaps
 //     returns ErrShutdownTimeout (the same fault, wrapping the context error of the call whose deadline
 //     it was) if any handler was interrupted, also one whose own ctx has not ended. A call never returns

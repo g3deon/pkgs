@@ -60,7 +60,7 @@ type Broker struct {
 	stop     context.Context
 	stopFunc context.CancelFunc
 	workers  sync.WaitGroup
-	running  atomic.Int64 // handlers running now
+	inFlight atomic.Int64 // deliveries a worker holds: from its receipt to its last ack, nack or reject
 
 	mu    sync.Mutex
 	state state
@@ -146,15 +146,19 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Broker, error)
 	return b, nil
 }
 
-// Close stops taking messages, waits for running handlers until ctx ends, and releases the connection.
+// Close stops taking messages, waits for the deliveries in flight until ctx ends, and releases the
+// connection.
 //
 //   - Closing: Subscribe is refused (ErrClosed) and Publish is still accepted, since a running handler
 //     may publish a follow-up event. The consumers are canceled, and the deliveries already prefetched
 //     but not started go back to their queues, uncounted.
-//   - Handlers that are running finish, and their moves and acknowledgements are sent as usual. Their
-//     contexts end only if ctx does first.
+//   - A delivery is in flight from the moment a worker receives it to its last acknowledgement, nack
+//     or reject: its handler, its move to a delay queue or the dead-letter queue and the acknowledgement
+//     after it, or the nack of one given back. Close waits for every delivery in flight, and their
+//     handlers' contexts end only if ctx does first.
 //   - If ctx ends before they have returned, their contexts are canceled, the connection is released and
-//     Close returns ErrShutdownTimeout wrapping ctx's error, with the pair "inFlight". RabbitMQ
+//     Close returns ErrShutdownTimeout wrapping ctx's error, with the pair "inFlight" (the deliveries in
+//     flight; with none, an ended ctx is no failure, and Close never returns nil while one is). RabbitMQ
 //     redelivers what was left unacknowledged; a handler that ignores its context runs on, and its late
 //     acknowledgement is lost and logged (messaging.message.ackFailed).
 //   - Closes that overlap: the earliest deadline ends the handlers, and every Close call that overlaps
@@ -238,15 +242,14 @@ func (b *Broker) joinClose(ctx context.Context, done <-chan struct{}) error {
 	return b.cutErr
 }
 
-// cutHandlers is what a Close deadline does: cancel the handlers' contexts and, if any was running,
-// record ErrShutdownTimeout for every Close call to return. Only the first deadline records. With no
-// handler running there is nothing the deadline cut short: the workers are leaving, and what they have
-// not acknowledged the broker redelivers.
+// cutHandlers is what a Close deadline does: cancel the handlers' contexts and, if any delivery is in
+// flight, record ErrShutdownTimeout for every Close call to return. Only the first deadline records.
+// With none in flight there is nothing the deadline cut short: the workers are idle or leaving.
 func (b *Broker) cutHandlers(ctx context.Context) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.stopFunc()
-	if inFlight := b.running.Load(); inFlight > 0 && b.cutErr == nil {
+	if inFlight := b.inFlight.Load(); inFlight > 0 && b.cutErr == nil {
 		b.cutErr = fault.Wrap(ctx.Err(), messaging.ErrShutdownTimeout, "inFlight", inFlight)
 		close(b.cut)
 	}
@@ -356,10 +359,7 @@ func (b *Broker) declare(conn *amqp.Connection) (*amqp.Channel, error) {
 	if err := pub.ExchangeDeclare(b.cfg.Exchange, amqp.ExchangeTopic, true, false, false, false, nil); err != nil {
 		// The broker answered with a refusal (the exchange exists with another type, or the user may not
 		// declare it); anything else is the connection.
-		if amqpErr := (*amqp.Error)(nil); errors.As(err, &amqpErr) && amqpErr.Server {
-			return nil, fault.Wrap(err, messaging.ErrTopology, "exchange", b.cfg.Exchange)
-		}
-		return nil, b.unavailable(err)
+		return nil, b.topologyError(err, "exchange", b.cfg.Exchange)
 	}
 	if err := pub.Confirm(false); err != nil {
 		return nil, b.unavailable(err)

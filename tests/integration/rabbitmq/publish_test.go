@@ -87,6 +87,14 @@ func TestOpen_ExchangeConflict(t *testing.T) {
 	if want := "exchange=" + exchange; !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %q, want the pair %s", err, want)
 	}
+	if !strings.Contains(err.Error(), "topology conflict") {
+		t.Errorf("error = %q, want the fixed reason \"topology conflict\"", err)
+	}
+	for _, text := range []string{"PRECONDITION_FAILED", "inequivalent", "received the value", "vhost"} {
+		if strings.Contains(err.Error(), text) || strings.Contains(logLine(err), text) {
+			t.Errorf("error or log line holds the broker's text %q: %q", text, err)
+		}
+	}
 }
 
 func TestPublish_WireFormat(t *testing.T) {

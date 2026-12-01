@@ -90,6 +90,11 @@ the task named in brackets.
     benchmarks keeps `just bench-readme` working without a broker. For the RabbitMQ rows to reach the
     README, `bench-readme` must start a broker the way it starts PostgreSQL; the handoff gives the lines.
     [Task 8]
+15. **`q.dlq` has no delivery limit.** Default: **declared with `x-delivery-limit=-1`.** An operator reads
+    dead letters with get and reject-with-requeue, and each requeue counts toward a limit of 20, after
+    which the broker drops a message with no DLX on `q.dlq`. Probed on 4.3.4 (2026-12-01): a quorum
+    queue accepts `-1`, and a message rejected with requeue 30 times stays. The cost is that a poison
+    message an operator keeps requeueing is never dropped by the broker. [Task 6]
 
 ## Intent
 
@@ -438,9 +443,13 @@ never reaches an error.
      may publish a follow-up event, and a broker cannot tell a handler's `Publish` from anyone else's.
   2. Stop taking deliveries. RabbitMQ cancels its consumers and gives back the deliveries it prefetched
      but did not start, uncounted (`nack` with requeue).
-  3. Wait for running handlers.
+  3. Wait for the deliveries in flight. A delivery is **in flight** from the moment a worker receives it
+     to its last acknowledgement, nack or reject: the handler, the move to a delay queue or the
+     dead-letter queue and the ack after it, or the nack of a delivery given back. `Close` waits for
+     all of them, and never returns nil while a worker still holds one. Memory counts the same way: from
+     the take to the end of the settlement.
   4. If ctx ends first: cancel the handlers' contexts and go to step 5. `Close` then returns
-     `fault.Wrap(ctx.Err(), ErrShutdownTimeout, "inFlight", n)`. RabbitMQ redelivers any delivery left
+     `fault.Wrap(ctx.Err(), ErrShutdownTimeout, "inFlight", n)`, n being the deliveries in flight. RabbitMQ redelivers any delivery left
      unacked. A handler that ignores its context runs on, and its late ack is lost and logged.
   5. **Closed.** `Publish` and `Subscribe` return `ErrClosed`, and the publisher and the connection are
      released. A `Close` that does not overlap one in progress, made after the first returned, returns
@@ -489,14 +498,16 @@ at-least-once dead-lettering.
 
 | Name | Arguments | Why |
 |---|---|---|
-| `q.dlq` | `x-queue-type=quorum` | Parked messages; no TTL, an operator empties it |
+| `q.dlq` | `x-queue-type=quorum`, `x-delivery-limit=-1` | Parked messages; no TTL, an operator empties it. No delivery limit (probed on 4.3.4, 2026-12-01: a quorum queue accepts -1, and a message rejected with requeue 30 times stays; with 20 it is gone), so an operator who reads dead letters with get and reject-requeue never has one dropped at the 21st |
 | `q.retry.<delay>` (one per distinct delay, `<delay>` as `<n>s` when a whole number of seconds, else `<n>ms`: `q.retry.1s`, `q.retry.600s`, `q.retry.100ms`) | `x-queue-type=quorum`, `x-message-ttl=<ms>`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish` | Expiry sends the message back to `q` alone, through the default exchange. At-least-once dead-lettering needs `reject-publish`, or it falls back to at-most-once (RabbitMQ's quorum-queue guide) |
 | `q` | `x-queue-type=quorum`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q.dlq`, `x-delivery-limit=20` | A message redelivered 20 times without an ack (crash loops) goes to `q.dlq` with the broker's `x-death`, not dropped. 20 is RabbitMQ 4's default, set explicitly so the behavior does not depend on the server's |
 
 The bindings are `q` to `Exchange`, with each topic as the routing key. Changing `RetryDelays` makes
 new delay queues; the old ones empty themselves and stay until an operator deletes them. A queue
-redeclared with other arguments fails with `ErrTopology`, naming the queue and wrapping the broker's
-`PRECONDITION_FAILED`.
+redeclared with other arguments fails with `ErrTopology`, naming the queue and wrapping the fixed reason
+"topology conflict" (the broker's `PRECONDITION_FAILED`). The driver never wraps a broker refusal's own
+text, which may name the user: the reasons are "topology conflict", "access refused", "not found" and
+"refused by the broker".
 
 **On the wire.**
 

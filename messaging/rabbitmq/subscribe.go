@@ -32,8 +32,8 @@ type subscription struct {
 // (ErrInvalidSubscription), the broker's state (ErrClosed, pair "op" "subscribe"), a queue already
 // subscribed on this broker (ErrInvalidSubscription, "field" "Queue", "reason" "already subscribed"),
 // then ctx (ErrCanceled or ErrTimeout, pair "op" "subscribe"). A queue that exists with other
-// arguments is ErrTopology with the pair "queue", wrapping the broker's PRECONDITION_FAILED. A Subscribe
-// that fails after Close began is ErrClosed.
+// arguments is ErrTopology with the pair "queue", wrapping the fixed reason "topology conflict" (never
+// the broker's own text). A Subscribe that fails after Close began is ErrClosed.
 func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) error {
 	if err := sub.Validate(); err != nil {
 		return err
@@ -55,18 +55,22 @@ func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) erro
 	b.mu.Unlock()
 
 	s, err := b.start(ctx, sub)
+	var unused *subscription // channels to close once the lock is released: closing is a round trip
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if err == nil && b.state != open {
 		// Close began while the queue was declared: no worker starts, and Close does not wait for one.
-		s.release()
+		unused = s
 		err = fault.New(messaging.ErrClosed, "op", "subscribe")
 	}
 	if err != nil {
 		delete(b.subs, sub.Queue)
 		if b.state != open {
 			// A connection Close just released is the broker's closing, not an outage.
-			return fault.New(messaging.ErrClosed, "op", "subscribe")
+			err = fault.New(messaging.ErrClosed, "op", "subscribe")
+		}
+		b.mu.Unlock()
+		if unused != nil {
+			unused.release()
 		}
 		return err
 	}
@@ -76,6 +80,7 @@ func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) erro
 	for range b.cfg.Concurrency {
 		go s.work()
 	}
+	b.mu.Unlock()
 	return nil
 }
 
@@ -151,9 +156,13 @@ func (s *subscription) work() {
 	}
 }
 
-// handle runs one delivery and carries out what messaging.Process decided.
+// handle runs one delivery and carries out what messaging.Process decided. The delivery is in flight
+// from here to the return: the handler, the move and the acknowledgement, or the nack of a delivery
+// given back. So a Close whose deadline ends while a worker still holds a delivery never returns nil.
 func (s *subscription) handle(d amqp.Delivery) {
 	b := s.b
+	b.inFlight.Add(1)
+	defer b.inFlight.Add(-1)
 	msg := fromDelivery(d)
 	if s.closed.Load() {
 		// Taken from the broker and not started: give it back, uncounted, for another replica.
@@ -161,9 +170,7 @@ func (s *subscription) handle(d amqp.Delivery) {
 		return
 	}
 
-	b.running.Add(1)
 	out := messaging.Process(b.stop, b.cfg.Config, s.sub, msg)
-	b.running.Add(-1)
 
 	// A delivery whose channel closed while the handler ran was already requeued by the broker: moving
 	// or acknowledging it now would leave two live copies.

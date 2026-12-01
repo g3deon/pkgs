@@ -5,6 +5,7 @@ package rabbitmq_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 	"sync"
@@ -27,6 +28,19 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("gave up waiting for %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// receive waits up to 15 s for a value on ch and fails the test with what it waited for, so a
+// regression ends a run with a message and not at go test's timeout.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(15 * time.Second):
+		t.Fatalf("gave up waiting for %s", what)
+		panic("unreachable")
 	}
 }
 
@@ -286,7 +300,7 @@ func TestClose_DeadlineRedelivers(t *testing.T) {
 	if err := a.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.created"}); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
-	<-started
+	receive(t, started, "the handler to start")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
@@ -327,7 +341,10 @@ func waitClosing(t *testing.T, b testBroker, queue string) {
 	})
 }
 
-func TestClose_PrefetchedGoBack(t *testing.T) {
+// With a prefetch of one, only the running handler's message is out of the queue: Close lets it finish
+// and the other two never leave the queue. (The test for a delivery already prefetched and given back
+// is TestClose_PrefetchedNackedBack.)
+func TestClose_RunningFinishesAndTheRestStaysQueued(t *testing.T) {
 	const queue = "sub.prefetch"
 	deleteQueues(t, queue)
 	a := open(t, func(c *rabbitmq.Config) { c.Concurrency = 1; c.HandlerTimeout = 30 * time.Second }, nil)
@@ -349,7 +366,7 @@ func TestClose_PrefetchedGoBack(t *testing.T) {
 			t.Fatalf("Publish() error = %v", err)
 		}
 	}
-	<-started
+	receive(t, started, "the handler to start")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -357,7 +374,7 @@ func TestClose_PrefetchedGoBack(t *testing.T) {
 	go func() { closed <- a.Close(ctx) }()
 	waitClosing(t, a, queue)
 	once.Do(func() { close(release) })
-	if err := <-closed; err != nil {
+	if err := receive(t, closed, "Close to return"); err != nil {
 		t.Fatalf("Close() error = %v, want nil", err)
 	}
 	if n := len(handled.all()); n != 1 {
@@ -379,6 +396,126 @@ func TestClose_PrefetchedGoBack(t *testing.T) {
 		if n != 1 {
 			t.Errorf("B received %s %d times, want once", id, n)
 		}
+	}
+}
+
+// gatedLogger is a slog.Handler that records every record's message and blocks the goroutine that logs
+// the first one named gate until release is closed.
+type gatedLogger struct {
+	gate    string
+	reached chan struct{} // closed when the gate's record arrived
+	release chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (g *gatedLogger) Enabled(context.Context, slog.Level) bool { return true }
+func (g *gatedLogger) WithAttrs([]slog.Attr) slog.Handler       { return g }
+func (g *gatedLogger) WithGroup(string) slog.Handler            { return g }
+
+func (g *gatedLogger) Handle(_ context.Context, r slog.Record) error {
+	g.mu.Lock()
+	g.records = append(g.records, r.Clone())
+	g.mu.Unlock()
+	if r.Message == g.gate {
+		first := false
+		g.once.Do(func() { first = true; close(g.reached) })
+		if first {
+			<-g.release
+		}
+	}
+	return nil
+}
+
+// count is how many records have the message msg and, when id is not empty, that messageID.
+func (g *gatedLogger) count(msg, id string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for _, r := range g.records {
+		if r.Message != msg {
+			continue
+		}
+		match := id == ""
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "messageID" && a.Value.String() == id {
+				match = true
+			}
+			return true
+		})
+		if match {
+			n++
+		}
+	}
+	return n
+}
+
+// A delivery the broker already handed to the process (prefetched) but no worker started is nacked back
+// to the queue when Close begins, and a second broker gets it as a first attempt.
+//
+// The first message is dead-lettered, and the worker is held in the log line that follows its
+// acknowledgement. By then the broker has delivered the second one to the consumer: with a prefetch of
+// one, that happens only once the first is acknowledged. Close begins while the worker is held, so the
+// second delivery is read after Close stopped taking.
+func TestClose_PrefetchedNackedBack(t *testing.T) {
+	const queue = "sub.nackedback"
+	deleteQueues(t, queue)
+	gate := &gatedLogger{gate: "messaging.message.deadLettered", reached: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(gate.release) }) }
+	t.Cleanup(releaseGate) // runs before open's Close, so a failed test does not leave the worker held
+
+	a := open(t, func(c *rabbitmq.Config) { c.Concurrency = 1 }, slog.New(gate))
+	var handled seen
+	subscribeWith(t, a, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		handled.add(msg)
+		return messaging.Permanent(fault.New(fault.NotFound))
+	})
+	for _, id := range []string{"id-1", "id-2"} {
+		if err := a.Publish(t.Context(), messaging.Message{ID: id, Topic: "sub.created"}); err != nil {
+			t.Fatalf("Publish(%s) error = %v", id, err)
+		}
+	}
+	receive(t, gate.reached, "the first message to be dead-lettered")
+	// No ready message left means the second one was delivered to the consumer. Consumers is no proof of
+	// anything: a quorum queue keeps a canceled consumer listed while it holds unacknowledged deliveries.
+	probe := adminChannel(t)
+	waitFor(t, "the second message to be prefetched", func() bool {
+		q, err := probe.QueueDeclarePassive(queue, true, false, false, false, nil)
+		if err != nil {
+			t.Fatalf("passive declare of %s: %v", queue, err)
+		}
+		return q.Messages == 0
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	closed := make(chan error, 1)
+	go func() { closed <- a.Close(ctx) }()
+	waitClosing(t, a, queue)
+	time.Sleep(200 * time.Millisecond) // the consumer's cancellation reaches the broker
+	releaseGate()
+	if err := receive(t, closed, "Close to return"); err != nil {
+		t.Fatalf("Close() error = %v, want nil", err)
+	}
+	if n := len(handled.all()); n != 1 {
+		t.Errorf("A's handler ran %d times, want once: the prefetched delivery was started after Close began", n)
+	}
+	if n := gate.count("messaging.message.requeued", "id-2"); n != 1 {
+		t.Errorf("messaging.message.requeued for id-2 was logged %d times, want once", n)
+	}
+
+	b := open(t, nil, nil)
+	var got seen
+	subscribeWith(t, b, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		got.add(msg)
+		return nil
+	})
+	waitFor(t, "id-2 on broker B", func() bool { return got.ids()["id-2"] >= 1 })
+	msgs := got.all()
+	if len(msgs) != 1 || msgs[0].ID != "id-2" || msgs[0].Attempt != 1 {
+		t.Errorf("broker B got %+v, want id-2 once at attempt 1: a give-back is not an attempt, and id-1 is a dead letter", msgs)
 	}
 }
 
@@ -412,7 +549,7 @@ func TestClose_ExpiredContext(t *testing.T) {
 	if err := busy.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.created"}); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
-	<-started
+	receive(t, started, "the handler to start")
 	if err := busy.Close(expired); !fault.Is(err, messaging.ErrShutdownTimeout) {
 		t.Errorf("Close(expired ctx, a handler running) error = %v, want ErrShutdownTimeout", err)
 	}
@@ -444,7 +581,7 @@ func TestClose_Overlapping(t *testing.T) {
 			if err := b.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.created"}); err != nil {
 				t.Fatalf("Publish() error = %v", err)
 			}
-			<-started
+			receive(t, started, "the handler to start")
 
 			long, cancelLong := context.WithTimeout(t.Context(), time.Minute)
 			defer cancelLong()

@@ -56,7 +56,7 @@ func TestTopology_NamesAndArguments(t *testing.T) {
 		name string
 		args amqp.Table
 	}{
-		{queue + ".dlq", amqp.Table{}},
+		{queue + ".dlq", amqp.Table{"x-delivery-limit": int32(-1)}},
 		{queue + ".retry.100ms", retry(100, queue)},
 		{queue + ".retry.1s", retry(1000, queue)},
 		{queue, amqp.Table{
@@ -96,6 +96,15 @@ func TestTopology_Conflict(t *testing.T) {
 	}
 	if want := "queue=" + queue; !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %q, want the pair %s", err, want)
+	}
+	// The broker's own text quotes the arguments and the vhost: only a fixed reason may reach the error.
+	if !strings.Contains(err.Error(), "topology conflict") {
+		t.Errorf("error = %q, want the fixed reason \"topology conflict\"", err)
+	}
+	for _, text := range []string{"PRECONDITION_FAILED", "inequivalent", "received the value", "vhost"} {
+		if strings.Contains(err.Error(), text) || strings.Contains(logLine(err), text) {
+			t.Errorf("error or log line holds the broker's text %q: %q", text, err)
+		}
 	}
 	// The broker is still usable after a refused subscription.
 	subscribeOK(t, b, "topo.conflict2", "topo.created")

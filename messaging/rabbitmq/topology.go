@@ -15,6 +15,11 @@ import (
 // server's: a message redelivered this many times without an ack goes to the dead-letter queue.
 const deliveryLimit = 20
 
+// unlimitedDeliveries is x-delivery-limit's "no limit" (checked on 4.3.4, 2026-12-01: a quorum queue
+// accepts it, and a message rejected with requeue 30 times stays). q.dlq has it so an operator who reads
+// dead letters with Get and Reject(requeue) never has the broker drop a parked message at the 21st.
+const unlimitedDeliveries = -1
+
 // deadLetterQueue is the name of queue's dead-letter queue.
 func deadLetterQueue(queue string) string { return queue + ".dlq" }
 
@@ -46,7 +51,8 @@ func distinctDelays(delays []time.Duration) []time.Duration {
 // queue, its delay queues, the queue itself and a binding per topic. It uses a channel of its own:
 // the broker closes a channel on a refused declaration, so one that failed is thrown away and never
 // the publishing or consuming channel. A refusal by the broker (a queue that exists with other
-// arguments) is ErrTopology naming the queue, or the exchange; anything else is the connection.
+// arguments) is ErrTopology naming the queue, or the exchange, with a fixed reason; anything else is
+// the connection.
 func (b *Broker) declareTopology(conn *amqp.Connection, queue string, topics []string) error {
 	ch, err := conn.Channel()
 	if err != nil {
@@ -68,7 +74,7 @@ func (b *Broker) declareTopology(conn *amqp.Connection, queue string, topics []s
 		return nil
 	}
 
-	if err := declare(deadLetterQueue(queue), amqp.Table{}); err != nil {
+	if err := declare(deadLetterQueue(queue), amqp.Table{"x-delivery-limit": int32(unlimitedDeliveries)}); err != nil {
 		return err
 	}
 	for _, d := range distinctDelays(b.cfg.RetryDelays) {
@@ -100,11 +106,30 @@ func (b *Broker) declareTopology(conn *amqp.Connection, queue string, topics []s
 	return nil
 }
 
+// The reasons of a refused declaration or consumer, fixed words: the broker's own text may name the
+// user or quote the arguments.
+const (
+	reasonConflict      = "topology conflict" // PRECONDITION_FAILED: it exists with other arguments
+	reasonAccessRefused = "access refused"    // ACCESS_REFUSED: the user may not do it
+	reasonNotFound      = "not found"         // NOT_FOUND
+)
+
 // topologyError is ErrTopology for a refusal by the broker, naming the thing refused with key
-// ("queue" or "exchange"), and the connection's fault for anything else.
+// ("queue" or "exchange") and wrapping one of the fixed reasons, never the broker's own text; it is the
+// connection's fault for anything else.
 func (b *Broker) topologyError(err error, key, name string) error {
-	if amqpErr := (*amqp.Error)(nil); errors.As(err, &amqpErr) && amqpErr.Server {
-		return fault.Wrap(err, messaging.ErrTopology, key, name)
+	amqpErr := (*amqp.Error)(nil)
+	if !errors.As(err, &amqpErr) || !amqpErr.Server {
+		return b.unavailable(err)
 	}
-	return b.unavailable(err)
+	reason := reasonRefused
+	switch amqpErr.Code {
+	case amqp.PreconditionFailed:
+		reason = reasonConflict
+	case amqp.AccessRefused:
+		reason = reasonAccessRefused
+	case amqp.NotFound:
+		reason = reasonNotFound
+	}
+	return fault.Wrap(errors.New(reason), messaging.ErrTopology, key, name)
 }
