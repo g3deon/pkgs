@@ -74,8 +74,25 @@ func (c *client) MakeBucket(ctx context.Context) error {
 	return err
 }
 
+// PutUnknown is the path the driver ships. The body is read into a growing buffer (never a whole
+// part allocated up front) up to one part. If it ends within that part, one PutObject with the
+// known size makes a single PUT; otherwise minio-go streams the buffered bytes and the rest as an
+// unknown-length multipart upload. minio-go alone, with size -1, always makes three requests
+// (initiate, one part, complete) and allocates about 17 MiB, even for one byte.
 func (c *client) PutUnknown(ctx context.Context, key string, body io.Reader, contentType string) error {
-	_, err := c.mc.PutObject(ctx, c.bucket, key, body, -1, c.putOptions(contentType))
+	const partSize = 8 << 20
+	var buf bytes.Buffer
+	if _, err := io.CopyN(&buf, body, partSize); err != nil {
+		if !errors.Is(err, io.EOF) {
+			return err
+		}
+		// The body ended within one part: a single PUT, never multipart.
+		opts := c.putOptions(contentType)
+		opts.DisableMultipart = true
+		_, err := c.mc.PutObject(ctx, c.bucket, key, bytes.NewReader(buf.Bytes()), int64(buf.Len()), opts)
+		return err
+	}
+	_, err := c.mc.PutObject(ctx, c.bucket, key, io.MultiReader(&buf, body), -1, c.putOptions(contentType))
 	return err
 }
 
