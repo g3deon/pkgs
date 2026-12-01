@@ -2,7 +2,8 @@
 // Two replicas each with their own memory share nothing, so production uses the driver
 // (kvstore/redis); the guide refuses in-process stores there.
 //
-// It follows every rule in the kvstore package documentation, and its expiry is exact: a value set
+// It follows every rule of the Store contract in the kvstore package documentation (keys, values, TTLs,
+// counters, the order of checks) and returns the faults listed below. Its expiry is exact: a value set
 // for ttl at instant t is readable before t+ttl and gone at t+ttl. Time comes from the function given
 // to WithClock (time.Now by default), so a test makes time pass with a kvstoretest.Clock instead of
 // sleeping. The context is the only thing that runs on the real clock.
@@ -17,6 +18,8 @@
 // check the bound.
 //
 // It passes the conformance suite, kvstoretest.Run, like every implementation.
+//
+// New panics when WithClock is given a nil clock.
 //
 // Close makes every later call return kvstore.ErrClosed and frees what the store holds; closing
 // again returns nil.
@@ -33,4 +36,26 @@
 //   - 91003 ErrClosed: pair op.
 //   - 91004 ErrCanceled: pair op; wraps context.Canceled.
 //   - 91005 ErrTimeout: pair op; wraps context.DeadlineExceeded.
+//
+// # Usage
+//
+// A test builds a store with a clock it controls, so a window or a revocation ends without sleeping.
+//
+//	ctx := context.Background()
+//	clk := kvstoretest.NewClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+//	store := memory.New(memory.WithClock(clk.Now))
+//	defer store.Close()
+//
+//	// A revocation lasts as long as the token would have.
+//	_ = store.Set(ctx, "revoked:3f2a9c", []byte{1}, 15*time.Minute)
+//	_, revoked, _ := store.Get(ctx, "revoked:3f2a9c")
+//	fmt.Println(revoked)
+//	clk.Advance(15 * time.Minute)
+//	_, revoked, _ = store.Get(ctx, "revoked:3f2a9c")
+//	fmt.Println(revoked)
+//	// Output:
+//	// true
+//	// false
+//
+// Runnable example: tests/units/kvstore/example_test.go (ExampleNew).
 package memory

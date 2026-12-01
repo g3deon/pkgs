@@ -203,16 +203,53 @@ func TestOpen_WrongPassword_NoPassword(t *testing.T) {
 		if store != nil {
 			t.Errorf("Open() store = %v, want nil", store)
 		}
-		if got := err.Error(); !strings.Contains(got, "op=open") {
-			t.Errorf("Open() error text = %q, want op=open", got)
+		if got := err.Error(); !strings.Contains(got, "op=open") || !strings.Contains(got, "reply=WRONGPASS") {
+			t.Errorf("Open() error text = %q, want op=open and reply=WRONGPASS", got)
 		}
 		for _, text := range []string{err.Error(), jsonLog(err), logs.String()} {
-			if strings.Contains(text, wrong) || strings.Contains(text, right) {
-				t.Errorf("a password reached %q", text)
+			if strings.Contains(text, wrong) || strings.Contains(text, right) || strings.Contains(text, user) {
+				t.Errorf("a password or the user name reached %q", text)
 			}
 		}
 		if logs.Len() != 0 {
 			t.Errorf("Open() logged %q, want nothing", logs.String())
+		}
+	})
+}
+
+// The URL's user and password never reach kvstore.opened, which logs the host and the database only.
+func TestOpen_LogsNoCredentials(t *testing.T) {
+	eachServer(t, func(t *testing.T, srv server) {
+		raw, ctx := rawClient(t, srv.url), callCtx(t)
+		user := fmt.Sprintf("kvtest-opened-%d-%d", os.Getpid(), time.Now().UnixNano())
+		const secret = "S3CRET-for-opened"
+		t.Cleanup(func() {
+			if err := raw.Do(context.Background(), raw.B().Arbitrary("ACL", "DELUSER").Args(user).Build()).Error(); err != nil {
+				t.Errorf("ACL DELUSER %s: %v", user, err)
+			}
+		})
+		setuser := raw.B().Arbitrary("ACL", "SETUSER").Args(user, "on", ">"+secret, "~*", "+@all").Build()
+		if err := raw.Do(ctx, setuser).Error(); err != nil {
+			t.Fatalf("ACL SETUSER: %v", err)
+		}
+		u, err := url.Parse(srv.url)
+		if err != nil {
+			t.Fatalf("parse %q: %v", srv.url, err)
+		}
+		u.User = url.UserPassword(user, secret)
+		var logs bytes.Buffer
+
+		store, err := redis.Open(ctx, redis.Config{URL: u.String()}, slog.New(slog.NewJSONHandler(&logs, nil)))
+		if err != nil {
+			t.Fatalf("Open() with the right password: %v", err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+
+		if !strings.Contains(logs.String(), `"msg":"kvstore.opened"`) {
+			t.Fatalf("Open() logged %q, want kvstore.opened", logs.String())
+		}
+		if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), user) {
+			t.Errorf("the user or the password reached the log: %q", logs.String())
 		}
 	})
 }
@@ -262,6 +299,7 @@ func TestIncrement_Denied_ReplyIsACodeNotAWord(t *testing.T) {
 		wantText  string
 	}{
 		{"PEXPIRE denied inside the script", []string{"-pexpire"}, "91007 A key-value store command failed op=increment reply=ERR"},
+		{"PTTL denied inside the script", []string{"-pttl"}, "91007 A key-value store command failed op=increment reply=ERR"},
 		{"EVALSHA and EVAL denied", []string{"-evalsha", "-eval"}, "91007 A key-value store command failed op=increment reply=NOPERM"},
 	}
 	for _, tt := range tests {

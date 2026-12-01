@@ -22,7 +22,8 @@ type options struct {
 	now func() time.Time
 }
 
-// WithClock makes the store read time from now instead of time.Now, so a test controls expiry.
+// WithClock makes the store read time from now instead of time.Now, so a test controls expiry. A nil
+// now makes New panic: a store with no clock could not tell what has expired.
 func WithClock(now func() time.Time) Option {
 	return func(o *options) { o.now = now }
 }
@@ -56,7 +57,7 @@ func (e entry) alive(now time.Time) bool {
 
 var _ kvstore.Store = (*Store)(nil)
 
-// New returns an empty store.
+// New returns an empty store. It panics when WithClock was given a nil clock.
 func New(opts ...Option) *Store {
 	o := options{now: time.Now}
 	for _, opt := range opts {

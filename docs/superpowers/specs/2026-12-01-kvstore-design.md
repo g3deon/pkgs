@@ -74,15 +74,18 @@ store never fills with values nobody removes. Faults are module **910**. Written
 |---|---|---|
 | `INCR`, then `PEXPIRE` in a second round trip | A crash or a lost connection between the two leaves a counter that never expires | Rejected (anti-goal) |
 | `MULTI` / `SET k 0 PX ttl NX` / `INCR k` / `EXEC` | Atomic, and needs no scripting. But a key that already exists without a TTL (written by another tool) never gets one, and it takes four commands per call | Rejected |
-| **A Lua script: `INCR`, then `PEXPIRE ... NX`, run by `EVALSHA` (with `EVAL` when the server answers `NOSCRIPT`)** | One command, atomic on the server. It gives a TTL to any counter that lacks one and never extends a TTL that is set. `PEXPIRE`'s `NX` needs Redis 7.0 or later | **Chosen** |
+| **A Lua script: `INCR`, then `PEXPIRE` when `PTTL` says the key has no expiry, run by `EVALSHA` (with `EVAL` when the server answers `NOSCRIPT`)** | One command, atomic on the server. It gives a TTL to any counter that lacks one and never extends a TTL that is set. Needs only scripting (no `NX` option, which is Redis 7.0 or later) | **Chosen** |
 
 The script, verbatim:
 
 ```lua
 local n = redis.call('INCR', KEYS[1])
-redis.call('PEXPIRE', KEYS[1], ARGV[1], 'NX')
+if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return n
 ```
+
+Changed after the final review (2026-12-01): `PTTL` check instead of `PEXPIRE NX`, so Redis 6 cannot leave a counter without expiry.
+(`PEXPIRE ... NX` is a wrong-arity error on Redis 6.x, raised after `INCR` has run and not rolled back.)
 
 Probed on 2026-12-01 against `redis:8.12.0-alpine` (8.12.0) and `valkey/valkey:9.2.1-alpine` (9.2.1);
 the two servers gave identical results:
@@ -94,6 +97,9 @@ the two servers gave identical results:
 - `9223372036854775807` is refused with `ERR increment or decrement would overflow`;
 - Redis adds `script: <sha>, on @user_script:1.` to the error and Valkey adds `script: on
   @user_script:1.`, so errors are matched by substring;
+- after the final review, the script was run again (the whole integration module, `-race -count=5`) on
+  `redis:6.2.24-alpine`, Redis 8.12.0 and Valkey 9.2.1: it passes on all three, and the old `NX` script
+  failed every `Increment` on 6.2 with `reply=ERR`;
 - `SET k v PX 1000 NX` answers OK, then nil;
 - `SET k v PX 0` is refused (`ERR invalid expire time`), so a positive TTL under 1 ms must be rounded up
   (see the rules below).
@@ -568,7 +574,7 @@ runs the unit modules; no module here needs cgo.
 
 - Five methods. `Get` returns `(value, ok)`, never `NotFound`. There is no `Exists`: a revocation check
   is `Get`'s `ok`.
-- The counter is a Lua script with `PEXPIRE ... NX`, not `MULTI`. Probed on both servers.
+- The counter is a Lua script (`INCR`, then `PEXPIRE` if `PTTL` is -1), not `MULTI`. Probed on both servers.
 - Every TTL is rounded up to 1 ms, and there is no maximum TTL (probed). Key and value limits (Open
   item 4).
 - A client failure that is neither a server reply nor a network error is `ErrUnavailable` with no

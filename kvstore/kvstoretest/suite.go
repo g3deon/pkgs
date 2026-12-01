@@ -185,6 +185,7 @@ var tests = []struct {
 	{name: "incrementKeepsSetTTL", run: incrementKeepsSetTTL},
 	{name: "incrementNegative", run: incrementNegative},
 	{name: "notCounter", run: notCounter},
+	{name: "notCounterKeepsExpiry", run: notCounterKeepsExpiry},
 
 	// Delete.
 	{name: "delete", run: deleteCase},
@@ -504,6 +505,17 @@ func notCounter(t *testing.T, e *env) {
 			e.wantValue(t, key, []byte(tt.giveValue))
 		})
 	}
+}
+
+// A refused Increment changes nothing, the expiry included: a driver that set a TTL before checking the
+// value, or a store that reset it, would keep the value alive past short.
+func notCounterKeepsExpiry(t *testing.T, e *env) {
+	key := e.key("k")
+	e.set(t, key, []byte("abc"), short)
+	_, err := e.s.Increment(e.ctx, key, long)
+	wantFault(t, err, kvstore.ErrNotCounter, "91002 The value is not a counter op=increment reason=Not an integer")
+	e.wait(pastShort)
+	e.wantAbsent(t, key)
 }
 
 func deleteCase(t *testing.T, e *env) {

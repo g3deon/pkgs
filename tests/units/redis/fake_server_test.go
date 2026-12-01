@@ -4,21 +4,27 @@ import (
 	"bufio"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 )
 
+var storeCommands = []string{"GET", "SET", "EVALSHA", "EVAL", "DEL"}
+
 // fakeServer speaks just enough RESP for the store to open and for a test to script one reply: it
 // answers PING with PONG, GET with reply, and every other command with an unknown-command error (the
-// client then falls back to RESP2 and goes on). It records the connections it accepted and the
+// client then falls back to RESP2 and goes on). After silence, it reads the five commands a Store sends (GET, SET, EVALSHA, EVAL and
+// DEL) and answers none of them, as a server that has stopped answering does; a connection the client
+// opens afterwards still completes its handshake, which is why the others are answered. It records the connections it accepted and the
 // commands it was sent, so a test can tell what the store did before its first call.
 type fakeServer struct {
 	addr  string
 	reply string // the raw RESP answer to GET
 
 	mu       sync.Mutex
+	silent   bool
 	accepted int
 	commands []string
 }
@@ -66,7 +72,11 @@ func (s *fakeServer) serve(c net.Conn) {
 		name := strings.ToUpper(args[0])
 		s.mu.Lock()
 		s.commands = append(s.commands, name)
+		mute := s.silent && slices.Contains(storeCommands, name)
 		s.mu.Unlock()
+		if mute {
+			continue
+		}
 		var out string
 		switch name {
 		case "PING":
@@ -80,6 +90,13 @@ func (s *fakeServer) serve(c net.Conn) {
 			return
 		}
 	}
+}
+
+// silence makes the server read the Store's commands and never answer them.
+func (s *fakeServer) silence() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.silent = true
 }
 
 func (s *fakeServer) url() string { return "redis://" + s.addr + "/0" }

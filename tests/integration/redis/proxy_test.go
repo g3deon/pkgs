@@ -143,22 +143,33 @@ func TestLostConnection_ThenRecovers(t *testing.T) {
 		}
 
 		p.cutOff()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		start := time.Now()
-		_, _, err = store.Get(ctx, key)
+		// Writes take another path in the client than a Get (they are never retried), so each is cut too.
+		tests := []struct {
+			name string
+			give func(ctx context.Context) error
+		}{
+			{"Get", func(ctx context.Context) error { _, _, err := store.Get(ctx, key); return err }},
+			{"Set", func(ctx context.Context) error { return store.Set(ctx, key, []byte("v"), time.Minute) }},
+			{"Increment", func(ctx context.Context) error { _, err := store.Increment(ctx, key+":n", time.Minute); return err }},
+		}
+		for _, tt := range tests {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			start := time.Now()
+			err := tt.give(ctx)
+			cancel()
 
-		if elapsed := time.Since(start); elapsed > 3*time.Second {
-			t.Errorf("Get() took %v with the server cut off, want it back by its 2s deadline", elapsed)
-		}
-		if err == nil {
-			t.Fatal("Get() with the server cut off returned no error")
-		}
-		if kind := fault.CodeOf(err).Kind(); kind != fault.Unavailable && kind != fault.DeadlineExceeded {
-			t.Errorf("Get() error = %v, want kind Unavailable or DeadlineExceeded", err)
-		}
-		if !fault.Is(err, kvstore.ErrUnavailable) && !fault.Is(err, kvstore.ErrTimeout) {
-			t.Errorf("Get() error = %v, want ErrUnavailable or ErrTimeout", err)
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Errorf("%s() took %v with the server cut off, want it back by its 2s deadline", tt.name, elapsed)
+			}
+			if err == nil {
+				t.Fatalf("%s() with the server cut off returned no error", tt.name)
+			}
+			if kind := fault.CodeOf(err).Kind(); kind != fault.Unavailable && kind != fault.DeadlineExceeded {
+				t.Errorf("%s() error = %v, want kind Unavailable or DeadlineExceeded", tt.name, err)
+			}
+			if !fault.Is(err, kvstore.ErrUnavailable) && !fault.Is(err, kvstore.ErrTimeout) {
+				t.Errorf("%s() error = %v, want ErrUnavailable or ErrTimeout", tt.name, err)
+			}
 		}
 
 		p.restore(t)

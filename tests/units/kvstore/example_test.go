@@ -43,3 +43,21 @@ func Example() {
 	// true
 	// false
 }
+
+func ExampleNew() {
+	ctx := context.Background()
+	clk := kvstoretest.NewClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	store := memory.New(memory.WithClock(clk.Now))
+	defer store.Close()
+
+	// A revocation lasts as long as the token would have.
+	_ = store.Set(ctx, "revoked:3f2a9c", []byte{1}, 15*time.Minute)
+	_, revoked, _ := store.Get(ctx, "revoked:3f2a9c")
+	fmt.Println(revoked)
+	clk.Advance(15 * time.Minute)
+	_, revoked, _ = store.Get(ctx, "revoked:3f2a9c")
+	fmt.Println(revoked)
+	// Output:
+	// true
+	// false
+}

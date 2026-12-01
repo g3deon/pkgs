@@ -15,10 +15,11 @@ import (
 )
 
 // incrScript is one step on the server: a crash or a lost connection between INCR and PEXPIRE cannot
-// leave a counter that never expires. NX gives a TTL to a counter that lacks one and never extends
-// one that has it, so a window is fixed from its first increment.
+// leave a counter that never expires. PTTL -1 means "no expiry": the script gives a TTL to a counter
+// that lacks one and never extends one that has it, so a window is fixed from its first increment.
+// PEXPIRE's NX option would say the same but fails on Redis 6, after INCR has already run.
 const incrScript = `local n = redis.call('INCR', KEYS[1])
-redis.call('PEXPIRE', KEYS[1], ARGV[1], 'NX')
+if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return n`
 
 // Config is the driver's settings; config fills it.

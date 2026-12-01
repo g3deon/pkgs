@@ -1,6 +1,7 @@
 // Package redis is the kvstore.Store driver for Redis and Valkey. It targets the protocol (RESP), not
-// a vendor: it is tested against Redis 8.12.0 and Valkey 9.2.1, and needs Redis 7.0 or later (or the
-// Valkey that matches it), because the counter's script uses PEXPIRE with NX. It talks to one server
+// a vendor: it is tested against Redis 8.12.0 and Valkey 9.2.1, and its test suite was run once on Redis
+// 6.2.24. It needs the commands it sends, SET with PX and NX (Redis 2.6.12) and Lua scripting with
+// EVALSHA (2.6.0); servers older than 5.0 were not run. It talks to one server
 // through github.com/valkey-io/valkey-go v1.0.80, which a benchmark chose over rueidis and go-redis
 // (docs/superpowers/specs/2026-12-01-kvstore-design.md, "Results"). Cluster and Sentinel are not
 // supported: the client is set to talk to the one server the URL names (ForceSingleClient), so Open
@@ -41,7 +42,7 @@
 //
 //	Get          GET
 //	Set          SET key value PX ms
-//	SetIfAbsent  SET key value PX ms NX
+//	SetIfAbsent  SET key value NX PX ms
 //	Increment    the script below, by EVALSHA (EVAL when the server answers NOSCRIPT)
 //	Delete       DEL
 //
@@ -50,7 +51,7 @@
 // that has none (one another tool wrote) and never extends one that has it:
 //
 //	local n = redis.call('INCR', KEYS[1])
-//	redis.call('PEXPIRE', KEYS[1], ARGV[1], 'NX')
+//	if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 //	return n
 //
 // A flushed script cache (SCRIPT FLUSH) costs one EVAL, not an error. A value sent to the server is
@@ -81,8 +82,8 @@
 //
 // The pair reply is always one of these server error codes, and ERR for anything else: ERR, WRONGTYPE,
 // NOPERM, NOSCRIPT, EXECABORT, BUSYKEY, MISCONF, NOREPLICAS, NOTBUSY, UNBLOCKED, UNKILLABLE, NOGROUP,
-// BUSYGROUP, NOPROTO, CROSSSLOT, MOVED, ASK (all 91007) and, the codes of 91006, OOM, LOADING, BUSY, MASTERDOWN, READONLY,
-// TRYAGAIN, CLUSTERDOWN, NOAUTH and WRONGPASS. The list is closed because after its code a reply is
+// BUSYGROUP, NOPROTO, CROSSSLOT, MOVED, ASK (all 91007) and, the codes of 91006, OOM, LOADING, BUSY,
+// MASTERDOWN, READONLY, TRYAGAIN, CLUSTERDOWN, NOAUTH and WRONGPASS. The list is closed because after its code a reply is
 // free text that may repeat the command's arguments, and the client removes the code ERR itself: an
 // ERR reply (a command the user may not run inside a script, a syntax error) is reported as ERR, never
 // by the first word of its text. A reply with a code that is not on the list is ERR as well.
@@ -117,6 +118,7 @@
 // (REDIS_URL), and passes its own logger.
 //
 //	ctx := context.Background()
+//	// REDIS_URL is the setting a program reads through config; the test run takes a server's URL.
 //	url := os.Getenv("REDIS_TEST_URL")
 //	if url == "" {
 //		url = os.Getenv("VALKEY_TEST_URL")
