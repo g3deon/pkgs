@@ -604,7 +604,7 @@ Run on 2026-12-01 by the Task 3 implementer, with the rule above applied as writ
 
 **Gates.** All 36 lines (3 candidates × 2 servers × 6) print `pass`; no gate failed.
 
-**Medians of run 1** (ns/op / B/op / allocs/op; each cell the median of 5):
+**Medians of run 1** (ns/op / B/op / allocs/op; each cell the median of 5). The load shows in the serial cells near 120 µs and above: valkey-go and rueidis are the same code, so a cell where one is twice the other (rueidis `Set/redis`) is noise, not the client. The packages ran in the same order in every run (valkeygo, rueidis, goredis); a rerun should rotate it. After the runs, a warm-up call was added before each timer starts, so go-redis's lazy dial no longer falls in the timed loop (under 1%, against go-redis):
 
 | Benchmark | Server | valkey-go | rueidis | go-redis |
 |---|---|---|---|---|
@@ -637,7 +637,7 @@ Run on 2026-12-01 by the Task 3 implementer, with the rule above applied as writ
 **Applying the rule.**
 1. The lowest median ratio is valkey-go's, 1.0442. Within 1.10 of it: rueidis (1.0859), so **valkey-go and rueidis are tied**. go-redis is out because its median ratio, 1.4441, is beyond 1.10. Apart from the rule: it sends 9 to 14 allocations per call where the other two send 1 to 4, and even in run 2, its best, it led valkey-go by only 1.049 (39253 / 37423), so no tie that included go-redis could have survived tie-break 1 (4 modules against 2).
 2. Tie-break 1, modules that provide packages to a build (`go list -deps -f '{{with .Module}}{{.Path}}{{end}}' . | sort -u | grep -v '^x$' | wc -l`, in a scratch module `x` whose `main.go` imports only the candidate and makes a client): valkey-go **2** (itself and `golang.org/x/sys`), rueidis **2** (itself and `golang.org/x/sys`); for the record go-redis 4. **Still tied.**
-3. Tie-break 2, geometric mean of the median allocs/op. The rule does not say how to combine three runs, so both readings are given: per run valkey-go 1.7563, 1.8059, 1.6818 and rueidis 1.7250, 1.9530, 1.7563. On the geometric mean over all 48 medians, valkey-go is lower (**1.7473** against **1.8087**), and **valkey-go wins here**. On the median of the three per-run figures, the two are equal (**1.7563** each), and the tie goes on to steps 3 and 4, which both end at valkey-go. The winner is the same either way.
+3. Tie-break 2, geometric mean of the median allocs/op. The rule does not say how to combine three runs, so both readings are given: per run valkey-go 1.7563, 1.8059, 1.6818 and rueidis 1.7250, 1.9530, 1.7563. On the geometric mean over all 48 medians, valkey-go is lower (**1.7472** against **1.8087**), and **valkey-go wins here**. On the median of the three per-run figures, the two are equal (**1.7563** each), and the tie goes on to steps 3 and 4, which both end at valkey-go. The winner is the same either way.
 4. Tie-break 3, API fit: the two clients are the same code at v1.0.80 (Open item 1), and both adapters are line for line the same; the script helper, the explicit nil reply (`IsValkeyNil`/`IsRedisNil`) and the absence of a global logger hold for both. **Still tied.**
 5. Tie-break 4, Open item 1: **valkey-go**, the client of the Valkey project. It also has the lowest median ratio and, on the pooled figure, the fewest allocations, so every step that separates the two points the same way.
 

@@ -253,6 +253,10 @@ func Benchmarks(b *testing.B, c Candidate, op string, parallel bool) {
 			if err != nil {
 				b.Fatal(err)
 			}
+			// A client that connects lazily (go-redis) would otherwise dial inside the timed loop.
+			if _, _, err := cl.Get(ctx, key+":warm"); err != nil {
+				b.Fatal(err)
+			}
 			b.ReportAllocs()
 			b.ResetTimer()
 			if !parallel {
