@@ -81,7 +81,7 @@ func (s *fakeServer) serve(c net.Conn) {
 		switch name {
 		case "PING":
 			out = "+PONG\r\n"
-		case "GET":
+		case "GET", "SET", "DEL", "EVALSHA", "EVAL":
 			out = s.reply
 		default:
 			out = "-ERR unknown command '" + args[0] + "'\r\n"

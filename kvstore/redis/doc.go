@@ -23,8 +23,10 @@
 // where rediss is TLS, the port defaults to 6379 and db to 0. There are no timeouts or retries in
 // Config: the context of each call is the timeout, and the client retries nothing but what it does by
 // itself: it retries a Get, which only reads, after a lost connection, with a back-off of up to a
-// second, for as long as the context allows. A Get whose context has no deadline therefore waits for
-// the server to come back instead of failing, so give every call a deadline. Set, SetIfAbsent,
+// second, while the next back-off fits before the context's deadline. When it does not, the Get
+// returns the connection error as 91006 at once, so it may fail before its deadline (with a 1.5 s
+// deadline, after about 0.75 s). A Get whose context has no deadline therefore waits for the server to
+// come back instead of failing, so give every call a deadline. Set, SetIfAbsent,
 // Increment and Delete are never retried: a write whose answer was lost fails, and is never done
 // twice. There is no key prefix: services that share a server use
 // different database numbers or ACL users.
@@ -33,10 +35,12 @@
 //
 // Open panics, naming the logger, when logger is nil. It checks the URL with net/url and then with the
 // client's parser, connects and sends PING with ctx, and returns *Store after logging one line,
-// "kvstore.opened" at info level, with the attributes host (the URL's host and port) and database (the
-// database number). Nothing else is logged: no call logs, because the edge logs a failure once. When
-// ctx has ended when Open is called, it returns at once and makes no connection; when ctx ends before
-// the connection is made, Open returns at once, and the connection that arrives later is closed.
+// "kvstore.opened" at info level, with the attributes host (the address Open dials: the URL's host and
+// port, with 6379 added when the URL has no port, for redis and rediss alike) and database (the
+// database number, as a string). Nothing else is logged: no call logs, because the edge logs a failure
+// once. The URL is checked first, so an invalid URL is 91008 even when ctx has ended; when ctx has
+// ended and the URL is valid, Open returns at once and makes no connection; when ctx ends before the
+// connection is made, Open returns at once, and the connection that arrives later is closed.
 //
 // # Commands
 //
@@ -81,8 +85,10 @@
 //     names the address and never the password.
 //  5. Any other server reply (WRONGTYPE, NOPERM, ERR...): 91007 ErrCommand, pairs op and reply (the
 //     reply's code); no cause.
-//  6. Anything else from the client (a reply it cannot parse): 91006 ErrUnavailable with op only and
-//     no cause, because its text is the client's and is not known to be free of arguments.
+//  6. Anything else from the client (a reply it cannot parse, or one of a type the command never gets:
+//     every method checks it, so a SetIfAbsent never reads an array as "stored"): 91006
+//     ErrUnavailable with op only (and host at Open) and no cause, because its text is the client's and
+//     is not known to be free of arguments.
 //
 // The pair reply is always one of these server error codes, and ERR for anything else: ERR, WRONGTYPE,
 // NOPERM, NOSCRIPT, EXECABORT, BUSYKEY, MISCONF, NOREPLICAS, NOTBUSY, UNBLOCKED, UNKILLABLE, NOGROUP,
@@ -90,8 +96,14 @@
 // MASTERDOWN, READONLY, TRYAGAIN, CLUSTERDOWN, NOAUTH and WRONGPASS. The list is closed because after
 // its code a reply is free text that may repeat the command's arguments, and the client removes the
 // code ERR itself: an ERR reply (a command the user may not run inside a script, a syntax error) is
-// reported as ERR, never by the first word of its text. A reply with a code that is not on the list is
-// ERR as well.
+// reported as ERR, never by the first word of its text, so "-ERR WRONGPASS x" is 91007 with reply=ERR.
+// A reply with a code that is not on the list is ERR as well. The one exception is the connection's
+// own handshake (HELLO, AUTH, SELECT), whose error reaches the driver with the code ERR already removed
+// by the client: there an ERR reply whose text starts with a listed code is read as that code. The
+// other exception is Increment on Redis 6.2, which wraps the error of the script's command in an ERR
+// reply naming the script ("ERR Error running script ...: @user_script:2: WRONGTYPE ..."): the word
+// after the script position is the reply when it is on the list, so Increment on a list is
+// reply=WRONGTYPE on every server.
 //
 // Before anything is sent, the arguments, the closed store and the context are checked, in that
 // order, as in memory; those refusals are 91001 ErrInvalidArgument (pairs op and reason: "Empty key",
@@ -106,8 +118,10 @@
 // 91006 and 91007, so an unreachable server is, for example,
 // "91006 The key-value store is unavailable op=open host=127.0.0.1:6379: dial tcp 127.0.0.1:6379:
 // connect: connection refused" (the network error is the cause), and a wrong password is 91006 with
-// reply=WRONGPASS. A context that ends first gives 91004 or 91005 with the pair op ("open") only, and
-// no host. A failed Open closes the client and returns a nil store.
+// reply=WRONGPASS. A TLS handshake that fails because the server's certificate is not trusted (the
+// system's roots are used; there is no way to give a CA) is rule 6, "op=open host=..." with no cause;
+// one that the server ends by closing the connection is a network error, with the cause (EOF). A
+// context that ends first gives 91004 or 91005 with the pair op ("open") only, and no host. A failed Open closes the client and returns a nil store.
 //
 // # When the server is down
 //

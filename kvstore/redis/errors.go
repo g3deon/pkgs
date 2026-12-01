@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -17,9 +18,8 @@ import (
 // puts in a fault's reply pair; the value says whether the code means the server cannot serve now or
 // will not let this client in, which a program should treat like a lost connection (ErrUnavailable).
 // Every other code is ErrCommand. The list is closed on purpose: after the code a reply is free text
-// that may repeat the command's arguments, a key with them, and the client strips the code ERR itself,
-// so the first word of such a reply is text, not a code. A reply that does not start with one of these
-// is reported as ERR.
+// that may repeat the command's arguments, a key with them. A reply that does not start with one of
+// these is reported as ERR.
 var replyCodes = map[string]bool{
 	// A command that is wrong, refused or not allowed.
 	"ERR": false, "WRONGTYPE": false, "NOPERM": false, "NOSCRIPT": false, "EXECABORT": false,
@@ -31,11 +31,31 @@ var replyCodes = map[string]bool{
 	"CLUSTERDOWN": true, "NOAUTH": true, "WRONGPASS": true,
 }
 
+// errUnexpectedReply stands for a reply of a type the command never gets. It is only ever an input
+// to classify, which turns it into rule 6 and never keeps it: it leaves no function.
+var errUnexpectedReply = errors.New("unexpected reply type")
+
+// reply is what the client returned for one command. A server error is classified; a null message is
+// not an error (msg.IsNil tells it, for Get and SetIfAbsent). The client strips "ERR " from the error
+// it returns, so the code is read from the message itself, whose text is the server's as it came.
+func reply(ctx context.Context, op string, closed bool, res valkey.ValkeyResult, extra ...any) (valkey.ValkeyMessage, error) {
+	msg, err := res.ToMessage()
+	if err == nil || valkey.IsValkeyNil(err) {
+		return msg, nil
+	}
+	var raw string
+	if _, ok := valkey.IsValkeyErr(err); ok {
+		raw, _ = msg.ToString()
+	}
+	return msg, classify(ctx, op, closed, err, raw, extra...)
+}
+
 // classify turns what the client returned into a fault of module 910, trying the design's rules in
-// order. extra pairs (the host, at Open) follow op. None of the faults holds a key, a value or the
-// URL: a server's error text is reduced to a code from replyCodes and never kept as a cause, because
-// some errors repeat the command's arguments, and a key with them.
-func classify(ctx context.Context, op string, closed bool, err error, extra ...any) error {
+// order. raw is a server error's text as it came, or empty when it is not known. extra pairs (the
+// host, at Open) follow op. None of the faults holds a key, a value or the URL: a server's error text
+// is reduced to a code from replyCodes and never kept as a cause, because some errors repeat the
+// command's arguments, and a key with them.
+func classify(ctx context.Context, op string, closed bool, err error, raw string, extra ...any) error {
 	pairs := append([]any{"op", op}, extra...)
 
 	if cerr := ctx.Err(); cerr != nil {
@@ -50,14 +70,20 @@ func classify(ctx context.Context, op string, closed bool, err error, extra ...a
 		return fault.New(kvstore.ErrClosed, pairs...)
 	}
 	if verr, ok := valkey.IsValkeyErr(err); ok {
-		return classifyReply(op, verr.Error(), pairs)
+		if raw == "" {
+			// Only the connection's handshake gets here: its error has lost the code ERR, so a first word
+			// that is not a code is an ERR reply's text, as in classifyReply.
+			raw = verr.Error()
+		}
+		return classifyReply(op, raw, pairs)
 	}
 	if isNetwork(err) {
 		// A network error's text names the address and never the password.
 		return fault.Wrap(err, kvstore.ErrUnavailable, pairs...)
 	}
 	// Neither a deadline nor a network error (those are above), only a reply the client could not
-	// parse: its text is the client's, and is not known to be free of arguments.
+	// parse or of a type the command never gets: its text is the client's, and is not known to be free
+	// of arguments.
 	return fault.New(kvstore.ErrUnavailable, pairs...)
 }
 
@@ -70,9 +96,10 @@ func classifyReply(op, msg string, pairs []any) error {
 			return fault.New(kvstore.ErrNotCounter, "op", op, "reason", "Overflow")
 		}
 	}
-	// The client has stripped "ERR " from msg, so a first word that is not a known code is the start
-	// of an ERR reply's text.
 	reply, _, _ := strings.Cut(msg, " ")
+	if reply == "ERR" && op == "increment" {
+		reply = cmp.Or(scriptCode(msg), reply)
+	}
 	unavailable, known := replyCodes[reply]
 	if !known {
 		reply = "ERR"
@@ -82,6 +109,27 @@ func classifyReply(op, msg string, pairs []any) error {
 		return fault.New(kvstore.ErrUnavailable, pairs...)
 	}
 	return fault.New(kvstore.ErrCommand, pairs...)
+}
+
+// scriptCode is the first word after the position a Redis 6.2 server names in the ERR reply it wraps a
+// script's failed command in ("ERR Error running script (call to f_<sha>): @user_script:2: WRONGTYPE
+// ..."); Redis 7.0 and Valkey answer with that code at the start instead. It is "" when msg has no such
+// position. Only the word is used, and replyCodes decides whether it is one.
+func scriptCode(msg string) string {
+	const marker = "@user_script:"
+	_, rest, ok := strings.Cut(msg, marker)
+	if !ok {
+		return ""
+	}
+	line, text, ok := strings.Cut(rest, ": ")
+	if !ok || line == "" || strings.Trim(line, "0123456789") != "" {
+		return ""
+	}
+	word, _, _ := strings.Cut(text, " ")
+	if _, known := replyCodes[word]; !known {
+		return ""
+	}
+	return word
 }
 
 // ctxFault is the fault for a context that has ended, wrapping the context's error.

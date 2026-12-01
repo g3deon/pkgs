@@ -56,14 +56,12 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Store, error) 
 		return nil, ctxFault(err, "open")
 	}
 	client, err := connect(ctx, opt)
-	if err == nil {
-		err = client.Do(ctx, client.B().Ping().Build()).Error()
-		if err != nil {
-			client.Close()
-		}
-	}
 	if err != nil {
-		return nil, classify(ctx, "open", false, err, "host", host)
+		return nil, classify(ctx, "open", false, err, "", "host", host)
+	}
+	if _, err := reply(ctx, "open", false, client.Do(ctx, client.B().Ping().Build()), "host", host); err != nil {
+		client.Close()
+		return nil, err
 	}
 	logger.InfoContext(ctx, "kvstore.opened", "host", host, "database", strconv.Itoa(opt.SelectDB))
 	return &Store{client: client, incr: valkey.NewLuaScript(incrScript)}, nil
@@ -88,7 +86,9 @@ func parseURL(raw string) (opt valkey.ClientOption, host string, err error) {
 	// One server, as the package says: without this the client first asks for a cluster's slots, and
 	// would run a URL that names a cluster node as a cluster client.
 	opt.ForceSingleClient = true
-	return opt, u.Host, nil
+	// The address the client dials, not u.Host: it has the default port 6379 filled in (redis and
+	// rediss alike), so the host pair says where the connection went.
+	return opt, opt.InitAddress[0], nil
 }
 
 func invalidURL(reason string) error {
@@ -142,13 +142,17 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	// AsBytes does not copy: it views the reply's string, which the client allocated for this reply
 	// alone and keeps no other reference to, so the caller owns the bytes in effect and may change
 	// them; a copy would cost an allocation for nothing.
-	v, err := s.client.Do(ctx, s.client.B().Get().Key(key).Build()).AsBytes()
-	if valkey.IsValkeyNil(err) {
+	msg, err := s.reply(ctx, op, s.client.Do(ctx, s.client.B().Get().Key(key).Build()))
+	if err != nil {
+		return nil, false, err
+	}
+	if msg.IsNil() {
 		return nil, false, nil
 	}
-	if err != nil {
-		return nil, false, s.classify(ctx, op, err)
+	if !msg.IsString() {
+		return nil, false, s.unexpected(ctx, op)
 	}
+	v, _ := msg.AsBytes()
 	if v == nil {
 		v = []byte{}
 	}
@@ -168,8 +172,12 @@ func (s *Store) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 	// returns while its command is still queued for the writer, so a caller that reuses its buffer
 	// then could change what the server stores, and race with the writer.
 	cmd := s.client.B().Set().Key(key).Value(string(value)).PxMilliseconds(millis(ttl)).Build()
-	if err := s.client.Do(ctx, cmd).Error(); err != nil {
-		return s.classify(ctx, op, err)
+	msg, err := s.reply(ctx, op, s.client.Do(ctx, cmd))
+	if err != nil {
+		return err
+	}
+	if !isOK(msg) {
+		return s.unexpected(ctx, op)
 	}
 	return nil
 }
@@ -185,14 +193,16 @@ func (s *Store) SetIfAbsent(ctx context.Context, key string, value []byte, ttl t
 	}
 	// A copy, as in Set.
 	cmd := s.client.B().Set().Key(key).Value(string(value)).Nx().PxMilliseconds(millis(ttl)).Build()
-	err := s.client.Do(ctx, cmd).Error()
-	if valkey.IsValkeyNil(err) {
+	msg, err := s.reply(ctx, op, s.client.Do(ctx, cmd))
+	switch {
+	case err != nil:
+		return false, err
+	case msg.IsNil():
 		return false, nil
+	case isOK(msg):
+		return true, nil
 	}
-	if err != nil {
-		return false, s.classify(ctx, op, err)
-	}
-	return true, nil
+	return false, s.unexpected(ctx, op)
 }
 
 // Increment implements kvstore.Store.
@@ -207,9 +217,15 @@ func (s *Store) Increment(ctx context.Context, key string, ttl time.Duration) (i
 	if err := s.ready(ctx, op); err != nil {
 		return 0, err
 	}
-	n, err := s.incr.Exec(ctx, s.client, []string{key}, []string{strconv.FormatInt(millis(ttl), 10)}).AsInt64()
+	res := s.incr.Exec(ctx, s.client, []string{key}, []string{strconv.FormatInt(millis(ttl), 10)})
+	msg, err := s.reply(ctx, op, res)
 	if err != nil {
-		return 0, s.classify(ctx, op, err)
+		return 0, err
+	}
+	// A string such as "3" would parse, but the script returns an integer and nothing else is its answer.
+	n, perr := msg.AsInt64()
+	if perr != nil || !msg.IsInt64() {
+		return 0, s.unexpected(ctx, op)
 	}
 	return n, nil
 }
@@ -223,8 +239,12 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	if err := s.ready(ctx, op); err != nil {
 		return err
 	}
-	if err := s.client.Do(ctx, s.client.B().Del().Key(key).Build()).Error(); err != nil {
-		return s.classify(ctx, op, err)
+	msg, err := s.reply(ctx, op, s.client.Do(ctx, s.client.B().Del().Key(key).Build()))
+	if err != nil {
+		return err
+	}
+	if !msg.IsInt64() {
+		return s.unexpected(ctx, op)
 	}
 	return nil
 }
@@ -240,8 +260,20 @@ func (s *Store) ready(ctx context.Context, op string) error {
 	return nil
 }
 
-func (s *Store) classify(ctx context.Context, op string, err error) error {
-	return classify(ctx, op, s.closed.Load(), err)
+func (s *Store) reply(ctx context.Context, op string, res valkey.ValkeyResult) (valkey.ValkeyMessage, error) {
+	return reply(ctx, op, s.closed.Load(), res)
+}
+
+// unexpected is the fault for a reply of a type the command never gets (rule 6), so that no method
+// takes a reply it did not understand for success: a SetIfAbsent that did would say "you are first".
+func (s *Store) unexpected(ctx context.Context, op string) error {
+	return classify(ctx, op, s.closed.Load(), errUnexpectedReply, "")
+}
+
+// isOK is the simple string a successful SET answers.
+func isOK(msg valkey.ValkeyMessage) bool {
+	v, err := msg.ToString()
+	return err == nil && msg.IsString() && v == "OK"
 }
 
 // millis is ttl in whole milliseconds, rounded up: the server keeps milliseconds and refuses PX 0.
