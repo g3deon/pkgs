@@ -19,8 +19,8 @@ func TestConfig_Tags(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		field                       string
-		wantEnv, wantYAML, wantDflt string
+		name                           string
+		wantEnv, wantYAML, wantDefault string
 	}{
 		{"Token", "WHATSAPP_TOKEN", "token", ""},
 		{"PhoneNumberID", "WHATSAPP_PHONE_NUMBER_ID", "phoneNumberID", ""},
@@ -32,11 +32,11 @@ func TestConfig_Tags(t *testing.T) {
 		t.Fatalf("Config has %d fields, the design has %d", typ.NumField(), len(tests))
 	}
 	for _, tt := range tests {
-		t.Run(tt.field, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f, ok := typ.FieldByName(tt.field)
+			f, ok := typ.FieldByName(tt.name)
 			if !ok {
-				t.Fatalf("no field %s", tt.field)
+				t.Fatalf("no field %s", tt.name)
 			}
 			if got := f.Tag.Get("env"); got != tt.wantEnv {
 				t.Errorf("env = %q, want %q", got, tt.wantEnv)
@@ -44,8 +44,8 @@ func TestConfig_Tags(t *testing.T) {
 			if got := f.Tag.Get("yaml"); got != tt.wantYAML {
 				t.Errorf("yaml = %q, want %q", got, tt.wantYAML)
 			}
-			if got := f.Tag.Get("default"); got != tt.wantDflt {
-				t.Errorf("default = %q, want %q", got, tt.wantDflt)
+			if got := f.Tag.Get("default"); got != tt.wantDefault {
+				t.Errorf("default = %q, want %q", got, tt.wantDefault)
 			}
 			if got := f.Tag.Get("options"); got != "" {
 				t.Errorf("options = %q, want none", got)
@@ -110,11 +110,11 @@ func TestNew_Refusals(t *testing.T) {
 	}
 	tests := []struct {
 		name        string
-		cfg         whatsapp.Config
-		opts        []whatsapp.Option
+		giveConfig  whatsapp.Config
+		giveOptions []whatsapp.Option
 		wantSetting string
 		wantReason  string
-		leak        string // a value that must not be in the text
+		giveValue   string // the refused value, which the error must never show
 	}{
 		{"empty token", with(func(c *whatsapp.Config) { c.Token = "" }), nil, "Token", "required", ""},
 		{"token with a newline", with(func(c *whatsapp.Config) { c.Token = "EAAG\nX-Evil: 1" }), nil, "Token", "not visible ASCII", "X-Evil"},
@@ -140,7 +140,7 @@ func TestNew_Refusals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			s, err := whatsapp.New(tt.cfg, tt.opts...)
+			s, err := whatsapp.New(tt.giveConfig, tt.giveOptions...)
 			if err == nil {
 				t.Fatalf("New succeeded with %v", s)
 			}
@@ -150,10 +150,10 @@ func TestNew_Refusals(t *testing.T) {
 			if want := "setting=" + tt.wantSetting + " reason=" + tt.wantReason; !strings.Contains(err.Error(), want) {
 				t.Errorf("err = %q, want it to hold %q", err, want)
 			}
-			if tt.leak != "" && strings.Contains(err.Error(), tt.leak) {
-				t.Errorf("err = %q holds the value %q", err, tt.leak)
+			if tt.giveValue != "" && strings.Contains(err.Error(), tt.giveValue) {
+				t.Errorf("err = %q holds the value %q", err, tt.giveValue)
 			}
-			if tt.cfg.Token != "" && strings.Contains(err.Error(), tt.cfg.Token) {
+			if tt.giveConfig.Token != "" && strings.Contains(err.Error(), tt.giveConfig.Token) {
 				t.Errorf("err = %q holds the token", err)
 			}
 		})
@@ -163,7 +163,7 @@ func TestNew_Refusals(t *testing.T) {
 func TestNew_HTTPLoopbackAccepted(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct{ name, baseURL string }{
+	tests := []struct{ name, giveBaseURL string }{
 		{"IPv4", "http://127.0.0.1:8080"},
 		{"localhost", "http://localhost"},
 		{"IPv6", "http://[::1]:8080"},
@@ -172,8 +172,8 @@ func TestNew_HTTPLoopbackAccepted(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := whatsapp.New(testConfig(), whatsapp.WithBaseURL(tt.baseURL)); err != nil {
-				t.Errorf("New(%s) = %v, want it accepted", tt.baseURL, err)
+			if _, err := whatsapp.New(testConfig(), whatsapp.WithBaseURL(tt.giveBaseURL)); err != nil {
+				t.Errorf("New(%s) = %v, want it accepted", tt.giveBaseURL, err)
 			}
 		})
 	}

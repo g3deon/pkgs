@@ -18,8 +18,11 @@
 //   - APIVersion (WHATSAPP_API_VERSION): the Graph API version, v27.0 by default.
 //   - Timeout (WHATSAPP_TIMEOUT): the limit of one send, 15s by default.
 //
-// New refuses a setting that cannot work with ErrInvalidConfig, whose setting and reason pairs name
-// what is wrong and never its value.
+// New refuses a setting that cannot work with ErrInvalidConfig, whose "setting" pair is Token,
+// PhoneNumberID, APIVersion, Timeout or BaseURL (the WithBaseURL option) and whose "reason" pair is
+// one of: required, not visible ASCII, not 1 to 32 digits, not a version, negative, not a URL,
+// scheme must be https, no host, credentials, query or fragment, or needs https. The value is
+// never in the fault.
 //
 // # Versions
 //
@@ -45,23 +48,42 @@
 // Build the Sender once, in the composition root, and pass it where a notify.TemplateSender is
 // asked for:
 //
-//	sender, err := whatsapp.New(cfg.WhatsApp) // config filled it from WHATSAPP_TOKEN and the rest
+//	sender, err := whatsapp.New(
+//		whatsapp.Config{Token: "EAAG-example", PhoneNumberID: "104201234567890"},
+//		whatsapp.WithBaseURL(meta.URL), // tests only: http is accepted for a loopback host only
+//	)
 //	if err != nil {
 //		panic(err)
 //	}
 //
 //	var port notify.TemplateSender = sender
-//	receipt, err := port.SendTemplate(ctx, notify.Template{
+//	receipt, err := port.SendTemplate(context.Background(), notify.Template{
 //		To:       "+5215512345678",
 //		Name:     "sign_in_code",
 //		Language: "es_MX",
 //		Body:     []notify.Parameter{{Text: "482913"}},
 //		Buttons:  []notify.URLButton{{Index: 0, Text: "482913"}},
 //	})
+//	if err != nil {
+//		panic(err)
+//	}
+//	fmt.Println(receipt.ID)
+//	// Output: wamid.HBgM
 //
-// Neither a logger nor a retry is built in: a failure is returned to the caller, which decides, and
-// a success is the caller's event. Tests use WithBaseURL and WithRootCAs to point a Sender at an
-// httptest server, and notifytest.Recorder where no HTTP is wanted at all.
+// A real program leaves out WithBaseURL and lets config fill the Config. Neither a logger nor a
+// retry is built in: a failure is returned to the caller, which decides, and a success is the
+// caller's event. Tests use WithBaseURL and WithRootCAs to point a Sender at an httptest server, and
+// notifytest.Recorder where no HTTP is wanted at all.
 //
 // Runnable example: tests/units/whatsapp/example_test.go.
+//
+// # Sources
+//
+// Read on 2026-12-01:
+//
+//   - Graph API changelog: https://developers.facebook.com/docs/graph-api/changelog
+//   - Send messages: https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages.md
+//   - Templates overview: https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview.md
+//   - Copy-code authentication templates: https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/copy-code-button-authentication-templates.md
+//   - Cloud API error codes: https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes
 package whatsapp
