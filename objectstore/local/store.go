@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
-	"iter"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -126,13 +125,6 @@ func (s *Store) Close() error {
 		return fault.Wrap(err, objectstore.ErrStorage)
 	}
 	return nil
-}
-
-// List implements objectstore.Store. It is a stub until the listing is built.
-func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[objectstore.Info, error] {
-	return func(yield func(objectstore.Info, error) bool) {
-		yield(objectstore.Info{}, fault.New(objectstore.ErrStorage, "op", "List", "prefix", prefix))
-	}
 }
 
 // ctxFault is nil while ctx is live, and otherwise the fault for how it ended, wrapping the

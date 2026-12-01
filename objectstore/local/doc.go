@@ -2,6 +2,30 @@
 // a developer's machine or a single server. It runs on Linux and macOS (it relies on os.Root, whose
 // guarantees hold there); Windows is not supported.
 //
+// # Usage
+//
+// The example in tests/units/objectstore/local/example_test.go is the whole cycle:
+//
+//	store, err := local.Open(local.Config{Root: dir}, logger)
+//	if err != nil {
+//		return err
+//	}
+//	defer store.Close()
+//
+//	_, err = store.Put(ctx, "reports/2026-12.csv", body, objectstore.PutOptions{ContentType: "text/csv"})
+//	info, err := store.Stat(ctx, "reports/2026-12.csv")
+//	for info, err := range store.List(ctx, "reports/") {
+//		// info.Key, info.Size, info.Modified
+//	}
+//
+// # Listing
+//
+// List walks the directories in the order of the keys (not of the escaped names: "A" is the file
+// "%41" and still sorts before "a") and reads no header, so it reports Size and Modified and no
+// content type or ETag, as every driver does. It skips what the store did not make: symlinks, FIFOs
+// and other special files, names that are not an escape of a valid key segment, ".tmp", and a file
+// shorter than the header. A directory or file that vanishes while it walks is skipped.
+//
 // # Opening
 //
 // Open takes a Config (the one setting, Root, carries the config tags) and a logger; a nil logger

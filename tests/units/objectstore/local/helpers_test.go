@@ -119,3 +119,18 @@ func names(t *testing.T, dir string) []string {
 	}
 	return out
 }
+
+// mustGet opens key's reader and fails the test when it cannot.
+func mustGet(t *testing.T, s objectstore.Store, key string) io.ReadCloser {
+	t.Helper()
+	rc, _, err := s.Get(context.Background(), key)
+	if err != nil {
+		t.Fatalf("Get(%q): %v", key, err)
+	}
+	return rc
+}
+
+// isCode reports whether err is a fault of code.
+func isCode(err error, code fault.Code) bool {
+	return err != nil && fault.Is(err, code)
+}
