@@ -74,13 +74,29 @@ chose the light profile over RFC 9106's 64 MiB and 2 GiB ones, `bcrypt` being we
 specialized hardware, and its own module over living in `encryption`). It was reviewed by an Opus
 reviewer and blind-tested.
 
+`ids` (14, 2026-11-30; design in `docs/superpowers/specs/2026-11-30-ids-design.md`) is one function,
+`ParseList(raw, max) ([]int64, error)`, faults of module `917`, the item rule (and reasons) of
+`snowflake.Parse` without importing it; its unit tests compare the two by fuzzing. Built by Sonnet
+agents (engineer, blind tester, benchmarks) and reviewed by Opus; not merged or tagged yet.
+
+**Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
+package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
+older ones compare candidate libraries). `just bench-readme` runs them all, `-count 5`, saves the raw
+output to `docs/bench/raw.txt` and writes the medians between the README's `bench:start`/`bench:end`
+markers (`tools/benchtable`, tests in `tests/units/tools`). Run it with nothing else on the machine;
+it needs cgo, and when `POSTGRES_TEST_URL` is unset it starts a throwaway PostgreSQL in Docker
+(Kiri on the founder's Mac: 2 CPUs, 4 GiB, so PostgreSQL's times are not comparable with the local
+files'). It stops without touching the README rather than drop a table. Redraw it when a package or
+a benchmark changes. The 2026-11-30 run put snowflake's `Next` at 1.18–1.20 × bwmarrin, over the
+founder's 1.10; left for the founder to rule on.
+
 **How packages are built** (founder, 2026-11-29): each package gets a design and a plan (an Opus
 designer), approved by the founder, then is run by subagents with TDD: implementers on Sonnet, task
 and final reviewers on Opus, both at high effort; several packages at once when they depend only on
 what is built. Agents' scratch (ledgers, briefs, review packages) lives in `.superpowers/`, ignored.
 
 **Next:** Atta adopts the first release, and each package becomes `v1.0.0` once a program runs on
-it; then the rest of the table from `ids` (14) on. Founder decisions on the way: `autoenv` without
+it; then the rest of the table from `kvstore` (16) on. Founder decisions on the way: `autoenv` without
 `Export`; `fieldmask` without `Copy` and refusing embedded structs; cgo accepted for SQLite (fastest
 driver wins); sealed values are written by a `g3 seal` command in G3deon's tools repository.
 `config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from

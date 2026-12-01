@@ -1,0 +1,919 @@
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/autoenv
+cpu: Apple M5
+BenchmarkLoad_Environment-10    	  209194	      5379 ns/op	    8640 B/op	      49 allocs/op
+BenchmarkLoad_Environment-10    	  228072	      5360 ns/op	    8896 B/op	      49 allocs/op
+BenchmarkLoad_Environment-10    	  224934	      5399 ns/op	    9024 B/op	      49 allocs/op
+BenchmarkLoad_Environment-10    	  227341	      5418 ns/op	    9280 B/op	      49 allocs/op
+BenchmarkLoad_Environment-10    	  228902	      5410 ns/op	    9536 B/op	      49 allocs/op
+BenchmarkLoad_Map-10            	  283987	      4302 ns/op	    5352 B/op	      44 allocs/op
+BenchmarkLoad_Map-10            	  281724	      4332 ns/op	    5352 B/op	      44 allocs/op
+BenchmarkLoad_Map-10            	  280252	      4330 ns/op	    5352 B/op	      44 allocs/op
+BenchmarkLoad_Map-10            	  270080	      4456 ns/op	    5352 B/op	      44 allocs/op
+BenchmarkLoad_Map-10            	  283664	      4475 ns/op	    5352 B/op	      44 allocs/op
+BenchmarkLoad_Defaults-10       	  312711	      3933 ns/op	    5192 B/op	      37 allocs/op
+BenchmarkLoad_Defaults-10       	  294826	      3938 ns/op	    5192 B/op	      37 allocs/op
+BenchmarkLoad_Defaults-10       	  296643	      3906 ns/op	    5192 B/op	      37 allocs/op
+BenchmarkLoad_Defaults-10       	  308400	      3949 ns/op	    5192 B/op	      37 allocs/op
+BenchmarkLoad_Defaults-10       	  310292	      3955 ns/op	    5192 B/op	      37 allocs/op
+BenchmarkLoad_Layers-10         	  166609	      7347 ns/op	    8547 B/op	     112 allocs/op
+BenchmarkLoad_Layers-10         	  167941	      7316 ns/op	    8547 B/op	     112 allocs/op
+BenchmarkLoad_Layers-10         	  167358	      7304 ns/op	    8547 B/op	     112 allocs/op
+BenchmarkLoad_Layers-10         	  168619	      7270 ns/op	    8547 B/op	     112 allocs/op
+BenchmarkLoad_Layers-10         	  169360	      7282 ns/op	    8547 B/op	     112 allocs/op
+BenchmarkReadFile-10            	  115898	     10431 ns/op	    2160 B/op	      11 allocs/op
+BenchmarkReadFile-10            	  117664	     10447 ns/op	    2160 B/op	      11 allocs/op
+BenchmarkReadFile-10            	  116168	     10496 ns/op	    2160 B/op	      11 allocs/op
+BenchmarkReadFile-10            	  115452	     10516 ns/op	    2160 B/op	      11 allocs/op
+BenchmarkReadFile-10            	  116871	     10538 ns/op	    2160 B/op	      11 allocs/op
+BenchmarkLoad_DotEnv-10         	   78967	     15912 ns/op	    7520 B/op	      56 allocs/op
+BenchmarkLoad_DotEnv-10         	   78931	     15576 ns/op	    7520 B/op	      56 allocs/op
+BenchmarkLoad_DotEnv-10         	   78548	     15906 ns/op	    7520 B/op	      56 allocs/op
+BenchmarkLoad_DotEnv-10         	   79686	     15473 ns/op	    7520 B/op	      56 allocs/op
+BenchmarkLoad_DotEnv-10         	   78612	     15589 ns/op	    7520 B/op	      56 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/autoenv	36.693s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/config
+cpu: Apple M5
+BenchmarkLoad_ConfigDir-10     	   50038	     23838 ns/op	   20112 B/op	     271 allocs/op
+BenchmarkLoad_ConfigDir-10     	   52015	     24150 ns/op	   20112 B/op	     271 allocs/op
+BenchmarkLoad_ConfigDir-10     	   51585	     23572 ns/op	   20112 B/op	     271 allocs/op
+BenchmarkLoad_ConfigDir-10     	   51957	     23763 ns/op	   20112 B/op	     271 allocs/op
+BenchmarkLoad_ConfigDir-10     	   52011	     24573 ns/op	   20112 B/op	     271 allocs/op
+BenchmarkLoad_ProcessEnv-10    	   44941	     26710 ns/op	   23272 B/op	     276 allocs/op
+BenchmarkLoad_ProcessEnv-10    	   48604	     25203 ns/op	   23400 B/op	     276 allocs/op
+BenchmarkLoad_ProcessEnv-10    	   42811	     34574 ns/op	   23400 B/op	     276 allocs/op
+BenchmarkLoad_ProcessEnv-10    	   37207	     30694 ns/op	   23400 B/op	     276 allocs/op
+BenchmarkLoad_ProcessEnv-10    	   45693	     37729 ns/op	   23528 B/op	     276 allocs/op
+BenchmarkLoad_Search-10        	   30028	     41851 ns/op	   23368 B/op	     294 allocs/op
+BenchmarkLoad_Search-10        	   30414	     40133 ns/op	   23368 B/op	     294 allocs/op
+BenchmarkLoad_Search-10        	   30879	     39872 ns/op	   23368 B/op	     294 allocs/op
+BenchmarkLoad_Search-10        	   30456	     40171 ns/op	   23368 B/op	     294 allocs/op
+BenchmarkLoad_Search-10        	   30702	     40576 ns/op	   23368 B/op	     294 allocs/op
+BenchmarkLoad_Sealed-10        	   45087	     26624 ns/op	   23208 B/op	     308 allocs/op
+BenchmarkLoad_Sealed-10        	   46330	     26583 ns/op	   23208 B/op	     308 allocs/op
+BenchmarkLoad_Sealed-10        	   46158	     27789 ns/op	   23208 B/op	     308 allocs/op
+BenchmarkLoad_Sealed-10        	   41287	     27140 ns/op	   23208 B/op	     308 allocs/op
+BenchmarkLoad_Sealed-10        	   46312	     26305 ns/op	   23208 B/op	     308 allocs/op
+BenchmarkLoadPart-10           	   55959	     21504 ns/op	   18856 B/op	     212 allocs/op
+BenchmarkLoadPart-10           	   54163	     21363 ns/op	   18856 B/op	     212 allocs/op
+BenchmarkLoadPart-10           	   49848	     21637 ns/op	   18856 B/op	     212 allocs/op
+BenchmarkLoadPart-10           	   57188	     21678 ns/op	   18856 B/op	     212 allocs/op
+BenchmarkLoadPart-10           	   40983	     25282 ns/op	   18856 B/op	     212 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/config	31.024s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/database
+cpu: Apple M5
+BenchmarkMigrate_applied-10                	   57278	     19450 ns/op	   16192 B/op	     242 allocs/op
+BenchmarkMigrate_applied-10                	   59160	     20763 ns/op	   16187 B/op	     242 allocs/op
+BenchmarkMigrate_applied-10                	   58914	     21469 ns/op	   16187 B/op	     242 allocs/op
+BenchmarkMigrate_applied-10                	   59109	     20790 ns/op	   16186 B/op	     242 allocs/op
+BenchmarkMigrate_applied-10                	   58336	     22112 ns/op	   16183 B/op	     242 allocs/op
+BenchmarkMigrationStatus-10                	   52741	     20957 ns/op	   16761 B/op	     243 allocs/op
+BenchmarkMigrationStatus-10                	   57652	     20908 ns/op	   16765 B/op	     243 allocs/op
+BenchmarkMigrationStatus-10                	   58165	     20808 ns/op	   16765 B/op	     243 allocs/op
+BenchmarkMigrationStatus-10                	   58131	     21033 ns/op	   16764 B/op	     243 allocs/op
+BenchmarkMigrationStatus-10                	   58258	     20989 ns/op	   16764 B/op	     243 allocs/op
+BenchmarkNewTable-10                       	10359480	       119.9 ns/op	     272 B/op	       5 allocs/op
+BenchmarkNewTable-10                       	10323830	       119.7 ns/op	     272 B/op	       5 allocs/op
+BenchmarkNewTable-10                       	10380195	       118.9 ns/op	     272 B/op	       5 allocs/op
+BenchmarkNewTable-10                       	10275739	       119.4 ns/op	     272 B/op	       5 allocs/op
+BenchmarkNewTable-10                       	10254638	       122.3 ns/op	     272 B/op	       5 allocs/op
+BenchmarkTable_Insert-10                   	 2886372	       423.2 ns/op	    1000 B/op	      25 allocs/op
+BenchmarkTable_Insert-10                   	 2844176	       427.2 ns/op	    1000 B/op	      25 allocs/op
+BenchmarkTable_Insert-10                   	 2873886	       422.2 ns/op	    1000 B/op	      25 allocs/op
+BenchmarkTable_Insert-10                   	 2846091	       420.4 ns/op	    1000 B/op	      25 allocs/op
+BenchmarkTable_Insert-10                   	 2832222	       416.0 ns/op	    1000 B/op	      25 allocs/op
+BenchmarkTable_Get-10                      	 3870973	       295.1 ns/op	     656 B/op	      15 allocs/op
+BenchmarkTable_Get-10                      	 3947430	       294.2 ns/op	     656 B/op	      15 allocs/op
+BenchmarkTable_Get-10                      	 4139356	       294.5 ns/op	     656 B/op	      15 allocs/op
+BenchmarkTable_Get-10                      	 4145638	       296.9 ns/op	     656 B/op	      15 allocs/op
+BenchmarkTable_Get-10                      	 4115113	       296.4 ns/op	     656 B/op	      15 allocs/op
+BenchmarkTable_UpdateVersioned-10          	 2715260	       448.5 ns/op	     768 B/op	      20 allocs/op
+BenchmarkTable_UpdateVersioned-10          	 2722734	       451.6 ns/op	     768 B/op	      20 allocs/op
+BenchmarkTable_UpdateVersioned-10          	 2714740	       451.7 ns/op	     768 B/op	      20 allocs/op
+BenchmarkTable_UpdateVersioned-10          	 2711816	       496.4 ns/op	     768 B/op	      20 allocs/op
+BenchmarkTable_UpdateVersioned-10          	 2462044	       479.8 ns/op	     768 B/op	      20 allocs/op
+BenchmarkTable_Delete-10                   	10346439	       122.2 ns/op	     224 B/op	       6 allocs/op
+BenchmarkTable_Delete-10                   	 9337912	       190.6 ns/op	     224 B/op	       6 allocs/op
+BenchmarkTable_Delete-10                   	10080973	       171.3 ns/op	     224 B/op	       6 allocs/op
+BenchmarkTable_Delete-10                   	 9653104	       124.8 ns/op	     224 B/op	       6 allocs/op
+BenchmarkTable_Delete-10                   	10032469	       119.4 ns/op	     224 B/op	       6 allocs/op
+BenchmarkTable_SelectByIndexAll-10         	 3466951	       339.7 ns/op	     696 B/op	      17 allocs/op
+BenchmarkTable_SelectByIndexAll-10         	 3302552	       346.9 ns/op	     696 B/op	      17 allocs/op
+BenchmarkTable_SelectByIndexAll-10         	 3314967	       347.2 ns/op	     696 B/op	      17 allocs/op
+BenchmarkTable_SelectByIndexAll-10         	 3396960	       346.1 ns/op	     696 B/op	      17 allocs/op
+BenchmarkTable_SelectByIndexAll-10         	 3508179	       344.6 ns/op	     696 B/op	      17 allocs/op
+BenchmarkRaw_Select-10                     	 4474966	       274.1 ns/op	     584 B/op	      12 allocs/op
+BenchmarkRaw_Select-10                     	 4494439	       274.1 ns/op	     584 B/op	      12 allocs/op
+BenchmarkRaw_Select-10                     	 4443416	       274.4 ns/op	     584 B/op	      12 allocs/op
+BenchmarkRaw_Select-10                     	 4475482	       274.0 ns/op	     584 B/op	      12 allocs/op
+BenchmarkRaw_Select-10                     	 4497073	       273.0 ns/op	     584 B/op	      12 allocs/op
+BenchmarkRaw_Literals-10                   	 8937470	       137.0 ns/op	     224 B/op	       5 allocs/op
+BenchmarkRaw_Literals-10                   	 8921899	       138.2 ns/op	     224 B/op	       5 allocs/op
+BenchmarkRaw_Literals-10                   	 8916220	       140.1 ns/op	     224 B/op	       5 allocs/op
+BenchmarkRaw_Literals-10                   	 8270103	       147.5 ns/op	     224 B/op	       5 allocs/op
+BenchmarkRaw_Literals-10                   	 8889140	       141.9 ns/op	     224 B/op	       5 allocs/op
+BenchmarkStatement_SQL_question-10         	29265615	        43.02 ns/op	     144 B/op	       1 allocs/op
+BenchmarkStatement_SQL_question-10         	28549108	        43.35 ns/op	     144 B/op	       1 allocs/op
+BenchmarkStatement_SQL_question-10         	28698636	        51.67 ns/op	     144 B/op	       1 allocs/op
+BenchmarkStatement_SQL_question-10         	21201256	        47.34 ns/op	     144 B/op	       1 allocs/op
+BenchmarkStatement_SQL_question-10         	27672909	        44.86 ns/op	     144 B/op	       1 allocs/op
+BenchmarkStatement_SQL_dollar-10           	10479487	       116.4 ns/op	     156 B/op	       7 allocs/op
+BenchmarkStatement_SQL_dollar-10           	10492536	       115.5 ns/op	     156 B/op	       7 allocs/op
+BenchmarkStatement_SQL_dollar-10           	10478652	       117.2 ns/op	     156 B/op	       7 allocs/op
+BenchmarkStatement_SQL_dollar-10           	10443114	       117.0 ns/op	     156 B/op	       7 allocs/op
+BenchmarkStatement_SQL_dollar-10           	10397272	       115.1 ns/op	     156 B/op	       7 allocs/op
+BenchmarkStatement_Names-10                	708317539	         1.688 ns/op	       0 B/op	       0 allocs/op
+BenchmarkStatement_Names-10                	612698691	         1.721 ns/op	       0 B/op	       0 allocs/op
+BenchmarkStatement_Names-10                	724667949	         1.684 ns/op	       0 B/op	       0 allocs/op
+BenchmarkStatement_Names-10                	717534372	         1.683 ns/op	       0 B/op	       0 allocs/op
+BenchmarkStatement_Names-10                	719671111	         1.690 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSQLite_Insert-10                  	   62178	     19546 ns/op	     904 B/op	      14 allocs/op
+BenchmarkSQLite_Insert-10                  	   63734	     20696 ns/op	     904 B/op	      14 allocs/op
+BenchmarkSQLite_Insert-10                  	   49681	     24617 ns/op	     904 B/op	      14 allocs/op
+BenchmarkSQLite_Insert-10                  	   57362	     21426 ns/op	     904 B/op	      14 allocs/op
+BenchmarkSQLite_Insert-10                  	   56386	     20894 ns/op	     904 B/op	      14 allocs/op
+BenchmarkSQLite_PointRead-10               	  214083	      5669 ns/op	    1688 B/op	      50 allocs/op
+BenchmarkSQLite_PointRead-10               	  209858	      5627 ns/op	    1686 B/op	      50 allocs/op
+BenchmarkSQLite_PointRead-10               	  216628	      5613 ns/op	    1687 B/op	      50 allocs/op
+BenchmarkSQLite_PointRead-10               	  228361	      5632 ns/op	    1687 B/op	      50 allocs/op
+BenchmarkSQLite_PointRead-10               	  235738	      5508 ns/op	    1687 B/op	      50 allocs/op
+BenchmarkSQLite_Select100-10               	   21248	     58735 ns/op	   18926 B/op	     814 allocs/op
+BenchmarkSQLite_Select100-10               	   20606	     63550 ns/op	   18930 B/op	     814 allocs/op
+BenchmarkSQLite_Select100-10               	   19393	     62868 ns/op	   18926 B/op	     814 allocs/op
+BenchmarkSQLite_Select100-10               	   20352	     59932 ns/op	   18936 B/op	     814 allocs/op
+BenchmarkSQLite_Select100-10               	   19312	     91828 ns/op	   18918 B/op	     814 allocs/op
+BenchmarkSQLite_UpdateVersioned-10         	   57236	     20979 ns/op	     935 B/op	      13 allocs/op
+BenchmarkSQLite_UpdateVersioned-10         	   25611	     42562 ns/op	     935 B/op	      13 allocs/op
+BenchmarkSQLite_UpdateVersioned-10         	   57769	     19661 ns/op	     935 B/op	      13 allocs/op
+BenchmarkSQLite_UpdateVersioned-10         	   53509	     20447 ns/op	     935 B/op	      13 allocs/op
+BenchmarkSQLite_UpdateVersioned-10         	   58549	     19643 ns/op	     935 B/op	      13 allocs/op
+BenchmarkSQLite_InTx10Inserts-10           	   10000	    120265 ns/op	   10088 B/op	     171 allocs/op
+BenchmarkSQLite_InTx10Inserts-10           	   10000	    122017 ns/op	   10092 B/op	     171 allocs/op
+BenchmarkSQLite_InTx10Inserts-10           	   10000	    124787 ns/op	   10089 B/op	     171 allocs/op
+BenchmarkSQLite_InTx10Inserts-10           	   10000	    117177 ns/op	   10089 B/op	     171 allocs/op
+BenchmarkSQLite_InTx10Inserts-10           	   10000	    123999 ns/op	   10089 B/op	     171 allocs/op
+BenchmarkWrap_nil-10                       	550220833	         2.295 ns/op	       0 B/op	       0 allocs/op
+BenchmarkWrap_nil-10                       	571683901	         2.250 ns/op	       0 B/op	       0 allocs/op
+BenchmarkWrap_nil-10                       	579132877	         2.150 ns/op	       0 B/op	       0 allocs/op
+BenchmarkWrap_nil-10                       	581149449	         1.931 ns/op	       0 B/op	       0 allocs/op
+BenchmarkWrap_nil-10                       	668498690	         1.899 ns/op	       0 B/op	       0 allocs/op
+BenchmarkWrap_fault-10                     	 8713857	       128.1 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_fault-10                     	10015621	       137.8 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_fault-10                     	 5909176	       174.2 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_fault-10                     	 9574722	       139.2 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_fault-10                     	 7764018	       159.0 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_noRows-10                    	 7409431	       156.2 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_noRows-10                    	 7405140	       151.6 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_noRows-10                    	 9520695	       124.7 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_noRows-10                    	10065459	       121.7 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_noRows-10                    	 9939630	       122.1 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_canceled-10                  	 9492868	       128.4 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_canceled-10                  	 9496215	       128.6 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_canceled-10                  	 9517615	       128.3 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_canceled-10                  	 9534093	       127.7 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_canceled-10                  	 9573398	       128.1 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_deadline-10                  	10002500	       123.2 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_deadline-10                  	 9970886	       123.1 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_deadline-10                  	 9831619	       123.3 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_deadline-10                  	 9967114	       123.3 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_deadline-10                  	 9902532	       123.2 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_badConn-10                   	 9127562	       132.4 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_badConn-10                   	 9193884	       132.6 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_badConn-10                   	 9186426	       132.5 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_badConn-10                   	 9256684	       132.0 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_badConn-10                   	 9163155	       131.9 ns/op	     248 B/op	       5 allocs/op
+BenchmarkWrap_uniqueViolation-10           	 5941976	       199.2 ns/op	     328 B/op	       7 allocs/op
+BenchmarkWrap_uniqueViolation-10           	 5460733	       202.1 ns/op	     328 B/op	       7 allocs/op
+BenchmarkWrap_uniqueViolation-10           	 5603578	       202.9 ns/op	     328 B/op	       7 allocs/op
+BenchmarkWrap_uniqueViolation-10           	 5978904	       204.0 ns/op	     328 B/op	       7 allocs/op
+BenchmarkWrap_uniqueViolation-10           	 6052255	       203.4 ns/op	     328 B/op	       7 allocs/op
+BenchmarkWrap_foreignKeyViolation-10       	 6826520	       198.5 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_foreignKeyViolation-10       	 5471490	       213.5 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_foreignKeyViolation-10       	 6432736	       188.6 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_foreignKeyViolation-10       	 6221308	       268.9 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_foreignKeyViolation-10       	 5914810	       198.1 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_other-10                     	 6595348	       281.3 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_other-10                     	 7106622	       173.7 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_other-10                     	 7016977	       173.3 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_other-10                     	 7090965	       179.2 ns/op	     296 B/op	       6 allocs/op
+BenchmarkWrap_other-10                     	 6949016	       175.4 ns/op	     296 B/op	       6 allocs/op
+BenchmarkIsUniqueViolation_match-10        	29547249	        41.24 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_match-10        	27514389	        44.39 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_match-10        	26415885	        44.49 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_match-10        	27360406	        43.87 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_match-10        	26987821	        43.61 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_otherKey-10     	28008261	        42.73 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_otherKey-10     	28913136	        42.84 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_otherKey-10     	28564910	        43.41 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_otherKey-10     	28935126	        42.87 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_otherKey-10     	28920975	        43.64 ns/op	       8 B/op	       1 allocs/op
+BenchmarkIsUniqueViolation_notUnique-10    	166000750	         7.163 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIsUniqueViolation_notUnique-10    	158442134	         7.534 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIsUniqueViolation_notUnique-10    	134667211	         8.600 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIsUniqueViolation_notUnique-10    	154055740	         7.904 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIsUniqueViolation_notUnique-10    	146187698	         8.369 ns/op	       0 B/op	       0 allocs/op
+BenchmarkExec_missingArgument-10           	 9198744	       135.5 ns/op	     224 B/op	       4 allocs/op
+BenchmarkExec_missingArgument-10           	11605962	       122.0 ns/op	     224 B/op	       4 allocs/op
+BenchmarkExec_missingArgument-10           	 9526426	       124.7 ns/op	     224 B/op	       4 allocs/op
+BenchmarkExec_missingArgument-10           	 8830863	       136.1 ns/op	     224 B/op	       4 allocs/op
+BenchmarkExec_missingArgument-10           	10380244	       138.4 ns/op	     224 B/op	       4 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/database	191.842s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/encryption
+cpu: Apple M5
+BenchmarkNewKeyring_oneKey-10       	 2260789	       604.9 ns/op	    1760 B/op	       9 allocs/op
+BenchmarkNewKeyring_oneKey-10       	 2028223	       631.7 ns/op	    1760 B/op	       9 allocs/op
+BenchmarkNewKeyring_oneKey-10       	 1988158	       632.8 ns/op	    1760 B/op	       9 allocs/op
+BenchmarkNewKeyring_oneKey-10       	 1915138	       633.9 ns/op	    1760 B/op	       9 allocs/op
+BenchmarkNewKeyring_oneKey-10       	 2051046	       599.4 ns/op	    1760 B/op	       9 allocs/op
+BenchmarkNewKeyring_threeKeys-10    	  835082	      1400 ns/op	    4480 B/op	      15 allocs/op
+BenchmarkNewKeyring_threeKeys-10    	  805426	      1468 ns/op	    4480 B/op	      15 allocs/op
+BenchmarkNewKeyring_threeKeys-10    	  854312	      1354 ns/op	    4480 B/op	      15 allocs/op
+BenchmarkNewKeyring_threeKeys-10    	  986834	      1366 ns/op	    4480 B/op	      15 allocs/op
+BenchmarkNewKeyring_threeKeys-10    	  887450	      1378 ns/op	    4480 B/op	      15 allocs/op
+BenchmarkNewIndex-10                	15507231	        79.35 ns/op	      88 B/op	       3 allocs/op
+BenchmarkNewIndex-10                	15661962	        79.75 ns/op	      88 B/op	       3 allocs/op
+BenchmarkNewIndex-10                	15377098	        79.89 ns/op	      88 B/op	       3 allocs/op
+BenchmarkNewIndex-10                	15828428	        75.99 ns/op	      88 B/op	       3 allocs/op
+BenchmarkNewIndex-10                	18242256	        68.93 ns/op	      88 B/op	       3 allocs/op
+BenchmarkSeal_short-10              	 3482246	       334.9 ns/op	     288 B/op	       6 allocs/op
+BenchmarkSeal_short-10              	 3647541	       322.9 ns/op	     288 B/op	       6 allocs/op
+BenchmarkSeal_short-10              	 3518340	       324.7 ns/op	     288 B/op	       6 allocs/op
+BenchmarkSeal_short-10              	 3557514	       360.8 ns/op	     288 B/op	       6 allocs/op
+BenchmarkSeal_short-10              	 3178041	       355.1 ns/op	     288 B/op	       6 allocs/op
+BenchmarkSeal_1KiB-10               	 1000000	      1193 ns/op	 858.61 MB/s	    6560 B/op	       6 allocs/op
+BenchmarkSeal_1KiB-10               	  931752	      1878 ns/op	 545.13 MB/s	    6560 B/op	       6 allocs/op
+BenchmarkSeal_1KiB-10               	 1000000	      2098 ns/op	 487.98 MB/s	    6560 B/op	       6 allocs/op
+BenchmarkSeal_1KiB-10               	  670290	      1787 ns/op	 572.88 MB/s	    6560 B/op	       6 allocs/op
+BenchmarkSeal_1KiB-10               	  686100	      1759 ns/op	 582.12 MB/s	    6560 B/op	       6 allocs/op
+BenchmarkOpen_short-10              	 7080598	       173.8 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_short-10              	 7096815	       177.5 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_short-10              	 7138681	       170.3 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_short-10              	 7365069	       171.6 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_short-10              	 7006903	       179.2 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_1KiB-10               	  750948	      1775 ns/op	 577.04 MB/s	    3232 B/op	       4 allocs/op
+BenchmarkOpen_1KiB-10               	  982177	      1610 ns/op	 635.85 MB/s	    3232 B/op	       4 allocs/op
+BenchmarkOpen_1KiB-10               	  645585	      1588 ns/op	 644.75 MB/s	    3232 B/op	       4 allocs/op
+BenchmarkOpen_1KiB-10               	  771145	      1593 ns/op	 642.79 MB/s	    3232 B/op	       4 allocs/op
+BenchmarkOpen_1KiB-10               	  722673	      1631 ns/op	 627.82 MB/s	    3232 B/op	       4 allocs/op
+BenchmarkOpen_afterRotation-10      	 7056346	       173.9 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_afterRotation-10      	 6781365	       172.6 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_afterRotation-10      	 7052550	       169.8 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_afterRotation-10      	 7162816	       169.8 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_afterRotation-10      	 7320978	       166.9 ns/op	     112 B/op	       4 allocs/op
+BenchmarkOpen_wrongPurpose-10       	 4105651	       290.3 ns/op	     360 B/op	       9 allocs/op
+BenchmarkOpen_wrongPurpose-10       	 4081888	       284.5 ns/op	     360 B/op	       9 allocs/op
+BenchmarkOpen_wrongPurpose-10       	 3838477	       294.3 ns/op	     360 B/op	       9 allocs/op
+BenchmarkOpen_wrongPurpose-10       	 3998820	       290.7 ns/op	     360 B/op	       9 allocs/op
+BenchmarkOpen_wrongPurpose-10       	 4234732	       271.4 ns/op	     360 B/op	       9 allocs/op
+BenchmarkIndexOf-10                 	 3981972	       306.9 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexOf-10                 	 3999117	       330.7 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexOf-10                 	 4133433	       301.6 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexOf-10                 	 4156165	       292.1 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexOf-10                 	 4140663	       283.3 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexMatches-10            	 4247209	       290.9 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexMatches-10            	 4200602	       292.2 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexMatches-10            	 4221939	       291.2 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexMatches-10            	 4173531	       293.9 ns/op	     656 B/op	      11 allocs/op
+BenchmarkIndexMatches-10            	 4190066	       295.6 ns/op	     656 B/op	      11 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/encryption	68.803s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/fault
+cpu: Apple M5
+BenchmarkNew_NoPairs-10        	73010464	        20.22 ns/op	      80 B/op	       1 allocs/op
+BenchmarkNew_NoPairs-10        	46417546	        27.73 ns/op	      80 B/op	       1 allocs/op
+BenchmarkNew_NoPairs-10        	51871423	        28.06 ns/op	      80 B/op	       1 allocs/op
+BenchmarkNew_NoPairs-10        	44637814	        25.94 ns/op	      80 B/op	       1 allocs/op
+BenchmarkNew_NoPairs-10        	53675364	        26.05 ns/op	      80 B/op	       1 allocs/op
+BenchmarkNew_FourPairs-10      	 5877916	       178.2 ns/op	     432 B/op	       5 allocs/op
+BenchmarkNew_FourPairs-10      	 6028808	       215.3 ns/op	     432 B/op	       5 allocs/op
+BenchmarkNew_FourPairs-10      	 5836497	       195.0 ns/op	     432 B/op	       5 allocs/op
+BenchmarkNew_FourPairs-10      	 7273461	       189.0 ns/op	     432 B/op	       5 allocs/op
+BenchmarkNew_FourPairs-10      	 6411594	       197.7 ns/op	     432 B/op	       5 allocs/op
+BenchmarkWrap_StdError-10      	19516518	        68.51 ns/op	     112 B/op	       2 allocs/op
+BenchmarkWrap_StdError-10      	16711917	        64.19 ns/op	     112 B/op	       2 allocs/op
+BenchmarkWrap_StdError-10      	21187765	        62.45 ns/op	     112 B/op	       2 allocs/op
+BenchmarkWrap_StdError-10      	15331568	       100.5 ns/op	     112 B/op	       2 allocs/op
+BenchmarkWrap_StdError-10      	14164900	        79.62 ns/op	     112 B/op	       2 allocs/op
+BenchmarkIs_Code-10            	100000000	        17.51 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Code-10            	101403645	        11.74 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Code-10            	100000000	        10.42 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Code-10            	100000000	        10.16 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Code-10            	100000000	        10.32 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Kind-10            	100000000	        11.27 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Kind-10            	100000000	        10.62 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Kind-10            	100000000	        10.23 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Kind-10            	100000000	        10.51 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Kind-10            	120178815	         9.905 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Miss-10            	90168499	        13.14 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Miss-10            	100000000	        13.01 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Miss-10            	92021300	        12.79 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Miss-10            	90722943	        12.80 ns/op	       0 B/op	       0 allocs/op
+BenchmarkIs_Miss-10            	91346216	        12.81 ns/op	       0 B/op	       0 allocs/op
+BenchmarkError_FourPairs-10    	 4721230	       261.8 ns/op	     269 B/op	       9 allocs/op
+BenchmarkError_FourPairs-10    	 4610402	       263.3 ns/op	     269 B/op	       9 allocs/op
+BenchmarkError_FourPairs-10    	 4661744	       269.5 ns/op	     269 B/op	       9 allocs/op
+BenchmarkError_FourPairs-10    	 4663626	       284.9 ns/op	     269 B/op	       9 allocs/op
+BenchmarkError_FourPairs-10    	 3968970	       313.5 ns/op	     269 B/op	       9 allocs/op
+BenchmarkError_Chain-10        	 8366012	       154.7 ns/op	     269 B/op	       6 allocs/op
+BenchmarkError_Chain-10        	 7154210	       158.6 ns/op	     269 B/op	       6 allocs/op
+BenchmarkError_Chain-10        	 7293883	       157.1 ns/op	     269 B/op	       6 allocs/op
+BenchmarkError_Chain-10        	 7334301	       161.3 ns/op	     269 B/op	       6 allocs/op
+BenchmarkError_Chain-10        	 7691054	       162.5 ns/op	     269 B/op	       6 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/fault	49.201s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/fieldmask
+cpu: Apple M5
+BenchmarkKeep_Flat/v1-10     	 3791302	       291.0 ns/op	     400 B/op	       6 allocs/op
+BenchmarkKeep_Flat/v1-10     	 3978639	       315.9 ns/op	     400 B/op	       6 allocs/op
+BenchmarkKeep_Flat/v1-10     	 3822468	       304.0 ns/op	     400 B/op	       6 allocs/op
+BenchmarkKeep_Flat/v1-10     	 3815905	       299.9 ns/op	     400 B/op	       6 allocs/op
+BenchmarkKeep_Flat/v1-10     	 4051245	       300.0 ns/op	     400 B/op	       6 allocs/op
+BenchmarkKeep_Flat/pkgs-10   	13785919	        94.39 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Flat/pkgs-10   	14614058	        93.58 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Flat/pkgs-10   	13724082	        94.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Flat/pkgs-10   	14446502	        90.08 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Flat/pkgs-10   	14460560	        94.87 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Nested/v1-10   	 1345671	       858.5 ns/op	    1456 B/op	      17 allocs/op
+BenchmarkKeep_Nested/v1-10   	 1430251	       817.0 ns/op	    1456 B/op	      17 allocs/op
+BenchmarkKeep_Nested/v1-10   	 1497381	       828.0 ns/op	    1456 B/op	      17 allocs/op
+BenchmarkKeep_Nested/v1-10   	 1421792	       828.2 ns/op	    1456 B/op	      17 allocs/op
+BenchmarkKeep_Nested/v1-10   	 1532665	       803.5 ns/op	    1456 B/op	      17 allocs/op
+BenchmarkKeep_Nested/pkgs-10 	 6558891	       185.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Nested/pkgs-10 	 6576613	       183.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Nested/pkgs-10 	 6902979	       180.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Nested/pkgs-10 	 6826172	       180.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Nested/pkgs-10 	 6477302	       190.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Parallel-10    	32202589	        38.98 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Parallel-10    	37087212	        33.68 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Parallel-10    	36336108	        36.46 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Parallel-10    	29790781	        58.99 ns/op	       0 B/op	       0 allocs/op
+BenchmarkKeep_Parallel-10    	34652242	        62.32 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10            	 1822336	       664.2 ns/op	    1360 B/op	      21 allocs/op
+BenchmarkParse-10            	 1612138	       783.8 ns/op	    1360 B/op	      21 allocs/op
+BenchmarkParse-10            	 1388185	       834.9 ns/op	    1360 B/op	      21 allocs/op
+BenchmarkParse-10            	 1482256	       820.8 ns/op	    1360 B/op	      21 allocs/op
+BenchmarkParse-10            	 1579590	       802.0 ns/op	    1360 B/op	      21 allocs/op
+BenchmarkCheck-10            	12602834	       105.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCheck-10            	12540571	       101.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCheck-10            	13265702	        96.97 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCheck-10            	10397715	        97.83 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCheck-10            	11032723	        99.52 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/fieldmask	44.782s
+?   	go.g3deon.com/pkgs/tests/bench/httpserver/benchkit	[no test files]
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/httpserver/fiber
+cpu: Apple M5
+BenchmarkEngine/GetJSON/Serial-10  	   19976	     52446 ns/op	     345 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   27807	     51078 ns/op	     345 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   37424	     39044 ns/op	     345 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   30129	     39335 ns/op	     345 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   30726	     34572 ns/op	     345 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	  111508	     11704 ns/op	     347 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	  100617	     12604 ns/op	     347 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	  108364	     11989 ns/op	     347 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	  100080	     12329 ns/op	     347 B/op	       9 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	  101173	     12483 ns/op	     347 B/op	       9 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   24670	     47624 ns/op	    2771 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   42564	     32455 ns/op	    2771 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   41402	     28226 ns/op	    2770 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   43994	     27620 ns/op	    2769 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   41751	     27129 ns/op	    2769 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   85447	     12918 ns/op	    2780 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   94407	     13043 ns/op	    2778 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   81646	     13245 ns/op	    2779 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   79615	     13340 ns/op	    2781 B/op	      34 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   91894	     13349 ns/op	    2779 B/op	      34 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   51991	     35433 ns/op	     297 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   30199	     46313 ns/op	     297 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   30304	     42314 ns/op	     297 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   29066	     46266 ns/op	     297 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   33499	     36684 ns/op	     297 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	  104734	     14515 ns/op	     299 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	  101502	     18641 ns/op	     299 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   88587	     12632 ns/op	     299 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	  102753	     11642 ns/op	     299 B/op	      11 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	  106532	     11473 ns/op	     299 B/op	      11 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/httpserver/fiber	51.660s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/httpserver/nethttp
+cpu: Apple M5
+BenchmarkEngine/GetJSON/Serial-10  	   28366	     38080 ns/op	    2826 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   31485	     44437 ns/op	    2827 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   32998	     42198 ns/op	    2825 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   30469	     38911 ns/op	    2824 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   31166	     46569 ns/op	    2826 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   93097	     13723 ns/op	    2836 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   80365	     13299 ns/op	    2836 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   93651	     13911 ns/op	    2835 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   81283	     13546 ns/op	    2835 B/op	      35 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   78156	     13771 ns/op	    2834 B/op	      35 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   32004	     35065 ns/op	    5079 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   31767	     33655 ns/op	    5082 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   34953	     33586 ns/op	    5075 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   35806	     34566 ns/op	    5071 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   36622	     34041 ns/op	    5084 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   86454	     14360 ns/op	    5068 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   82977	     14503 ns/op	    5067 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   86102	     14433 ns/op	    5068 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   86164	     15391 ns/op	    5078 B/op	      64 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   83342	     14483 ns/op	    5079 B/op	      64 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   33439	     45018 ns/op	    2775 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   33436	     36057 ns/op	    2776 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   28699	     42177 ns/op	    2775 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   23648	     44228 ns/op	    2777 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   21558	     49380 ns/op	    2773 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   97722	     13974 ns/op	    2785 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   91968	     13091 ns/op	    2786 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   90807	     14480 ns/op	    2786 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   91509	     14463 ns/op	    2785 B/op	      36 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   83806	     14921 ns/op	    2786 B/op	      36 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/httpserver/nethttp	49.247s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/httpserver/pkgs
+cpu: Apple M5
+BenchmarkEngine/GetJSON/Serial-10  	   30115	     60935 ns/op	     768 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   23934	     78389 ns/op	     767 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   27158	     49038 ns/op	     768 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   25690	     46537 ns/op	     768 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Serial-10  	   24367	     44629 ns/op	     768 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   92690	     13454 ns/op	     775 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   88374	     13682 ns/op	     778 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   86658	     14227 ns/op	     776 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   86305	     14449 ns/op	     777 B/op	      18 allocs/op
+BenchmarkEngine/GetJSON/Parallel-10         	   84643	     14016 ns/op	     774 B/op	      18 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   34983	     35810 ns/op	    4309 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   36400	     32160 ns/op	    4307 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   36037	     31247 ns/op	    4307 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   38174	     29736 ns/op	    4308 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Serial-10          	   35511	     31008 ns/op	    4307 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   85035	     14224 ns/op	    4336 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   83090	     14297 ns/op	    4340 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   82932	     14557 ns/op	    4336 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   79516	     14458 ns/op	    4342 B/op	      56 allocs/op
+BenchmarkEngine/PostJSON/Parallel-10        	   83370	     14654 ns/op	    4345 B/op	      56 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   25558	     43961 ns/op	    1504 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   31910	     37303 ns/op	    1504 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   27652	     42895 ns/op	    1502 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   30811	     41088 ns/op	    1502 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Serial-10         	   33030	     43509 ns/op	    1505 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   91915	     12137 ns/op	    1514 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   95048	     14050 ns/op	    1514 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   82627	     12231 ns/op	    1515 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   99578	     12638 ns/op	    1513 B/op	      26 allocs/op
+BenchmarkEngine/ErrorPath/Parallel-10       	   97566	     12637 ns/op	    1514 B/op	      26 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/httpserver/pkgs	48.891s
+?   	go.g3deon.com/pkgs/tests/bench/httpserver/probe/fiber	[no test files]
+?   	go.g3deon.com/pkgs/tests/bench/httpserver/probe/nethttp	[no test files]
+?   	go.g3deon.com/pkgs/tests/bench/httpserver/probe/pkgs	[no test files]
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/ids
+cpu: Apple M5
+BenchmarkParseList_1-10                   	33462651	        35.51 ns/op	 535.07 MB/s	       8 B/op	       1 allocs/op
+BenchmarkParseList_1-10                   	33620704	        34.30 ns/op	 554.02 MB/s	       8 B/op	       1 allocs/op
+BenchmarkParseList_1-10                   	35433158	        35.20 ns/op	 539.82 MB/s	       8 B/op	       1 allocs/op
+BenchmarkParseList_1-10                   	35379009	        34.17 ns/op	 556.02 MB/s	       8 B/op	       1 allocs/op
+BenchmarkParseList_1-10                   	36104702	        33.64 ns/op	 564.88 MB/s	       8 B/op	       1 allocs/op
+BenchmarkParseList_10-10                  	 2716393	       417.6 ns/op	 476.52 MB/s	     408 B/op	       4 allocs/op
+BenchmarkParseList_10-10                  	 2985621	       411.4 ns/op	 483.69 MB/s	     408 B/op	       4 allocs/op
+BenchmarkParseList_10-10                  	 2729924	       456.7 ns/op	 435.78 MB/s	     408 B/op	       4 allocs/op
+BenchmarkParseList_10-10                  	 2769114	       434.7 ns/op	 457.75 MB/s	     408 B/op	       4 allocs/op
+BenchmarkParseList_10-10                  	 2939110	       430.7 ns/op	 462.01 MB/s	     408 B/op	       4 allocs/op
+BenchmarkParseList_100-10                 	  310102	      5197 ns/op	 384.63 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_100-10                 	  387170	      4542 ns/op	 440.10 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_100-10                 	  369415	      3110 ns/op	 642.84 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_100-10                 	  377169	      3164 ns/op	 631.89 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_100-10                 	  356916	      3469 ns/op	 576.22 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_1000-10                	   36096	     31944 ns/op	 626.07 MB/s	   45136 B/op	       6 allocs/op
+BenchmarkParseList_1000-10                	   36044	     31461 ns/op	 635.67 MB/s	   45136 B/op	       6 allocs/op
+BenchmarkParseList_1000-10                	   39806	     30800 ns/op	 649.32 MB/s	   45136 B/op	       6 allocs/op
+BenchmarkParseList_1000-10                	   39112	     31127 ns/op	 642.50 MB/s	   45136 B/op	       6 allocs/op
+BenchmarkParseList_1000-10                	   39229	     31137 ns/op	 642.29 MB/s	   45136 B/op	       6 allocs/op
+BenchmarkParseList_repeats-10             	  472924	      2563 ns/op	 779.82 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_repeats-10             	  479780	      2582 ns/op	 774.15 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_repeats-10             	  478794	      2566 ns/op	 778.93 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_repeats-10             	  473209	      2884 ns/op	 693.24 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_repeats-10             	  441633	      3146 ns/op	 635.33 MB/s	    3240 B/op	       4 allocs/op
+BenchmarkParseList_overCap-10             	   67269	     18374 ns/op	57067.83 MB/s	     248 B/op	       5 allocs/op
+BenchmarkParseList_overCap-10             	   69226	     18350 ns/op	57141.70 MB/s	     248 B/op	       5 allocs/op
+BenchmarkParseList_overCap-10             	   69882	     18003 ns/op	58243.58 MB/s	     248 B/op	       5 allocs/op
+BenchmarkParseList_overCap-10             	   70143	     18297 ns/op	57308.58 MB/s	     248 B/op	       5 allocs/op
+BenchmarkParseList_overCap-10             	   68054	     18288 ns/op	57335.33 MB/s	     248 B/op	       5 allocs/op
+BenchmarkParseList_badItem-10             	  344773	      3944 ns/op	 502.78 MB/s	    3496 B/op	       9 allocs/op
+BenchmarkParseList_badItem-10             	  319066	      3903 ns/op	 508.07 MB/s	    3496 B/op	       9 allocs/op
+BenchmarkParseList_badItem-10             	  323990	      3764 ns/op	 526.78 MB/s	    3496 B/op	       9 allocs/op
+BenchmarkParseList_badItem-10             	  284818	      3929 ns/op	 504.69 MB/s	    3496 B/op	       9 allocs/op
+BenchmarkParseList_badItem-10             	  307785	      3900 ns/op	 508.44 MB/s	    3496 B/op	       9 allocs/op
+BenchmarkBaseline_SplitParseInt_100-10    	  246354	      4855 ns/op	 411.72 MB/s	    5032 B/op	       5 allocs/op
+BenchmarkBaseline_SplitParseInt_100-10    	  249216	      4739 ns/op	 421.82 MB/s	    5032 B/op	       5 allocs/op
+BenchmarkBaseline_SplitParseInt_100-10    	  224264	      4877 ns/op	 409.89 MB/s	    5032 B/op	       5 allocs/op
+BenchmarkBaseline_SplitParseInt_100-10    	  242624	      4771 ns/op	 419.01 MB/s	    5032 B/op	       5 allocs/op
+BenchmarkBaseline_SplitParseInt_100-10    	  240283	      4615 ns/op	 433.18 MB/s	    5032 B/op	       5 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/ids	49.732s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/logger
+cpu: Apple M5
+BenchmarkNew_JSON-10              	15916701	        74.99 ns/op	     176 B/op	       4 allocs/op
+BenchmarkNew_JSON-10              	15509937	        74.82 ns/op	     176 B/op	       4 allocs/op
+BenchmarkNew_JSON-10              	17926746	        76.27 ns/op	     176 B/op	       4 allocs/op
+BenchmarkNew_JSON-10              	16377267	        70.13 ns/op	     176 B/op	       4 allocs/op
+BenchmarkNew_JSON-10              	23304477	        60.39 ns/op	     176 B/op	       4 allocs/op
+BenchmarkNew_Pretty-10            	30681544	        40.30 ns/op	     104 B/op	       3 allocs/op
+BenchmarkNew_Pretty-10            	30127350	        39.38 ns/op	     104 B/op	       3 allocs/op
+BenchmarkNew_Pretty-10            	31452997	        39.30 ns/op	     104 B/op	       3 allocs/op
+BenchmarkNew_Pretty-10            	30952332	        39.93 ns/op	     104 B/op	       3 allocs/op
+BenchmarkNew_Pretty-10            	30689620	        42.27 ns/op	     104 B/op	       3 allocs/op
+BenchmarkInfo_JSON-10             	 2239168	       544.3 ns/op	      32 B/op	       2 allocs/op
+BenchmarkInfo_JSON-10             	 2233215	       548.3 ns/op	      32 B/op	       2 allocs/op
+BenchmarkInfo_JSON-10             	 2214019	       550.0 ns/op	      32 B/op	       2 allocs/op
+BenchmarkInfo_JSON-10             	 2005872	       601.5 ns/op	      32 B/op	       2 allocs/op
+BenchmarkInfo_JSON-10             	 2026641	       602.6 ns/op	      32 B/op	       2 allocs/op
+BenchmarkInfo_Pretty-10           	 2226122	       528.6 ns/op	     288 B/op	       3 allocs/op
+BenchmarkInfo_Pretty-10           	 2364176	       503.8 ns/op	     288 B/op	       3 allocs/op
+BenchmarkInfo_Pretty-10           	 2561301	       485.9 ns/op	     288 B/op	       3 allocs/op
+BenchmarkInfo_Pretty-10           	 2463469	       739.2 ns/op	     288 B/op	       3 allocs/op
+BenchmarkInfo_Pretty-10           	 2583930	       474.8 ns/op	     288 B/op	       3 allocs/op
+BenchmarkInfo_Pretty_With-10      	 3240294	       372.2 ns/op	     272 B/op	       2 allocs/op
+BenchmarkInfo_Pretty_With-10      	 3409069	       369.4 ns/op	     272 B/op	       2 allocs/op
+BenchmarkInfo_Pretty_With-10      	 3258565	       374.3 ns/op	     272 B/op	       2 allocs/op
+BenchmarkInfo_Pretty_With-10      	 3341074	       367.5 ns/op	     272 B/op	       2 allocs/op
+BenchmarkInfo_Pretty_With-10      	 3241837	       372.3 ns/op	     272 B/op	       2 allocs/op
+BenchmarkDebug_Disabled-10        	35634038	        30.94 ns/op	      32 B/op	       2 allocs/op
+BenchmarkDebug_Disabled-10        	34220694	        30.54 ns/op	      32 B/op	       2 allocs/op
+BenchmarkDebug_Disabled-10        	44764567	        29.42 ns/op	      32 B/op	       2 allocs/op
+BenchmarkDebug_Disabled-10        	43646746	        31.65 ns/op	      32 B/op	       2 allocs/op
+BenchmarkDebug_Disabled-10        	35628439	        29.99 ns/op	      32 B/op	       2 allocs/op
+BenchmarkError_JSON_Fault-10      	 1686772	       703.0 ns/op	     240 B/op	       1 allocs/op
+BenchmarkError_JSON_Fault-10      	 1642670	       714.0 ns/op	     240 B/op	       1 allocs/op
+BenchmarkError_JSON_Fault-10      	 1704556	       697.2 ns/op	     240 B/op	       1 allocs/op
+BenchmarkError_JSON_Fault-10      	 1678243	       705.6 ns/op	     240 B/op	       1 allocs/op
+BenchmarkError_JSON_Fault-10      	 1679540	       704.7 ns/op	     240 B/op	       1 allocs/op
+BenchmarkError_Pretty_Fault-10    	 1435504	       811.5 ns/op	     500 B/op	       3 allocs/op
+BenchmarkError_Pretty_Fault-10    	 1532821	       783.1 ns/op	     500 B/op	       3 allocs/op
+BenchmarkError_Pretty_Fault-10    	 1585287	       757.8 ns/op	     500 B/op	       3 allocs/op
+BenchmarkError_Pretty_Fault-10    	 1658913	       742.9 ns/op	     500 B/op	       3 allocs/op
+BenchmarkError_Pretty_Fault-10    	 1620486	       748.8 ns/op	     500 B/op	       3 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/logger	49.298s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/password
+cpu: Apple M5
+BenchmarkHash-10                     	      69	  17030190 ns/op	19925810 B/op	      33 allocs/op
+BenchmarkHash-10                     	      73	  17085072 ns/op	19925553 B/op	      33 allocs/op
+BenchmarkHash-10                     	      69	  17269452 ns/op	19925543 B/op	      33 allocs/op
+BenchmarkHash-10                     	      66	  16844768 ns/op	19925551 B/op	      33 allocs/op
+BenchmarkHash-10                     	      66	  18155955 ns/op	19925543 B/op	      33 allocs/op
+BenchmarkHash_rfc9106LowMemory-10    	      33	  41142761 ns/op	67118272 B/op	      88 allocs/op
+BenchmarkHash_rfc9106LowMemory-10    	      28	  41060439 ns/op	67116259 B/op	      84 allocs/op
+BenchmarkHash_rfc9106LowMemory-10    	      30	  40796599 ns/op	67116937 B/op	      85 allocs/op
+BenchmarkHash_rfc9106LowMemory-10    	      30	  37995124 ns/op	67115904 B/op	      83 allocs/op
+BenchmarkHash_rfc9106LowMemory-10    	      37	  39110927 ns/op	67116087 B/op	      83 allocs/op
+BenchmarkVerify-10                   	      64	  19173732 ns/op	19925423 B/op	      31 allocs/op
+BenchmarkVerify-10                   	      62	  19422528 ns/op	19925448 B/op	      31 allocs/op
+BenchmarkVerify-10                   	      62	  19471219 ns/op	19925423 B/op	      31 allocs/op
+BenchmarkVerify-10                   	      64	  19350049 ns/op	19925430 B/op	      31 allocs/op
+BenchmarkVerify-10                   	      63	  19221220 ns/op	19925423 B/op	      31 allocs/op
+BenchmarkVerify_wrongPassword-10     	      58	  19715339 ns/op	19925523 B/op	      32 allocs/op
+BenchmarkVerify_wrongPassword-10     	      62	  19470293 ns/op	19925521 B/op	      32 allocs/op
+BenchmarkVerify_wrongPassword-10     	      62	  19335972 ns/op	19925499 B/op	      32 allocs/op
+BenchmarkVerify_wrongPassword-10     	      56	  19640906 ns/op	19925504 B/op	      32 allocs/op
+BenchmarkVerify_wrongPassword-10     	      60	  19408268 ns/op	19925512 B/op	      32 allocs/op
+BenchmarkVerify_invalidHash-10       	 5751204	       211.2 ns/op	     280 B/op	       6 allocs/op
+BenchmarkVerify_invalidHash-10       	 5138938	       224.3 ns/op	     280 B/op	       6 allocs/op
+BenchmarkVerify_invalidHash-10       	 6231637	       199.0 ns/op	     280 B/op	       6 allocs/op
+BenchmarkVerify_invalidHash-10       	 6036759	       196.0 ns/op	     280 B/op	       6 allocs/op
+BenchmarkVerify_invalidHash-10       	 6232876	       227.0 ns/op	     280 B/op	       6 allocs/op
+BenchmarkNeedsRehash_current-10      	 4472360	       248.3 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_current-10      	 5229505	       240.2 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_current-10      	 4955799	       323.9 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_current-10      	 5740426	       286.9 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_current-10      	 4700583	       232.9 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_weaker-10       	 6369482	       191.6 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_weaker-10       	 6394468	       192.0 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_weaker-10       	 6316906	       193.9 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_weaker-10       	 6319539	       195.5 ns/op	     312 B/op	       7 allocs/op
+BenchmarkNeedsRehash_weaker-10       	 6294600	       194.7 ns/op	     312 B/op	       7 allocs/op
+BenchmarkHash_parallelCap1-10        	      69	  17277365 ns/op	19925549 B/op	      33 allocs/op
+BenchmarkHash_parallelCap1-10        	      72	  18084878 ns/op	19925567 B/op	      33 allocs/op
+BenchmarkHash_parallelCap1-10        	      63	  19157302 ns/op	19925558 B/op	      33 allocs/op
+BenchmarkHash_parallelCap1-10        	      61	  19250148 ns/op	19925552 B/op	      33 allocs/op
+BenchmarkHash_parallelCap1-10        	      55	  19486100 ns/op	19925550 B/op	      33 allocs/op
+BenchmarkHash_parallelCap4-10        	     207	   6217382 ns/op	19925541 B/op	      33 allocs/op
+BenchmarkHash_parallelCap4-10        	     172	   6164052 ns/op	19925545 B/op	      33 allocs/op
+BenchmarkHash_parallelCap4-10        	     201	   6124099 ns/op	19925567 B/op	      33 allocs/op
+BenchmarkHash_parallelCap4-10        	     174	   6161615 ns/op	19925567 B/op	      33 allocs/op
+BenchmarkHash_parallelCap4-10        	     187	   6291999 ns/op	19925552 B/op	      33 allocs/op
+BenchmarkHash_parallelCap16-10       	     234	   5600128 ns/op	19925531 B/op	      33 allocs/op
+BenchmarkHash_parallelCap16-10       	     243	   5605920 ns/op	19925547 B/op	      33 allocs/op
+BenchmarkHash_parallelCap16-10       	     226	   5687745 ns/op	19925529 B/op	      33 allocs/op
+BenchmarkHash_parallelCap16-10       	     222	   5467113 ns/op	19925528 B/op	      33 allocs/op
+BenchmarkHash_parallelCap16-10       	     217	   5474536 ns/op	19925538 B/op	      33 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/password	65.475s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/postgres
+cpu: Apple M5
+BenchmarkInsert-10             	    5292	    404443 ns/op	     961 B/op	      18 allocs/op
+BenchmarkInsert-10             	    4857	    398384 ns/op	     960 B/op	      18 allocs/op
+BenchmarkInsert-10             	    3070	    353923 ns/op	     960 B/op	      18 allocs/op
+BenchmarkInsert-10             	    5557	    271026 ns/op	     960 B/op	      18 allocs/op
+BenchmarkInsert-10             	    4494	    264285 ns/op	     960 B/op	      18 allocs/op
+BenchmarkPointRead-10          	    7160	    167790 ns/op	    1974 B/op	      45 allocs/op
+BenchmarkPointRead-10          	    5666	    177837 ns/op	    1968 B/op	      45 allocs/op
+BenchmarkPointRead-10          	    6478	    160957 ns/op	    1968 B/op	      45 allocs/op
+BenchmarkPointRead-10          	   14431	     84028 ns/op	    1965 B/op	      45 allocs/op
+BenchmarkPointRead-10          	   10000	    110580 ns/op	    1967 B/op	      45 allocs/op
+BenchmarkSelect100-10          	    7510	    145325 ns/op	   19264 B/op	     810 allocs/op
+BenchmarkSelect100-10          	    8770	    138782 ns/op	   19259 B/op	     809 allocs/op
+BenchmarkSelect100-10          	    9063	    134933 ns/op	   19257 B/op	     809 allocs/op
+BenchmarkSelect100-10          	    7742	    144043 ns/op	   19259 B/op	     809 allocs/op
+BenchmarkSelect100-10          	    7905	    133477 ns/op	   19259 B/op	     809 allocs/op
+BenchmarkUpdateVersioned-10    	    7878	    154291 ns/op	     991 B/op	      17 allocs/op
+BenchmarkUpdateVersioned-10    	    6085	    205642 ns/op	     991 B/op	      17 allocs/op
+BenchmarkUpdateVersioned-10    	    5630	    201585 ns/op	     991 B/op	      17 allocs/op
+BenchmarkUpdateVersioned-10    	    6237	    202726 ns/op	     991 B/op	      17 allocs/op
+BenchmarkUpdateVersioned-10    	    5281	    414014 ns/op	     991 B/op	      17 allocs/op
+BenchmarkInTx10Inserts-10      	     643	   2955241 ns/op	   10817 B/op	     209 allocs/op
+BenchmarkInTx10Inserts-10      	     769	   1669156 ns/op	   10816 B/op	     209 allocs/op
+BenchmarkInTx10Inserts-10      	     818	   1566560 ns/op	   10816 B/op	     209 allocs/op
+BenchmarkInTx10Inserts-10      	     890	   1757728 ns/op	   10817 B/op	     209 allocs/op
+BenchmarkInTx10Inserts-10      	     669	   1798060 ns/op	   10816 B/op	     209 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/postgres	37.601s
+?   	go.g3deon.com/pkgs/tests/bench/snowflake/benchkit	[no test files]
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/snowflake/bwmarrin
+cpu: Apple M5
+BenchmarkNext-10                     	59899948	        21.90 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	60097414	        21.19 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	53931182	        21.18 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	60345850	        22.18 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	51948334	        23.13 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	15432840	        80.37 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	13255144	        80.85 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	16111807	        83.72 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	14480176	        82.42 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	14879736	        81.14 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4927204	       244.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4924105	       244.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4923614	       244.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4923687	       244.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4925636	       244.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4925628	       244.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4925133	       244.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4930299	       244.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4935072	       244.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4923885	       244.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	54804321	        19.86 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	63809140	        19.94 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	54684549	        21.17 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	62932800	        22.12 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	60997562	        19.89 ns/op	       0 B/op	       0 allocs/op
+BenchmarkFormat-10                   	55814820	        21.11 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	62018842	        21.58 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	61786135	        21.63 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	55741252	        23.23 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	57064959	        23.48 ns/op	      24 B/op	       1 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/snowflake/bwmarrin	47.510s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/snowflake/pkgs
+cpu: Apple M5
+BenchmarkNext-10                     	47684878	        26.34 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	37273921	        27.19 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	41268949	        28.60 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	52345182	        22.35 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNext-10                     	61264339	        19.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	14041622	        85.17 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	13875711	        87.02 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	13771542	        87.30 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	13892298	        86.29 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextContended-10            	14193105	        85.36 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4924537	       246.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4878596	       249.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4880590	       252.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4573059	       258.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextSaturated-10            	 4875954	       249.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4922356	       248.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4734637	       251.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4907986	       245.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4733995	       250.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNextParallelSaturated-10    	 4622727	       246.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	41013603	        27.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	45347761	        30.03 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	43500325	        29.21 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	43337792	        29.79 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParse-10                    	43241229	        30.67 ns/op	       0 B/op	       0 allocs/op
+BenchmarkFormat-10                   	57545905	        21.23 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	58945731	        21.48 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	57617286	        21.36 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	55216416	        21.52 ns/op	      24 B/op	       1 allocs/op
+BenchmarkFormat-10                   	52903346	        21.54 ns/op	      24 B/op	       1 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/snowflake/pkgs	44.732s
+?   	go.g3deon.com/pkgs/tests/bench/sqlite/benchkit	[no test files]
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/sqlite/mattn
+cpu: Apple M5
+BenchmarkDriver/Insert-10         	  123090	     12135 ns/op	     399 B/op	      10 allocs/op
+BenchmarkDriver/Insert-10         	  113059	     10139 ns/op	     399 B/op	      10 allocs/op
+BenchmarkDriver/Insert-10         	  122547	     11032 ns/op	     399 B/op	      10 allocs/op
+BenchmarkDriver/Insert-10         	   95113	     12685 ns/op	     399 B/op	      10 allocs/op
+BenchmarkDriver/Insert-10         	  118852	     12102 ns/op	     399 B/op	      10 allocs/op
+BenchmarkDriver/PointRead-10      	  503881	      2493 ns/op	     831 B/op	      27 allocs/op
+BenchmarkDriver/PointRead-10      	  470794	      2961 ns/op	     831 B/op	      27 allocs/op
+BenchmarkDriver/PointRead-10      	  363807	      3133 ns/op	     831 B/op	      27 allocs/op
+BenchmarkDriver/PointRead-10      	  417436	      2938 ns/op	     831 B/op	      27 allocs/op
+BenchmarkDriver/PointRead-10      	  475789	      2872 ns/op	     831 B/op	      27 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  650090	      3189 ns/op	     852 B/op	      28 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  592855	      3105 ns/op	     852 B/op	      28 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  529407	      2149 ns/op	     856 B/op	      28 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  628502	      2147 ns/op	     857 B/op	      28 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  477895	      2192 ns/op	     857 B/op	      28 allocs/op
+BenchmarkDriver/Tx-10                        	   48778	     24293 ns/op	    2240 B/op	      70 allocs/op
+BenchmarkDriver/Tx-10                        	   53208	     24349 ns/op	    2237 B/op	      70 allocs/op
+BenchmarkDriver/Tx-10                        	   53539	     23880 ns/op	    2237 B/op	      70 allocs/op
+BenchmarkDriver/Tx-10                        	   45441	     22854 ns/op	    2237 B/op	      70 allocs/op
+BenchmarkDriver/Tx-10                        	   53691	     21767 ns/op	    2237 B/op	      70 allocs/op
+BenchmarkDriver/Open-10                      	    2690	    421480 ns/op	    4017 B/op	      91 allocs/op
+BenchmarkDriver/Open-10                      	    2961	    355804 ns/op	    4014 B/op	      91 allocs/op
+BenchmarkDriver/Open-10                      	    3078	    349422 ns/op	    4024 B/op	      91 allocs/op
+BenchmarkDriver/Open-10                      	    3550	    353338 ns/op	    4021 B/op	      91 allocs/op
+BenchmarkDriver/Open-10                      	    3458	    358087 ns/op	    4020 B/op	      91 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/sqlite/mattn	39.576s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/sqlite/modernc
+cpu: Apple M5
+BenchmarkDriver/Insert-10         	  106406	     10397 ns/op	     256 B/op	       9 allocs/op
+BenchmarkDriver/Insert-10         	  109141	     10422 ns/op	     255 B/op	       9 allocs/op
+BenchmarkDriver/Insert-10         	  119263	      9697 ns/op	     255 B/op	       9 allocs/op
+BenchmarkDriver/Insert-10         	  120248	      9607 ns/op	     255 B/op	       9 allocs/op
+BenchmarkDriver/Insert-10         	  126711	      9224 ns/op	     255 B/op	       9 allocs/op
+BenchmarkDriver/PointRead-10      	  367986	      3317 ns/op	     647 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  368943	      3330 ns/op	     647 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  363309	      3339 ns/op	     647 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  367077	      3311 ns/op	     647 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  369283	      3317 ns/op	     647 B/op	      23 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  461074	      2473 ns/op	     696 B/op	      24 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  479216	      2545 ns/op	     704 B/op	      24 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  496711	      2522 ns/op	     702 B/op	      24 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  490364	      2975 ns/op	     705 B/op	      25 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  450598	      2964 ns/op	     706 B/op	      25 allocs/op
+BenchmarkDriver/Tx-10                        	   50106	     22974 ns/op	    1726 B/op	      57 allocs/op
+BenchmarkDriver/Tx-10                        	   50144	     24165 ns/op	    1726 B/op	      57 allocs/op
+BenchmarkDriver/Tx-10                        	   47521	     24112 ns/op	    1726 B/op	      57 allocs/op
+BenchmarkDriver/Tx-10                        	   50889	     23690 ns/op	    1725 B/op	      57 allocs/op
+BenchmarkDriver/Tx-10                        	   48552	     24652 ns/op	    1726 B/op	      57 allocs/op
+BenchmarkDriver/Open-10                      	    3675	    315702 ns/op	    8727 B/op	     157 allocs/op
+BenchmarkDriver/Open-10                      	    3273	    352085 ns/op	    8719 B/op	     157 allocs/op
+BenchmarkDriver/Open-10                      	    3484	    366150 ns/op	    8718 B/op	     157 allocs/op
+BenchmarkDriver/Open-10                      	    3474	    396502 ns/op	    8722 B/op	     157 allocs/op
+BenchmarkDriver/Open-10                      	    3272	    422945 ns/op	    8711 B/op	     157 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/sqlite/modernc	34.512s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/sqlite/ncruces
+cpu: Apple M5
+BenchmarkDriver/Insert-10         	   90565	     14907 ns/op	     464 B/op	       8 allocs/op
+BenchmarkDriver/Insert-10         	   85282	     21129 ns/op	     463 B/op	       8 allocs/op
+BenchmarkDriver/Insert-10         	   77780	     22748 ns/op	     463 B/op	       8 allocs/op
+BenchmarkDriver/Insert-10         	   81027	     14057 ns/op	     463 B/op	       8 allocs/op
+BenchmarkDriver/Insert-10         	  101835	     14746 ns/op	     463 B/op	       8 allocs/op
+BenchmarkDriver/PointRead-10      	  351036	      3439 ns/op	     727 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  363838	      3554 ns/op	     727 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  344203	      3461 ns/op	     727 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  357663	      3406 ns/op	     727 B/op	      23 allocs/op
+BenchmarkDriver/PointRead-10      	  351369	      3368 ns/op	     727 B/op	      23 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  335329	      3008 ns/op	     894 B/op	      27 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  390660	      3067 ns/op	     893 B/op	      26 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  383620	      3016 ns/op	     911 B/op	      27 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  361315	      3057 ns/op	     912 B/op	      27 allocs/op
+BenchmarkDriver/PointReadParallel-10         	  338742	      3102 ns/op	     913 B/op	      27 allocs/op
+BenchmarkDriver/Tx-10                        	   45256	     28001 ns/op	    2088 B/op	      52 allocs/op
+BenchmarkDriver/Tx-10                        	   47018	     26872 ns/op	    2089 B/op	      52 allocs/op
+BenchmarkDriver/Tx-10                        	   46992	     23007 ns/op	    2087 B/op	      52 allocs/op
+BenchmarkDriver/Tx-10                        	   53202	     22695 ns/op	    2087 B/op	      52 allocs/op
+BenchmarkDriver/Tx-10                        	   50910	     24461 ns/op	    2087 B/op	      52 allocs/op
+BenchmarkDriver/Open-10                      	    3906	    362026 ns/op	   32651 B/op	     603 allocs/op
+BenchmarkDriver/Open-10                      	    4524	    308817 ns/op	   32655 B/op	     603 allocs/op
+BenchmarkDriver/Open-10                      	    3783	    339533 ns/op	   32655 B/op	     603 allocs/op
+BenchmarkDriver/Open-10                      	    3700	    336461 ns/op	   32655 B/op	     603 allocs/op
+BenchmarkDriver/Open-10                      	    3740	    334251 ns/op	   32655 B/op	     603 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/sqlite/ncruces	37.102s
+?   	go.g3deon.com/pkgs/tests/bench/sqlite/probe/mattn	[no test files]
+?   	go.g3deon.com/pkgs/tests/bench/sqlite/probe/modernc	[no test files]
+?   	go.g3deon.com/pkgs/tests/bench/sqlite/probe/ncruces	[no test files]
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/telemetry
+cpu: Apple M5
+BenchmarkSpan_off-10                  	 6966481	       170.2 ns/op	     344 B/op	       6 allocs/op
+BenchmarkSpan_off-10                  	 7623992	       161.5 ns/op	     344 B/op	       6 allocs/op
+BenchmarkSpan_off-10                  	 7592647	       162.6 ns/op	     344 B/op	       6 allocs/op
+BenchmarkSpan_off-10                  	 7561093	       160.7 ns/op	     344 B/op	       6 allocs/op
+BenchmarkSpan_off-10                  	 7652202	       160.2 ns/op	     344 B/op	       6 allocs/op
+BenchmarkSpan_sampledOut-10           	 3705724	       324.0 ns/op	     568 B/op	       8 allocs/op
+BenchmarkSpan_sampledOut-10           	 3767240	       311.9 ns/op	     568 B/op	       8 allocs/op
+BenchmarkSpan_sampledOut-10           	 3638335	       313.7 ns/op	     568 B/op	       8 allocs/op
+BenchmarkSpan_sampledOut-10           	 3670335	       315.7 ns/op	     568 B/op	       8 allocs/op
+BenchmarkSpan_sampledOut-10           	 3900019	       313.8 ns/op	     568 B/op	       8 allocs/op
+BenchmarkSpan_sampledIn-10            	 1553670	       761.0 ns/op	    2614 B/op	      16 allocs/op
+BenchmarkSpan_sampledIn-10            	 1614360	       735.0 ns/op	    2545 B/op	      16 allocs/op
+BenchmarkSpan_sampledIn-10            	 1625497	       735.7 ns/op	    2563 B/op	      16 allocs/op
+BenchmarkSpan_sampledIn-10            	 1639704	       738.0 ns/op	    2561 B/op	      16 allocs/op
+BenchmarkSpan_sampledIn-10            	 1661307	       737.5 ns/op	    2559 B/op	      16 allocs/op
+BenchmarkSpan_sampledInParallel-10    	 3420169	       358.5 ns/op	    1889 B/op	      11 allocs/op
+BenchmarkSpan_sampledInParallel-10    	 3589245	       370.1 ns/op	    1871 B/op	      11 allocs/op
+BenchmarkSpan_sampledInParallel-10    	 2974764	       356.3 ns/op	    1874 B/op	      11 allocs/op
+BenchmarkSpan_sampledInParallel-10    	 3392022	       364.4 ns/op	    1876 B/op	      11 allocs/op
+BenchmarkSpan_sampledInParallel-10    	 2885742	       492.5 ns/op	    1862 B/op	      11 allocs/op
+BenchmarkSpanErr_sampledIn-10         	  695798	      1456 ns/op	    3330 B/op	      30 allocs/op
+BenchmarkSpanErr_sampledIn-10         	 1000000	      1124 ns/op	    3325 B/op	      31 allocs/op
+BenchmarkSpanErr_sampledIn-10         	 1000000	      1125 ns/op	    3358 B/op	      31 allocs/op
+BenchmarkSpanErr_sampledIn-10         	 1000000	      1138 ns/op	    3350 B/op	      31 allocs/op
+BenchmarkSpanErr_sampledIn-10         	  979584	      1120 ns/op	    3355 B/op	      31 allocs/op
+BenchmarkCounterAdd_off-10            	120916719	         9.886 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_off-10            	100000000	        10.05 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_off-10            	120755491	         9.888 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_off-10            	121029150	         9.873 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_off-10            	121101910	         9.883 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_on-10             	17040270	        71.45 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_on-10             	17155876	        72.90 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_on-10             	16962409	        71.10 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_on-10             	17160456	        71.25 ns/op	      16 B/op	       1 allocs/op
+BenchmarkCounterAdd_on-10             	17026689	        71.35 ns/op	      16 B/op	       1 allocs/op
+BenchmarkPropagator_extract-10        	13251693	        89.00 ns/op	     128 B/op	       2 allocs/op
+BenchmarkPropagator_extract-10        	13065033	        88.56 ns/op	     128 B/op	       2 allocs/op
+BenchmarkPropagator_extract-10        	13627438	        89.21 ns/op	     128 B/op	       2 allocs/op
+BenchmarkPropagator_extract-10        	13634342	        89.43 ns/op	     128 B/op	       2 allocs/op
+BenchmarkPropagator_extract-10        	13667082	        89.35 ns/op	     128 B/op	       2 allocs/op
+BenchmarkPropagator_inject-10         	21252556	        57.34 ns/op	      64 B/op	       1 allocs/op
+BenchmarkPropagator_inject-10         	21271237	        57.05 ns/op	      64 B/op	       1 allocs/op
+BenchmarkPropagator_inject-10         	21523070	        57.07 ns/op	      64 B/op	       1 allocs/op
+BenchmarkPropagator_inject-10         	21035839	        57.25 ns/op	      64 B/op	       1 allocs/op
+BenchmarkPropagator_inject-10         	21537943	        57.34 ns/op	      64 B/op	       1 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/telemetry	57.062s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/turso
+cpu: Apple M5
+BenchmarkInsert-10             	   41784	     28381 ns/op	    2113 B/op	      68 allocs/op
+BenchmarkInsert-10             	   41137	     26920 ns/op	    2112 B/op	      68 allocs/op
+BenchmarkInsert-10             	   42043	     29408 ns/op	    2112 B/op	      68 allocs/op
+BenchmarkInsert-10             	   49165	     26190 ns/op	    2112 B/op	      68 allocs/op
+BenchmarkInsert-10             	   41142	     27368 ns/op	    2112 B/op	      68 allocs/op
+BenchmarkPointRead-10          	   61556	     19811 ns/op	    4085 B/op	     169 allocs/op
+BenchmarkPointRead-10          	   62071	     19618 ns/op	    4079 B/op	     169 allocs/op
+BenchmarkPointRead-10          	   61854	     19659 ns/op	    4078 B/op	     169 allocs/op
+BenchmarkPointRead-10          	   61836	     19617 ns/op	    4079 B/op	     169 allocs/op
+BenchmarkPointRead-10          	   61804	     20206 ns/op	    4083 B/op	     169 allocs/op
+BenchmarkSelect100-10          	    3908	    313927 ns/op	  126845 B/op	    5887 allocs/op
+BenchmarkSelect100-10          	    3807	    314016 ns/op	  126842 B/op	    5887 allocs/op
+BenchmarkSelect100-10          	    3918	    313082 ns/op	  126833 B/op	    5887 allocs/op
+BenchmarkSelect100-10          	    3912	    313744 ns/op	  126844 B/op	    5887 allocs/op
+BenchmarkSelect100-10          	    3925	    312179 ns/op	  126840 B/op	    5887 allocs/op
+BenchmarkUpdateVersioned-10    	   40632	     29347 ns/op	    2177 B/op	      67 allocs/op
+BenchmarkUpdateVersioned-10    	   36482	     33942 ns/op	    2176 B/op	      67 allocs/op
+BenchmarkUpdateVersioned-10    	   44115	     32088 ns/op	    2176 B/op	      67 allocs/op
+BenchmarkUpdateVersioned-10    	   34876	     35411 ns/op	    2177 B/op	      67 allocs/op
+BenchmarkUpdateVersioned-10    	   38194	     33856 ns/op	    2177 B/op	      67 allocs/op
+BenchmarkInTx10Inserts-10      	    9313	    172604 ns/op	   22662 B/op	     740 allocs/op
+BenchmarkInTx10Inserts-10      	    9698	    221723 ns/op	   22662 B/op	     740 allocs/op
+BenchmarkInTx10Inserts-10      	    8816	    234442 ns/op	   22664 B/op	     740 allocs/op
+BenchmarkInTx10Inserts-10      	    6945	    170710 ns/op	   22665 B/op	     740 allocs/op
+BenchmarkInTx10Inserts-10      	    9190	    157399 ns/op	   22666 B/op	     740 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/turso	33.550s
