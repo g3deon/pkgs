@@ -19,6 +19,23 @@ func stallConfig(f *fakeSMTP, timeout time.Duration) email.Config {
 	return cfg
 }
 
+func TestSendEmail_StallInImplicitTLSHandshake_IsStageTLS(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeSMTP(t, fakeOptions{implicitTLS: true, stall: stageHandshake})
+	cfg := stallConfig(f, 200*time.Millisecond)
+	cfg.Security = "tls"
+	sender := newTestSender(t, cfg, trusting())
+
+	_, err := sender.SendEmail(context.Background(), textEmail())
+	if !fault.Is(err, notify.ErrTimeout) {
+		t.Fatalf("err = %v, want ErrTimeout", err)
+	}
+	if _, group := logged(t, err); group["stage"] != "tls" {
+		t.Errorf("stage = %v, want tls", group["stage"])
+	}
+}
+
 func TestSendEmail_StallEndsAtDeadline(t *testing.T) {
 	t.Parallel()
 

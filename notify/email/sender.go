@@ -21,6 +21,7 @@ import (
 // The stages of a send, the pair "stage" of a fault: where in the conversation it stopped.
 const (
 	stageDial     = "dial"
+	stageTLS      = "tls" // the handshake of an implicit-TLS connection
 	stageGreeting = "greeting"
 	stageEHLO     = "ehlo"
 	stageStartTLS = "starttls"
@@ -188,7 +189,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	if s.cfg.Security == securityTLS {
 		// The handshake is a step of its own, apart from the dial, so a failure is told by what it
 		// was: a refused connection is "unavailable" and a failed handshake is "TLS".
-		p.stage, p.handshake = stageStartTLS, true
+		p.stage, p.handshake = stageTLS, true
 		secured := tls.Client(raw, s.tlsConfig())
 		if err := secured.HandshakeContext(ctx); err != nil {
 			return fail(ctx, p, err)

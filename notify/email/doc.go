@@ -70,7 +70,7 @@
 //
 // A failure is a notify fault that holds numbers and closed words, never what the server said: an
 // SMTP reply quotes addresses and usernames, so a reply is read for its code and discarded. The pairs
-// are "stage" (dial, greeting, ehlo, starttls, auth, mail, rcpt, data or dataEnd), "status" (the reply
+// are "stage" (dial, tls, greeting, ehlo, starttls, auth, mail, rcpt, data or dataEnd), "status" (the reply
 // code), "enhanced" (the RFC 3463 code at the start of the reply, such as 5.1.1, when there is one),
 // and for a refused recipient, and only then, "index" (0-based over To and then Cc). A cause is wrapped
 // only when it is the context's error, a network error (which names the configured host and port),
@@ -95,7 +95,8 @@
 //     That includes a hang-up that comes before the TLS handshake began (a server that drops instead of
 //     answering STARTTLS) or after it completed (at the EHLO over TLS).
 //   - A failed handshake (a server's alert, a hang-up during it): notify.ErrTLS, reason "handshake
-//     failed". A certificate that does not verify is notify.ErrTLS with the reason "certificate name
+//     failed", at stage "tls" when the connection is TLS from the first byte and at "starttls" after the
+//     server's 220 to STARTTLS. A certificate that does not verify is notify.ErrTLS with the reason "certificate name
 //     mismatch", "unknown authority" or "certificate invalid", and no cause. "STARTTLS not offered" and
 //     "auth needs TLS" are its other reasons.
 //

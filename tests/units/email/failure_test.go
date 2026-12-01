@@ -76,6 +76,15 @@ func TestSendEmail_NoStartTLS_NothingAfterEHLO(t *testing.T) {
 	}
 }
 
+// handshakeStage is the stage of a failed handshake: starttls after the server's 220 to STARTTLS, and
+// tls for the one that opens an implicit-TLS connection.
+func handshakeStage(mode string) string {
+	if mode == "tls" {
+		return "tls"
+	}
+	return "starttls"
+}
+
 // certificateFailure runs a send against a fake whose certificate fails verification and checks what
 // the fault says: ErrTLS with a closed reason and the stage starttls, no cause (a certificate error
 // quotes the names inside the certificate, which the server chose) and no echo of them.
@@ -99,8 +108,8 @@ func certificateFailure(t *testing.T, mode, host string, cert certificate, trust
 		t.Fatalf("err = %v, want ErrTLS", err)
 	}
 	line, group := logged(t, err)
-	if group["stage"] != "starttls" || group["reason"] != wantReason {
-		t.Errorf("stage, reason = %v, %v; want starttls, %s", group["stage"], group["reason"], wantReason)
+	if wantStage := handshakeStage(mode); group["stage"] != wantStage || group["reason"] != wantReason {
+		t.Errorf("stage, reason = %v, %v; want %s, %s", group["stage"], group["reason"], wantStage, wantReason)
 	}
 	if group["cause"] != nil {
 		t.Errorf("a certificate error was wrapped: %v", group["cause"])
@@ -167,8 +176,8 @@ func TestSendEmail_HandshakeRefusedByTheServer(t *testing.T) {
 			if !fault.Is(err, notify.ErrTLS) {
 				t.Fatalf("err = %v, want ErrTLS", err)
 			}
-			if _, group := logged(t, err); group["stage"] != "starttls" {
-				t.Errorf("stage = %v, want starttls", group["stage"])
+			if _, group := logged(t, err); group["stage"] != handshakeStage(mode) {
+				t.Errorf("stage = %v, want %s", group["stage"], handshakeStage(mode))
 			}
 		})
 	}
@@ -189,7 +198,7 @@ func TestSendEmail_DropAroundTheHandshake(t *testing.T) {
 	}{
 		{name: "instead of answering STARTTLS", mode: "starttls", dropAt: stageStartTLS, want: notify.ErrUnavailable, wantStage: "starttls"},
 		{name: "after the 220, before the handshake", mode: "starttls", dropAt: stageHandshake, want: notify.ErrTLS, wantStage: "starttls", wantReason: "handshake failed"},
-		{name: "on connecting in tls mode", mode: "tls", dropAt: stageHandshake, want: notify.ErrTLS, wantStage: "starttls", wantReason: "handshake failed"},
+		{name: "on connecting in tls mode", mode: "tls", dropAt: stageHandshake, want: notify.ErrTLS, wantStage: "tls", wantReason: "handshake failed"},
 		{name: "after the handshake, at the EHLO", mode: "starttls", dropAt: stageEHLOTLS, want: notify.ErrUnavailable, wantStage: "ehlo"},
 	}
 	for _, tt := range tests {
