@@ -274,7 +274,9 @@ What the lists hold, read by a script on 2026-12-01:
   3. Run `just check`. It fails until the data tests follow: update the counts in
      `tests/units/currency/table_test.go` and `tests/units/tools/currencytable_test.go`, and the
      rows of `blindTable` in `tests/units/currency/blind_test.go`, for each code added, withdrawn or
-     reassigned (a data update, not a contradiction of the design), then run it again.
+     reassigned (a data update, not a contradiction of the design), and the two publication dates in
+     `currencytable_test.go`'s `TestGenerate_Shape` and in `currency/doc.go` (a test checks `doc.go`
+     against the XML), then run it again.
   4. Commit the XML, `table.go` and the tests together.
   5. Tag the version the rule above gives. The release notes name every code added, withdrawn,
      reassigned or allowed.

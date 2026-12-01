@@ -97,7 +97,9 @@ When an update adds, withdraws or reassigns codes, `just check` fails until the 
 (a data update, not a contradiction of the design). After `just currency-table` and before
 `just check`, update the counts in `tests/units/currency/table_test.go` and
 `tests/units/tools/currencytable_test.go`, and the rows of `blindTable` in
-`tests/units/currency/blind_test.go`, for each code added, withdrawn or reassigned.
+`tests/units/currency/blind_test.go`, for each code added, withdrawn or reassigned. Also update the
+two publication dates in `currencytable_test.go`'s `TestGenerate_Shape` and in `currency/doc.go` (a
+test checks `doc.go` against the XML).
 
 ## 6. CLAUDE.md
 
@@ -152,8 +154,8 @@ written before any number and not changed.
 
 - **go-money fails both gates, so it is disqualified:**
   - `iso_list_one`: 42 lookups find nothing (21 list-one codes, among them BOV, CHE, CHW, COU, MXV,
-    each missed by alphabetic and by numeric code), 4 answers disagree (XAG, XAU and XDR give 0 minor
-    units where ISO says `N.A.`; 532 is sometimes ANG, not XCG), and it answers for GGP, IMP and JEP,
+    each missed by alphabetic and by numeric code), 3 or 4 answers disagree (XAG, XAU and XDR give 0 minor
+    units where ISO says `N.A.`; 532 too when go-money's map returns ANG, not XCG), and it answers for GGP, IMP and JEP,
     which are in neither list.
   - `numeric_deterministic`: numeric code 532 varies (its map holds ANG and XCG, and iteration order
     decides: 2000 calls gave ANG 632 times and XCG 1368).
@@ -194,7 +196,8 @@ fixed each finding. No blocker was found at any stage.
 | Task 3 (benchmark) | 3 minor: miss inputs not checked against the lists; go-money's `NumericHit` includes its 21 misses; wording | `7c9e126` |
 | Task 4 (text, JSON, SQL) | 2 minor: the generic `parse`'s comment gave the wrong reason; the JSON `null` test started from zero | `6034ff3` |
 | Final (whole branch) | 3 minor, all in documents: the design's file list; this handoff's State line and the README sentence | `c4f68d2` |
-| Second final review | 4 minor: the handoff's recipe comments (`just --list` shows only the last line); `TestBlindNoAllocationOnHit`'s post-loop check failed a subtest run alone; the update procedure lacked a step for the data tests; row 20's Candidates column named a decision | the test in `8b2d75f`; the three documents in the commit that adds this row |
+| Second final review | 4 minor: the handoff's recipe comments (`just --list` shows only the last line); `TestBlindNoAllocationOnHit`'s post-loop check failed a subtest run alone; the update procedure lacked a step for the data tests; row 20's Candidates column named a decision | the test in `8b2d75f`; the three document findings in `2732abe` |
+| Third final review | 3 minor: the ISO publication dates in `doc.go` and in `TestGenerate_Shape` were not named by the update procedure, and `doc.go`'s had no test; "4 answers disagree" was 3 or 4 by the order of go-money's map; the second review's row named no commit for its document findings | the test in `2e4b651`; the documents in `__D__` |
 
 The final reviewer recomputed the table from the XML with an independent script (257 rows, 257
 `byAlpha` entries), regenerated `table.go` byte for byte, confirmed 0 allocations on every hit path
