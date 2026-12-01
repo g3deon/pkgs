@@ -31,4 +31,34 @@
 //	| `90301` | `ErrUnknownCurrency` | `InvalidArgument` | Unknown currency                         | `reason`: `Empty`, `Not three uppercase letters`, `Out of range`, `Not assigned`; `numericCode` (from `FromNumeric` only) |
 //	| `90302` | `ErrInvalidValue`    | `Internal`      | The currency value is not a known currency | `numericCode` (`0` for the zero value) |
 //	| `90303` | `ErrInvalidStored`   | `Internal`      | The stored currency is invalid             | `reason`: `NULL`, `Not an integer`, `Out of range`, `Not assigned`, `Unsupported type`; `numericCode` (with `Out of range` and `Not assigned`); `type` (with `Unsupported type`) |
+//
+// # Usage
+//
+// A request carries the alphabetic code, a column holds the numeric one, and the table answers the
+// rest. A code that is not exactly three uppercase letters is refused, and the fault holds no text.
+//
+//	c, err := currency.Parse("DOP")
+//	minor, ok := c.MinorUnits()
+//	fmt.Println(c.Numeric(), c.Name(), err)
+//	fmt.Println(minor, ok)
+//
+//	c, _ = currency.FromNumeric(392)
+//	minor, ok = c.MinorUnits()
+//	fmt.Println(c, minor, ok)
+//
+//	body, _ := json.Marshal(struct {
+//		Currency currency.Currency `json:"currency"`
+//	}{currency.USD})
+//	fmt.Println(string(body))
+//
+//	_, err = currency.Parse("usd")
+//	fmt.Println(err)
+//	// Output:
+//	// 214 Dominican Peso <nil>
+//	// 2 true
+//	// JPY 0 true
+//	// {"currency":"USD"}
+//	// 90301 Unknown currency reason=Not three uppercase letters
+//
+// Runnable examples: tests/units/currency/example_test.go.
 package currency
