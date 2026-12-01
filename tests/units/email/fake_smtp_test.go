@@ -66,7 +66,15 @@ type fakeOptions struct {
 
 	stall  string // a stage at which it never answers (it keeps reading, so the session ends when the client hangs up)
 	dropAt string // a stage at which it closes the connection instead of answering
+
+	// plainAt is a stage at which it finishes the TLS handshake (if the connection is TLS and it has
+	// not yet) and then writes plainReply to the TCP connection under the TLS layer, in clear: what
+	// the client reads as a TLS record is not one. Then it keeps reading until the client hangs up.
+	plainAt string
 }
+
+// plainReply is what a fakeSMTP with plainAt writes in clear.
+const plainReply = "220 plain text, not a TLS record\r\n"
 
 // fakeSMTP is an in-process SMTP server on 127.0.0.1:0. Everything it records is read through the
 // methods below, which take the mutex.
@@ -262,6 +270,7 @@ func (f *fakeSMTP) cancelOnStall(t *testing.T, cancel context.CancelFunc) {
 // session is one connection's state.
 type session struct {
 	f        *fakeSMTP
+	raw      net.Conn // the TCP connection, under every layer
 	conn     net.Conn // the current layer: the TCP connection, then the TLS one
 	br       *bufio.Reader
 	env      int // index into f.envelopes, -1 before MAIL
@@ -303,7 +312,7 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 	// A session that a failing test forgot never outlives the binary.
 	conn.SetDeadline(time.Now().Add(30 * time.Second))
 
-	s := &session{f: f, env: -1}
+	s := &session{f: f, raw: conn, env: -1}
 	if f.opts.implicitTLS {
 		if f.opts.dropAt == stageHandshake {
 			return
@@ -570,6 +579,10 @@ func (s *session) reply(stage string, code int, text string) outcome {
 			s.floodUntilClosed()
 			return ended
 		}
+		if f.opts.plainAt == stage {
+			s.writePlain()
+			return ended
+		}
 		if l, ok := f.opts.line[stage]; ok {
 			s.write(l)
 			return replaced
@@ -593,6 +606,20 @@ func (s *session) stall(stage string) {
 	default:
 	}
 	io.Copy(io.Discard, s.br)
+}
+
+// writePlain writes plainReply under the TLS layer, after the handshake, and then waits for the
+// client to hang up, so a reset cannot reach the client before the bytes do.
+func (s *session) writePlain() {
+	if secured, ok := s.conn.(*tls.Conn); ok {
+		// A server's handshake is lazy: without this the first write would be the handshake's, and
+		// the client would be told about a handshake that fails, not one that completed.
+		if secured.Handshake() != nil {
+			return
+		}
+	}
+	s.raw.Write([]byte(plainReply))
+	io.Copy(io.Discard, s.raw)
 }
 
 // floodUntilClosed writes bytes with no line end until the client hangs up, as a hostile server

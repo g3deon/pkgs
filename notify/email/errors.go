@@ -44,7 +44,10 @@ var enhancedPattern = regexp.MustCompile(`^[245]\.[0-9]{1,3}\.[0-9]{1,3}$`)
 //   - After the final dot there is no definite outcome without a reply, so any failure is ErrMaybeSent.
 //   - What is left is told by type, never by text: a certificate error is a closed reason and no
 //     cause (it quotes the names inside the certificate, which the server chose), then the other TLS
-//     errors, whose text is fixed, then the network.
+//     errors, whose text is fixed, then the network. A TLS error is a failed handshake only while
+//     the handshake is under way: after it completed, a server that writes plain text where a record
+//     is due (a record-header error) or sends an alert is the connection failing at that stage, so
+//     it is unavailable, wrapping the error.
 func fail(ctx context.Context, p progress, err error) error {
 	// A fault the driver built itself (AUTH over cleartext, an AUTH challenge it cannot answer)
 	// comes back through net/smtp as it was made and says more than the stage does.
@@ -87,7 +90,7 @@ func fail(ctx context.Context, p progress, err error) error {
 	switch {
 	case certificateReason(err) != "":
 		return fault.New(notify.ErrTLS, "stage", p.stage, "reason", certificateReason(err))
-	case isTLSError(err):
+	case p.handshake && isTLSError(err):
 		return fault.Wrap(err, notify.ErrTLS, "stage", p.stage, "reason", reasonHandshakeFailed)
 	case errors.As(err, &protocol):
 		return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonUnparsableReply)
@@ -101,7 +104,9 @@ func fail(ctx context.Context, p progress, err error) error {
 		// is the only cause kept. A hang-up before the handshake began, or after it completed, is
 		// the server being unavailable, like any other.
 		return withCause(connectionCause(err), notify.ErrTLS, "stage", p.stage, "reason", reasonHandshakeFailed)
-	case isConnectionError(err):
+	case isConnectionError(err) || isTLSError(err):
+		// A TLS error here comes after the handshake (while it is under way it was told apart above):
+		// the connection failed at this stage, as a hang-up does. Its text is fixed, so it is kept.
 		return fault.Wrap(err, notify.ErrUnavailable, "stage", p.stage)
 	}
 	return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonUnexpectedFailed)

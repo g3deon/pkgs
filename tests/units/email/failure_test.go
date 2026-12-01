@@ -224,6 +224,68 @@ func TestSendEmail_DropAroundTheHandshake(t *testing.T) {
 	}
 }
 
+// TestSendEmail_TLSErrorAfterTheHandshake pins that "handshake failed" is only for a handshake that
+// is under way: once it has completed, a server that writes plain text where a TLS record is due
+// (crypto/tls says so with a record-header error) is unavailable, at the stage it happened, and
+// after the final dot the outcome is unknown.
+func TestSendEmail_TLSErrorAfterTheHandshake(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		mode      string
+		plainAt   string
+		want      fault.Code
+		wantStage string
+	}{
+		{name: "at the greeting in tls mode", mode: "tls", plainAt: stageGreeting, want: notify.ErrUnavailable, wantStage: "greeting"},
+		{name: "at the EHLO after STARTTLS", mode: "starttls", plainAt: stageEHLOTLS, want: notify.ErrUnavailable, wantStage: "ehlo"},
+		{name: "at AUTH", mode: "starttls", plainAt: stageAuth, want: notify.ErrUnavailable, wantStage: "auth"},
+		{name: "at MAIL", mode: "starttls", plainAt: stageMail, want: notify.ErrUnavailable, wantStage: "mail"},
+		{name: "at RCPT", mode: "starttls", plainAt: stageRcpt, want: notify.ErrUnavailable, wantStage: "rcpt"},
+		{name: "at DATA", mode: "starttls", plainAt: stageData, want: notify.ErrUnavailable, wantStage: "data"},
+		{name: "at MAIL in tls mode", mode: "tls", plainAt: stageMail, want: notify.ErrUnavailable, wantStage: "mail"},
+		{name: "after the final dot", mode: "starttls", plainAt: stageDataEnd, want: notify.ErrMaybeSent, wantStage: "dataEnd"},
+		{name: "after the final dot in tls mode", mode: "tls", plainAt: stageDataEnd, want: notify.ErrMaybeSent, wantStage: "dataEnd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{
+				startTLS: tt.mode == "starttls", implicitTLS: tt.mode == "tls", authMechs: []string{"PLAIN"}, plainAt: tt.plainAt,
+			})
+			cfg := testConfig(f)
+			cfg.Security = tt.mode
+			sender := newTestSender(t, cfg, trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if !fault.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			for _, not := range []fault.Code{notify.ErrTLS, notify.ErrProtocol} {
+				if fault.Is(err, not) {
+					t.Errorf("err = %v is also %v: the handshake had completed", err, not)
+				}
+			}
+			line, group := logged(t, err)
+			if group["stage"] != tt.wantStage {
+				t.Errorf("stage = %v, want %s", group["stage"], tt.wantStage)
+			}
+			if reason, ok := group["reason"]; ok {
+				t.Errorf("reason = %v, want none: no reason word describes this", reason)
+			}
+			var header tls.RecordHeaderError
+			if !errors.As(err, &header) {
+				t.Errorf("err = %v does not wrap the record-header error, whose text is fixed", err)
+			}
+			assertNoEcho(t, err, line)
+			if strings.Contains(err.Error(), "plain text") {
+				t.Errorf("the server's bytes reached the fault: %v", err)
+			}
+		})
+	}
+}
+
 func TestSendEmail_ReplyMapping(t *testing.T) {
 	t.Parallel()
 

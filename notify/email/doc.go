@@ -98,10 +98,15 @@
 //     "unexpected AUTH challenge" (a 334 where a final reply was due) and "unexpected failure".
 //   - A refused dial, a server that hangs up, or a network error: notify.ErrUnavailable, wrapping it.
 //     That includes a hang-up that comes before the TLS handshake began (a server that drops instead of
-//     answering STARTTLS) or after it completed (at the EHLO over TLS).
-//   - A failed handshake (a server's alert, a hang-up during it): notify.ErrTLS, reason "handshake
-//     failed", at stage "tls" when the connection is TLS from the first byte and at "starttls" after the
-//     server's 220 to STARTTLS. A certificate that does not verify is notify.ErrTLS with the reason "certificate name
+//     answering STARTTLS) or after it completed (at the EHLO over TLS). So does a TLS error after the
+//     handshake completed, at any later stage: a server that writes plain text where a TLS record is
+//     due, or sends an alert. It wraps the error (a record-header error or an alert, whose text is
+//     fixed), with the stage it happened at and no reason; after the final dot it is
+//     notify.ErrMaybeSent, like any failure there.
+//   - A failed handshake (a server's alert, a record that is not TLS, a hang-up during it):
+//     notify.ErrTLS, reason "handshake failed", at stage "tls" when the connection is TLS from the
+//     first byte and at "starttls" after the server's 220 to STARTTLS, and only while the handshake
+//     is under way. A certificate that does not verify is notify.ErrTLS with the reason "certificate name
 //     mismatch", "unknown authority" or "certificate invalid", and no cause. "STARTTLS not offered" and
 //     "auth needs TLS" are its other reasons.
 //
