@@ -1,0 +1,286 @@
+package email
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
+	"net/smtp"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/notify"
+)
+
+// The stages of a send, the pair "stage" of a fault: where in the conversation it stopped.
+const (
+	stageDial     = "dial"
+	stageGreeting = "greeting"
+	stageEHLO     = "ehlo"
+	stageStartTLS = "starttls"
+	stageAuth     = "auth"
+	stageMail     = "mail"
+	stageRcpt     = "rcpt"
+	stageData     = "data"
+	stageDataEnd  = "dataEnd"
+)
+
+// The reasons of ErrTLS and ErrProtocol that this file gives.
+const (
+	reasonSTARTTLSNotOffered = "STARTTLS not offered"
+	reasonNoAuthMechanism    = "no supported AUTH mechanism"
+)
+
+// cleanupTime bounds the RSET and QUIT sent after a refused recipient: a courtesy that must not
+// hold a failed send for long.
+const cleanupTime = time.Second
+
+type options struct {
+	roots *x509.CertPool
+}
+
+// Option changes how a Sender is built.
+type Option func(*options)
+
+// WithRootCAs trusts pool instead of the system's roots: the test seam for a fake server's
+// certificate, never a setting. There is no way to skip verification.
+func WithRootCAs(pool *x509.CertPool) Option {
+	return func(o *options) { o.roots = pool }
+}
+
+// Sender sends email over SMTP submission. It is safe for concurrent use: it holds only settings,
+// and each send opens its own connection.
+type Sender struct {
+	cfg   Config // after the defaults
+	roots *x509.CertPool
+}
+
+// New fills the zero fields of cfg with the defaults, validates it and dials nothing.
+func New(cfg Config, opts ...Option) (*Sender, error) {
+	cfg = cfg.withDefaults()
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return &Sender{cfg: cfg, roots: o.roots}, nil
+}
+
+// Format prints the settings after the defaults, never a credential, for every verb. It has a value
+// receiver, so the value and the pointer are both covered.
+func (s Sender) Format(f fmt.State, verb rune) {
+	text := "email.Sender{" + s.cfg.Host + ", port " + strconv.Itoa(s.cfg.Port) + ", " + s.cfg.Security +
+		", from " + s.cfg.From + ", helo " + s.cfg.HeloName + ", timeout " + s.cfg.Timeout.String()
+	if s.cfg.Password != "" {
+		text += ", password " + redacted
+	}
+	io.WriteString(f, text+"}")
+}
+
+// SendEmail sends msg and returns its Message-ID as the receipt. The order is the same as the
+// Recorder's: a context that has ended, then validation, and only then any I/O.
+func (s *Sender) SendEmail(ctx context.Context, msg notify.Email) (notify.Receipt, error) {
+	if err := ctx.Err(); err != nil {
+		return notify.Receipt{}, contextFault(err, "")
+	}
+	if err := msg.Validate(); err != nil {
+		return notify.Receipt{}, err
+	}
+	from := msg.From
+	if from == (notify.Address{}) {
+		from = notify.Address{Name: s.cfg.FromName, Email: s.cfg.From}
+	}
+	built, err := buildMessage(from, msg, time.Now())
+	if err != nil {
+		return notify.Receipt{}, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+	defer cancel()
+	if err := s.deliver(ctx, from.Email, recipients(msg), built.data); err != nil {
+		return notify.Receipt{}, err
+	}
+	return notify.Receipt{ID: built.id}, nil
+}
+
+// recipients lists the addresses of To then Cc, the order of the RCPT commands and of the "index"
+// pair of a refusal.
+func recipients(msg notify.Email) []string {
+	list := make([]string, 0, len(msg.To)+len(msg.Cc))
+	for _, a := range msg.To {
+		list = append(list, a.Email)
+	}
+	for _, a := range msg.Cc {
+		list = append(list, a.Email)
+	}
+	return list
+}
+
+// progress is where a send is, for the fault of a failure.
+type progress struct {
+	stage string
+	index int // of the recipient, at stageRcpt
+}
+
+// deliver runs one SMTP transaction on a connection of its own. net/smtp has no context, so the
+// connection's deadline is the send's deadline, and a canceled context sets a deadline in the past,
+// which wakes any read or write in progress.
+func (s *Sender) deliver(ctx context.Context, from string, to []string, data []byte) error {
+	p := progress{stage: stageDial}
+	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
+	if err != nil {
+		return s.fail(ctx, p, err)
+	}
+	conn := raw
+	defer func() { conn.Close() }()
+
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	// The stop function is always called, so no goroutine outlives the send.
+	stop := context.AfterFunc(ctx, func() { raw.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+
+	if s.cfg.Security == securityTLS {
+		// The handshake is a step of its own, apart from the dial, so a failure is told by what it
+		// was: a refused connection is "unavailable" and a failed handshake is "TLS".
+		p.stage = stageStartTLS
+		secured := tls.Client(raw, s.tlsConfig())
+		if err := secured.HandshakeContext(ctx); err != nil {
+			return s.fail(ctx, p, err)
+		}
+		conn = secured
+	}
+
+	p.stage = stageGreeting
+	c, err := smtp.NewClient(conn, s.cfg.Host)
+	if err != nil {
+		return s.fail(ctx, p, err)
+	}
+
+	p.stage = stageEHLO
+	if err := c.Hello(s.cfg.HeloName); err != nil {
+		return s.fail(ctx, p, err)
+	}
+
+	if s.cfg.Security == securityStartTLS {
+		// Never opportunistic: without the extension nothing else is sent, not even QUIT.
+		if offered, _ := c.Extension("STARTTLS"); !offered {
+			return fault.New(notify.ErrTLS, "stage", stageStartTLS, "reason", reasonSTARTTLSNotOffered)
+		}
+		p.stage = stageStartTLS
+		if err := c.StartTLS(s.tlsConfig()); err != nil {
+			return s.fail(ctx, p, err)
+		}
+	}
+
+	if s.cfg.Username != "" {
+		p.stage = stageAuth
+		auth, err := s.authFor(c)
+		if err != nil {
+			return err
+		}
+		if err := c.Auth(auth); err != nil {
+			return s.fail(ctx, p, err)
+		}
+	}
+
+	p.stage = stageMail
+	if err := c.Mail(from); err != nil {
+		return s.fail(ctx, p, err)
+	}
+	p.stage = stageRcpt
+	for i, addr := range to {
+		p.index = i
+		if err := c.Rcpt(addr); err != nil {
+			s.abandon(ctx, c, conn, deadline)
+			return s.fail(ctx, p, err)
+		}
+	}
+
+	p.stage = stageData
+	w, err := c.Data()
+	if err != nil {
+		return s.fail(ctx, p, err)
+	}
+	if _, err := w.Write(data); err != nil {
+		return s.fail(ctx, p, err)
+	}
+	// From the final dot on, the outcome is unknown until the server answers.
+	p.stage = stageDataEnd
+	if err := w.Close(); err != nil {
+		return s.fail(ctx, p, err)
+	}
+	// The message was accepted: a failure of QUIT changes nothing.
+	c.Quit()
+	return nil
+}
+
+// authFor picks PLAIN when the server offers it and LOGIN otherwise; CRAM-MD5 is never used.
+func (s *Sender) authFor(c *smtp.Client) (smtp.Auth, error) {
+	_, offered := c.Extension("AUTH")
+	var plain, login bool
+	for _, mech := range strings.Fields(offered) {
+		plain = plain || strings.EqualFold(mech, "PLAIN")
+		login = login || strings.EqualFold(mech, "LOGIN")
+	}
+	switch {
+	case plain:
+		return plainAuth{username: s.cfg.Username, password: s.cfg.Password}, nil
+	case login:
+		return &loginAuth{username: s.cfg.Username, password: s.cfg.Password}, nil
+	}
+	return nil, fault.New(notify.ErrProtocol, "stage", stageAuth, "reason", reasonNoAuthMechanism)
+}
+
+// abandon sends RSET and QUIT after a refused recipient, best effort and briefly.
+func (s *Sender) abandon(ctx context.Context, c *smtp.Client, conn net.Conn, deadline time.Time) {
+	if ctx.Err() != nil {
+		return
+	}
+	limit := time.Now().Add(cleanupTime)
+	if limit.After(deadline) {
+		limit = deadline
+	}
+	conn.SetDeadline(limit)
+	if c.Reset() == nil {
+		c.Quit()
+	}
+}
+
+func (s *Sender) tlsConfig() *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS12, ServerName: s.cfg.Host, RootCAs: s.roots}
+}
+
+// fail turns a failure at a stage into a fault. Provisional: Task 5 maps the failures (a reply by
+// its code, a deadline, a cancellation, an outcome unknown). Until then every failure is a protocol
+// fault with the stage, which holds nothing of the error: a *textproto.Error quotes addresses and
+// usernames, so no cause is wrapped.
+func (s *Sender) fail(_ context.Context, p progress, _ error) error {
+	if p.stage == stageRcpt {
+		return fault.New(notify.ErrProtocol, "stage", p.stage, "index", p.index, "reason", "unclassified")
+	}
+	return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", "unclassified")
+}
+
+// contextFault is the fault of a context that has ended: the cancellation, or the deadline.
+func contextFault(err error, stage string) error {
+	code := notify.ErrCanceled
+	if err == context.DeadlineExceeded {
+		code = notify.ErrTimeout
+	}
+	if stage == "" {
+		return fault.Wrap(err, code)
+	}
+	return fault.Wrap(err, code, "stage", stage)
+}
+
+// errHTMLNotBuilt is provisional, like fail.
+func errHTMLNotBuilt() error {
+	return fault.New(notify.ErrProtocol, "stage", stageData, "reason", "HTML part not built")
+}

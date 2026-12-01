@@ -1,0 +1,83 @@
+// Package email sends a notify.Email over SMTP submission (RFC 6409) to any server that speaks it:
+// Postfix, Amazon SES's SMTP interface, Mailgun, Postmark, SendGrid, Gmail with an app password, or
+// Mailpit in development. It targets the protocol, not a vendor, on the standard library's net/smtp,
+// and a Sender satisfies notify.EmailSender.
+//
+// # Settings
+//
+// Config is the driver's section of a program's configuration: it has env, yaml, default and options
+// tags, so config fills it (SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USERNAME, SMTP_PASSWORD,
+// SMTP_FROM, SMTP_FROM_NAME, SMTP_HELO_NAME and SMTP_TIMEOUT). The password is a secret: it comes
+// from the environment, or sealed in the stage file. A zero Port, Security, HeloName or Timeout takes
+// the default: 587, starttls, localhost and 30s.
+//
+// New refuses a bad setting with notify.ErrInvalidConfig, whose "setting" pair names the field and
+// whose "reason" pair is one of: "required", "invalid character", "out of range", "unknown mode",
+// "needs TLS", "auth needs TLS", "not an address", "invalid name", "not a host name" or "negative".
+// The fault never holds the value. For From and FromName it wraps the notify.ErrInvalidMessage that
+// says which part of the address failed.
+//
+// A Config and a Sender print their password, and their username, as [redacted] through every fmt
+// verb and through slog, so logging a whole configuration leaks nothing.
+//
+// # TLS and AUTH
+//
+// TLS is always on, 1.2 or later, and verifies the server's certificate against the host name. There
+// is no setting to skip verification.
+//
+//   - starttls connects in clear, sends EHLO and requires the STARTTLS extension. Without it the send
+//     stops with notify.ErrTLS and nothing else is written, not even AUTH. It is never opportunistic.
+//   - tls dials TLS from the first byte, which is port 465 by custom.
+//   - none sends no TLS at all, and is accepted only for a loopback host (localhost, 127.0.0.0/8, ::1)
+//     with no username and no password, so a local catcher such as Mailpit works without a
+//     certificate.
+//
+// AUTH runs only when a username is set, and only on a connection that is TLS at that moment, whatever
+// the host: net/smtp's own PLAIN lets credentials through in clear to localhost, so this driver
+// brings its own. It uses PLAIN when the server offers it and LOGIN otherwise; with neither the send
+// fails with notify.ErrProtocol. CRAM-MD5 is never used.
+//
+// # Sending
+//
+// Each SendEmail opens its own connection and sends one message, so a Sender holds no state and is
+// safe for concurrent use. It runs the way every notify driver does: a context that has ended
+// stops it before anything is dialed, notify.Email.Validate runs next, and the send is bounded by the
+// earlier of the context's deadline and Timeout. There is no retry and no logger.
+//
+// MAIL FROM carries the message's From, or the configured one. RCPT TO is sent for To and then Cc;
+// there is no Bcc. The Receipt's ID is the Message-ID the driver wrote, without its angle brackets.
+//
+// The message is built by the driver with the standard library. An ASCII display name or subject
+// that holds "=?" is encoded and never written as it is, so a mail client cannot decode it into an
+// address the sender never wrote. Every line end is CRLF, whatever the body held.
+//
+// # Usage
+//
+// A program makes one Sender at startup and hands it to its infrastructure as a notify.EmailSender.
+// The example is tests/units/email/example_test.go, which starts a local server where a program
+// would name its provider.
+//
+//	sender, err := email.New(email.Config{
+//		Host:     "127.0.0.1",
+//		Port:     port,
+//		Security: "none",
+//		From:     "no-reply@example.com",
+//		FromName: "Example",
+//	})
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//
+//	_, err = sender.SendEmail(context.Background(), notify.Email{
+//		To:      []notify.Address{{Name: "Ana Pérez", Email: "ana@example.com"}},
+//		Subject: "Your sign-in code",
+//		Text:    "Your code is 482913.",
+//	})
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	fmt.Println("ok")
+//	// Output: ok
+package email
