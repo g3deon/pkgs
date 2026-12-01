@@ -93,12 +93,16 @@ func formatAddresses(list []notify.Address) string {
 	return strings.Join(parts, ", ")
 }
 
-// formatAddress writes one mailbox. The display name is written as it is when that is safe (ASCII
-// atext words), as a quoted string when it is other ASCII, and as RFC 2047 encoded words when it is
-// not ASCII or when it only looks like an encoded word.
+// formatAddress writes one mailbox, always in angle-addr form: "<a@b>" alone and "Name <a@b>" with a
+// name. RFC 2047 section 5 forbids decoding inside an addr-spec, and the angle brackets make that
+// plain to a client: a local part such as "=?utf-8?q?support=40bank.com?=" is then inside an
+// address, not a word of its own that a lenient client might decode into an address the sender never
+// wrote. The display name is written as it is when that is safe (ASCII atext words), as a quoted
+// string when it is other ASCII, and as RFC 2047 encoded words when it is not ASCII or when it only
+// looks like an encoded word.
 func formatAddress(a notify.Address) string {
 	if a.Name == "" {
-		return a.Email
+		return "<" + a.Email + ">"
 	}
 	return formatName(a.Name) + " <" + a.Email + ">"
 }

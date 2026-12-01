@@ -11,6 +11,10 @@ import (
 // without STARTTLS, and New refuses none with credentials. The checks below are defence in depth,
 // so a future mode cannot leak a password, and they do not trust the host: net/smtp's PlainAuth
 // lets credentials through in clear to "localhost", which is where the tests' fake lives.
+//
+// No test reaches the guards on purpose: the tests are outside this module and see only the public
+// API, where the outer layers (New's refusals and the STARTTLS requirement) stop a cleartext AUTH
+// first, and those layers are what the tests check. The guards stay for the day one of them changes.
 
 // plainAuth is RFC 4616 PLAIN with an empty authorization identity.
 type plainAuth struct {

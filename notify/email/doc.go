@@ -17,8 +17,11 @@
 // The fault never holds the value. For From and FromName it wraps the notify.ErrInvalidMessage that
 // says which part of the address failed.
 //
-// A Config and a Sender print their password, and their username, as [redacted] through every fmt
-// verb and through slog, so logging a whole configuration leaks nothing.
+// A Config and a Sender print their password, and their username, as [redacted] when they are printed
+// directly or held in an exported field of a struct that is printed, with every fmt verb but %p; and
+// through slog and encoding/json, which use Config's LogValue and MarshalJSON. Two things are not
+// covered, because fmt cannot call a method there: a Config or a Sender held in an unexported field,
+// and %p on a Config value. Do not print those.
 //
 // # TLS and AUTH
 //
@@ -49,7 +52,10 @@
 //
 // The message is built by the driver with the standard library. An ASCII display name or subject
 // that holds "=?" is encoded and never written as it is, so a mail client cannot decode it into an
-// address the sender never wrote. Every line end is CRLF, whatever the body held.
+// address the sender never wrote. Every address in a header is written between angle brackets, with
+// no name or after one, so a local part that looks like an encoded word (RFC 2047 forbids decoding
+// inside an address) never stands where a client would decode it. Every line end is CRLF, whatever
+// the body held.
 //
 // # Usage
 //

@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
@@ -72,8 +74,9 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 	return &Sender{cfg: cfg, roots: o.roots}, nil
 }
 
-// Format prints the settings after the defaults, never a credential, for every verb. It has a value
-// receiver, so the value and the pointer are both covered.
+// Format prints the settings after the defaults, never a credential, for every verb of a Sender
+// printed directly or held in an exported field. It has a value receiver, so the value and the
+// pointer are both covered; a Sender in an unexported field is out of fmt's reach (see Config.Format).
 func (s Sender) Format(f fmt.State, verb rune) {
 	text := "email.Sender{" + s.cfg.Host + ", port " + strconv.Itoa(s.cfg.Port) + ", " + s.cfg.Security +
 		", from " + s.cfg.From + ", helo " + s.cfg.HeloName + ", timeout " + s.cfg.Timeout.String()
@@ -201,8 +204,13 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	for i, addr := range to {
 		p.index = i
 		if err := c.Rcpt(addr); err != nil {
-			s.abandon(ctx, c, conn, deadline)
-			return s.fail(ctx, p, err)
+			// The fault is built from the refusal and the context as they are now, before the
+			// cleanup spends any time: a courtesy must not change what the send reports.
+			refusal := s.fail(ctx, p, err)
+			if isReply(err) {
+				s.abandon(ctx, c, raw, deadline)
+			}
+			return refusal
 		}
 	}
 
@@ -219,8 +227,11 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	if err := w.Close(); err != nil {
 		return s.fail(ctx, p, err)
 	}
-	// The message was accepted: a failure of QUIT changes nothing.
-	c.Quit()
+	// The message was accepted: a failure of QUIT changes nothing, and a server that is slow to
+	// answer it must not hold the success either.
+	if s.shorten(ctx, raw, deadline) {
+		c.Quit()
+	}
 	return nil
 }
 
@@ -241,16 +252,32 @@ func (s *Sender) authFor(c *smtp.Client) (smtp.Auth, error) {
 	return nil, fault.New(notify.ErrProtocol, "stage", stageAuth, "reason", reasonNoAuthMechanism)
 }
 
-// abandon sends RSET and QUIT after a refused recipient, best effort and briefly.
-func (s *Sender) abandon(ctx context.Context, c *smtp.Client, conn net.Conn, deadline time.Time) {
-	if ctx.Err() != nil {
-		return
-	}
+// isReply is true for a server's refusal, which leaves the connection usable: any other error
+// (a closed connection, a deadline) means there is nobody to say RSET to.
+func isReply(err error) bool {
+	var reply *textproto.Error
+	return errors.As(err, &reply)
+}
+
+// shorten gives what is left of the send a courtesy's time: the cleanupTime, or the send's own
+// deadline when that comes first. It reports false when the context has ended, in which case the
+// courtesy is skipped. The check is after SetDeadline: the AfterFunc of a canceled context sets a
+// deadline in the past, and a SetDeadline that ran after it would undo the cancellation, so a
+// context that ended before this call is seen here and one that ends after it sets its deadline last.
+func (s *Sender) shorten(ctx context.Context, raw net.Conn, deadline time.Time) bool {
 	limit := time.Now().Add(cleanupTime)
 	if limit.After(deadline) {
 		limit = deadline
 	}
-	conn.SetDeadline(limit)
+	raw.SetDeadline(limit)
+	return ctx.Err() == nil
+}
+
+// abandon sends RSET and QUIT after a refused recipient, best effort and briefly.
+func (s *Sender) abandon(ctx context.Context, c *smtp.Client, raw net.Conn, deadline time.Time) {
+	if !s.shorten(ctx, raw, deadline) {
+		return
+	}
 	if c.Reset() == nil {
 		c.Quit()
 	}

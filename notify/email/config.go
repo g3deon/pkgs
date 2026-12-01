@@ -1,6 +1,7 @@
 package email
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -183,9 +184,13 @@ func secret(s string) string {
 	return redacted
 }
 
-// Format prints the same text for every verb, so a Config shows no credential through %v, %+v, %#v
-// or a logger, and neither does a struct that holds it. The username goes too: with SES it is an
-// access key id. It has a value receiver, so the value and the pointer are both covered.
+// Format prints the same text for every verb, so a Config shows no credential when it is printed
+// directly or held in an exported field of a struct that is printed, with every verb but %p. The
+// username goes too: with SES it is an access key id. It has a value receiver, so the value and the
+// pointer are both covered.
+//
+// What it cannot cover: fmt never calls a method on an unexported field, so a Config (or a Sender)
+// held in one prints its fields as they are, and %p never reaches Format. A test pins both limits.
 func (c Config) Format(f fmt.State, verb rune) {
 	io.WriteString(f, "email.Config{Host: "+c.Host+
 		", Port: "+strconv.Itoa(c.Port)+
@@ -211,4 +216,22 @@ func (c Config) LogValue() slog.Value {
 		slog.String("heloName", c.HeloName),
 		slog.Duration("timeout", c.Timeout),
 	)
+}
+
+// MarshalJSON writes the same redacted view as LogValue, so a Config in an exported field of a struct
+// that is marshaled (or that slog's JSON handler marshals) leaks nothing either. It has a value
+// receiver: the value and the pointer are both covered. Loading is unaffected: config and autoenv
+// read into a Config and never marshal it.
+func (c Config) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Host     string        `json:"host"`
+		Port     int           `json:"port"`
+		Security string        `json:"security"`
+		Username string        `json:"username"`
+		Password string        `json:"password"`
+		From     string        `json:"from"`
+		FromName string        `json:"fromName"`
+		HeloName string        `json:"heloName"`
+		Timeout  time.Duration `json:"timeout"`
+	}{c.Host, c.Port, c.Security, secret(c.Username), secret(c.Password), c.From, c.FromName, c.HeloName, c.Timeout})
 }

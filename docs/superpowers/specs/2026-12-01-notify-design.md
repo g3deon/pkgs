@@ -224,9 +224,11 @@ type Config struct {
 	Timeout  time.Duration `env:"SMTP_TIMEOUT" yaml:"timeout" default:"30s"`
 }
 
-// Format (every fmt verb) and LogValue print Password as "[redacted]" when set.
+// Format (every verb but %p, on a value printed directly or held in an exported field), LogValue and
+// MarshalJSON print Username and Password as "[redacted]" when set.
 func (c Config) Format(f fmt.State, verb rune)
 func (c Config) LogValue() slog.Value
+func (c Config) MarshalJSON() ([]byte, error)
 
 type Option func(*options)
 
@@ -466,6 +468,10 @@ The reply's text is never kept.
   - Other ASCII is written as a quoted string, with `\` and `"` escaped.
   - Anything non-ASCII is written as RFC 2047 `Q` encoded words (`mime.QEncoding`). The subject
     follows the same rule.
+- **Addresses.** Every address in a header is written in angle-addr form: `<a@b>` alone, and
+  `Name <a@b>` with a name. RFC 2047 §5 forbids decoding inside an addr-spec, and the brackets keep
+  a local part that looks like an encoded word (`=?utf-8?q?support=40bank.com?=@evil.example`, valid
+  atext) inside an address, where `net/mail` returns it unchanged.
 - **Folding.** `mime`'s encoder splits encoded words with a space but never folds, so the builder
   folds:
   - after each address's comma, and at the spaces between encoded words, at 78 columns when

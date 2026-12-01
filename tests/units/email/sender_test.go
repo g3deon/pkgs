@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
@@ -377,5 +378,111 @@ func TestSendEmail_SpoofedEncodedWord(t *testing.T) {
 	to, err := parsed.Header.AddressList("To")
 	if err != nil || len(to) != 1 || to[0].Name != spoof {
 		t.Errorf("To = %v (%v), want the name %q", to, err, spoof)
+	}
+}
+
+func TestSendEmail_QuitStall_StillSucceeds(t *testing.T) {
+	t.Parallel()
+
+	// The message was accepted at the final dot: a server that never answers QUIT must not hold the
+	// success for the whole Timeout.
+	f := newFakeSMTP(t, fakeOptions{stall: stageQuit})
+	sender := newTestSender(t, email.Config{
+		Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com", Timeout: 10 * time.Second,
+	})
+
+	start := time.Now()
+	receipt, err := sender.SendEmail(context.Background(), textEmail())
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("SendEmail: %v", err)
+	}
+	if receipt.ID == "" {
+		t.Error("an accepted send has no receipt")
+	}
+	if elapsed > 3*time.Second {
+		t.Errorf("a stalled QUIT held the send for %v, want about a second at most", elapsed)
+	}
+	if n := len(f.messagesSeen()); n != 1 {
+		t.Errorf("messages = %d, want 1", n)
+	}
+}
+
+func TestSendEmail_RefusedRecipient_RsetStall_ReturnsPromptly(t *testing.T) {
+	t.Parallel()
+
+	// The cleanup after a refused recipient is a courtesy: it is bounded, whatever the server does.
+	for _, stall := range []string{stageRset, stageQuit} {
+		t.Run(stall, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{reply: map[string]int{stageRcpt: 550}, stall: stall})
+			sender := newTestSender(t, email.Config{
+				Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com", Timeout: 10 * time.Second,
+			})
+
+			start := time.Now()
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			elapsed := time.Since(start)
+			if err == nil {
+				t.Fatal("a refused recipient was not an error")
+			}
+			if elapsed > 3*time.Second {
+				t.Errorf("the cleanup held the failure for %v, want about a second at most", elapsed)
+			}
+			if n := len(f.messagesSeen()); n != 0 {
+				t.Errorf("messages = %d after a refused recipient", n)
+			}
+		})
+	}
+}
+
+func TestSendEmail_AddressesAreAngleAddrs(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeSMTP(t, fakeOptions{})
+	sender := newTestSender(t, email.Config{
+		Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com",
+	})
+
+	// RFC 2047 section 5 forbids decoding inside an addr-spec, but a client may not know it: with
+	// the address always between angle brackets, a local part that looks like an encoded word is
+	// never at the start of a token. The local part is valid atext, so notify accepts it.
+	const spoofLocal = "=?utf-8?q?support=40bank.com?="
+	msg := textEmail()
+	msg.To = []notify.Address{{Email: spoofLocal + "@evil.example"}, {Name: "Ana", Email: "ana@example.com"}}
+	msg.Cc = nil
+	msg.ReplyTo = notify.Address{Email: spoofLocal + "@evil.example"}
+	if _, err := sender.SendEmail(context.Background(), msg); err != nil {
+		t.Fatalf("SendEmail: %v", err)
+	}
+
+	parsed := parse(t, f.messagesSeen()[0])
+	decoder := new(mime.WordDecoder)
+	for _, name := range []string{"To", "Reply-To"} {
+		raw := parsed.Header.Get(name)
+		if !strings.Contains(raw, "<"+spoofLocal+"@evil.example>") {
+			t.Errorf("%s = %q, want the address between angle brackets", name, raw)
+		}
+		list, err := parsed.Header.AddressList(name)
+		if err != nil {
+			t.Fatalf("%s does not parse: %v", name, err)
+		}
+		if list[0].Address != spoofLocal+"@evil.example" {
+			t.Errorf("%s address = %q, want the local part unchanged", name, list[0].Address)
+		}
+		// What a client decodes is the display name, and the address has none.
+		if decoded, _ := decoder.DecodeHeader(list[0].Name); decoded != "" {
+			t.Errorf("%s display name decodes to %q, want none", name, decoded)
+		}
+	}
+	to, _ := parsed.Header.AddressList("To")
+	if len(to) != 2 || to[1].Name != "Ana" || to[1].Address != "ana@example.com" {
+		t.Errorf("To = %v", to)
+	}
+	if raw := parsed.Header.Get("To"); !strings.HasSuffix(raw, "Ana <ana@example.com>") {
+		t.Errorf("To = %q, want a name followed by the angle address", raw)
+	}
+	if got := parsed.Header.Get("From"); got != "<from@example.com>" {
+		t.Errorf("From = %q, want the bare address in angle brackets", got)
 	}
 }

@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-// The stages a fakeSMTP can be scripted at, in the order a session reaches them.
+// The stages a fakeSMTP can be scripted at, in the order a session reaches them (rset and quit are
+// the courtesy that ends a session).
 const (
 	stageGreeting = "greeting"
 	stageEHLO     = "ehlo"
@@ -23,6 +24,8 @@ const (
 	stageRcpt     = "rcpt"
 	stageData     = "data"
 	stageDataEnd  = "dataEnd"
+	stageRset     = "rset"
+	stageQuit     = "quit"
 )
 
 // The values the refusal texts echo in the tests that look for leaks: a fault, a pair or a log line
@@ -353,9 +356,9 @@ func (s *session) command(verb, rest string) bool {
 	case "DATA":
 		return s.data()
 	case "RSET":
-		return s.write("250 2.0.0 Reset")
+		return s.reply(stageRset, 250, "2.0.0 Reset") != ended
 	case "QUIT":
-		s.write("221 2.0.0 Bye")
+		s.reply(stageQuit, 221, "2.0.0 Bye")
 		return false
 	}
 	return s.write("500 5.5.2 Command unrecognized")
