@@ -1,0 +1,384 @@
+# currency: design
+
+Status: Proposed 2026-12-01; built on the defaults below, pending the founder's approval.
+
+## Open for the founder
+
+The build proceeds on each default; changing one changes only what its item names.
+
+1. **Identity only, or amounts too.** Prima's `New(minor, numericCode)` returned a go-money
+   `*money.Money`, and prima's code calls `Add`, `Split`, `Compare`, `IsZero` and `Amount` on it,
+   so programs need amounts.
+   - (a) **The currency's identity only in v0.1** (`Currency`: numeric code, alphabetic code, name,
+     minor units). Amounts come in a second design, added to this module as an `Amount` type
+     (`int64` minor units plus a `Currency`). The addition does not break anything: the name `Amount`
+     and fault numbers `90304` onward stay free for it.
+   - (b) Identity and `Amount` (construction, `Add`, `Split`, comparison) now, in one design.
+   - (c) Amounts in their own module (`money`).
+   **Default: (a).** Arithmetic needs rules of its own: rounding in `Split`, currency mismatch,
+   overflow. It should not delay the type every table needs today.
+2. **Withdrawn currencies.** List one holds only current codes. A stored row may hold a numeric
+   code ISO has since withdrawn. Among the codes go-money (prima's library) still carries, those are
+   975 BGN (withdrawn 2026-01), 931 CUC, 191 HRK, 694 SLL, 937 VEF, 716 ZWD and 932 ZWL.
+   - (a) **List one, plus every withdrawn currency from list three whose numeric code no current
+     currency uses**: 79 codes today, each marked `Withdrawn()`. Every lookup accepts them. With this
+     option, a future table update never makes a stored row unreadable: a code that leaves list one
+     reappears in list three.
+   - (b) List one only. A row holding BGN fails to scan after this release, and any later update
+     can do the same to another code.
+   - (c) As (a), but `Parse` refuses withdrawn codes, so new input names only current currencies;
+     `FromNumeric` and `Scan` still accept them.
+   **Default: (a).** A use case that must refuse a withdrawn currency checks `c.Withdrawn()`.
+3. **Minor units of a withdrawn currency.** List three gives no minor units, so the package does
+   not know BGN's.
+   - (a) **Report none** (`MinorUnits` returns `0, false`), as for list one's `N.A.` codes.
+   - (b) When a code leaves list one, the generator carries over its minor units from the table
+     committed before. This applies from the next update onward; BGN is already gone.
+   **Default: (a).** Option (b) can be added to the generator later without changing the API.
+4. **Case in `Parse`.** go-money accepts `"usd"`; ISO 4217 writes codes in uppercase.
+   - (a) **Exactly three ASCII uppercase letters**, so one currency has one spelling, in cache keys
+     and in logs alike.
+   - (b) ASCII lowercase accepted as well, and folded to uppercase.
+   **Default: (a).**
+5. **A numeric code ISO reassigned.** ISO moved 532 from ANG (withdrawn 2025-03) to XCG. A program
+   that stored 532 meaning ANG reads XCG from this package: ISO replaced ANG with XCG at par. Today
+   532 is the only numeric code that list three withdraws and list one reuses within the last
+   twenty years.
+   - (a) **Follow ISO: the current holder of a numeric code wins.**
+   - (b) Freeze such numeric codes on their old holder. This would contradict ISO's list.
+   **Default: (a).** When an update reassigns a numeric code, the release notes name it.
+
+## Intent
+
+A G3deon database stores a currency as its ISO 4217 numeric code in an `INTEGER` column (prima's
+migrations: `"currency" INTEGER NOT NULL`). An API carries the alphabetic code (`"DOP"`). Code needs
+the minor units to read an amount kept as an integer. Every project built this on go-money:
+- go-money's numeric table is out of date.
+- It looks a currency up by scanning a map.
+- Its global table can be changed by any importer.
+
+`currency` replaces it with ISO's own published list, compiled into dense arrays.
+
+**Goals:**
+- One 2-byte value type, `Currency`, that stores itself as its numeric code and travels as its
+  alphabetic code.
+- Lookups by numeric code and by alphabetic code that never allocate on a hit.
+- A table generated from the maintenance agency's XML and tested against it, so the two cannot drift.
+- A table update that never makes a stored row unreadable (default of item 2).
+
+**Non-goals:**
+- Amounts (item 1).
+- Formatting for display: symbols, separators and locales belong to the frontend.
+- Exchange rates.
+- Countries.
+- Codes ISO does not publish (crypto-currencies, GGP, IMP, JEP).
+
+**Anti-goals:**
+- A table typed by hand or from memory.
+- A package variable another importer can change (go-money's `AddCurrency`).
+- A lookup that scans.
+- A fault pair holding a client's text.
+- A zero `Currency` silently written to a row or to JSON.
+
+## The API
+
+Module `go.g3deon.com/pkgs/currency`; standard library and `go.g3deon.com/pkgs/fault`. No logger:
+nothing is logged, and nothing starts or stops.
+
+```go
+// Currency is an ISO 4217 currency, held as its numeric code (DOP is 214). The zero Currency is no
+// currency: numeric code 0 is never assigned. A Currency compares with ==, works as a map key and
+// is 2 bytes.
+type Currency uint16
+
+// One constant per currency the table holds, current and withdrawn, generated with the table:
+//   const ( ...; DOP Currency = 214; ...; USD Currency = 840; ... )
+
+// Parse reads an alphabetic code: exactly three ASCII uppercase letters that name a currency in the
+// table. Anything else is ErrUnknownCurrency.
+func Parse(code string) (Currency, error)
+
+// FromNumeric reads a numeric code, 1 to 999, that names a currency in the table; anything else is
+// ErrUnknownCurrency. A database column's int64 goes through Scan instead.
+func FromNumeric(code int) (Currency, error)
+
+func (c Currency) Valid() bool              // c names a currency in the table; false for zero
+func (c Currency) Numeric() int             // 214; the int, even for an invalid c
+func (c Currency) Code() string             // "DOP"; "" when !c.Valid()
+func (c Currency) String() string           // Code(), or "Currency(<n>)" when !c.Valid(), so a log shows the bug
+func (c Currency) Name() string             // ISO's English name, "Dominican Peso"; "" when !c.Valid()
+func (c Currency) MinorUnits() (int, bool)  // 2, true for DOP; 0, false for N.A. codes (XAU, XDR...), withdrawn codes and invalid values
+func (c Currency) IsFund() bool             // ISO's fund codes (BOV, CLF, USN...)
+func (c Currency) Withdrawn() bool          // the code is from list three: it can be read, but ISO no longer assigns it
+
+// Text and JSON carry the alphabetic code: {"currency":"DOP"}.
+func (c Currency) AppendText(b []byte) ([]byte, error) // ErrInvalidValue when !c.Valid()
+func (c Currency) MarshalText() ([]byte, error)        // AppendText(nil)
+func (c *Currency) UnmarshalText(b []byte) error       // Parse; *c unchanged on failure
+
+// database/sql stores the numeric code as an integer.
+func (c Currency) Value() (driver.Value, error) // int64(c); ErrInvalidValue when !c.Valid()
+func (c *Currency) Scan(src any) error          // int64, or []byte/string of 1-3 ASCII digits; ErrInvalidStored otherwise
+```
+
+### Rules
+
+- **The zero value is no currency.** It is not valid, and encoding it fails: `Value` and
+  `MarshalText` return `ErrInvalidValue`. A required currency that was forgotten therefore fails the
+  insert or the response, and never writes `0` or `""`. A nullable column is `sql.Null[Currency]`.
+  `Null.Value` returns `nil` without calling `V.Value` when `!Valid`, and `Null.Scan(nil)` leaves
+  `Valid` false (verified with Go 1.26). An optional JSON field is `omitzero` or `*Currency`.
+  Without `omitzero`, a zero field fails to marshal.
+- **JSON reads only a string.** A JSON number (`{"currency":214}`) is a `*json.UnmarshalTypeError`
+  (verified). `httpserver` answers it as `400 90102` with `Fields{"currency": "Wrong type"}`. JSON
+  `null` does not call `UnmarshalText` and leaves the field zero (verified), so the domain refuses
+  the zero value, as it refuses a missing field. A string that does not parse returns `90301`
+  unwrapped (verified for `snowflake`), and `httpserver` sends it as it is.
+- **Map keys** work as text, in both directions: `map[currency.Currency]int` marshals to
+  `{"DOP":1}`.
+- **`Parse` is strict** (item 4): length 3, bytes `A`-`Z` only. No spaces, no lowercase, no
+  non-ASCII.
+- **`Scan`** accepts these:
+  - an `int64`, which is what SQLite, Turso and PostgreSQL return for an `INTEGER` column;
+  - a `[]byte` or `string` of 1 to 3 ASCII digits, which is what a text protocol returns.
+
+  `nil` is refused (`reason=NULL`): a nullable column scans into `sql.Null[Currency]`. Every refusal
+  is `ErrInvalidStored`, of kind `Internal`: the row is the program's own data, never a client's
+  mistake.
+- **No pair holds text a caller gave.** This is the same rule as `ids` and `snowflake`. It also has
+  a measured cost: when `UnmarshalText` passes `string(b)` to a function that keeps the string in a
+  fault, the conversion allocates on every call, hits included (probe, 2026-12-01: 1 allocation
+  against 0). `FromNumeric`'s pair `numericCode` is the `int` given, a number of bounded size.
+- **Allocation-free on a hit:** `Parse`, `FromNumeric`, `UnmarshalText`, `Scan(int64)`, `AppendText`
+  into a buffer with room, and every accessor. A miss builds a fault, which allocates. That path is
+  exempt, as is `MarshalText`, which must return a new slice. `Value` is exempt too: boxing an
+  `int64` above 255 into a `driver.Value` allocates (probe: 1 allocation). A row write costs far more
+  than that.
+- **Concurrency:** the tables are never written after package initialization, so everything is
+  safe for concurrent use. There is no `init()` and no mutable package variable.
+
+### Which codes are in
+
+The source is SIX Group (the ISO 4217 maintenance agency), fetched 2026-12-01:
+
+| List | URL | `Pblshd` | SHA-256 |
+|---|---|---|---|
+| One (current) | `https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml` | `2026-09-17` | `33139b438657d1cee116ba737807ea71d19d6de4b90f799a09c56f0cc6a1b0ff` |
+| Three (historic) | `https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-three.xml` | `2026-01-01` | `98fde2423cdb916dd59dcf5fe96222edad8fa198d865c1c83dbc464b9cc52387` |
+
+(The path really spells `iso-currrency`, with three r's.)
+
+What the lists hold, read by a script on 2026-12-01:
+
+- **List one** has 280 entries, one per country and currency, and 178 distinct codes:
+  - Three entries have no code (Antarctica, Palestine, South Georgia).
+  - No two codes share a numeric code.
+  - The entries of one code always agree on number, name and minor units.
+  - Minor units: 139 codes have 2, 17 have 0, 7 have 3 and 2 have 4. Thirteen are `N.A.`: XAG,
+    XAU, XBA, XBB, XBC, XBD, XDR, XPD, XPT, XSU, XTS, XUA and XXX.
+  - Ten codes are funds (`IsFund="true"` on `CcyNm`): BOV, CHE, CHW, CLF, COU, MXV, USN, UYI, UYW
+    and XAD.
+- **List three** has 169 entries:
+  - It also lists codes that are still current (EUR, IDR, TRY...), for an older country or name.
+  - It repeats codes (VEF three times).
+  - Three entries have no numeric code (XFO, XFU, XRE).
+  - Most dates are `YYYY-MM`, but some are not: `1978 to 1981`, `1989 to 1990`, `1989-1990` and
+    `1990-07 to 1990-09`.
+
+**The table** is list one, plus the withdrawn currencies of item 2 (a), 257 codes today:
+
+- **Every code in list one** is in, including the funds (`IsFund`), the `N.A.` codes (no minor
+  unit) and XTS (testing) and XXX (no currency, 999), all as ISO lists them. XXX is a real
+  currency value, distinct from the zero `Currency`.
+- **Withdrawn codes** come from list three. An entry is skipped when:
+  - its code is in list one;
+  - it has no numeric code;
+  - its numeric code is in list one.
+
+  When more than one remaining entry has the same numeric code, the generator keeps the one with
+  the latest withdrawal date. The date key is the greatest `YYYY` or `YYYY-MM` found in the date
+  text, and a bare year sorts as `YYYY-12`; a tie keeps the smallest code. Today this keeps 79
+  codes: 891 goes to CSD (withdrawn 2006-10) rather than YUM (withdrawn 2003-07). A withdrawn code
+  left without a numeric code, such as YUM or ANG, is not in the table: `Parse("ANG")` is
+  `Not assigned`.
+- **Names** have spaces trimmed (list one has `"Comorian Franc "`), and a no-break space becomes a
+  space (list three has `"Zimbabwe Dollar"`). They are otherwise kept as written, UTF-8
+  included (`"Pa’anga"`).
+
+### The data and how it stays current
+
+- **Committed XML:** `tools/currencytable/iso4217/list-one.xml` and `list-three.xml`, the files as
+  downloaded, byte for byte. They live in the `tools` module, which no consumer downloads. Inside
+  `currency/` they would ship in every consumer's module zip.
+- **The generator:** `tools/currencytable` (package) and `tools/cmd/currencytable` (command). It
+  reads both lists with `encoding/xml`, applies the rules above, and writes `currency/table.go`
+  through `go/format`. The file starts with
+  `// Code generated by tools/cmd/currencytable from ISO 4217 list one (published <date>) and list three (published <date>). DO NOT EDIT.`
+  The generator refuses, with an error naming the entry:
+  - a code that is not three letters `A`-`Z`;
+  - a numeric code that is not three digits;
+  - minor units that are neither digits nor `N.A.`;
+  - two list-one codes with one numeric code;
+  - one code whose entries disagree;
+  - a withdrawn code left with two numeric codes.
+- **`table.go` holds the following**, all unexported apart from the constants:
+  - the two publication dates;
+  - one exported constant per code;
+  - `var infos [1000]info`, indexed by numeric code. `info` is declared by hand in
+    `currency/currency.go` as `struct{ code, name string; minor int8; fund, withdrawn bool }`, with
+    minor `-1` for none. An entry with `code == ""` is not assigned.
+  - `var byAlpha [26 * 26 * 26]uint16`, indexed by `(a-'A')*676 + (b-'A')*26 + (c-'A')`, holding the
+    numeric code; 0 means not assigned.
+
+  Both arrays are dense: a hit is one bounds check and one load, no hashing, no scan, no map. They
+  take about 40 KiB (`infos`) and 34 KiB (`byAlpha`) in every binary that imports the package; a
+  switch on a packed key or a binary search would save that space at some speed.
+- **Two tests keep data and code together:**
+  - `tests/units/tools` regenerates from the committed XML and compares the result byte for byte
+    with the committed `currency/table.go`, which catches a hand edit and a generator change made
+    without regenerating.
+  - `tests/units/currency` reads the committed list one with its own small `encoding/xml` reader,
+    a second implementation independent of the generator. Through the public API it checks:
+    - every list-one code: numeric code, name, minor units, fund flag, and that it is not
+      withdrawn;
+    - every other valid numeric code from 1 to 999: withdrawn, and present in list three with that
+      code;
+    - the total of 257 for the committed lists;
+    - that the dates in `table.go`'s header equal both files' `Pblshd`.
+- **Updating** goes like this:
+  1. Download both lists over the committed files.
+  2. Run `just currency-table` (a recipe the handoff gives).
+  3. Run `just check`.
+  4. Commit the XML and `table.go` together.
+  5. Tag the next minor version of `currency` (new codes are additions). The release notes name
+     every code added, withdrawn or reassigned (item 5).
+
+  A code that leaves list one appears in list three of the same publication, so it stays readable
+  as withdrawn. SIX publishes a few times a year; the founder decides whether a monthly check of the
+  `Pblshd` date is worth automating (not built).
+
+### Faults (module 903)
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `90301` | `ErrUnknownCurrency` | `InvalidArgument` | Unknown currency | `reason`: `Empty`, `Not three uppercase letters`, `Out of range`, `Not assigned`; `numericCode` (from `FromNumeric` only, the number given); never the text given |
+| `90302` | `ErrInvalidValue` | `Internal` | The currency value is not a known currency | `numericCode` (`0` for the zero value) |
+| `90303` | `ErrInvalidStored` | `Internal` | The stored currency is invalid | `reason`: `NULL`, `Not an integer`, `Out of range`, `Not assigned`, `Unsupported type`; `numericCode` (with `Out of range` and `Not assigned`); `type` (with `Unsupported type`, as `%T` gives it) |
+
+`90301` keeps prima's number, kind and message, and reaches clients as it is. It comes from:
+
+- `Parse` and `UnmarshalText`: `Empty`, `Not three uppercase letters`, `Not assigned`;
+- `FromNumeric`: `Out of range` (below 1 or above 999), `Not assigned`.
+
+`90302` is a program bug: encoding a zero or unassigned value. `90303` is a row the table does not
+know. Both are of kind `Internal` and reach a client as `12`. Prima used `90301` for a bad row too;
+splitting them keeps a corrupt row from being answered as the client's `400`.
+
+## Library: the benchmark
+
+The rule below was written on 2026-12-01, before any number existed.
+
+**Candidates:**
+
+- **The standard library:** this package as the plan builds it. The benchmark imports the module
+  itself.
+- **`github.com/Rhymond/go-money` v1.0.15.** It is the latest version (`go list -m -versions` ends
+  at v1.0.15, dated 2025-04-30), it has a `go 1.13` module, and it uses only the standard library.
+  Read from its source on 2026-12-01:
+  - `currencies` is a package-level `map[string]*Currency`, and `AddCurrency` writes to it. Any
+    importer can change it, with no lock.
+  - `GetCurrency` calls `strings.ToUpper` and then a map lookup, so `"usd"` is accepted.
+  - `GetCurrencyByNumericCode` ranges over the whole map comparing strings, so a hit costs a scan
+    and the numeric code must be a three-digit string (`"008"`).
+  - `Currency.Scan` and `Value` store the alphabetic code as text.
+  - Its errors are `fmt.Errorf`.
+
+**Gates** (a candidate must pass all; each prints `gate <candidate> <name>: pass|FAIL <why>` from
+`TestGates`, which never fails the run):
+
+1. `iso_list_one`: for every code in the committed list one, the candidate's alphabetic and numeric
+   lookups find it and agree on the numeric code and the minor units (`N.A.` reported as none). No
+   numeric code and no alphabetic code that is in neither list one nor list three answers.
+   Withdrawn codes may answer. A probe on 2026-12-01 found that go-money v1.0.15:
+   - lacks 21 codes of list one, among them VED, ZWG, XAD, the funds, XTS and XXX;
+   - answers for 20 codes that are not in list one, among them BGN, HRK and SLL, and GGP, IMP and
+     JEP, which no ISO list holds;
+   - gives XAU, XAG and XDR 0 minor units where ISO says `N.A.`.
+
+   **go-money fails.**
+2. `numeric_deterministic`: 1000 lookups of each assigned numeric code return the same currency
+   every time. go-money holds both ANG and XCG under `"532"`, and its map's order decides which one
+   comes back: 2000 calls returned ANG 632 times and XCG 1368 times. **go-money fails.**
+
+**Scored** (median `ns/op` of `-count 5`):
+
+- `NumericHit`: rotates through a slice of every list-one numeric code, with a sink. go-money gets
+  its fastest correct input, a three-digit string taken from a table built outside the timer.
+- `AlphaHit`: rotates through every list-one alphabetic code, with a sink.
+
+**Recorded, not scored:**
+
+- `NumericMiss` (numeric 1) and `AlphaMiss` (`"AAA"`); neither is in either list (checked against
+  the XML).
+- For go-money, `NumericHitSprintf`, prima's own `fmt.Sprintf("%03d")` path.
+- For this package, `Scan`, `Value`, `MarshalText`, `UnmarshalText` and a JSON round trip of a
+  struct with one `Currency`.
+- Every benchmark reports allocations.
+
+**The winner** is the gate-passing candidate with the lowest geometric mean of `NumericHit` and
+`AlphaHit`. The standard library wins when the median of pkgs ÷ go-money, over three runs one after
+another, is at most 1.10 (the founder's rule for `snowflake`, 2026-11-30). A gate failure
+disqualifies. A run is set aside only for a reason written down before its numbers are read
+(another heavy process, a full disk), and the set-aside run is recorded anyway.
+
+**Known before running:** go-money v1.0.15 fails both gates, from its source and a probe, so the
+standard library is chosen by the gates. The timings are still measured and recorded in a "Results"
+section, so that a later go-money that passes can be judged by the same rule.
+
+**If go-money ever won:** `Currency`, `Parse`, the encodings and the faults would stay this
+package's own code. Only the two lookups would call go-money, behind a check against our table. Its
+mutable global table and its case folding would remain, so the gates would have to pass first.
+
+## Files
+
+```text
+currency/go.mod             module go.g3deon.com/pkgs/currency, go 1.26.0; require go.g3deon.com/pkgs/fault v0.1.0, no replace
+currency/doc.go             package doc, the 903 table, the usage block copied from Example
+currency/faults.go          the three codes
+currency/currency.go        Currency, info, Parse, FromNumeric, accessors
+currency/encoding.go        AppendText, MarshalText, UnmarshalText, Value, Scan
+currency/table.go           generated; never edited by hand
+tools/currencytable/        the generator package; iso4217/list-one.xml, iso4217/list-three.xml
+tools/cmd/currencytable/    main.go: -one, -three, -out
+tests/units/tools/          currencytable_test.go (+ testdata/currencytable/ fixtures)
+tests/units/currency/       go.mod, currency_test.go, table_test.go, encoding_test.go, allocs_test.go, example_test.go
+tests/bench/currency/       go.mod, go.sum, benchkit/, pkgs/, gomoney/
+docs/superpowers/handoff/currency.md  what the founder adds after merging
+```
+
+No integration module (no server), no fx or OpenTelemetry module (nothing to wire).
+
+## Calls made by the lead engineer
+
+- **`Currency` is a named `uint16` holding the numeric code**, not a struct: 2 bytes, comparable,
+  and the column's value is the type's value. Every attribute comes from the table by index.
+- **The alphabetic code is the wire form**, not the numeric one. API clients, payment providers and
+  people read `"DOP"`, and prima's `AmountInput` already took the alphabetic code. The numeric code
+  is the storage form, because the column is an integer.
+- **Dense arrays**, not maps or `switch`: no `init()`, no hashing, a hit is a load.
+- **Three faults instead of prima's one.** `90301` stays the client's. Encoding an invalid value
+  (`90302`) and reading an unknown row (`90303`) are the program's, so they are `Internal`.
+- **The zero value is refused by every encoder.** `sql.Null[Currency]` and `omitzero` carry
+  absence.
+- **`String()` shows `Currency(<n>)` for an invalid value**, so a log line exposes the bug instead
+  of printing nothing.
+- **Generated constants for every code** (`currency.DOP`), so tests and code never write `214`.
+- **The allocation test does not call `t.Parallel()`.** `testing.AllocsPerRun` counts every
+  goroutine's allocations, and a top-level test that is not parallel runs while every parallel test
+  is paused. Under `-race` the hits still allocate nothing (probe, Go 1.26.0, darwin/arm64), so the
+  test runs with `-race` as everything else does. If a later Go adds allocations under `-race`, the
+  test module gets a `race`-tagged constant that skips it, and the benchmark's `allocs/op` remains
+  the check.
+- **The XML is committed in `tools/`**, and the generator is a `tools` command run by a `just`
+  recipe. It is not `go generate`: `go run` from inside `currency/` cannot reach another module's
+  command.
