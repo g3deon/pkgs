@@ -416,9 +416,15 @@ defence in depth, kept so that a future mode cannot leak.
   reporting ok. Otherwise `ErrTLS`, reason `auth needs TLS`, and no AUTH line is written. The driver
   checks this itself, because `smtp.PlainAuth` lets credentials through in clear to `localhost`, and
   the tests' fake runs on loopback.
-- Mechanisms are `PLAIN` when the server offers it, else `LOGIN` (both are our own `smtp.Auth`, and
-  each refuses a non-TLS `ServerInfo`). With neither offered, the result is `ErrProtocol`, reason
-  `no supported AUTH mechanism`.
+- Mechanisms are `PLAIN` (with its initial response) when the server offers it, else `LOGIN` (its
+  two `334` challenges answered with the username and the password, whatever their text). With
+  neither offered, the result is `ErrProtocol`, reason `no supported AUTH mechanism`. A `334` where
+  a final reply was due is `ErrProtocol`, reason `unexpected AUTH challenge`.
+- The driver drives AUTH itself on the client's `textproto` connection and not through
+  `smtp.Client.Auth`: after a refusal `net/smtp` sends `*` and waits for its answer, and RFC 4954
+  allows `*` only in answer to a `334`, so a server that never answers it would hold the failure
+  until the deadline. The driver sends no `*` after a final reply; after a refusal it sends `QUIT`,
+  bounded like the other courtesies.
 - CRAM-MD5 is never used.
 
 **Transaction.**
@@ -428,6 +434,11 @@ defence in depth, kept so that a future mode cannot leak.
    and `QUIT`.
 3. `DATA` writes the message, then `QUIT`. An error from `QUIT` after a `250` to the final dot is
    ignored: the message was accepted.
+
+**Reads are capped.** What a send reads from the server is capped at 1 MiB (room for any real
+certificate chain), by a `net.Conn` that wraps the TCP connection under the TLS layer (never the
+`*tls.Conn`, which `net/smtp` must still see). A server that never ends a line is `ErrProtocol`,
+reason `reply too long`, or `ErrMaybeSent` after the final dot.
 
 **Deadlines and cancellation.** `net/smtp` has no context, so:
 - the dial uses `DialContext`;
@@ -440,7 +451,8 @@ a cancellation or a dropped connection after the final dot is `ErrMaybeSent` wit
 A reply to the final dot (`250`, or a `4xx` or `5xx`) is a definite outcome.
 
 **Stages** (the pair `stage`): `dial`, `greeting`, `ehlo`, `starttls`, `auth`, `mail`, `rcpt`,
-`data`, `dataEnd`, `quit`.
+`data`, `dataEnd`. A failure of the `QUIT` or `RSET` courtesies is never reported, so there is no
+stage for them.
 
 **Replies to faults.** The pairs are `status` (the reply code), `enhanced` (the RFC 3463 code, such
 as `5.1.1`, when the text starts with one matching `^[245]\.[0-9]{1,3}\.[0-9]{1,3}$`) and `stage`.
@@ -451,11 +463,26 @@ The reply's text is never kept.
 | `454` at `starttls` | `ErrTLS` |
 | `421`, and any other `4xx` | `ErrUnavailable` |
 | `530`, `534`, `535`, `538` | `ErrUnauthorized` |
-| `5xx` at `rcpt` | `ErrRecipientRefused` |
+| `5xx` at `rcpt` | `ErrRecipientRefused`, with `index` (only this fault has it) |
 | Any other `5xx` | `ErrRejected` |
-| A reply that does not parse, or a code where none fits | `ErrProtocol` |
-| A refused or failed dial | `ErrUnavailable`, wrapping the dial error |
-| A failed handshake, or a certificate that does not verify | `ErrTLS`, wrapping |
+| A reply that does not parse, or a code where none fits, before the final dot | `ErrProtocol` (`unparsable reply`, `unexpected reply code`) |
+| An unreadable reply, or a code that fits nowhere (a `2xx` other than `250`, a `3xx`), to the final dot | `ErrMaybeSent`: the server said something, but not whether it took the message |
+| A reply of more than 1 MiB without a line end | `ErrProtocol`, reason `reply too long` (`ErrMaybeSent` after the final dot) |
+| A refused or failed dial, or a hang-up before the handshake began or after it completed | `ErrUnavailable`, wrapping the network error |
+| A failed handshake: an alert, a hang-up during it, a `454` | `ErrTLS`, reason `handshake failed` (`STARTTLS refused` for the `454`), wrapping only an alert or a record error |
+| A certificate that does not verify | `ErrTLS`, reason `certificate name mismatch`, `unknown authority` or `certificate invalid`, wrapping nothing |
+
+The closed `reason` words of the email driver: `required`, `invalid character`, `out of range`,
+`unknown mode`, `needs TLS`, `auth needs TLS`, `not an address`, `invalid name`, `not a host name`
+and `negative` (`ErrInvalidConfig`); `STARTTLS not offered`, `STARTTLS refused`, `handshake failed`,
+`certificate name mismatch`, `unknown authority`, `certificate invalid` and `auth needs TLS`
+(`ErrTLS`); `no supported AUTH mechanism`, `unexpected AUTH challenge`, `unparsable reply`,
+`unexpected reply code`, `reply too long` and `unexpected failure` (`ErrProtocol`).
+
+Where a hang-up falls decides what it is. The handshake is under way from the `220` to `STARTTLS`
+(or from connecting, in `tls` mode) until it completes. A connection error before that, such as a
+server that drops instead of answering `STARTTLS`, and one after it, at the `EHLO` over TLS, is the
+server being unavailable; one during it is a failed handshake.
 
 **MIME**, built by the driver with the standard library (`mime`, `mime/quotedprintable`,
 `mime/multipart`):
@@ -474,8 +501,11 @@ The reply's text is never kept.
 - **Names and subject.**
   - A display name that is ASCII atext with spaces is written as it is.
   - Other ASCII is written as a quoted string, with `\` and `"` escaped.
-  - Anything non-ASCII is written as RFC 2047 `Q` encoded words (`mime.QEncoding`). The subject
-    follows the same rule.
+  - Anything non-ASCII, and any ASCII that holds `=?`, is written as RFC 2047 `Q` encoded words by
+    the driver's own encoder: only letters and digits stay as they are and a space is `_`, because
+    `mime.QEncoding` leaves commas and angle brackets bare, which would end a name early for a
+    parser, and leaves ASCII that holds `=?` unencoded, which a client would decode into text the
+    sender never wrote. The subject follows the same rule.
 - **Addresses.** Every address in a header is written in angle-addr form: `<a@b>` alone, and
   `Name <a@b>` with a name. RFC 2047 §5 forbids decoding inside an addr-spec, and the brackets keep
   a local part that looks like an encoded word (`=?utf-8?q?support=40bank.com?=@evil.example`, valid
@@ -483,7 +513,10 @@ The reply's text is never kept.
 - **Folding.** `mime`'s encoder splits encoded words with a space but never folds, so the builder
   folds:
   - after each address's comma, and at the spaces between encoded words, at 78 columns when
-    possible;
+    possible, and at 76 for a header that holds an encoded word (RFC 2047 §2), where the first word
+    may fold right after the colon;
+  - never inside a run of spaces: a fold goes only where a word follows a word, so no line ends in
+    a space;
   - no header line ever exceeds 998 bytes, which the bounds above guarantee.
 - **Bodies.**
   - `Text` only: `text/plain; charset=utf-8`.
@@ -502,8 +535,10 @@ The reply's text is never kept.
 `MarshalJSON` that print the password as `[redacted]`. This is the `encryption` fix
 (`Keyring.Format`).
 - What is not covered, because `fmt` never calls `Format` there: `%p` of a `Config` value and a
-  `Config` held in an unexported field. Both print the secret, and `doc.go` says so. `Sender` keeps
-  its secret in a closure, so it prints none in any position.
+  `Config` held in an unexported field. Both print the secret, and `doc.go` says so. The email
+  `Sender` holds its whole `Config`, password included, in an unexported field, so only its own
+  value-receiver `Format` keeps the password out, and a `Sender` held in an unexported field is out
+  of `fmt`'s reach like a `Config`.
 - A `String` method on an unexported field's type would not do: `fmt` never calls methods on
   unexported fields. This was checked with `%v`, `%+v` and `%#v` of a pointer to a struct holding
   such a field, which printed the raw value.
@@ -640,7 +675,7 @@ parameter, a token, a password, a username, a remote reply or a response body.
 | `91207` | `ErrUnauthorized` | `Internal` | The message service refused the credentials | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` |
 | `91208` | `ErrRecipientRefused` | `Internal` | The message service refused a recipient | `index` (email), `status`, `enhanced`, `metaCode`, `fbtraceID` |
 | `91209` | `ErrRejected` | `Internal` | The message service refused the message | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` |
-| `91210` | `ErrTLS` | `Internal` | Cannot secure the connection to the message service | `stage`, `reason`; wraps a TLS or x509 error |
+| `91210` | `ErrTLS` | `Internal` | Cannot secure the connection to the message service | `stage`, `reason`; wraps a TLS alert or record error at most, never a certificate error |
 | `91211` | `ErrProtocol` | `Internal` | The message service answered unexpectedly | `stage`, `reason` |
 | `91212` | `ErrMaybeSent` | `Unavailable` | The message may have been sent | `stage` (`dataEnd`, `response`); wraps the context's error or the connection's |
 
