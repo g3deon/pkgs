@@ -137,8 +137,11 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	if err != nil {
 		return s.fail(ctx, p, err)
 	}
+	// The raw connection is the one closed, under a TLS layer too: tls.Conn.Close first writes a
+	// close_notify with a deadline of its own (5 s), which would hold a send whose peer stopped
+	// reading past the context.
+	defer raw.Close()
 	conn := raw
-	defer func() { conn.Close() }()
 
 	deadline, _ := ctx.Deadline()
 	conn.SetDeadline(deadline)
@@ -261,7 +264,12 @@ func (s *Sender) tlsConfig() *tls.Config {
 // its code, a deadline, a cancellation, an outcome unknown). Until then every failure is a protocol
 // fault with the stage, which holds nothing of the error: a *textproto.Error quotes addresses and
 // usernames, so no cause is wrapped.
-func (s *Sender) fail(_ context.Context, p progress, _ error) error {
+func (s *Sender) fail(_ context.Context, p progress, err error) error {
+	// A fault the driver built itself (AUTH over cleartext, an AUTH challenge it cannot answer)
+	// comes back through net/smtp as it was made and says more than the stage does.
+	if fault.Is(err, notify.ErrTLS) || fault.Is(err, notify.ErrProtocol) {
+		return err
+	}
 	if p.stage == stageRcpt {
 		return fault.New(notify.ErrProtocol, "stage", p.stage, "index", p.index, "reason", "unclassified")
 	}

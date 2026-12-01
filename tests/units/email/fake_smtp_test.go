@@ -26,7 +26,8 @@ const (
 )
 
 // The values the refusal texts echo in the tests that look for leaks: a fault, a pair or a log line
-// that holds one of them copied a server's reply.
+// that holds one of them copied a server's reply. Every forced reply carries all three, together with
+// the envelope and credentials the session really saw.
 const (
 	leakRcpt = "leak-rcpt@example.com"
 	leakUser = "leak-user"
@@ -545,8 +546,10 @@ func (s *session) refusalText(code int) string {
 	if s.env >= 0 {
 		from, to = f.envelopes[s.env].from, f.envelopes[s.env].to
 	}
-	return fmt.Sprintf("%s refused by the fake: from=%s rcpt=%s user=%s pass=%s",
-		enhanced, from, strings.Join(to, ","), s.user, s.password)
+	// The leak constants are always there, so a leak assertion on them is not vacuous at a stage
+	// (greeting, ehlo, starttls, mail) where the session has seen no envelope or credentials yet.
+	return fmt.Sprintf("%s refused by the fake: from=%s rcpt=%s user=%s pass=%s seen rcpt=%s user=%s pass=%s",
+		enhanced, from, strings.Join(to, ","), s.user, s.password, leakRcpt, leakUser, leakPass)
 }
 
 func (s *session) write(line string) bool {

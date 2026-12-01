@@ -71,9 +71,9 @@ func TestNew_Refusals(t *testing.T) {
 	valid := email.Config{Host: "smtp.example.com", From: "a@example.com"}
 	tests := []struct {
 		name        string
-		change      func(*email.Config)
+		give        func(*email.Config)
 		wantSetting string
-		leak        string // a fragment of the bad value that must not reach the fault
+		wantAbsent  string // a fragment of the bad value that must not reach the fault
 	}{
 		{"empty host", func(c *email.Config) { c.Host = "" }, "Host", ""},
 		{"host with a space", func(c *email.Config) { c.Host = "smtp leak.example.com" }, "Host", "smtp leak"},
@@ -102,7 +102,7 @@ func TestNew_Refusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := valid
-			tt.change(&cfg)
+			tt.give(&cfg)
 			sender, err := email.New(cfg)
 			if sender != nil {
 				t.Error("a refused setting still returned a sender")
@@ -117,8 +117,8 @@ func TestNew_Refusals(t *testing.T) {
 			if !strings.Contains(text, "reason=") {
 				t.Errorf("err = %q has no reason", text)
 			}
-			if tt.leak != "" && strings.Contains(text, tt.leak) {
-				t.Errorf("err = %q holds the value %q", text, tt.leak)
+			if tt.wantAbsent != "" && strings.Contains(text, tt.wantAbsent) {
+				t.Errorf("err = %q holds the value %q", text, tt.wantAbsent)
 			}
 		})
 	}
