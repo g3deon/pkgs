@@ -2,8 +2,11 @@
 
 Branch `feat/kvstore` (worktree `.t3/worktrees/pkgs/feat-kvstore-*`), cut from `main` at `bb7ec3f`.
 Not pushed, not merged, not tagged. Built 2026-12-01 by the founder's process: an Opus designer, Sonnet
-implementers with TDD, an Opus review of every task, six rounds of Opus final review (the last with no
-findings), a blind round (two Opus testers on `go doc -all` only, a Sonnet fixer) and benchmarks.
+implementers with TDD, an Opus review of Tasks 1–4 (Tasks 5 and 6 were reviewed in the first final
+round), six rounds of Opus final review (the last with no findings), a blind round (two Opus testers
+on `go doc -all` only, a Sonnet fixer) and benchmarks. A few small findings (Task 3's, the fourth
+round's one sentence) were fixed by the controller rather than a Sonnet agent. Both blind testers saw
+the names of sibling test files in a directory listing; neither opened them.
 
 Design: `docs/superpowers/specs/2026-12-01-kvstore-design.md` (its "Results" section holds the
 benchmark verdict). Plan: `docs/superpowers/plans/2026-12-01-kvstore.md`.
