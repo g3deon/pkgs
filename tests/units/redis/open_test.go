@@ -121,8 +121,8 @@ func TestOpen_ContextEnded(t *testing.T) {
 		wantCause error
 		wantText  string
 	}{
-		{"canceled", canceled, kvstore.ErrCanceled, context.Canceled, "91004 The key-value store call was canceled op=open"},
-		{"past its deadline", expired, kvstore.ErrTimeout, context.DeadlineExceeded, "91005 The key-value store did not answer in time op=open"},
+		{"canceled", canceled, kvstore.ErrCanceled, context.Canceled, "91004 The key-value store call was canceled op=open: context canceled"},
+		{"past its deadline", expired, kvstore.ErrTimeout, context.DeadlineExceeded, "91005 The key-value store did not answer in time op=open: context deadline exceeded"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,8 +137,9 @@ func TestOpen_ContextEnded(t *testing.T) {
 			if store != nil {
 				t.Errorf("Open() store = %v, want nil", store)
 			}
-			if got := err.Error(); !strings.HasPrefix(got, tt.wantText) {
-				t.Errorf("Open() error text = %q, want prefix %q", got, tt.wantText)
+			// The whole text: no host pair, which the context ending first leaves out.
+			if got := err.Error(); got != tt.wantText {
+				t.Errorf("Open() error text = %q, want %q", got, tt.wantText)
 			}
 			if buf.Len() != 0 {
 				t.Errorf("Open() logged %q, want nothing", buf.String())

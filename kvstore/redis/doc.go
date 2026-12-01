@@ -3,7 +3,9 @@
 // Valkey that matches it), because the counter's script uses PEXPIRE with NX. It talks to one server
 // through github.com/valkey-io/valkey-go v1.0.80, which a benchmark chose over rueidis and go-redis
 // (docs/superpowers/specs/2026-12-01-kvstore-design.md, "Results"). Cluster and Sentinel are not
-// supported. Importing kvstore alone never pulls the client in.
+// supported: the client is set to talk to the one server the URL names (ForceSingleClient), so Open
+// never asks it for a cluster's slots, and a URL that names a cluster node is still one server.
+// Importing kvstore alone never pulls the client in.
 //
 // It follows every rule in the kvstore package documentation and passes kvstoretest.Run on both
 // servers. Open returns a *Store, which implements kvstore.Store, is safe for concurrent use and
@@ -19,7 +21,11 @@
 //
 // where rediss is TLS, the port defaults to 6379 and db to 0. There are no timeouts or retries in
 // Config: the context of each call is the timeout, and the client retries nothing but what it does by
-// itself (a read after a lost connection). There is no key prefix: services that share a server use
+// itself: it retries a Get, which only reads, after a lost connection, with a back-off of up to a
+// second, for as long as the context allows. A Get whose context has no deadline therefore waits for
+// the server to come back instead of failing, so give every call a deadline. Set, SetIfAbsent,
+// Increment and Delete are never retried: a write whose answer was lost fails, and is never done
+// twice. There is no key prefix: services that share a server use
 // different database numbers or ACL users.
 //
 // # Open
@@ -28,8 +34,8 @@
 // client's parser, connects and sends PING with ctx, and returns *Store after logging one line,
 // "kvstore.opened" at info level, with the attributes host (the URL's host and port) and database (the
 // database number). Nothing else is logged: no call logs, because the edge logs a failure once. When
-// ctx ends before the connection is made, Open returns at once, and the connection that arrives later
-// is closed.
+// ctx has ended when Open is called, it returns at once and makes no connection; when ctx ends before the
+// connection is made, Open returns at once, and the connection that arrives later is closed.
 //
 // # Commands
 //
@@ -53,8 +59,9 @@
 // # Faults
 //
 // Every failure is a fault of module 910, defined in package kvstore. None holds a key, a value, the
-// URL, a user name or a password, and a server's error text is never kept as a cause: only its first
-// word, as the pair reply. A failure is classified in this order:
+// URL, a user name or a password, and a server's error text is never kept as a cause: only its error
+// code, as the pair reply, and only when the code is on the list below. A failure is classified in this
+// order:
 //
 //  1. The context has ended: 91004 ErrCanceled (wraps context.Canceled) or 91005 ErrTimeout (wraps
 //     context.DeadlineExceeded), pair op.
@@ -67,10 +74,18 @@
 //     (including end of file) is also 91006, pair op, with the network error as the cause: its text
 //     names the address and never the password.
 //  5. Any other server reply (WRONGTYPE, NOPERM, ERR...): 91007 ErrCommand, pairs op and reply (the
-//     reply's first word); no cause.
+//     reply's code); no cause.
 //  6. Anything else from the client (a reply it cannot parse, a timeout of its own): 91006
 //     ErrUnavailable with op only and no cause, because its text is the client's and is not known to
 //     be free of arguments.
+//
+// The pair reply is always one of these server error codes, and ERR for anything else: ERR, WRONGTYPE,
+// NOPERM, NOSCRIPT, EXECABORT, BUSYKEY, MISCONF, NOREPLICAS, NOTBUSY, UNBLOCKED, UNKILLABLE, NOGROUP,
+// BUSYGROUP, NOPROTO, CROSSSLOT, MOVED, ASK (all 91007) and, the codes of 91006, OOM, LOADING, BUSY, MASTERDOWN, READONLY,
+// TRYAGAIN, CLUSTERDOWN, NOAUTH and WRONGPASS. The list is closed because after its code a reply is
+// free text that may repeat the command's arguments, and the client removes the code ERR itself: an
+// ERR reply (a command the user may not run inside a script, a syntax error) is reported as ERR, never
+// by the first word of its text. A reply with a code that is not on the list is ERR as well.
 //
 // Before anything is sent, the arguments, the closed store and the context are checked, in that
 // order, as in memory; those refusals are 91001 ErrInvalidArgument (pairs op and reason: "Empty key",

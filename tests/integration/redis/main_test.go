@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,18 +28,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// servers are the ones whose URL is set; a server without one is left out, so its subtests do not exist.
+// servers are both, set or not: a subtest for a server without a URL skips (see skipUnset), so a run
+// with one URL shows which half did not run.
 func servers() []server {
-	var out []server
-	for _, s := range []server{
+	return []server{
 		{"redis", os.Getenv("REDIS_TEST_URL")},
 		{"valkey", os.Getenv("VALKEY_TEST_URL")},
-	} {
-		if s.url != "" {
-			out = append(out, s)
-		}
 	}
-	return out
+}
+
+// skipUnset skips the test of a server whose URL is not set.
+func skipUnset(t *testing.T, srv server) {
+	t.Helper()
+	if srv.url == "" {
+		t.Skipf("skipped: needs %s_TEST_URL", strings.ToUpper(srv.name))
+	}
 }
 
 // open connects to url and closes the store when the test ends.

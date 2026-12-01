@@ -45,6 +45,10 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Store, error) 
 	if err != nil {
 		return nil, err
 	}
+	// A context that has ended makes no connection: the dial would only be closed again.
+	if err := ctx.Err(); err != nil {
+		return nil, ctxFault(err, "open")
+	}
 	client, err := connect(ctx, opt)
 	if err == nil {
 		err = client.Do(ctx, client.B().Ping().Build()).Error()
@@ -75,6 +79,9 @@ func parseURL(raw string) (opt valkey.ClientOption, host string, err error) {
 	}
 	// Client-side caching is a feature the store does not use.
 	opt.DisableCache = true
+	// One server, as the package says: without this the client first asks for a cluster's slots, and
+	// would run a URL that names a cluster node as a cluster client.
+	opt.ForceSingleClient = true
 	return opt, u.Host, nil
 }
 
@@ -126,6 +133,9 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	if err := s.ready(ctx, op); err != nil {
 		return nil, false, err
 	}
+	// AsBytes does not copy: it views the reply's string, which the client allocated for this reply
+	// alone and keeps no other reference to, so the caller owns the bytes in effect and may change
+	// them; a copy would cost an allocation for nothing.
 	v, err := s.client.Do(ctx, s.client.B().Get().Key(key).Build()).AsBytes()
 	if valkey.IsValkeyNil(err) {
 		return nil, false, nil

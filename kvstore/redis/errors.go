@@ -13,17 +13,28 @@ import (
 	"go.g3deon.com/pkgs/kvstore"
 )
 
-// unavailableReplies are the server replies that say the server cannot serve now or will not let
-// this client in, as opposed to a command that is wrong: a program should treat them like a lost
-// connection. Everything else the server answers is ErrCommand.
-var unavailableReplies = []string{
-	"OOM", "LOADING", "BUSY", "MASTERDOWN", "READONLY", "TRYAGAIN", "CLUSTERDOWN", "NOAUTH", "WRONGPASS",
+// replyCodes are the error codes a server's reply may start with, the only words the driver ever
+// puts in a fault's reply pair; the value says whether the code means the server cannot serve now or
+// will not let this client in, which a program should treat like a lost connection (ErrUnavailable).
+// Every other code is ErrCommand. The list is closed on purpose: after the code a reply is free text
+// that may repeat the command's arguments, a key with them, and the client strips the code ERR itself,
+// so the first word of such a reply is text, not a code. A reply that does not start with one of these
+// is reported as ERR.
+var replyCodes = map[string]bool{
+	// A command that is wrong, refused or not allowed.
+	"ERR": false, "WRONGTYPE": false, "NOPERM": false, "NOSCRIPT": false, "EXECABORT": false,
+	"BUSYKEY": false, "MISCONF": false, "NOREPLICAS": false, "NOTBUSY": false, "UNBLOCKED": false,
+	"UNKILLABLE": false, "NOGROUP": false, "BUSYGROUP": false, "NOPROTO": false, "CROSSSLOT": false,
+	"MOVED": false, "ASK": false,
+	// A server that cannot serve now, or does not let this client in.
+	"OOM": true, "LOADING": true, "BUSY": true, "MASTERDOWN": true, "READONLY": true, "TRYAGAIN": true,
+	"CLUSTERDOWN": true, "NOAUTH": true, "WRONGPASS": true,
 }
 
 // classify turns what the client returned into a fault of module 910, trying the design's rules in
 // order. extra pairs (the host, at Open) follow op. None of the faults holds a key, a value or the
-// URL: a server's error text is reduced to its first word and never kept as a cause, because some
-// errors repeat the command's arguments, and a key with them.
+// URL: a server's error text is reduced to a code from replyCodes and never kept as a cause, because
+// some errors repeat the command's arguments, and a key with them.
 func classify(ctx context.Context, op string, closed bool, err error, extra ...any) error {
 	pairs := append([]any{"op", op}, extra...)
 
@@ -59,15 +70,16 @@ func classifyReply(op, msg string, pairs []any) error {
 			return fault.New(kvstore.ErrNotCounter, "op", op, "reason", "Overflow")
 		}
 	}
+	// The client has stripped "ERR " from msg, so a first word that is not a known code is the start
+	// of an ERR reply's text.
 	reply, _, _ := strings.Cut(msg, " ")
-	if reply == "" {
+	unavailable, known := replyCodes[reply]
+	if !known {
 		reply = "ERR"
 	}
 	pairs = append(pairs, "reply", reply)
-	for _, u := range unavailableReplies {
-		if reply == u {
-			return fault.New(kvstore.ErrUnavailable, pairs...)
-		}
+	if unavailable {
+		return fault.New(kvstore.ErrUnavailable, pairs...)
 	}
 	return fault.New(kvstore.ErrCommand, pairs...)
 }

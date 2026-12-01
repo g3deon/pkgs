@@ -26,6 +26,7 @@ func eachServer(t *testing.T, fn func(t *testing.T, srv server)) {
 	t.Helper()
 	for _, srv := range servers() {
 		t.Run(srv.name, func(t *testing.T) {
+			skipUnset(t, srv)
 			t.Parallel()
 			fn(t, srv)
 		})
@@ -249,4 +250,57 @@ func TestOpen_LogsHostAndDatabase(t *testing.T) {
 			t.Errorf("log line has attributes %v, want only %v", got, want)
 		}
 	})
+}
+
+// A server's reply is reported by its code, and ERR for any reply whose first word is text: a denied
+// command inside the script comes back as "ERR ACL failure in script: ...", and the client hands the
+// driver that text without the ERR, so a reply taken from its first word would be "ACL".
+func TestIncrement_Denied_ReplyIsACodeNotAWord(t *testing.T) {
+	tests := []struct {
+		name      string
+		giveRules []string
+		wantText  string
+	}{
+		{"PEXPIRE denied inside the script", []string{"-pexpire"}, "91007 A key-value store command failed op=increment reply=ERR"},
+		{"EVALSHA and EVAL denied", []string{"-evalsha", "-eval"}, "91007 A key-value store command failed op=increment reply=NOPERM"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			eachServer(t, func(t *testing.T, srv server) {
+				raw, ctx := rawClient(t, srv.url), callCtx(t)
+				user := fmt.Sprintf("kvtest-%d-%d", os.Getpid(), time.Now().UnixNano())
+				const secret = "S3CRET-for-acl"
+				t.Cleanup(func() {
+					if err := raw.Do(context.Background(), raw.B().Arbitrary("ACL", "DELUSER").Args(user).Build()).Error(); err != nil {
+						t.Errorf("ACL DELUSER %s: %v", user, err)
+					}
+				})
+				rules := append([]string{user, "on", ">" + secret, "~*", "+@all"}, tt.giveRules...)
+				if err := raw.Do(ctx, raw.B().Arbitrary("ACL", "SETUSER").Args(rules...).Build()).Error(); err != nil {
+					t.Fatalf("ACL SETUSER: %v", err)
+				}
+				u, err := url.Parse(srv.url)
+				if err != nil {
+					t.Fatalf("parse %q: %v", srv.url, err)
+				}
+				u.User = url.UserPassword(user, secret)
+				store := open(t, u.String())
+				key := prefix(t) + "alice@example.com"
+
+				_, err = store.Increment(ctx, key, time.Minute)
+
+				if !fault.Is(err, kvstore.ErrCommand) {
+					t.Fatalf("Increment() error = %v, want ErrCommand", err)
+				}
+				if got := err.Error(); got != tt.wantText {
+					t.Errorf("Increment() error text = %q, want %q", got, tt.wantText)
+				}
+				for _, text := range []string{err.Error(), jsonLog(err)} {
+					if strings.Contains(text, "alice@example.com") || strings.Contains(text, secret) {
+						t.Errorf("the key or the password reached %q", text)
+					}
+				}
+			})
+		})
+	}
 }
