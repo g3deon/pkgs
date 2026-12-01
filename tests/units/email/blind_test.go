@@ -205,7 +205,7 @@ type blindServer struct {
 	mark     int
 }
 
-func newBlindServer(t *testing.T, mutate func(*blindServerOpts)) *blindServer {
+func blindNewServer(t *testing.T, mutate func(*blindServerOpts)) *blindServer {
 	t.Helper()
 	pki := blindPKI(t)
 	opts := blindServerOpts{
@@ -1175,7 +1175,7 @@ func TestBlindSenderFormatRedacts(t *testing.T) {
 
 func TestBlindSecurityNoneSendsNoTLS(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, nil) // its clear EHLO offers STARTTLS
+	srv := blindNewServer(t, nil) // its clear EHLO offers STARTTLS
 	s := blindNewSender(t, blindConfig(srv, "none"))
 	r, _, err := blindSend(context.Background(), s, blindMessage())
 	if err != nil {
@@ -1194,7 +1194,7 @@ func TestBlindSecurityNoneSendsNoTLS(t *testing.T) {
 
 func TestBlindSTARTTLSSendsAndAuthenticates(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, func(o *blindServerOpts) {
+	srv := blindNewServer(t, func(o *blindServerOpts) {
 		o.clearExts = append(o.clearExts, "AUTH PLAIN LOGIN") // a server offering AUTH in clear tempts nothing
 	})
 	cfg := blindConfig(srv, "starttls")
@@ -1229,7 +1229,7 @@ func TestBlindSTARTTLSSendsAndAuthenticates(t *testing.T) {
 
 func TestBlindImplicitTLSSendsAndAuthenticates(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, func(o *blindServerOpts) {
+	srv := blindNewServer(t, func(o *blindServerOpts) {
 		o.implicitTLS = true
 		o.tlsExts = []string{"STARTTLS", "AUTH LOGIN", "8BITMIME"}
 	})
@@ -1272,7 +1272,7 @@ func TestBlindAuthMechanism(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) { o.implicitTLS = true; o.tlsExts = tc.exts })
+			srv := blindNewServer(t, func(o *blindServerOpts) { o.implicitTLS = true; o.tlsExts = tc.exts })
 			cfg := blindConfig(srv, "tls")
 			cfg.Username, cfg.Password = "blind-leak-user", "blind-leak-pass"
 			s := blindNewSender(t, cfg)
@@ -1306,7 +1306,7 @@ func TestBlindAuthMechanism(t *testing.T) {
 
 func TestBlindNoAuthWithoutUsername(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, func(o *blindServerOpts) { o.implicitTLS = true })
+	srv := blindNewServer(t, func(o *blindServerOpts) { o.implicitTLS = true })
 	s := blindNewSender(t, blindConfig(srv, "tls"))
 	if _, _, err := blindSend(context.Background(), s, blindMessage()); err != nil {
 		t.Fatalf("SendEmail: %v", err)
@@ -1321,7 +1321,7 @@ func TestBlindNoAuthWithoutUsername(t *testing.T) {
 
 func TestBlindSTARTTLSNotOffered(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, func(o *blindServerOpts) {
+	srv := blindNewServer(t, func(o *blindServerOpts) {
 		o.offerSTARTTLS = false
 		o.clearExts = []string{"AUTH PLAIN LOGIN", "8BITMIME"}
 	})
@@ -1355,7 +1355,7 @@ func TestBlindSTARTTLSNotOffered(t *testing.T) {
 
 func TestBlindSTARTTLSRefused(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, func(o *blindServerOpts) {
+	srv := blindNewServer(t, func(o *blindServerOpts) {
 		o.hook = blindReplyAt("STARTTLS", "454 4.7.0 blind-leak-reply TLS not available", false)
 	})
 	cfg := blindConfig(srv, "starttls")
@@ -1378,7 +1378,7 @@ func TestBlindTLSVersionFloor(t *testing.T) {
 	for _, mode := range []struct{ security, stage string }{{"starttls", "starttls"}, {"tls", "tls"}} {
 		t.Run(mode.security, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) {
+			srv := blindNewServer(t, func(o *blindServerOpts) {
 				o.implicitTLS = mode.security == "tls"
 				o.minTLS, o.maxTLS = tls.VersionTLS10, tls.VersionTLS11
 			})
@@ -1405,7 +1405,7 @@ func TestBlindCertificateFailures(t *testing.T) {
 		for _, c := range certs {
 			t.Run(mode.security+"/"+c.name, func(t *testing.T) {
 				t.Parallel()
-				srv := newBlindServer(t, func(o *blindServerOpts) {
+				srv := blindNewServer(t, func(o *blindServerOpts) {
 					o.implicitTLS = mode.security == "tls"
 					o.cert = c.cert
 				})
@@ -1480,7 +1480,7 @@ func TestBlindHandshakeFailures(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) {
+			srv := blindNewServer(t, func(o *blindServerOpts) {
 				o.implicitTLS = tc.security == "tls"
 				o.hook = tc.hook
 			})
@@ -1519,7 +1519,7 @@ func TestBlindTLSErrorAfterHandshake(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) {
+			srv := blindNewServer(t, func(o *blindServerOpts) {
 				o.implicitTLS = tc.security == "tls"
 				o.hook = tc.hook
 			})
@@ -1578,7 +1578,7 @@ func TestBlindHangUps(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) { o.implicitTLS = tc.implicit; o.hook = tc.hook })
+			srv := blindNewServer(t, func(o *blindServerOpts) { o.implicitTLS = tc.implicit; o.hook = tc.hook })
 			s := blindNewSender(t, blindConfig(srv, tc.security))
 			_, _, err := blindSend(context.Background(), s, blindMessage())
 			blindCheck(t, err, notify.ErrUnavailable, map[string]string{"stage": tc.stage}, "reason", "status")
@@ -1597,7 +1597,7 @@ func TestBlindAuthRefused(t *testing.T) {
 	for _, mech := range []string{"PLAIN", "LOGIN"} {
 		t.Run(mech, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) {
+			srv := blindNewServer(t, func(o *blindServerOpts) {
 				o.implicitTLS = true
 				o.tlsExts = []string{"AUTH " + mech}
 				// The server refuses, then never answers again (not even QUIT).
@@ -1636,7 +1636,7 @@ func TestBlindUnexpectedAuthChallenge(t *testing.T) {
 	for _, mech := range []string{"PLAIN", "LOGIN"} {
 		t.Run(mech, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) {
+			srv := blindNewServer(t, func(o *blindServerOpts) {
 				o.implicitTLS = true
 				o.tlsExts = []string{"AUTH " + mech}
 				o.hook = blindAuthReplyAt("334 YmxpbmQ=", false)
@@ -1712,7 +1712,7 @@ func TestBlindReplyCodes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) { o.implicitTLS = tc.tls; o.hook = tc.hook })
+			srv := blindNewServer(t, func(o *blindServerOpts) { o.implicitTLS = tc.tls; o.hook = tc.hook })
 			cfg := blindConfig(srv, "none")
 			if tc.tls {
 				cfg = blindConfig(srv, "tls")
@@ -1769,7 +1769,7 @@ func TestBlindRecipientRefused(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) { o.hook = refuseFrom(tc.first, tc.reply, tc.answerRSET) })
+			srv := blindNewServer(t, func(o *blindServerOpts) { o.hook = refuseFrom(tc.first, tc.reply, tc.answerRSET) })
 			cfg := blindConfig(srv, "none")
 			cfg.Timeout = 4 * time.Second
 			s := blindNewSender(t, cfg)
@@ -1841,7 +1841,7 @@ func TestBlindFinalDotOutcomes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) { o.hook = tc.hook })
+			srv := blindNewServer(t, func(o *blindServerOpts) { o.hook = tc.hook })
 			cfg := blindConfig(srv, "none")
 			if tc.timeout > 0 {
 				cfg.Timeout = tc.timeout
@@ -1904,7 +1904,7 @@ func TestBlindDeadlines(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, func(o *blindServerOpts) { o.implicitTLS = tc.implicit; o.hook = tc.hook })
+			srv := blindNewServer(t, func(o *blindServerOpts) { o.implicitTLS = tc.implicit; o.hook = tc.hook })
 			cfg := blindConfig(srv, tc.security)
 			cfg.Timeout = 10 * time.Second
 			if tc.timeout > 0 {
@@ -1934,7 +1934,7 @@ func TestBlindDeadlines(t *testing.T) {
 
 func TestBlindBodyStallIsTimeoutAtData(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, func(o *blindServerOpts) {
+	srv := blindNewServer(t, func(o *blindServerOpts) {
 		o.smallRecvBuf = true
 		o.hook = func(s *blindSession, v, _ string) bool {
 			if v != "DATA" {
@@ -1966,7 +1966,7 @@ func TestBlindReplyTooLong(t *testing.T) {
 	t.Parallel()
 	t.Run("plain greeting", func(t *testing.T) {
 		t.Parallel()
-		srv := newBlindServer(t, func(o *blindServerOpts) { o.hook = blindFloodAt("GREETING", "220 ") })
+		srv := blindNewServer(t, func(o *blindServerOpts) { o.hook = blindFloodAt("GREETING", "220 ") })
 		s := blindNewSender(t, blindConfig(srv, "none"))
 		_, elapsed, err := blindSend(context.Background(), s, blindMessage())
 		blindCheck(t, err, notify.ErrProtocol, map[string]string{"stage": "greeting", "reason": "reply too long"}, "index")
@@ -1976,14 +1976,14 @@ func TestBlindReplyTooLong(t *testing.T) {
 	})
 	t.Run("plain, at mail", func(t *testing.T) {
 		t.Parallel()
-		srv := newBlindServer(t, func(o *blindServerOpts) { o.hook = blindFloodAt("MAIL", "250 ") })
+		srv := blindNewServer(t, func(o *blindServerOpts) { o.hook = blindFloodAt("MAIL", "250 ") })
 		s := blindNewSender(t, blindConfig(srv, "none"))
 		_, _, err := blindSend(context.Background(), s, blindMessage())
 		blindCheck(t, err, notify.ErrProtocol, map[string]string{"stage": "mail", "reason": "reply too long"}, "index")
 	})
 	t.Run("over TLS", func(t *testing.T) {
 		t.Parallel()
-		srv := newBlindServer(t, func(o *blindServerOpts) { o.implicitTLS = true; o.hook = blindFloodAt("GREETING", "220 ") })
+		srv := blindNewServer(t, func(o *blindServerOpts) { o.implicitTLS = true; o.hook = blindFloodAt("GREETING", "220 ") })
 		s := blindNewSender(t, blindConfig(srv, "tls"))
 		_, elapsed, err := blindSend(context.Background(), s, blindMessage())
 		if err == nil {
@@ -2004,7 +2004,7 @@ func TestBlindReplyTooLong(t *testing.T) {
 
 func TestBlindContextAndValidationBeforeIO(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, nil)
+	srv := blindNewServer(t, nil)
 	s := blindNewSender(t, blindConfig(srv, "none"))
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -2060,7 +2060,7 @@ func TestBlindHeloName(t *testing.T) {
 	for _, tc := range []struct{ helo, want string }{{"", "localhost"}, {"mx.blind.example", "mx.blind.example"}} {
 		t.Run(tc.want, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, nil)
+			srv := blindNewServer(t, nil)
 			cfg := blindConfig(srv, "none")
 			cfg.HeloName = tc.helo
 			s := blindNewSender(t, cfg)
@@ -2080,7 +2080,7 @@ var blindRcptRE = regexp.MustCompile(`(?i)^RCPT TO:<([^>]*)>`)
 
 func TestBlindEnvelope(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, nil) // offers 8BITMIME and SMTPUTF8
+	srv := blindNewServer(t, nil) // offers 8BITMIME and SMTPUTF8
 	cfg := blindConfig(srv, "none")
 	cfg.From, cfg.FromName = "config-from@example.com", "Config Sender"
 	s := blindNewSender(t, cfg)
@@ -2136,7 +2136,7 @@ func TestBlindEnvelope(t *testing.T) {
 
 func TestBlindReceiptIsMessageID(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, nil)
+	srv := blindNewServer(t, nil)
 	s := blindNewSender(t, blindConfig(srv, "none"))
 	var ids []string
 	for range 2 {
@@ -2257,7 +2257,7 @@ func TestBlindBodies(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := newBlindServer(t, nil)
+			srv := blindNewServer(t, nil)
 			s := blindNewSender(t, blindConfig(srv, "none"))
 			msg := blindMessage()
 			msg.Text, msg.HTML = tc.text, tc.html
@@ -2325,7 +2325,7 @@ var (
 // blindSendOne sends msg to a fresh server and returns the message's header block.
 func blindSendOne(t *testing.T, msg notify.Email) []byte {
 	t.Helper()
-	srv := newBlindServer(t, nil)
+	srv := blindNewServer(t, nil)
 	s := blindNewSender(t, blindConfig(srv, "none"))
 	if _, _, err := blindSend(context.Background(), s, msg); err != nil {
 		t.Fatalf("SendEmail: %v", err)
@@ -2516,7 +2516,7 @@ func TestBlindHeaderEncoding(t *testing.T) {
 
 func TestBlindConcurrentSends(t *testing.T) {
 	t.Parallel()
-	srv := newBlindServer(t, nil)
+	srv := blindNewServer(t, nil)
 	s := blindNewSender(t, blindConfig(srv, "none"))
 	const n = 8
 	var wg sync.WaitGroup
