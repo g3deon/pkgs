@@ -215,12 +215,13 @@ func TestRecorder_FailWith(t *testing.T) {
 		failure := fault.New(notify.ErrUnavailable, "stage", "dial")
 		r.FailWith(failure)
 
+		// The very value, not one that wraps it: errors.Is would also accept a wrapper.
 		_, err := r.SendEmail(ctx, recEmail("s"))
-		if !errors.Is(err, failure) {
+		if err != failure {
 			t.Errorf("SendEmail error = %v, want the value given to FailWith", err)
 		}
 		_, err = r.SendTemplate(ctx, recTemplate())
-		if !errors.Is(err, failure) {
+		if err != failure {
 			t.Errorf("SendTemplate error = %v, want the value given to FailWith", err)
 		}
 		if len(r.Emails())+len(r.Templates()) != 0 {
