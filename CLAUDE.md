@@ -8,69 +8,82 @@ library for its job behind a G3deon API, so a project never depends on the libra
 **Language:** code, comments and documents in English. The founder writes in Spanish; answer in
 Spanish.
 
-## Tests, when there is code
+## Tests
 
 The README shows every test as a cell of a picture, passing, pending or failing, in the style of
-Atta's `docs/progress.svg`: `docs/progress.svg`, drawn by `just progress` from one run of the unit
-suite and of the integration modules that need no server (`tools/progress`, adapted from Atta's, its
-tests in `tests/units/tools`; built 2026-11-30). A box is a package and holds all its tests:
-`pkgs` has no requirements file, so Atta's "area and requirement" became just the package (read from the
-founder's 2026-11-30 "fewer subdivisions"; no divisions inside a box), a call the founder may overturn. A
-package that ran no test (a build failure, a `TestMain` that stops) fails the recipe without
-touching the picture; PostgreSQL's integration module needs a server and is left out. Redraw it when
-a package is added or its tests change.
+Atta's `docs/progress.svg`. `just progress` draws `docs/progress.svg` from one run of the unit suite
+and of the integration modules that need no server (`tools/progress`, adapted from Atta's; its tests
+are in `tests/units/tools`). A box is a package and holds all its tests: `pkgs` has no requirements
+file, so Atta's "area and requirement" became just the package (read from the founder's 2026-11-30
+"fewer subdivisions"), a call the founder may overturn. A package that ran no test (a build failure,
+a `TestMain` that stops) fails the recipe without touching the picture. PostgreSQL's integration
+module needs a server and is left out. Redraw the picture when a package is added or its tests
+change.
 
 `.github/workflows/ci.yml` (badge "CI" in the README) runs `just check` on Linux for every push to
-`main` and every pull request; it passed on PR #2 and on `main` (2026-11-30). The README is short on purpose (founder,
-2026-11-30): the picture and badges, one table of packages, install, usage; the rest is in `docs/`.
+`main` and every pull request; it passed on PRs #2 and #3. The README is short on purpose (founder,
+2026-11-30): the badges, one table of packages, the picture, install and usage; the rest is in
+`docs/`.
 
 ## Blind tests (2026-11-30)
 
-Each package has a `blind_test.go` (`TestBlind*`, every identifier prefixed `blind`, fault module `399`)
-written by an Opus agent that saw only the package's `go doc -all` header, `docs/ERRORS.md` and
-`docs/CONVENTIONS.md`, never the code or the other tests; a second Opus agent, which may read
-everything, then fixed the code until they passed (a test is edited only if it contradicts the
-package's own design). The first round added 197 tests and found three bugs: a key printable
-through `fmt`'s `%s` (`encryption`), a commit after the deadline (`database.InTx`) and a stale status
-table (`httpserver`). To repeat it for a new package: `go doc -all` into `.superpowers/blind/`, a
-tester, then a fixer. The picture counts them like any other test.
+Each package has a `blind_test.go` (`TestBlind*`, every identifier prefixed `blind`, fault module
+`399`) written by an Opus agent that saw only the package's `go doc -all` header (kept in
+`.superpowers/blind/`), `docs/ERRORS.md` and `docs/CONVENTIONS.md`, never the code or the other
+tests. A second agent, which may read everything, then fixes the code until they pass; a test is
+edited only if it contradicts the package's own design. The first round (13 packages, 197 tests)
+found three bugs: a key printable through `fmt`'s `%s` (`encryption`), a commit after the deadline
+(`database.InTx`) and a stale status table (`httpserver`). `password` went through the same round
+(18 tests, all passing) and an Opus review whose findings were fixed. To repeat it for a new
+package: `go doc -all` into `.superpowers/blind/`, a tester, then a fixer. The picture counts these
+tests like any other.
 
 ## State (2026-11-30)
 
-The first release is built, reviewed and merged (2026-11-29): `fault`, `logger`, `encryption`,
-`autoenv`, `config`, `fieldmask`, `httpserver`, `database` + `qb` + `database/sqlite`. The SQLite
-engine wraps `mattn/go-sqlite3` (cgo, chosen by `tests/bench/sqlite`); `httpserver` was built on `net/http`
-and then moved to Fiber v3 (founder, 2026-11-29: Fiber in copy mode was 11.3% faster in
-`tests/bench/httpserver`; the founder chose it over `net/http`'s fewer modules, cancellation on
-disconnect and over-limit delivery; the API did not change). The thirteen modules are tagged `<module>/v0.1.0` (2026-11-30): every package
-module requires its siblings at `v0.1.0` with no `replace`; the test modules keep theirs. The repository is `github.com/g3deon/pkgs`, public (founder,
-2026-11-29), so `go get` needs no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and
-`go get go.g3deon.com/pkgs/fault@v0.1.0` and `httpserver@v0.1.0` work from an empty module (checked
-2026-11-30). It was started
-from a conversation in the `atta` repository, whose server needs `fault`, `config`, `logger`,
-`httpserver` and `database/sqlite`.
+Fourteen modules are built, reviewed, merged and tagged `<module>/v0.1.0`: `fault`, `logger`,
+`encryption`, `autoenv`, `config`, `fieldmask`, `httpserver`, `database` (with `qb`),
+`database/sqlite`, `database/turso`, `database/postgres`, `telemetry`, `snowflake` and `password`.
+Every package module requires its siblings at `v0.1.0` with no `replace`; the test modules keep
+theirs. The repository is `github.com/g3deon/pkgs`, public (founder, 2026-11-29), so `go get` needs
+no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and `go get
+go.g3deon.com/pkgs/<package>@v0.1.0` works from an empty module (checked 2026-11-30 for `fault`,
+`httpserver` and `password`). The repository was started from a conversation in the `atta`
+repository, whose server needs `fault`, `config`, `logger`, `httpserver` and `database/sqlite`.
 
-The fourth wave is built, reviewed and merged (2026-11-30): `telemetry` (OTLP/HTTP, off by default,
-no OpenTelemetry globals, logs over OTLP with the `v0` exporter), `database/turso` (`tursogo`, no cgo,
-a local file only, one process per file), `database/postgres` (pgx v5 through `database/sql`, no
-migration lock) and `snowflake` (the standard library won `tests/bench/snowflake`: the founder ruled
-that the median of three runs of pkgs ÷ bwmarrin decides, at most 1.10; it was 1.077). Snowflake keeps
-Twitter's epoch and the 41/10/12 layout, as `bwmarrin`'s copies in prima and agrotrack already store;
-the node is `SNOWFLAKE_NODE` per process in production, an exception to the three-stage-files rule
-still to be written in the `tools` repository's guide. The Go skills (`g3 skills` group `go`) are
-applied by designers, implementers and reviewers (founder, 2026-11-30).
+The first release (2026-11-29) is `fault`, `logger`, `encryption`, `autoenv`, `config`, `fieldmask`,
+`httpserver`, `database` + `qb` and `database/sqlite`. The SQLite engine wraps `mattn/go-sqlite3`
+(cgo, chosen by `tests/bench/sqlite`). `httpserver` was built on `net/http` and then moved to Fiber
+v3 (founder, 2026-11-29: Fiber in copy mode was 11.3% faster in `tests/bench/httpserver`; the founder
+chose it over `net/http`'s fewer modules, cancellation on disconnect and over-limit delivery; the API
+did not change).
 
-`password` (15) is built (2026-11-30), designed in `docs/superpowers/specs/2026-11-30-password-design.md`: Argon2id on `golang.org/x/crypto/argon2`, PHC strings, a cap on simultaneous hashes; reviewed by an Opus reviewer and blind-tested (all pass); not tagged yet. Open for the founder: `Verify` follows the parameters stored in a hash (up to 4 GiB and 64 iterations), so the cap of `MaxConcurrent` × `Memory` holds only for hashes made with the current settings; whether `Verify` needs a tighter ceiling is not decided.
+The fourth wave (2026-11-30) is `telemetry` (OTLP/HTTP, off by default, no OpenTelemetry globals,
+logs over OTLP with the `v0` exporter), `database/turso` (`tursogo`, no cgo, a local file only, one
+process per file), `database/postgres` (pgx v5 through `database/sql`, no migration lock) and
+`snowflake` (the standard library won `tests/bench/snowflake`: the founder ruled that the median of
+three runs of pkgs ÷ bwmarrin decides, at most 1.10; it was 1.077). Snowflake keeps Twitter's epoch
+and the 41/10/12 layout, as `bwmarrin`'s copies in prima and agrotrack already store; the node is
+`SNOWFLAKE_NODE` per process in production, an exception to the three-stage-files rule still to be
+written in the `tools` repository's guide. The Go skills (`g3 skills` group `go`) are applied by
+designers, implementers and reviewers (founder, 2026-11-30).
+
+`password` (15, 2026-11-30; design in `docs/superpowers/specs/2026-11-30-password-design.md`) is
+Argon2id on `golang.org/x/crypto/argon2`, PHC strings, OWASP's minimum profile by default (19 MiB,
+t=2, p=1, at most 4 hashes at once), configured through `config` tags (founder, 2026-11-30, who
+chose the light profile over RFC 9106's 64 MiB and 2 GiB ones, `bcrypt` being weaker against
+specialized hardware, and its own module over living in `encryption`). It was reviewed by an Opus
+reviewer and blind-tested.
 
 **How packages are built** (founder, 2026-11-29): each package gets a design and a plan (an Opus
 designer), approved by the founder, then is run by subagents with TDD: implementers on Sonnet, task
 and final reviewers on Opus, both at high effort; several packages at once when they depend only on
 what is built. Agents' scratch (ledgers, briefs, review packages) lives in `.superpowers/`, ignored.
 
-**Next:** Atta adopts the first release, and each package becomes `v1.0.0` once a program runs on it;
-tag `password/v0.1.0` once it is merged; then the rest of the table from `ids` (14) on. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
-`Copy` and refusing embedded structs; cgo accepted for SQLite (fastest driver wins); sealed values are
-written by a `g3 seal` command in G3deon's tools repository. `config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from
+**Next:** Atta adopts the first release, and each package becomes `v1.0.0` once a program runs on
+it; then the rest of the table from `ids` (14) on. Founder decisions on the way: `autoenv` without
+`Export`; `fieldmask` without `Copy` and refusing embedded structs; cgo accepted for SQLite (fastest
+driver wins); sealed values are written by a `g3 seal` command in G3deon's tools repository.
+`config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from
 `APP_ENV`/`CONFIG_DIR`, plain secrets in stage files are forbidden by a written rule (not enforced in
 v1); httpserver statuses come only from fault kinds, uploads are JSON.
 
@@ -169,3 +182,6 @@ In the order proposed for building (a package comes after those it imports); the
 ## Open, for the next session
 
 - How `agrotrack` and `prima-integrations` move to `pkgs`, and when.
+- Whether `password`'s `Verify` needs a tighter ceiling: it follows the parameters stored in a hash
+  (up to 4 GiB and 64 iterations), so the cap of `MaxConcurrent` × `Memory` holds only for hashes
+  made with the current settings.
