@@ -12,8 +12,12 @@
 // Config holds four settings, which config fills from the environment and the stage's file:
 //
 //   - Token (WHATSAPP_TOKEN): the system user's access token. It is a secret: keep it in the
-//     environment or sealed in the stage file. Config and Sender print it as [redacted] with every
-//     fmt verb, and Config does so for slog too.
+//     environment or sealed in the stage file. Sender prints no token with any fmt verb, in any
+//     position. Config prints it as [redacted] with every fmt verb when it is a value, a pointer or
+//     an exported field, and through slog and encoding/json, which cover a configuration struct
+//     that is logged or marshaled. Two cases are beyond it, because fmt never calls Config's Format
+//     there: %p of a Config value and a Config held in an unexported field. Keep a Config out of
+//     both.
 //   - PhoneNumberID (WHATSAPP_PHONE_NUMBER_ID): the business phone number's ID, 1 to 32 digits.
 //   - APIVersion (WHATSAPP_API_VERSION): the Graph API version, v27.0 by default.
 //   - Timeout (WHATSAPP_TIMEOUT): the limit of one send, 15s by default.

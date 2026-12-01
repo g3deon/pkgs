@@ -81,17 +81,18 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 }
 
 // newClient is net/http's default client with three differences: TLS 1.2 or later with the given
-// roots, and no redirects. A redirect would carry the token to whatever host Location names, so
-// the 3xx comes back as the answer.
+// roots, no redirects (a redirect would carry the token to whatever host Location names, so the 3xx
+// comes back as the answer), and no timer of its own on the dial or the handshake. The send's
+// context is the only clock: a transport timer shorter than Config.Timeout would end a stalled
+// handshake as a transport error instead of the ErrTimeout the caller asked for.
 func newClient(roots *x509.CertPool) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:           (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext,
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          100,
 			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: time.Second,
 			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		},

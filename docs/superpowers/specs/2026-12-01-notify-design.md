@@ -256,8 +256,12 @@ type Config struct {
 	Timeout       time.Duration `env:"WHATSAPP_TIMEOUT" yaml:"timeout" default:"15s"`
 }
 
-func (c Config) Format(f fmt.State, verb rune) // Token "[redacted]"
+// Format prints Token as "[redacted]" for every verb fmt calls it for; fmt never does for %p of a
+// value or for a Config in an unexported field (pinned by a test, documented in doc.go).
+func (c Config) Format(f fmt.State, verb rune)
 func (c Config) LogValue() slog.Value
+// MarshalJSON writes LogValue's redacted view, for json.Marshal and slog's JSON handler.
+func (c Config) MarshalJSON() ([]byte, error)
 
 type Option func(*options)
 
@@ -479,15 +483,20 @@ The reply's text is never kept.
   anywhere in a name, subject or address. `net/smtp` also refuses CR and LF in `MAIL` and `RCPT`.
 - `Receipt.ID` is the `Message-ID` without its angle brackets.
 
-**Secrets.** `Config` and `Sender` each have a value-receiver `Format`, which covers every verb on
-both the value and the pointer, and `Config` has a `LogValue` that prints the password as
-`[redacted]`. This is the `encryption` fix (`Keyring.Format`).
+**Secrets.** `Config` and `Sender` each have a value-receiver `Format`, which covers every verb
+`fmt` calls it for, on both the value and the pointer, and `Config` has a `LogValue` and a
+`MarshalJSON` that print the password as `[redacted]`. This is the `encryption` fix
+(`Keyring.Format`).
+- What is not covered, because `fmt` never calls `Format` there: `%p` of a `Config` value and a
+  `Config` held in an unexported field. Both print the secret, and `doc.go` says so. `Sender` keeps
+  its secret in a closure, so it prints none in any position.
 - A `String` method on an unexported field's type would not do: `fmt` never calls methods on
   unexported fields. This was checked with `%v`, `%+v` and `%#v` of a pointer to a struct holding
   such a field, which printed the raw value.
 - `Format` on `Config` also covers a program that prints its whole configuration struct, since
   `Config` is an exported field there.
-- `LogValue` covers `slog`'s JSON handler, which would otherwise marshal the struct.
+- `LogValue` and `MarshalJSON` cover `slog`'s JSON handler and `json.Marshal`, which would
+  otherwise marshal the struct.
 - The username never appears in a fault.
 
 ### WhatsApp driver

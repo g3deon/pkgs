@@ -3,6 +3,7 @@ package whatsapp_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -130,6 +131,8 @@ func TestNew_Refusals(t *testing.T) {
 		{"negative timeout", with(func(c *whatsapp.Config) { c.Timeout = -time.Second }), nil, "Timeout", "negative", ""},
 		{"base URL ftp", testConfig(), []whatsapp.Option{whatsapp.WithBaseURL("ftp://x")}, "BaseURL", "scheme must be https", "ftp"},
 		{"base URL http off loopback", testConfig(), []whatsapp.Option{whatsapp.WithBaseURL("http://example.com")}, "BaseURL", "needs https", "example.com"},
+		{"base URL host that starts like loopback", testConfig(), []whatsapp.Option{whatsapp.WithBaseURL("http://127.0.0.1.example.com")}, "BaseURL", "needs https", "example.com"},
+		{"base URL localhost as a subdomain prefix", testConfig(), []whatsapp.Option{whatsapp.WithBaseURL("http://localhost.example.com")}, "BaseURL", "needs https", "example.com"},
 		{"base URL with user info", testConfig(), []whatsapp.Option{whatsapp.WithBaseURL("https://u:p@x")}, "BaseURL", "credentials", "u:p"},
 		{"base URL with a query", testConfig(), []whatsapp.Option{whatsapp.WithBaseURL("https://x?q=1")}, "BaseURL", "query or fragment", "q=1"},
 		{"base URL with a fragment", testConfig(), []whatsapp.Option{whatsapp.WithBaseURL("https://x#zz9")}, "BaseURL", "query or fragment", "zz9"},
@@ -238,6 +241,90 @@ func TestRedaction(t *testing.T) {
 		slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", slog.Any("cfg", cfg))
 		if !strings.Contains(buf.String(), `"token":"[redacted]"`) || !strings.Contains(buf.String(), testPhoneNumberID) {
 			t.Errorf("json line = %s, want the token redacted and the rest shown", buf.String())
+		}
+	})
+}
+
+// TestRedaction_JSON covers a configuration struct that a program logs through slog's JSON handler
+// or marshals itself: Config is an exported field there, so its MarshalJSON is what runs.
+func TestRedaction_JSON(t *testing.T) {
+	t.Parallel()
+
+	const token = "s3cret-token"
+	type appConfig struct {
+		WhatsApp whatsapp.Config `json:"whatsapp"`
+		Name     string          `json:"name"`
+	}
+	cfg := whatsapp.Config{Token: token, PhoneNumberID: testPhoneNumberID, APIVersion: "v27.0", Timeout: 15 * time.Second}
+	app := appConfig{WhatsApp: cfg, Name: "atta"}
+
+	t.Run("json.Marshal", func(t *testing.T) {
+		t.Parallel()
+		for name, v := range map[string]any{"Config": cfg, "&Config": &cfg, "nested": app, "&nested": &app, "slice": []whatsapp.Config{cfg}} {
+			got, err := json.Marshal(v)
+			if err != nil {
+				t.Fatalf("%s: Marshal: %v", name, err)
+			}
+			if strings.Contains(string(got), token) {
+				t.Errorf("%s: JSON holds the token: %s", name, got)
+			}
+		}
+		got, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view map[string]any
+		if err := json.Unmarshal(got, &view); err != nil {
+			t.Fatalf("not JSON: %v: %s", err, got)
+		}
+		if view["token"] != "[redacted]" || view["phoneNumberID"] != testPhoneNumberID || view["apiVersion"] != "v27.0" {
+			t.Errorf("JSON = %s, want the token redacted and the rest shown", got)
+		}
+	})
+
+	t.Run("an unset token is not marked", func(t *testing.T) {
+		t.Parallel()
+		got, err := json.Marshal(whatsapp.Config{PhoneNumberID: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(got), "redacted") {
+			t.Errorf("an empty token printed as redacted: %s", got)
+		}
+	})
+
+	t.Run("slog JSON handler", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", slog.Any("app", app), slog.Any("app ptr", &app))
+		if strings.Contains(buf.String(), token) {
+			t.Errorf("line holds the token: %s", buf.String())
+		}
+		if !strings.Contains(buf.String(), "[redacted]") {
+			t.Errorf("line = %s, want the token shown as [redacted]", buf.String())
+		}
+	})
+}
+
+// TestRedaction_Limits pins what doc.go says Config cannot cover: fmt hands a value to Format for
+// every verb except %p, and never to a field it cannot reach, so those two cases print the token.
+// If one stops printing it, the documented limit is out of date and doc.go should shrink.
+func TestRedaction_Limits(t *testing.T) {
+	t.Parallel()
+
+	const token = "s3cret-token"
+	cfg := whatsapp.Config{Token: token, PhoneNumberID: testPhoneNumberID}
+
+	t.Run("%p of a Config value", func(t *testing.T) {
+		t.Parallel()
+		if got := fmt.Sprintf("%p", cfg); !strings.Contains(got, token) {
+			t.Errorf("%%p printed %q: fmt now redacts it, so doc.go's limit is out of date", got)
+		}
+	})
+	t.Run("a Config in an unexported field", func(t *testing.T) {
+		t.Parallel()
+		if got := fmt.Sprintf("%v", struct{ cfg whatsapp.Config }{cfg}); !strings.Contains(got, token) {
+			t.Errorf("%%v printed %q: fmt now redacts it, so doc.go's limit is out of date", got)
 		}
 	})
 }

@@ -28,9 +28,12 @@ const (
 // stalls or never reads still leaves it behind.
 type graphRequest struct {
 	Method string
-	Path   string
-	Header http.Header
-	Body   []byte
+	// RequestURI is the request line's target as the wire carried it: path and query, unparsed.
+	RequestURI string
+	Path       string
+	Proto      string
+	Header     http.Header
+	Body       []byte
 }
 
 // fakeGraph is Meta's Graph API on a loopback TLS server. Task 7's failure tests extend it with
@@ -57,7 +60,10 @@ func newFakeGraph(t *testing.T, handler http.HandlerFunc) *fakeGraph {
 	g.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		g.mu.Lock()
-		g.reqs = append(g.reqs, graphRequest{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
+		g.reqs = append(g.reqs, graphRequest{
+			Method: r.Method, RequestURI: r.RequestURI, Path: r.URL.Path, Proto: r.Proto,
+			Header: r.Header.Clone(), Body: body,
+		})
 		g.mu.Unlock()
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		handler(w, r)
@@ -65,6 +71,8 @@ func newFakeGraph(t *testing.T, handler http.HandlerFunc) *fakeGraph {
 	// The transport abandons a connection it dialed when an idle one frees up first; the server
 	// would log that handshake as an error on every concurrent test.
 	g.srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	// HTTP/2 is what the client negotiates with Meta (ForceAttemptHTTP2), so it is what is tested.
+	g.srv.EnableHTTP2 = true
 	g.srv.StartTLS()
 	t.Cleanup(g.srv.Close)
 	g.URL = g.srv.URL

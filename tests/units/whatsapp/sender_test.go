@@ -1,14 +1,19 @@
 package whatsapp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
+	"go.g3deon.com/pkgs/notify/whatsapp"
 )
 
 // validTemplate is the smallest template Validate accepts.
@@ -102,11 +107,28 @@ func TestSendTemplate_Request(t *testing.T) {
 			if got.Method != "POST" {
 				t.Errorf("method = %s, want POST", got.Method)
 			}
-			if want := "/v27.0/" + testPhoneNumberID + "/messages"; got.Path != want {
-				t.Errorf("path = %q, want %q", got.Path, want)
+			if want := "/v27.0/" + testPhoneNumberID + "/messages"; got.RequestURI != want {
+				// Equal to the whole target: no query, so the token is not in the URL either.
+				t.Errorf("request target = %q, want %q", got.RequestURI, want)
 			}
-			if want := "Bearer " + testToken; got.Header.Get("Authorization") != want {
-				t.Errorf("Authorization = %q, want the bearer token", got.Header.Get("Authorization"))
+			if got.Proto != "HTTP/2.0" {
+				t.Errorf("protocol = %s, want HTTP/2.0, the one a real send negotiates", got.Proto)
+			}
+			if auth := got.Header.Values("Authorization"); len(auth) != 1 || auth[0] != "Bearer "+testToken {
+				t.Errorf("Authorization = %q, want exactly the bearer token", auth)
+			}
+			for name, values := range got.Header {
+				if name == "Authorization" {
+					continue
+				}
+				for _, v := range values {
+					if strings.Contains(v, testToken) {
+						t.Errorf("header %s holds the token", name)
+					}
+				}
+			}
+			if bytes.Contains(got.Body, []byte(testToken)) {
+				t.Errorf("the body holds the token: %s", got.Body)
 			}
 			if got.Header.Get("Content-Type") != "application/json" {
 				t.Errorf("Content-Type = %q, want application/json", got.Header.Get("Content-Type"))
@@ -205,5 +227,59 @@ func TestSendTemplate_Concurrent(t *testing.T) {
 
 	if n := g.Count(); n != goroutines*sends {
 		t.Errorf("the fake saw %d requests, want %d", n, goroutines*sends)
+	}
+}
+
+// TestNew_BaseURLTrailingSlashes: the endpoint is built from the parsed URL, so slashes at the end of
+// the base never double the one before the version.
+func TestNew_BaseURLTrailingSlashes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, giveSuffix, wantPrefix string
+	}{
+		{"none", "", ""},
+		{"one", "/", ""},
+		{"several", "///", ""},
+		{"after a path", "/proxy//", "/proxy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			g := newFakeGraph(t, nil)
+			s, err := whatsapp.New(testConfig(), whatsapp.WithBaseURL(g.URL+tt.giveSuffix), whatsapp.WithRootCAs(g.Pool))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if _, err := s.SendTemplate(context.Background(), validTemplate()); err != nil {
+				t.Fatalf("SendTemplate: %v", err)
+			}
+			want := tt.wantPrefix + "/v27.0/" + testPhoneNumberID + "/messages"
+			if got := g.Requests()[0].RequestURI; got != want {
+				t.Errorf("request target = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestSendTemplate_TransportTimersDoNotPreemptTimeout: the send's context is the only clock. A
+// transport timer shorter than Config.Timeout (net/http's default has a 10s TLS handshake limit)
+// would end a stalled handshake as a transport error before the Timeout the caller set. The
+// settings are read by reflection because a 10s test is too slow for the suite.
+func TestSendTemplate_TransportTimersDoNotPreemptTimeout(t *testing.T) {
+	t.Parallel()
+
+	s := newSender(t, newFakeGraph(t, nil), testConfig())
+	field := reflect.ValueOf(s).Elem().FieldByName("client")
+	client := *(**http.Client)(unsafe.Pointer(field.UnsafeAddr()))
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport is %T, want *http.Transport", client.Transport)
+	}
+	if tr.TLSHandshakeTimeout != 0 {
+		t.Errorf("TLSHandshakeTimeout = %s, want 0 so the context bounds the handshake", tr.TLSHandshakeTimeout)
+	}
+	if client.Timeout != 0 {
+		t.Errorf("client.Timeout = %s, want 0 so the context bounds the send", client.Timeout)
 	}
 }

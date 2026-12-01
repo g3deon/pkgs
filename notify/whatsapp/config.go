@@ -1,6 +1,7 @@
 package whatsapp
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -31,9 +32,11 @@ type Config struct {
 	Timeout       time.Duration `env:"WHATSAPP_TIMEOUT" yaml:"timeout" default:"15s"`
 }
 
-// Format prints the same text for every verb, with the token as [redacted] when it is set, so a
-// program that prints its whole configuration never shows it. It has a value receiver so the value
-// and the pointer are both covered, and a Config held in an exported field too.
+// Format prints the same text for every verb it is called for, with the token as [redacted] when
+// it is set, so a program that prints its whole configuration never shows it. It has a value
+// receiver so the value and the pointer are both covered, and a Config held in an exported field
+// too. fmt never calls it for %p of a Config value, nor for a Config in an unexported field, which
+// print the token; keep a Config out of both.
 func (c Config) Format(f fmt.State, _ rune) {
 	io.WriteString(f, fmt.Sprintf("whatsapp.Config{Token: %s, PhoneNumberID: %s, APIVersion: %s, Timeout: %s}",
 		redacted(c.Token), c.PhoneNumberID, c.APIVersion, c.Timeout))
@@ -47,6 +50,17 @@ func (c Config) LogValue() slog.Value {
 		slog.String("apiVersion", c.APIVersion),
 		slog.Duration("timeout", c.Timeout),
 	)
+}
+
+// MarshalJSON writes the view LogValue gives, so a configuration struct that is marshaled or logged
+// through slog's JSON handler never shows the token. The keys are the yaml tags'.
+func (c Config) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Token         string        `json:"token"`
+		PhoneNumberID string        `json:"phoneNumberID"`
+		APIVersion    string        `json:"apiVersion"`
+		Timeout       time.Duration `json:"timeout"`
+	}{redacted(c.Token), c.PhoneNumberID, c.APIVersion, c.Timeout})
 }
 
 // redacted is the text that stands for a secret: nothing when there is none, so an unset token
@@ -135,7 +149,11 @@ func checkBaseURL(raw string) (string, error) {
 	case u.Scheme == "http" && !isLoopback(u.Hostname()):
 		return "", invalidSetting("BaseURL", "needs https")
 	}
-	return strings.TrimSuffix(raw, "/"), nil
+	// Rebuilt from the parsed URL, which has no query or fragment here, so every slash at the end of
+	// the path goes and the endpoint never gets an empty segment.
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = strings.TrimRight(u.RawPath, "/")
+	return u.String(), nil
 }
 
 // isLoopback is true for the hosts a token may cross in clear because it never leaves the machine.
