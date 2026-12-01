@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1643,9 +1644,14 @@ type blindBroken struct {
 	cache map[string][]byte
 }
 
+// blindTruncated counts the keys nulTruncates cut, so the child's log says whether the suite sent
+// any key with a NUL at all.
+var blindTruncated atomic.Int64
+
 func (b *blindBroken) key(k string) string {
 	if b.mode == "nulTruncates" {
 		if i := strings.IndexByte(k, 0); i > 0 {
+			blindTruncated.Add(1)
 			return k[:i]
 		}
 	}
@@ -1785,8 +1791,9 @@ func (b *blindBroken) Close() error { return b.inner.Close() }
 func TestBlindBrokenStoreHelper(t *testing.T) {
 	mode := os.Getenv(blindBrokenEnv)
 	if mode == "" {
-		t.Skip("run by TestBlindSuiteCatchesBrokenStores only")
+		return // run by TestBlindSuiteCatchesBrokenStores only, in a child process
 	}
+	t.Cleanup(func() { t.Logf("blind: keys cut at a NUL: %d", blindTruncated.Load()) })
 	kvstoretest.Run(t, func(t *testing.T) (kvstore.Store, func(time.Duration)) {
 		clk := kvstoretest.NewClock(blindStart)
 		b := &blindBroken{mode: mode, inner: memory.New(memory.WithClock(clk.Now)), cache: map[string][]byte{}}
