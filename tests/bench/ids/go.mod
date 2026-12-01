@@ -1,0 +1,11 @@
+module go.g3deon.com/pkgs/tests/bench/ids
+
+go 1.26.0
+
+replace go.g3deon.com/pkgs/fault => ../../../fault
+
+replace go.g3deon.com/pkgs/ids => ../../../ids
+
+require go.g3deon.com/pkgs/ids v0.0.0
+
+require go.g3deon.com/pkgs/fault v0.1.0
