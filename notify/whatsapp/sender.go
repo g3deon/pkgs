@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 
 	"go.g3deon.com/pkgs/fault"
@@ -123,6 +125,15 @@ func (s *Sender) SendTemplate(ctx context.Context, msg notify.Template) (notify.
 
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	// wrote is true once the whole request is on the wire: from then on Meta may have the message.
+	var wrote atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				wrote.Store(true)
+			}
+		},
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
 	if err != nil {
 		// Unreachable: New checked the URL. Not wrapped, as net/http's error quotes it.
@@ -133,25 +144,45 @@ func (s *Sender) SendTemplate(ctx context.Context, msg notify.Template) (notify.
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		// Provisional, completed by the failure mapping: the *url.Error is not wrapped because its
-		// text holds the endpoint, which holds the phone number ID.
-		return notify.Receipt{}, fault.New(notify.ErrProtocol, "stage", "request", "reason", "request failed")
+		return notify.Receipt{}, transportFault(ctx, err, wrote.Load())
 	}
 	defer resp.Body.Close()
+	return s.answer(ctx, resp)
+}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	switch {
-	case err != nil:
-		return notify.Receipt{}, fault.New(notify.ErrProtocol, "stage", "response", "reason", "unreadable")
-	case len(data) > maxResponse:
-		return notify.Receipt{}, fault.New(notify.ErrProtocol, "status", resp.StatusCode, "reason", "response too large")
-	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return notify.Receipt{}, fault.New(notify.ErrProtocol, "status", resp.StatusCode, "reason", "redirect")
-	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		// Provisional, completed by the failure mapping.
-		return notify.Receipt{}, fault.New(notify.ErrProtocol, "status", resp.StatusCode, "reason", "unexpected status")
+// answer turns Meta's response into a receipt or a fault. It carries `status` and no `stage`, but
+// for a success whose body never arrives, which is the outcome-unknown case again.
+func (s *Sender) answer(ctx context.Context, resp *http.Response) (notify.Receipt, error) {
+	status := resp.StatusCode
+	if status >= 300 && status < 400 {
+		return notify.Receipt{}, fault.New(notify.ErrProtocol, "status", status, "reason", "redirect")
 	}
-	return parseReceipt(data, resp.StatusCode)
+	if status < 200 || status >= 600 {
+		return notify.Receipt{}, fault.New(notify.ErrProtocol, "status", status, "reason", "unexpected status")
+	}
+
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	tooLarge := len(data) > maxResponse
+	if status >= 300 {
+		// The status is known, so a body that is unreadable or over the bound only costs the code in
+		// it: the status decides, whatever the body says.
+		if readErr != nil || tooLarge {
+			data = nil
+		}
+		return notify.Receipt{}, answerFault(status, data)
+	}
+
+	switch {
+	case readErr != nil:
+		// Meta accepted the message and the answer broke off: the ID is lost, the message is not.
+		if cerr := ctx.Err(); cerr != nil {
+			readErr = cerr
+		}
+		return notify.Receipt{}, fault.Wrap(readErr, notify.ErrMaybeSent, "stage", "response")
+	case tooLarge:
+		return notify.Receipt{}, fault.New(notify.ErrProtocol, "status", status, "reason", "response too large")
+	}
+	return parseReceipt(data, status)
 }
 
 // parseReceipt reads messages[0].id and nothing else: contacts echoes the phone number, which is
@@ -175,11 +206,11 @@ func parseReceipt(data []byte, status int) (notify.Receipt, error) {
 	return notify.Receipt{ID: id}, nil
 }
 
-// ended is the fault of a context that was over before anything started: nothing was dialed, so
-// there is no stage.
-func ended(err error) error {
+// ended is the fault of a context that is over: ErrTimeout when a deadline passed, ErrCanceled
+// otherwise, wrapping the context's error. Before anything started there is no stage to give.
+func ended(err error, args ...any) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fault.Wrap(err, notify.ErrTimeout)
+		return fault.Wrap(err, notify.ErrTimeout, args...)
 	}
-	return fault.Wrap(err, notify.ErrCanceled)
+	return fault.Wrap(err, notify.ErrCanceled, args...)
 }

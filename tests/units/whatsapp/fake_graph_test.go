@@ -44,9 +44,10 @@ type fakeGraph struct {
 	// Pool trusts the server's certificate, for WithRootCAs.
 	Pool *x509.CertPool
 
-	srv  *httptest.Server
-	mu   sync.Mutex
-	reqs []graphRequest
+	srv     *httptest.Server
+	mu      sync.Mutex
+	reqs    []graphRequest
+	handler http.HandlerFunc
 }
 
 // newFakeGraph starts the server and closes it when the test ends. A nil handler answers every
@@ -56,7 +57,7 @@ func newFakeGraph(t *testing.T, handler http.HandlerFunc) *fakeGraph {
 	if handler == nil {
 		handler = answer(http.StatusOK, successBody)
 	}
-	g := &fakeGraph{}
+	g := &fakeGraph{handler: handler}
 	g.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		g.mu.Lock()
@@ -64,9 +65,10 @@ func newFakeGraph(t *testing.T, handler http.HandlerFunc) *fakeGraph {
 			Method: r.Method, RequestURI: r.RequestURI, Path: r.URL.Path, Proto: r.Proto,
 			Header: r.Header.Clone(), Body: body,
 		})
+		handle := g.handler
 		g.mu.Unlock()
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		handler(w, r)
+		handle(w, r)
 	}))
 	// The transport abandons a connection it dialed when an idle one frees up first; the server
 	// would log that handshake as an error on every concurrent test.
@@ -89,6 +91,18 @@ func answer(status int, body string) http.HandlerFunc {
 		io.WriteString(w, body)
 	}
 }
+
+// SetHandler replaces the handler, for one that needs a t.Cleanup registered after newFakeGraph:
+// cleanups run last in, first out, so it is released before the server's Close waits for it.
+func (g *fakeGraph) SetHandler(handler http.HandlerFunc) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.handler = handler
+}
+
+// Close stops the server now, as a Graph API that is down. The test's cleanup closes it again,
+// which httptest allows.
+func (g *fakeGraph) Close() { g.srv.Close() }
 
 // Requests is a copy of what the server received, in order.
 func (g *fakeGraph) Requests() []graphRequest {

@@ -40,6 +40,45 @@
 // ("wamid..."). Whether the person received or read it arrives later, by webhook, which is outside
 // this package.
 //
+// # Failures
+//
+// Every failure is a fault of module 912 (see package notify); none holds a phone number, a token, a
+// parameter or any text of Meta's answer, which can quote them. The pairs are numbers and closed
+// words, and a failure is returned as it is: nothing is retried and nothing is logged here.
+//
+// Meta's answer. Any status other than 2xx carries the pairs status (HTTP), metaCode and fbtraceID,
+// and no stage. Only error.code and error.fbtrace_id are read; fbtraceID is kept when it is 1 to 64
+// bytes of [A-Za-z0-9_-], so Meta's support can find the request. Meta says to handle an error by
+// its code, so a known code decides before the status does:
+//
+//   - 0, 190, 3, 10, 200 to 299 and 131005: ErrUnauthorized (token invalid or expired, permission
+//     missing)
+//   - 4, 80007, 130429, 131048 and 131056: ErrRateLimited (app, account, throughput, spam-rate or
+//     per-recipient limits)
+//   - 131000, 131016 and 131057: ErrUnavailable (unknown failure, service down, maintenance)
+//   - 131021 and 131026: ErrRecipientRefused (the recipient is the sender, or cannot receive it)
+//   - any other code: ErrRejected (parameters, template, account or policy)
+//
+// When the body has no usable code (it is not JSON, has no error.code, or is over 64 KiB), the HTTP
+// status decides: 401 and 403 are ErrUnauthorized, 429 ErrRateLimited, 5xx ErrUnavailable and any
+// other 4xx ErrRejected. A 3xx is ErrProtocol with reason "redirect" and is never followed; a 2xx
+// whose body is over 64 KiB, is not JSON, or has no usable messages[0].id is ErrProtocol with status
+// and reason "response too large", "not JSON", "no message ID" or "bad message ID".
+//
+// No answer. The pair stage tells how far the request got:
+//
+//   - stage=request, before the request was fully written (connecting, TLS, writing): ErrCanceled or
+//     ErrTimeout when the context ended (they wrap its error), ErrTLS with reason "certificate" or
+//     "handshake", ErrTimeout for a timer of the connection's own, and ErrUnavailable otherwise
+//     (they wrap the connection's error).
+//   - stage=response, after it was written: ErrMaybeSent, whatever stopped the wait (a timeout, a
+//     cancellation or a dropped connection). Meta may have the message, so it is never ErrTimeout,
+//     ErrCanceled or ErrUnavailable, and a caller retries it only when a second message is harmless.
+//     A 2xx whose body breaks off is the same: the message was accepted and its ID is lost.
+//
+// A context that had ended before the call gives ErrCanceled or ErrTimeout with no stage, and
+// nothing is dialed.
+//
 // # What a template may fill
 //
 // The body's text parameters, positional ({{1}}) or named, and the dynamic part of URL buttons: an
