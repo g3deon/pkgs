@@ -582,6 +582,12 @@ func blindStartProxy(t *testing.T, target string) *blindProxy {
 				continue
 			}
 			p.mu.Lock()
+			if p.down { // cut while this connection was being dialled
+				p.mu.Unlock()
+				_ = in.Close()
+				_ = out.Close()
+				continue
+			}
 			p.conns = append(p.conns, in, out)
 			p.mu.Unlock()
 			go func() { _, _ = io.Copy(out, in); _ = out.Close() }()

@@ -447,6 +447,8 @@ type blindReply func(args []string) string
 
 type blindFake struct {
 	addr string
+	// gate, when not nil, holds the fake from reading anything after the PING until it is closed.
+	gate chan struct{}
 
 	mu       sync.Mutex
 	commands [][]string
@@ -469,12 +471,17 @@ func blindHandshake(name string) bool {
 
 func blindStartFake(t *testing.T, reply blindReply) *blindFake {
 	t.Helper()
+	return blindStartGatedFake(t, reply, nil)
+}
+
+func blindStartGatedFake(t *testing.T, reply blindReply, gate chan struct{}) *blindFake {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	f := &blindFake{addr: ln.Addr().String()}
+	f := &blindFake{addr: ln.Addr().String(), gate: gate}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -490,12 +497,17 @@ func blindStartFake(t *testing.T, reply blindReply) *blindFake {
 func (f *blindFake) serve(c net.Conn, reply blindReply) {
 	defer c.Close()
 	r := bufio.NewReader(c)
+	pinged := false
 	for {
+		if pinged && f.gate != nil {
+			<-f.gate
+		}
 		args, err := blindReadCommand(r)
 		if err != nil {
 			return
 		}
 		name := strings.ToUpper(args[0])
+		pinged = pinged || name == "PING"
 		var out string
 		switch {
 		case name == "HELLO":
@@ -638,6 +650,9 @@ func TestBlindFakeReplyClassification(t *testing.T) {
 		{name: "BUSYGROUP", giveReply: "-BUSYGROUP Consumer Group name already exists\r\n", wantCode: kvstore.ErrCommand, wantReply: "BUSYGROUP"},
 		{name: "NOPROTO", giveReply: "-NOPROTO unsupported protocol version\r\n", wantCode: kvstore.ErrCommand, wantReply: "NOPROTO"},
 		{name: "CROSSSLOT", giveReply: "-CROSSSLOT Keys in request don't hash to the same slot\r\n", wantCode: kvstore.ErrCommand, wantReply: "CROSSSLOT"},
+		{name: "MOVED", giveReply: "-MOVED 3999 127.0.0.1:1\r\n", wantCode: kvstore.ErrCommand, wantReply: "MOVED"},
+		{name: "ASK", giveReply: "-ASK 3999 127.0.0.1:1\r\n", wantCode: kvstore.ErrCommand, wantReply: "ASK"},
+		{name: "NOSCRIPT outside Increment", giveReply: "-NOSCRIPT No matching script.\r\n", wantCode: kvstore.ErrCommand, wantReply: "NOSCRIPT"},
 		{name: "ERR", giveReply: "-ERR syntax error near blind-key-" + blindSecret + "\r\n", wantCode: kvstore.ErrCommand, wantReply: "ERR"},
 		{name: "ERR whose text starts like a code", giveReply: "-ERR WRONGPASS blind-key-" + blindSecret + "\r\n", wantCode: kvstore.ErrCommand, wantReply: "ERR"},
 		{name: "code not on the list", giveReply: "-BLINDCODE blind-key-" + blindSecret + "\r\n", wantCode: kvstore.ErrCommand, wantReply: "ERR"},
@@ -793,26 +808,47 @@ func TestBlindFakeCommands(t *testing.T) {
 
 func TestBlindFakeSetCopiesTheValue(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
-	store, f, _ := blindOpenFake(t, func([]string) string {
-		<-release
-		return "+OK\r\n"
-	})
-	buf := []byte("original")
-	done := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), blindBound)
-	defer cancel()
-	go func() { done <- store.Set(ctx, "k", buf, time.Minute) }()
-	// The call is in flight; the header promises reuse only after it returns, so wait for that.
-	time.Sleep(100 * time.Millisecond)
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatalf("Set: %v", err)
+	// "A value sent to the server is copied first, so a caller may reuse its buffer as soon as a
+	// call returns, even one that failed." The fake stops reading after the PING, so 1 MiB values
+	// stay queued in the client; each Set fails on a short context, its buffer is overwritten at
+	// once, and only then does the fake read. Every value that reaches it must be the one sent.
+	gate := make(chan struct{})
+	f := blindStartGatedFake(t, func([]string) string { return "+OK\r\n" }, gate)
+	logger, _ := blindLogger()
+	octx, ocancel := context.WithTimeout(context.Background(), blindBound)
+	defer ocancel()
+	store, err := redis.Open(octx, redis.Config{URL: "redis://" + f.addr}, logger)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
 	}
-	copy(buf, "CHANGED!")
-	if got := f.recorded(); len(got) != 1 || got[0][2] != "original" {
-		t.Errorf("server received %q, want the value as it was", got)
+	t.Cleanup(func() { _ = store.Close() })
+
+	const sets = 4
+	var wg sync.WaitGroup
+	for i := range sets {
+		wg.Go(func() {
+			buf := bytes.Repeat([]byte{byte('a' + i)}, kvstore.MaxValueBytes)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			_ = store.Set(ctx, fmt.Sprintf("k%d", i), buf, time.Minute)
+			for j := range buf {
+				buf[j] = 'X'
+			}
+		})
 	}
+	wg.Wait()
+	close(gate)
+	time.Sleep(500 * time.Millisecond) // let the fake read what the client still sends
+	for _, c := range f.recorded() {
+		if strings.ToUpper(c[0]) != "SET" || len(c) < 3 {
+			continue
+		}
+		v := c[2]
+		if v == "" || strings.Count(v, v[:1]) != len(v) || v[0] == 'X' {
+			t.Errorf("the server received a value changed after Set returned (key %s, first bytes %q)", c[1], v[:min(len(v), 16)])
+		}
+	}
+	t.Logf("%d of %d values reached the fake after their Set returned", len(f.recorded()), sets)
 }
 
 func TestBlindFakeGetAbsentAndEmpty(t *testing.T) {
