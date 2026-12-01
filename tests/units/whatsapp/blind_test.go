@@ -1476,11 +1476,12 @@ func TestBlindAfterHeadersIsMaybeSent(t *testing.T) {
 			proto = "h2 offered"
 		}
 		t.Run(proto+" context deadline", func(t *testing.T) {
-			srv, pool, _ := blindBlockingServer(t, h2)
+			srv, pool, got := blindBlockingServer(t, h2)
 			s := blindSenderFor(t, srv, pool)
 			ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 			defer cancel()
 			_, err := blindSend(t, s, ctx, blindTemplate())
+			blindReached(t, got)
 			blindExpectMaybeSent(t, err)
 		})
 
@@ -1501,11 +1502,12 @@ func TestBlindAfterHeadersIsMaybeSent(t *testing.T) {
 		})
 
 		t.Run(proto+" Timeout setting", func(t *testing.T) {
-			srv, pool, _ := blindBlockingServer(t, h2)
+			srv, pool, got := blindBlockingServer(t, h2)
 			cfg := blindConfig()
 			cfg.Timeout = 400 * time.Millisecond
 			s := blindSender(t, cfg, whatsapp.WithBaseURL(srv.URL), whatsapp.WithRootCAs(pool))
 			_, err := blindSend(t, s, context.Background(), blindTemplate())
+			blindReached(t, got)
 			blindExpectMaybeSent(t, err)
 		})
 	}
@@ -1578,6 +1580,17 @@ func TestBlindAfterHeadersIsMaybeSent(t *testing.T) {
 				t.Errorf("fault keeps net/http's text: %v", err)
 			}
 		})
+	}
+}
+
+// blindReached fails the test as a harness problem when the fake never got the request, so a slow
+// machine is not reported as a broken contract.
+func blindReached(t *testing.T, got <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-got:
+	default:
+		t.Fatalf("harness: the fake never received the request within the 400ms limit; the stage is unproven")
 	}
 }
 
