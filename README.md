@@ -5,7 +5,7 @@
 Shared Go packages for G3deon's projects: errors, configuration, logging, HTTP, databases, IDs and
 more, written once in one style. Each package is its own Go module, so you install only what you use.
 
-[![tests](https://github.com/g3deon/pkgs/actions/workflows/ci.yml/badge.svg)](https://github.com/g3deon/pkgs/actions/workflows/ci.yml) [![Go version](https://img.shields.io/github/go-mod/go-version/g3deon/pkgs?filename=fault%2Fgo.mod)](fault/go.mod) [![Last commit](https://img.shields.io/github/last-commit/g3deon/pkgs)](https://github.com/g3deon/pkgs/commits/main) [![Stars](https://img.shields.io/github/stars/g3deon/pkgs?style=flat)](https://github.com/g3deon/pkgs/stargazers) [![Issues](https://img.shields.io/github/issues/g3deon/pkgs)](https://github.com/g3deon/pkgs/issues) [![Pull requests](https://img.shields.io/github/issues-pr/g3deon/pkgs)](https://github.com/g3deon/pkgs/pulls) [![Code size](https://img.shields.io/github/languages/code-size/g3deon/pkgs)](https://github.com/g3deon/pkgs)
+[![CI](https://github.com/g3deon/pkgs/actions/workflows/ci.yml/badge.svg)](https://github.com/g3deon/pkgs/actions/workflows/ci.yml) [![Go version](https://img.shields.io/github/go-mod/go-version/g3deon/pkgs?filename=fault%2Fgo.mod)](fault/go.mod) [![Last commit](https://img.shields.io/github/last-commit/g3deon/pkgs)](https://github.com/g3deon/pkgs/commits/main) [![Stars](https://img.shields.io/github/stars/g3deon/pkgs?style=flat)](https://github.com/g3deon/pkgs/stargazers) [![Issues](https://img.shields.io/github/issues/g3deon/pkgs)](https://github.com/g3deon/pkgs/issues) [![Pull requests](https://img.shields.io/github/issues-pr/g3deon/pkgs)](https://github.com/g3deon/pkgs/pulls) [![Code size](https://img.shields.io/github/languages/code-size/g3deon/pkgs)](https://github.com/g3deon/pkgs)
 
 ## Packages
 
@@ -24,6 +24,7 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `database/postgres` | The PostgreSQL engine |
 | `telemetry` | OpenTelemetry traces, metrics and logs over OTLP, off by default |
 | `snowflake` | 64-bit time-sortable IDs, unique across nodes |
+| `password` | Argon2id password hashes, with a cap on how many run at once |
 
 ## Tests
 
@@ -34,12 +35,11 @@ One cell per test, one box per package: green passes, grey is pending, red fails
 ## Install
 
 ```sh
-go get go.g3deon.com/pkgs/fault
-go get go.g3deon.com/pkgs/httpserver
+go get go.g3deon.com/pkgs/fault@v0.1.0
+go get go.g3deon.com/pkgs/httpserver@v0.1.0
 ```
 
-> Nothing is tagged yet and `go.g3deon.com/pkgs` is not served yet, so for now use the repository
-> directly: `github.com/g3deon/pkgs`.
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); the first thirteen are at `v0.1.0` today and `password` gets its tag when it is merged.
 
 ## Usage
 

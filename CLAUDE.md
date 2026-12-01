@@ -20,8 +20,8 @@ package that ran no test (a build failure, a `TestMain` that stops) fails the re
 touching the picture; PostgreSQL's integration module needs a server and is left out. Redraw it when
 a package is added or its tests change.
 
-`.github/workflows/ci.yml` (badge "tests" in the README) runs `just check` on Linux for every push to
-`main` and every pull request; not run on GitHub yet. The README is short on purpose (founder,
+`.github/workflows/ci.yml` (badge "CI" in the README) runs `just check` on Linux for every push to
+`main` and every pull request; it passed on PR #2 and on `main` (2026-11-30). The README is short on purpose (founder,
 2026-11-30): the picture and badges, one table of packages, install, usage; the rest is in `docs/`.
 
 ## Blind tests (2026-11-30)
@@ -42,9 +42,11 @@ The first release is built, reviewed and merged (2026-11-29): `fault`, `logger`,
 engine wraps `mattn/go-sqlite3` (cgo, chosen by `tests/bench/sqlite`); `httpserver` was built on `net/http`
 and then moved to Fiber v3 (founder, 2026-11-29: Fiber in copy mode was 11.3% faster in
 `tests/bench/httpserver`; the founder chose it over `net/http`'s fewer modules, cancellation on
-disconnect and over-limit delivery; the API did not change). Ready to tag at `v0.1.0`: every published module requires its siblings at
-`v0.1.0` with no `replace`; the test modules keep theirs (2026-11-30). The repository is `github.com/g3deon/pkgs`, public (founder,
-2026-11-29), so `go get` needs no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs` (2026-11-30). It was started
+disconnect and over-limit delivery; the API did not change). The thirteen modules are tagged `<module>/v0.1.0` (2026-11-30): every package
+module requires its siblings at `v0.1.0` with no `replace`; the test modules keep theirs. The repository is `github.com/g3deon/pkgs`, public (founder,
+2026-11-29), so `go get` needs no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and
+`go get go.g3deon.com/pkgs/fault@v0.1.0` and `httpserver@v0.1.0` work from an empty module (checked
+2026-11-30). It was started
 from a conversation in the `atta` repository, whose server needs `fault`, `config`, `logger`,
 `httpserver` and `database/sqlite`.
 
@@ -58,14 +60,15 @@ the node is `SNOWFLAKE_NODE` per process in production, an exception to the thre
 still to be written in the `tools` repository's guide. The Go skills (`g3 skills` group `go`) are
 applied by designers, implementers and reviewers (founder, 2026-11-30).
 
+`password` (15) is built (2026-11-30), designed in `docs/superpowers/specs/2026-11-30-password-design.md`: Argon2id on `golang.org/x/crypto/argon2`, PHC strings, a cap on simultaneous hashes; reviewed by an Opus reviewer and blind-tested (all pass); not tagged yet. Open for the founder: `Verify` follows the parameters stored in a hash (up to 4 GiB and 64 iterations), so the cap of `MaxConcurrent` × `Memory` holds only for hashes made with the current settings; whether `Verify` needs a tighter ceiling is not decided.
+
 **How packages are built** (founder, 2026-11-29): each package gets a design and a plan (an Opus
 designer), approved by the founder, then is run by subagents with TDD: implementers on Sonnet, task
 and final reviewers on Opus, both at high effort; several packages at once when they depend only on
 what is built. Agents' scratch (ledgers, briefs, review packages) lives in `.superpowers/`, ignored.
 
-**Next:** the tags, `<module>/v0.1.0` for the thirteen modules on one commit (`fault` first, then what
-requires only `fault`, then the rest), then Atta adopts the first release; then
-the rest of the table from `ids` (14) on. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
+**Next:** Atta adopts the first release, and each package becomes `v1.0.0` once a program runs on it;
+tag `password/v0.1.0` once it is merged; then the rest of the table from `ids` (14) on. Founder decisions on the way: `autoenv` without `Export`; `fieldmask` without
 `Copy` and refusing embedded structs; cgo accepted for SQLite (fastest driver wins); sealed values are
 written by a `g3 seal` command in G3deon's tools repository. `config` and `httpserver` designs approved (2026-11-29): config reads stage and directory only from
 `APP_ENV`/`CONFIG_DIR`, plain secrets in stage files are forbidden by a written rule (not enforced in
@@ -76,7 +79,7 @@ v1); httpserver statuses come only from fault kinds, uploads are JSON.
 - **One repository, one Go module per package.** Each package has its own `go.mod` and is installed
   on its own (`go get go.g3deon.com/pkgs/fault`), so a project that imports `fault` does not inherit
   Fiber, OpenTelemetry, AWS, Redis or RabbitMQ in its `go.sum`.
-- **Import paths** `go.g3deon.com/pkgs/<package>`; the repository is meant to be
+- **Import paths** `go.g3deon.com/pkgs/<package>`; the repository is
   `github.com/g3deon/pkgs`. `go.g3deon.com` already serves one repository per path
   (`go.g3deon.com/autoenv` → `github.com/g3deon/autoenv`); the `go-imports` Worker answers every path
   under `/pkgs` with `github.com/g3deon/pkgs` (2026-11-30).
@@ -154,7 +157,7 @@ In the order proposed for building (a package comes after those it imports); the
 | 12 | `database/postgres` | The PostgreSQL engine | pgx v5 |
 | 13 | `snowflake` | 64-bit time-sortable IDs, unique across nodes | standard library, `bwmarrin/snowflake` |
 | 14 | `ids` | IDs that arrive as text: lists, caps, validation | standard library |
-| 15 | `password` | Argon2id password hashes (RFC 9106, second recommended parameters) | `golang.org/x/crypto` |
+| 15 | `password` | Argon2id password hashes (OWASP's minimum profile by default, 19 MiB; a cap on simultaneous hashes; RFC 9106's profiles by configuration) | `golang.org/x/crypto` |
 | 16 | `kvstore` (+ `redis`) | Short-lived shared values: revocations, counters, markers; every value expires. Redis or Valkey | `valkey-go`, `rueidis`, `go-redis` v9 |
 | 17 | `messaging` (+ `rabbitmq`) | Publishing and consuming events with retries and a dead-letter queue, whatever the broker | `amqp091-go` |
 | 18 | `objectstore` (+ `s3`, `local`) | Bytes under a key: any S3-compatible store, a local directory, memory | AWS SDK v2, `minio-go` |
