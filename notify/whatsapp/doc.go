@@ -55,7 +55,9 @@
 //     missing)
 //   - 4, 80007, 130429, 131048 and 131056: ErrRateLimited (app, account, throughput, spam-rate or
 //     per-recipient limits)
-//   - 131000, 131016 and 131057: ErrUnavailable (unknown failure, service down, maintenance)
+//   - 2, 133004, 131000, 131016 and 131057: ErrUnavailable (downtime or overload, server or service
+//     temporarily unavailable, unknown failure to retry, maintenance; each is temporary on Meta's
+//     page)
 //   - 131021 and 131026: ErrRecipientRefused (the recipient is the sender, or cannot receive it)
 //   - any other code: ErrRejected (parameters, template, account or policy)
 //
@@ -67,14 +69,21 @@
 //
 // No answer. The pair stage tells how far the request got:
 //
-//   - stage=request, before the request was fully written (connecting, TLS, writing): ErrCanceled or
-//     ErrTimeout when the context ended (they wrap its error), ErrTLS with reason "certificate" or
-//     "handshake", ErrTimeout for a timer of the connection's own, and ErrUnavailable otherwise
-//     (they wrap the connection's error).
-//   - stage=response, after it was written: ErrMaybeSent, whatever stopped the wait (a timeout, a
-//     cancellation or a dropped connection). Meta may have the message, so it is never ErrTimeout,
-//     ErrCanceled or ErrUnavailable, and a caller retries it only when a second message is harmless.
-//     A 2xx whose body breaks off is the same: the message was accepted and its ID is lost.
+//   - stage=request, before any byte of the request's headers was written (connecting, TLS):
+//     ErrCanceled or ErrTimeout when the context ended (they wrap its error), ErrTLS with reason
+//     "certificate" or "handshake", ErrTimeout for a timer of the connection's own, and ErrUnavailable
+//     with reason "connection failed" otherwise.
+//   - stage=response, once the headers were written: ErrMaybeSent, whatever stopped the wait (a
+//     timeout, a cancellation or a dropped connection). Meta may have the message, since under HTTP/2
+//     the body can reach it after the call returned, so it is never ErrTimeout, ErrCanceled or
+//     ErrUnavailable, and a caller retries it only when a second message is harmless. A 2xx whose
+//     body breaks off is the same: the message was accepted and its ID is lost.
+//
+// What a fault wraps is a closed list: the context's errors, a failed dial, a TLS alert, x509 and TLS
+// errors, a system error number and the end of a stream. Anything else net/http reports (its text can
+// quote what the server wrote) is dropped, and the fault says reason "connection broken" or
+// "connection failed" instead. The dial and the TLS handshake are bounded by Timeout too, so a
+// stalled handshake leaves no goroutine or socket behind after ErrTimeout.
 //
 // A context that had ended before the call gives ErrCanceled or ErrTimeout with no stage, and
 // nothing is dialed.

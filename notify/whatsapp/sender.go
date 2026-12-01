@@ -72,7 +72,7 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 	}
 	bearer := "Bearer " + s.token
 	return &Sender{
-		client:        newClient(o.rootCAs),
+		client:        newClient(o.rootCAs, s.timeout),
 		endpoint:      s.baseURL + "/" + s.apiVersion + "/" + s.phoneNumberID + "/messages",
 		timeout:       s.timeout,
 		baseURL:       s.baseURL,
@@ -84,14 +84,18 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 
 // newClient is net/http's default client with three differences: TLS 1.2 or later with the given
 // roots, no redirects (a redirect would carry the token to whatever host Location names, so the 3xx
-// comes back as the answer), and no timer of its own on the dial or the handshake. The send's
-// context is the only clock: a transport timer shorter than Config.Timeout would end a stalled
-// handshake as a transport error instead of the ErrTimeout the caller asked for.
-func newClient(roots *x509.CertPool) *http.Client {
+// comes back as the answer), and the dial and the handshake bounded by timeout, Config.Timeout.
+//
+// The bounds are there because net/http runs the dial and the handshake on a context cut loose from
+// the request: when the send's context ends, a stalled handshake would go on, holding a goroutine
+// and a socket. The send's own context starts first, so it still ends first and the result is
+// ErrTimeout, not a transport error.
+func newClient(roots *x509.CertPool, timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:           (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   timeout,
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          100,
 			IdleConnTimeout:       90 * time.Second,
@@ -125,14 +129,13 @@ func (s *Sender) SendTemplate(ctx context.Context, msg notify.Template) (notify.
 
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	// wrote is true once the whole request is on the wire: from then on Meta may have the message.
-	var wrote atomic.Bool
+	// sent is true once the request's headers are written: from then on Meta may have the message.
+	// It is the headers and not the whole request because under HTTP/2 RoundTrip can return when the
+	// context ends while the writer goroutine still delivers the last DATA frame, so a failure with no
+	// answer cannot prove the body stayed behind.
+	var sent atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				wrote.Store(true)
-			}
-		},
+		WroteHeaders: func() { sent.Store(true) },
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -144,7 +147,7 @@ func (s *Sender) SendTemplate(ctx context.Context, msg notify.Template) (notify.
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return notify.Receipt{}, transportFault(ctx, err, wrote.Load())
+		return notify.Receipt{}, transportFault(ctx, err, sent.Load())
 	}
 	defer resp.Body.Close()
 	return s.answer(ctx, resp)
@@ -175,10 +178,7 @@ func (s *Sender) answer(ctx context.Context, resp *http.Response) (notify.Receip
 	switch {
 	case readErr != nil:
 		// Meta accepted the message and the answer broke off: the ID is lost, the message is not.
-		if cerr := ctx.Err(); cerr != nil {
-			readErr = cerr
-		}
-		return notify.Receipt{}, fault.Wrap(readErr, notify.ErrMaybeSent, "stage", "response")
+		return notify.Receipt{}, maybeSent(ctx, readErr)
 	case tooLarge:
 		return notify.Receipt{}, fault.New(notify.ErrProtocol, "status", status, "reason", "response too large")
 	}

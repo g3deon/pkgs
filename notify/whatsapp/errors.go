@@ -6,9 +6,13 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
+	"time"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
@@ -26,7 +30,9 @@ var metaCodes = map[int]fault.Code{
 	// App, account, throughput, spam-rate or per-recipient limits.
 	4: notify.ErrRateLimited, 80007: notify.ErrRateLimited, 130429: notify.ErrRateLimited,
 	131048: notify.ErrRateLimited, 131056: notify.ErrRateLimited,
-	// An unknown failure, the service unavailable, or the account in maintenance.
+	// Downtime or overload, an unknown failure to retry, a service or the server temporarily
+	// unavailable, or the account in maintenance: Meta's page calls each of them temporary.
+	2: notify.ErrUnavailable, 133004: notify.ErrUnavailable,
 	131000: notify.ErrUnavailable, 131016: notify.ErrUnavailable, 131057: notify.ErrUnavailable,
 	// The recipient is the sender, or cannot receive the message.
 	131021: notify.ErrRecipientRefused, 131026: notify.ErrRecipientRefused,
@@ -106,59 +112,157 @@ func fbtraceSafe(id string) bool {
 }
 
 // transportFault is the fault of a request that got no answer. ctx is the send's own context, whose
-// error says whether the caller canceled or a deadline passed; wrote is whether the request was
-// fully written, which decides whether Meta may have it.
+// error says whether the caller canceled or a deadline passed; sent is whether the request's headers
+// were written, which decides whether Meta may have it.
 //
-// The *url.Error is never wrapped, as its text holds the endpoint and so the phone number ID: only
-// the error inside it is.
-func transportFault(ctx context.Context, err error, wrote bool) error {
+// Nothing of net/http's error is kept but what knownCause lets through: its text can quote the
+// endpoint (and so the phone number ID) or bytes the server wrote, such as a malformed status line
+// or an HTTP/2 GOAWAY's debug data. The *url.Error is never wrapped, as its text holds the endpoint.
+func transportFault(ctx context.Context, err error, sent bool) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	if wrote {
+	if sent {
 		// Meta may have the message: whatever stopped the wait, the outcome is unknown.
-		if cerr := ctx.Err(); cerr != nil {
-			err = cerr
-		}
-		return fault.Wrap(err, notify.ErrMaybeSent, "stage", "response")
+		return maybeSent(ctx, err)
 	}
-	if cerr := ctx.Err(); cerr != nil {
+	if cerr := ctxEnd(ctx); cerr != nil {
 		return ended(cerr, "stage", "request")
 	}
-	if reason, ok := tlsReason(err); ok {
-		return fault.Wrap(err, notify.ErrTLS, "stage", "request", "reason", reason)
+	if reason, cause, ok := tlsReason(err); ok {
+		return wrapOrNew(cause, notify.ErrTLS, "stage", "request", "reason", reason)
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		// A timer of the connection's own, not the context's.
-		return fault.Wrap(err, notify.ErrTimeout, "stage", "request")
+		// A timer of the connection's own (the dial's or the handshake's), not the context's.
+		return wrapOrNew(knownCause(err), notify.ErrTimeout, "stage", "request")
 	}
-	return fault.Wrap(err, notify.ErrUnavailable, "stage", "request")
+	return wrapOrNew(knownCause(err), notify.ErrUnavailable, "stage", "request", "reason", "connection failed")
 }
 
-// tlsReason says whether err is the TLS layer refusing the connection: the server's certificate
-// ("certificate") or the handshake itself ("handshake"), which includes a server that does not speak
-// TLS at all.
-func tlsReason(err error) (string, bool) {
+// ctxEnd is ctx.Err(), or DeadlineExceeded when the deadline has passed but the context's own timer
+// has not run yet. The transport's timers (Config.Timeout, started after the context's) can report
+// first, and a timeout the caller asked for must not become a transport error for that.
+func ctxEnd(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// maybeSent is ErrMaybeSent at stage response. It wraps the context's error when the context ended
+// (the usual reason the wait stopped), else the connection's error when knownCause lets it through,
+// else nothing and the reason "connection broken".
+func maybeSent(ctx context.Context, err error) error {
+	cause := ctxEnd(ctx)
+	if cause == nil {
+		cause = knownCause(err)
+	}
+	if cause == nil {
+		return fault.New(notify.ErrMaybeSent, "stage", "response", "reason", "connection broken")
+	}
+	return fault.Wrap(cause, notify.ErrMaybeSent, "stage", "response")
+}
+
+// wrapOrNew is fault.Wrap, except that no cause makes a fault with no cause (Wrap of nil is nil).
+func wrapOrNew(cause error, code fault.Code, args ...any) error {
+	if cause == nil {
+		return fault.New(code, args...)
+	}
+	return fault.Wrap(cause, code, args...)
+}
+
+// knownCause is the part of err that is safe to keep, or nil. It is a closed list, because
+// net/http's errors quote what the server sent: the context's errors, a failed dial (its text is
+// the local address and the system's reason), an alert the server sent, a TLS or x509 error, a
+// system error number and the end of a stream. Each is returned itself, never the error around it.
+func knownCause(err error) error {
+	var (
+		op    *net.OpError
+		errno syscall.Errno
+	)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.As(err, &op) && (op.Op == "dial" || op.Op == remoteError):
+		return op
+	case certificateCause(err) != nil:
+		return certificateCause(err)
+	case recordCause(err) != nil:
+		return recordCause(err)
+	case errors.As(err, &errno):
+		return errno
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return io.ErrUnexpectedEOF
+	case errors.Is(err, io.EOF):
+		return io.EOF
+	}
+	return nil
+}
+
+// remoteError is the Op of the *net.OpError crypto/tls returns for an alert the server sent.
+const remoteError = "remote error"
+
+// certificateCause is the x509 error in err about the server's certificate, or nil.
+func certificateCause(err error) error {
 	var (
 		verify  *tls.CertificateVerificationError
 		unknown x509.UnknownAuthorityError
 		invalid x509.CertificateInvalidError
 		host    x509.HostnameError
-		alert   tls.AlertError
-		record  tls.RecordHeaderError
 	)
 	switch {
-	case errors.As(err, &verify), errors.As(err, &unknown), errors.As(err, &invalid), errors.As(err, &host):
-		return "certificate", true
-	case errors.As(err, &alert), errors.As(err, &record):
-		return "handshake", true
-	case strings.HasPrefix(err.Error(), "tls: "), strings.HasPrefix(err.Error(), "remote error: tls: "),
-		// net/http's own text, for a plain HTTP server where https was configured: the TLS layer sent
-		// a hello and got a clear answer.
-		err.Error() == "http: server gave HTTP response to HTTPS client":
-		return "handshake", true
+	case errors.As(err, &verify):
+		return verify
+	case errors.As(err, &unknown):
+		return unknown
+	case errors.As(err, &invalid):
+		return invalid
+	case errors.As(err, &host):
+		return host
 	}
-	return "", false
+	return nil
+}
+
+// recordCause is the *tls.RecordHeaderError in err, which says the server did not speak TLS, or nil.
+func recordCause(err error) error {
+	var record tls.RecordHeaderError
+	if errors.As(err, &record) {
+		return record
+	}
+	return nil
+}
+
+// tlsReason says whether err is the TLS layer refusing the connection: the server's certificate
+// ("certificate") or the handshake itself ("handshake"), which includes a server that does not speak
+// TLS at all, and the error to keep, if any.
+func tlsReason(err error) (reason string, cause error, ok bool) {
+	if c := certificateCause(err); c != nil {
+		return "certificate", c, true
+	}
+	if c := recordCause(err); c != nil {
+		return "handshake", c, true
+	}
+	var op *net.OpError
+	switch {
+	case errors.As(err, &op) && op.Op == remoteError:
+		// An alert from the server, as for a version or a cipher it does not accept.
+		return "handshake", op, true
+	case errors.Is(err, http.ErrSchemeMismatch):
+		// A plain HTTP server where https was configured: the TLS layer sent a hello and got a clear
+		// answer.
+		return "handshake", http.ErrSchemeMismatch, true
+	case strings.HasPrefix(err.Error(), "tls: "):
+		// Last resort: crypto/tls has handshake errors that are plain text ("tls: server selected
+		// unsupported protocol version"). Nothing is kept, as the text is not under this package's
+		// control.
+		return "handshake", nil, true
+	}
+	return "", nil, false
 }

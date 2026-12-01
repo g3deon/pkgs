@@ -355,8 +355,10 @@ The value is never in the fault.
    handed over, but before the provider answered, is `ErrMaybeSent`, never `ErrTimeout`,
    `ErrCanceled` or `ErrUnavailable`.
    - For email, "handed over" means after the final dot of `DATA`: stage `dataEnd`.
-   - For WhatsApp, it means after the request was fully written, as `httptrace`'s `WroteRequest`
-     reports: stage `response`.
+   - For WhatsApp, it means once the request's headers were written, as `httptrace`'s `WroteHeaders`
+     reports: stage `response`. It is the headers and not `WroteRequest` because HTTP/2 can deliver
+     the body after `RoundTrip` returned on a context that ended, so a failure with no answer cannot
+     prove the body stayed behind.
    - A caller that retries `ErrMaybeSent` may send twice, for example a second sign-in code. A
      distinct code makes the difference testable with `fault.Is`; pairs are not readable from code.
 5. No retries.
@@ -541,7 +543,15 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
 - TLS 1.2 or later, `RootCAs` from the option or the system's;
 - the proxy from the standard variables, as `net/http`'s default transport does;
 - redirects are not followed (`CheckRedirect` returns `http.ErrUseLastResponse`), so a redirect
-  never carries the token to another host. A `3xx` is `ErrProtocol`, reason `redirect`.
+  never carries the token to another host. A `3xx` is `ErrProtocol`, reason `redirect`;
+- the dial and the TLS handshake are bounded by `Config.Timeout` (`Dialer.Timeout`,
+  `TLSHandshakeTimeout`): `net/http` runs them on a context cut loose from the request, so without
+  the bound a stalled handshake would keep a goroutine and a socket after `ErrTimeout`. The send's
+  context starts first, so it still ends first;
+- what a no-answer fault wraps is a closed list (the context's errors, a dial `*net.OpError`, a TLS
+  alert, TLS and x509 errors, `syscall.Errno`, the end of a stream). Anything else from `net/http`
+  can quote what the server wrote, so it is dropped: reason `connection broken` (`ErrMaybeSent`) or
+  `connection failed` (`ErrUnavailable`).
 
 **Response.**
 - At most 64 KiB is read (`io.LimitReader`).
@@ -551,8 +561,8 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
 - `contacts` (which echoes the phone number) is never read into anything.
 - A `2xx` means Meta accepted the message, not that it was delivered. Failures after acceptance
   arrive by webhook and are outside this package.
-- **Stages** (the pair `stage`): `request` (before the request is fully written: connecting, TLS,
-  writing) and `response` (after it). A failure at `request` is `ErrTimeout`, `ErrCanceled`,
+- **Stages** (the pair `stage`): `request` (before any header byte left: connecting, TLS) and
+  `response` (once the headers were written; see the note on outcome unknown). A failure at `request` is `ErrTimeout`, `ErrCanceled`,
   `ErrUnavailable` or `ErrTLS`. A failure at `response` with no answer is `ErrMaybeSent`. An answer
   (any status) carries `status` and no `stage`.
 
@@ -574,7 +584,7 @@ support.
 | `0`, `190` | Token invalid or expired | `ErrUnauthorized` |
 | `3`, `10`, `200`–`299`, `131005` | Permission missing | `ErrUnauthorized` |
 | `4`, `80007`, `130429`, `131048`, `131056` | App, account, throughput, spam-rate or per-recipient limit | `ErrRateLimited` |
-| `131000`, `131016`, `131057` | Unknown failure, service unavailable, account in maintenance | `ErrUnavailable` |
+| `2`, `133004`, `131000`, `131016`, `131057` | Temporary downtime or overload, server temporarily unavailable, unknown failure ("Try again"), service temporarily unavailable, account in maintenance | `ErrUnavailable` |
 | `131021`, `131026` | Recipient is the sender, or the message cannot be delivered to the recipient | `ErrRecipientRefused` |
 | Anything else (`100`, `131008`, `131009`, `132000`, `132001`, `132012`, `132015`, `132016`, `368`, `131031`, `131042`, `133010`, `130472`…) | Parameters, template, account or policy | `ErrRejected` |
 
@@ -600,7 +610,10 @@ support.
   - "handle by code";
   - no HTTP status documented per Cloud API code;
   - the meanings in the table, read as paraphrases;
-  - `131030` is not on the page, so it is not mapped by name.
+  - `131030` is not on the page, so it is not mapped by name;
+  - `2` ("Temporary due to downtime or due to being overloaded") and `133004` ("Server is temporarily
+    unavailable") are temporary, so they map to `ErrUnavailable` (read 2026-12-01 by the driver's
+    fixer; the page lists no titles for them).
 
 ## Faults
 

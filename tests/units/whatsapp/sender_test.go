@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
-	"unsafe"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
@@ -259,27 +257,5 @@ func TestNew_BaseURLTrailingSlashes(t *testing.T) {
 				t.Errorf("request target = %q, want %q", got, want)
 			}
 		})
-	}
-}
-
-// TestSendTemplate_TransportTimersDoNotPreemptTimeout: the send's context is the only clock. A
-// transport timer shorter than Config.Timeout (net/http's default has a 10s TLS handshake limit)
-// would end a stalled handshake as a transport error before the Timeout the caller set. The
-// settings are read by reflection because a 10s test is too slow for the suite.
-func TestSendTemplate_TransportTimersDoNotPreemptTimeout(t *testing.T) {
-	t.Parallel()
-
-	s := newSender(t, newFakeGraph(t, nil), testConfig())
-	field := reflect.ValueOf(s).Elem().FieldByName("client")
-	client := *(**http.Client)(unsafe.Pointer(field.UnsafeAddr()))
-	tr, ok := client.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("transport is %T, want *http.Transport", client.Transport)
-	}
-	if tr.TLSHandshakeTimeout != 0 {
-		t.Errorf("TLSHandshakeTimeout = %s, want 0 so the context bounds the handshake", tr.TLSHandshakeTimeout)
-	}
-	if client.Timeout != 0 {
-		t.Errorf("client.Timeout = %s, want 0 so the context bounds the send", client.Timeout)
 	}
 }

@@ -3,10 +3,12 @@ package whatsapp_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -150,6 +152,10 @@ func TestSendTemplate_MetaCodes(t *testing.T) {
 		{130429, notify.ErrRateLimited},
 		{131048, notify.ErrRateLimited},
 		{131056, notify.ErrRateLimited},
+		// Meta's page: 2 "Temporary due to downtime or due to being overloaded", 133004 "Server is
+		// temporarily unavailable", 131000 "Try again", 131016 "A service is temporarily unavailable".
+		{2, notify.ErrUnavailable},
+		{133004, notify.ErrUnavailable},
 		{131000, notify.ErrUnavailable},
 		{131016, notify.ErrUnavailable},
 		{131057, notify.ErrUnavailable},
@@ -629,3 +635,201 @@ func TestSendTemplate_NoGoroutineLeak(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// startTLS starts srv, closes it when the test ends and returns its base URL and a pool that
+// trusts it, for the tests that need a server the fake cannot be (no HTTP/2, a window of its own, a
+// TLS version, a hijacked connection).
+func startTLS(t *testing.T, srv *httptest.Server) (string, *x509.CertPool) {
+	t.Helper()
+	if srv.Config.ErrorLog == nil {
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	return srv.URL, pool
+}
+
+func senderTrusting(t *testing.T, baseURL string, pool *x509.CertPool, cfg whatsapp.Config) *whatsapp.Sender {
+	t.Helper()
+	s, err := whatsapp.New(cfg, whatsapp.WithBaseURL(baseURL), whatsapp.WithRootCAs(pool))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return s
+}
+
+// bigTemplate has a body of about 160 KiB: more than the 65535 bytes of an HTTP/2 stream window, so
+// the client cannot finish writing it while the server does not read.
+func bigTemplate() notify.Template {
+	msg := validTemplate()
+	for range 40 {
+		msg.Body = append(msg.Body, notify.Parameter{Text: strings.Repeat("a", 4096)})
+	}
+	return msg
+}
+
+// TestSendTemplate_HeadersWrittenBodyStuck_MaybeSent: under HTTP/2 the writer goroutine can deliver
+// the last DATA frame after RoundTrip returned, so only "no header byte left" proves Meta has
+// nothing. Here the server's stream window is the protocol's default (no setting to race with the
+// client's first frames) and it never reads the body, so the write of the body cannot finish: WroteRequest never fires, WroteHeaders did, and the outcome is unknown.
+func TestSendTemplate_HeadersWrittenBodyStuck_MaybeSent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		cancel  bool
+	}{
+		{"the timeout", 300 * time.Millisecond, false},
+		{"the caller cancels", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var headers sync.WaitGroup
+			headers.Add(1)
+			var once sync.Once
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				once.Do(headers.Done)
+				<-r.Context().Done() // the body is never read
+			}))
+			srv.EnableHTTP2 = true
+			srv.Config.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: 65535}
+			url, pool := startTLS(t, srv)
+			cfg := testConfig()
+			if tt.timeout > 0 {
+				cfg.Timeout = tt.timeout
+			}
+			s := senderTrusting(t, url, pool, cfg)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.cancel {
+				go func() {
+					headers.Wait()
+					cancel()
+				}()
+			}
+			_, err := s.SendTemplate(ctx, bigTemplate())
+			wantFault(t, err, notify.ErrMaybeSent, "stage=response")
+			for _, c := range []fault.Code{notify.ErrTimeout, notify.ErrCanceled, notify.ErrUnavailable} {
+				if fault.Is(err, c) {
+					t.Errorf("err = %v, headers were written: it is not %v", err, c)
+				}
+			}
+			assertNoLeak(t, err)
+		})
+	}
+}
+
+// TestSendTemplate_RemoteTextNeverReachesTheFault: what a server writes where a status line was
+// expected, and a connection that dies mid-answer, are not quoted: net/http's errors for them
+// carry the bytes.
+func TestSendTemplate_RemoteTextNeverReachesTheFault(t *testing.T) {
+	t.Parallel()
+
+	garbage := map[string]string{
+		"a status code that is not a number": "HTTP/1.1 " + leakToken + " " + leakPhone + "\r\n\r\n",
+		"no HTTP version":                    leakToken + " " + leakPhone + "\r\n\r\n",
+		"a bad header line":                  "HTTP/1.1 200 OK\r\n" + leakToken + "\r\n\r\n",
+		"a body that stops short":            "HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\n" + leakToken,
+		"a chunk size that is not hex":       "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + leakToken + "\r\n",
+	}
+	for name, raw := range garbage {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				conn, buf, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				buf.WriteString(raw)
+				buf.Flush()
+			}))
+			url, pool := startTLS(t, srv) // HTTP/1.1 only: a hijack needs it
+			s := senderTrusting(t, url, pool, testConfig())
+
+			_, err := s.SendTemplate(context.Background(), validTemplate())
+			wantFault(t, err, notify.ErrMaybeSent, "stage=response")
+			assertNoLeak(t, err, "malformed", "HTTP/1.1")
+		})
+	}
+}
+
+// TestSendTemplate_StalledHandshakeLeavesNoGoroutine: net/http runs the dial and the handshake on a
+// context cut loose from the request, so a handshake that never completes would keep a goroutine and
+// a socket after SendTemplate returned ErrTimeout, unless the transport has its own timer. The
+// listener stays open while the goroutines are counted. Not parallel: NumGoroutine is global.
+func TestSendTemplate_StalledHandshakeLeavesNoGoroutine(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	cfg := testConfig()
+	cfg.Timeout = timeout
+	s := senderAt(t, silentListener(t), cfg)
+
+	runtime.GC()
+	before := runtime.NumGoroutine()
+	for range 3 {
+		_, err := s.SendTemplate(context.Background(), validTemplate())
+		wantFault(t, err, notify.ErrTimeout, "stage=request")
+	}
+
+	deadline := time.Now().Add(timeout + 2*time.Second)
+	for {
+		runtime.GC()
+		after := runtime.NumGoroutine()
+		if after <= before {
+			return
+		}
+		if time.Now().After(deadline) {
+			buf := make([]byte, 1<<16)
+			t.Fatalf("goroutines: %d before, %d after, with the listener still open:\n%s", before, after, buf[:runtime.Stack(buf, true)])
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestSendTemplate_TLS11Server: a server that speaks TLS 1.1 at most is refused, which proves the
+// floor of TLS 1.2. The server's own log says why it failed, so the test cannot pass for another
+// reason.
+func TestSendTemplate_TLS11Server(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu     sync.Mutex
+		logged bytes.Buffer
+	)
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}
+	srv.Config.ErrorLog = log.New(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return logged.Write(p)
+	}), "", 0)
+	url, pool := startTLS(t, srv)
+	s := senderTrusting(t, url, pool, testConfig())
+
+	_, err := s.SendTemplate(context.Background(), validTemplate())
+	wantFault(t, err, notify.ErrTLS, "stage=request", "reason=handshake")
+	assertNoLeak(t, err)
+
+	// The server logs its side after the client has the alert, so wait for it.
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		mu.Lock()
+		got := logged.String()
+		mu.Unlock()
+		if strings.Contains(got, "unsupported versions") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server's log = %q, want it to say the client offered only unsupported versions", got)
+		}
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
