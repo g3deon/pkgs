@@ -66,6 +66,7 @@ func longHandlers(cfg *messaging.Config) { cfg.HandlerTimeout = 30 * time.Second
 var subtests = []subtest{
 	{name: "RoundTrip", run: testRoundTrip},
 	{name: "GeneratedID", run: testGeneratedID},
+	{name: "PublishIgnoresAttempt", run: testPublishIgnoresAttempt},
 	{name: "FanOut", run: testFanOut},
 	{name: "OnlySubscribedTopics", run: testOnlySubscribedTopics},
 	{name: "PublishWithoutSubscriber", run: testPublishWithoutSubscriber},
@@ -117,6 +118,19 @@ func testGeneratedID(c *conf) {
 
 	if id := p.snapshot()[0].msg.ID; !isLowerHex(id, 32) {
 		c.t.Errorf("generated ID = %q, want 32 lowercase hex characters", id)
+	}
+}
+
+func testPublishIgnoresAttempt(c *conf) {
+	queue, topic := c.n.queue("attempt"), c.n.topic("creat")
+	var p probe
+	c.subscribe(queue, []string{topic}, p.handler(nil))
+
+	c.publish(messaging.Message{ID: "id-1", Topic: topic, Attempt: 7})
+	eventually(c.t, "the message to be handled", func() bool { return p.count() >= 1 })
+
+	if got := p.snapshot()[0].msg.Attempt; got != 1 {
+		c.t.Errorf("handler saw attempt %d for a message published with attempt 7, want 1", got)
 	}
 }
 

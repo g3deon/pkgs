@@ -57,6 +57,7 @@
 //
 //   - RoundTrip: the handler sees the published ID, topic, body and header, and Attempt 1.
 //   - GeneratedID: a message published without an ID arrives with 32 lowercase hex characters.
+//   - PublishIgnoresAttempt: a message published with Attempt 7 reaches the handler with Attempt 1.
 //   - FanOut: two queues on one topic each get the message once.
 //   - OnlySubscribedTopics: a queue gets only the topics it subscribed to.
 //   - PublishWithoutSubscriber: Publish to a topic nobody subscribed to returns nil.

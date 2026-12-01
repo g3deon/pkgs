@@ -17,8 +17,11 @@ const (
 
 // JSON adapts a handler of T: the body is decoded into a T first, and a body that does not decode is
 // Permanent(ErrDecode), since the same bytes will never decode later. Unknown fields are accepted,
-// because events grow by adding fields. The decode fault names the topic, the type and the reason
-// (Malformed JSON or Wrong type, with the field's path for the latter), and never quotes the payload.
+// because events grow by adding fields. The decode fault names the topic, the type and the reason, and
+// never quotes the payload. The reason "Wrong type" is a value of a type the Go type cannot hold, with
+// the pair "field", the path of struct field names (never a map key or a slice index, which are
+// payload); "Malformed JSON" is every other decode error, such as a syntax error, truncated input or an
+// empty body.
 func JSON[T any](h func(ctx context.Context, msg Message, v T) error) Handler {
 	typeName := reflect.TypeFor[T]().String()
 	return func(ctx context.Context, msg Message) error {

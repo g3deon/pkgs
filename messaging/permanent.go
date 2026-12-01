@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"errors"
+	"log/slog"
 
 	"go.g3deon.com/pkgs/fault"
 )
@@ -12,6 +13,15 @@ type permanentError struct{ err error }
 
 func (p permanentError) Error() string { return p.err.Error() }
 func (p permanentError) Unwrap() error { return p.err }
+
+// LogValue keeps a log line the same with or without the mark: a fault logs its code and pairs as
+// fields, any other error as its text.
+func (p permanentError) LogValue() slog.Value {
+	if v, ok := p.err.(slog.LogValuer); ok {
+		return v.LogValue()
+	}
+	return slog.StringValue(p.err.Error())
+}
 
 // Permanent marks err as one no retry can fix: the message goes straight to the dead-letter queue. It
 // unwraps to err, so fault.Is, fault.CodeOf and errors.Is see through it; Permanent(nil) is nil.

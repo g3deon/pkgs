@@ -1,8 +1,11 @@
 package messaging_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"maps"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -382,5 +385,245 @@ func TestPermanent(t *testing.T) {
 	}
 	if code := fault.CodeOf(got); code != errTest {
 		t.Errorf("fault.CodeOf() = %v, want %v", code, errTest)
+	}
+}
+
+// errWrapper is a retryable code a use case wraps its failures in.
+var errWrapper = fault.Define(30802, fault.Unavailable, "Test wrapper")
+
+// A handler works on its own copy of the headers: whatever it edits before failing never reaches the
+// message that is sent on, and never the caller's map.
+func TestProcess_HandlerEditsStayWithTheHandler(t *testing.T) {
+	t.Parallel()
+	cfg := processConfig(t)
+	tests := []struct {
+		name        string
+		giveAttempt int
+		wantAction  messaging.Action
+	}{
+		{"retry", 1, messaging.Retry},
+		{"dead letter", 3, messaging.DeadLetter},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sub := messaging.Subscription{
+				Queue: "orders.markPaid",
+				Handler: func(_ context.Context, msg messaging.Message) error {
+					msg.Headers["x-correlation-id"] = "edited"
+					msg.Headers["x-added"] = "v"
+					delete(msg.Headers, "x-missing")
+					return failure
+				},
+			}
+			msg := deliveredMessage(tt.giveAttempt)
+			msg.Headers["x-missing"] = "kept"
+
+			out := messaging.Process(context.Background(), cfg, sub, msg)
+
+			if out.Action != tt.wantAction {
+				t.Fatalf("Action = %v, want %v", out.Action, tt.wantAction)
+			}
+			if got := out.Message.Headers["x-correlation-id"]; got != "corr-1" {
+				t.Errorf("x-correlation-id = %q, want the delivered %q", got, "corr-1")
+			}
+			if got := out.Message.Headers["x-missing"]; got != "kept" {
+				t.Errorf("x-missing = %q, want the delivered %q", got, "kept")
+			}
+			if _, ok := out.Message.Headers["x-added"]; ok {
+				t.Error("the handler's added header reached the outcome")
+			}
+			if got := msg.Headers["x-correlation-id"]; got != "corr-1" {
+				t.Errorf("the caller's x-correlation-id = %q, want it untouched", got)
+			}
+			if _, ok := msg.Headers["x-added"]; ok {
+				t.Error("the handler's added header reached the caller's map")
+			}
+		})
+	}
+}
+
+// A message that comes back from the dead-letter queue, or from a foreign producer, may already carry
+// dead-letter headers: a retry must not send them on as if it were dead, and a dead letter overwrites
+// them with its own.
+func TestProcess_StaleDeadLetterHeaders(t *testing.T) {
+	t.Parallel()
+	cfg := processConfig(t)
+	stale := map[string]string{
+		"x-correlation-id":     "corr-1",
+		messaging.HeaderReason: "exhausted",
+		messaging.HeaderError:  "99999",
+		messaging.HeaderQueue:  "other.queue",
+	}
+	tests := []struct {
+		name        string
+		giveAttempt int
+		giveErr     error
+		wantAction  messaging.Action
+		wantReason  string
+		wantError   string
+	}{
+		{"retry drops them", 1, failure, messaging.Retry, "", ""},
+		{"exhausted overwrites them", 3, failure, messaging.DeadLetter, "exhausted", "30801"},
+		{"permanent overwrites them", 1, messaging.Permanent(failure), messaging.DeadLetter, "permanent", "30801"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sub := messaging.Subscription{Queue: "orders.markPaid", Handler: failWith(tt.giveErr)}
+			msg := deliveredMessage(tt.giveAttempt)
+			msg.Headers = maps.Clone(stale)
+
+			out := messaging.Process(context.Background(), cfg, sub, msg)
+
+			if out.Action != tt.wantAction {
+				t.Fatalf("Action = %v, want %v", out.Action, tt.wantAction)
+			}
+			got := out.Message.Headers
+			if got["x-correlation-id"] != "corr-1" {
+				t.Errorf("x-correlation-id = %q, want the caller's header kept", got["x-correlation-id"])
+			}
+			if tt.wantAction == messaging.Retry {
+				for _, key := range []string{messaging.HeaderReason, messaging.HeaderError, messaging.HeaderQueue} {
+					if v, ok := got[key]; ok {
+						t.Errorf("a retry carries %s = %q, want none", key, v)
+					}
+				}
+				if !maps.Equal(msg.Headers, stale) {
+					t.Errorf("the caller's headers = %v, want them untouched", msg.Headers)
+				}
+				return
+			}
+			if got[messaging.HeaderReason] != tt.wantReason || got[messaging.HeaderError] != tt.wantError || got[messaging.HeaderQueue] != sub.Queue {
+				t.Errorf("dead-letter headers = %v, want reason %q, error %q, queue %q", got, tt.wantReason, tt.wantError, sub.Queue)
+			}
+		})
+	}
+}
+
+// A failure that comes back after the handler's deadline keeps what it was: marking it as a timeout
+// would turn a permanent failure into a retry and a panic into a timeout.
+func TestProcess_LateFailuresKeepTheirMeaning(t *testing.T) {
+	t.Parallel()
+	cfg := processConfig(t)
+	cfg.HandlerTimeout = 10 * time.Millisecond
+	late := func(f func() error) messaging.Handler {
+		return func(ctx context.Context, _ messaging.Message) error {
+			<-ctx.Done()
+			return f()
+		}
+	}
+	tests := []struct {
+		name            string
+		give            messaging.Handler
+		giveAttempt     int
+		wantAction      messaging.Action
+		wantCode        fault.Code
+		wantReason      string
+		wantErrorHeader string
+	}{
+		{
+			"late permanent", late(func() error { return messaging.Permanent(failure) }), 1,
+			messaging.DeadLetter, errTest, "permanent", "30801",
+		},
+		{
+			"late invalid argument", late(func() error { return fault.New(fault.InvalidArgument) }), 1,
+			messaging.DeadLetter, fault.InvalidArgument, "permanent", "2",
+		},
+		{
+			"late decode failure", late(func() error { return messaging.Permanent(fault.New(messaging.ErrDecode)) }), 1,
+			messaging.DeadLetter, messaging.ErrDecode, "permanent", "90812",
+		},
+		{
+			"late panic retried", func(ctx context.Context, _ messaging.Message) error { <-ctx.Done(); panic("late") }, 1,
+			messaging.Retry, messaging.ErrPanic, "", "",
+		},
+		{
+			"late panic on the last attempt", func(ctx context.Context, _ messaging.Message) error { <-ctx.Done(); panic("late") }, 3,
+			messaging.DeadLetter, messaging.ErrPanic, "exhausted", "90810",
+		},
+		{
+			"late plain failure is still a timeout", late(func() error { return failure }), 3,
+			messaging.DeadLetter, messaging.ErrHandlerTimeout, "exhausted", "90811",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sub := messaging.Subscription{Queue: "orders.markPaid", Handler: tt.give}
+
+			out := messaging.Process(context.Background(), cfg, sub, deliveredMessage(tt.giveAttempt))
+
+			if out.Action != tt.wantAction {
+				t.Fatalf("Action = %v, want %v (Err = %v)", out.Action, tt.wantAction, out.Err)
+			}
+			if got := fault.CodeOf(out.Err); got != tt.wantCode {
+				t.Errorf("code of Err = %v, want %v", got, tt.wantCode)
+			}
+			if tt.wantAction == messaging.Retry {
+				return
+			}
+			if got := out.Message.Headers[messaging.HeaderReason]; got != tt.wantReason {
+				t.Errorf("%s = %q, want %q", messaging.HeaderReason, got, tt.wantReason)
+			}
+			if got := out.Message.Headers[messaging.HeaderError]; got != tt.wantErrorHeader {
+				t.Errorf("%s = %q, want %q", messaging.HeaderError, got, tt.wantErrorHeader)
+			}
+		})
+	}
+}
+
+// Permanent is a mark, not a new error: a use case that wraps it in a fault of its own still asked
+// for the dead-letter queue, and the dead letter names the outermost code.
+func TestProcess_PermanentInsideAnotherFault(t *testing.T) {
+	t.Parallel()
+	cfg := processConfig(t)
+	sub := messaging.Subscription{
+		Queue:   "orders.markPaid",
+		Handler: failWith(fault.Wrap(messaging.Permanent(failure), errWrapper, "orderID", "7")),
+	}
+
+	out := messaging.Process(context.Background(), cfg, sub, deliveredMessage(1))
+
+	if out.Action != messaging.DeadLetter {
+		t.Fatalf("Action = %v, want deadLetter (Err = %v)", out.Action, out.Err)
+	}
+	if got := out.Message.Headers[messaging.HeaderReason]; got != "permanent" {
+		t.Errorf("%s = %q, want permanent", messaging.HeaderReason, got)
+	}
+	if got := out.Message.Headers[messaging.HeaderError]; got != "30802" {
+		t.Errorf("%s = %q, want 30802, the outermost code", messaging.HeaderError, got)
+	}
+}
+
+// A log line must read the same with the mark as without it: the fault's code and pairs stay fields.
+func TestPermanent_KeepsStructuredLogs(t *testing.T) {
+	t.Parallel()
+	logOf := func(err error) string {
+		var buf bytes.Buffer
+		slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{
+			ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+				if len(groups) == 0 && (a.Key == slog.TimeKey) {
+					return slog.Attr{}
+				}
+				return a
+			},
+		})).Error("failed", "error", err)
+		return buf.String()
+	}
+	inner := fault.New(errTest, "orderID", "7")
+
+	got, want := logOf(messaging.Permanent(inner)), logOf(inner)
+
+	if got != want {
+		t.Errorf("log line = %s, want %s", got, want)
+	}
+	if !strings.Contains(got, `"code":30801`) || !strings.Contains(got, `"orderID":"7"`) {
+		t.Errorf("log line = %s, want the code and the pair as fields", got)
+	}
+
+	plain := errors.New("plain failure")
+	if got, want := logOf(messaging.Permanent(plain)), `"error":"plain failure"`; !strings.Contains(got, want) {
+		t.Errorf("log line = %s, want %s", got, want)
 	}
 }

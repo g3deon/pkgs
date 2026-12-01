@@ -141,3 +141,19 @@ func TestJSON_WrongTypeInAMapNeverQuotesTheKey(t *testing.T) {
 		t.Errorf("error = %q, want no key of the payload", err)
 	}
 }
+
+// A slice index is payload position, not a field name: the pair holds struct fields only.
+func TestJSON_WrongTypeInASliceNeverHoldsTheIndex(t *testing.T) {
+	t.Parallel()
+	type tagged struct {
+		Items []int `json:"items"`
+	}
+	handler := messaging.JSON(func(context.Context, messaging.Message, tagged) error { return nil })
+
+	err := handler(context.Background(), jsonMessage(`{"items":[1,2,"x"]}`))
+
+	requireRefusal(t, err, messaging.ErrDecode, "reason", "Wrong type", "")
+	if !strings.Contains(err.Error(), " field=items") || strings.Contains(err.Error(), "items.") || strings.Contains(err.Error(), "[") {
+		t.Errorf("error = %q, want the pair field=items and no index", err)
+	}
+}

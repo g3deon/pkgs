@@ -11,6 +11,12 @@ const (
 	maxIDBytes   = 255
 	maxBodyBytes = 1 << 20 // 1 MiB, well under RabbitMQ 4's maximum message size
 
+	// AMQP short strings, which header keys are, hold 255 bytes; amqp091-go closes the whole
+	// connection on a longer one. The header table travels in one frame, which a broker's frame size
+	// bounds, so the keys and values together are capped too.
+	maxHeaderKeyBytes = 255
+	maxHeaderBytes    = 64 << 10
+
 	headerPrefix = "x-messaging-"
 )
 
@@ -29,7 +35,7 @@ const (
 	HeaderQueue = "x-messaging-queue"
 )
 
-// The reasons of a refused message, besides those of a name.
+// The reasons of a refused message, besides those of a name. A header is also "empty" or "too long".
 const (
 	reasonNotPrintable = "not printable ASCII"
 	reasonTooLarge     = "too large"
@@ -46,9 +52,19 @@ type Message struct {
 	Attempt int               // on delivery: 1, then +1 per retry; Publish ignores it
 }
 
+// Body is read-only while a message is delivered: a delivery's Body is shared with the retry or the dead
+// letter that may follow, which saves copying up to 1 MiB per delivery. Headers is the handler's own
+// copy, so a handler may edit it, though the edits go nowhere.
+
 // PrepareMessage checks a message for publishing (ErrInvalidMessage) and gives it an ID when it has
-// none: 32 lowercase hex characters from crypto/rand. The result shares Body and Headers with msg;
-// the broker copies them. The fault names the field and the reason, never the value.
+// none: 32 lowercase hex characters from crypto/rand. It sets Attempt to 0, since the broker numbers
+// the attempts, not the caller. The result shares Body and Headers with msg; the broker copies them.
+// The fault names the field and the reason, never the value.
+//
+// A header key is 1 to 255 bytes and may not be reserved: it does not start with "x-messaging-", is not
+// "x-death" and does not start with "x-first-death-" or "x-last-death-", in any case, because the
+// broker owns those names. Keys and values together are at most 65536 bytes. When several keys are
+// refused, which key and which reason the fault reports is unspecified.
 func PrepareMessage(msg Message) (Message, error) {
 	if reason := nameReason(msg.Topic); reason != "" {
 		return Message{}, invalidMessage("Topic", reason)
@@ -61,15 +77,33 @@ func PrepareMessage(msg Message) (Message, error) {
 	if len(msg.Body) > maxBodyBytes {
 		return Message{}, invalidMessage("Body", reasonTooLarge)
 	}
-	for key := range msg.Headers {
+	headerBytes := 0
+	for key, value := range msg.Headers {
 		switch {
 		case key == "":
 			return Message{}, invalidMessage("Headers", reasonEmpty)
-		case hasPrefixFold(key, headerPrefix):
+		case reservedHeader(key):
 			return Message{}, invalidMessage("Headers", reasonReserved)
+		case len(key) > maxHeaderKeyBytes:
+			return Message{}, invalidMessage("Headers", reasonTooLong)
 		}
+		headerBytes += len(key) + len(value)
 	}
+	if headerBytes > maxHeaderBytes {
+		return Message{}, invalidMessage("Headers", reasonTooLarge)
+	}
+	msg.Attempt = 0
 	return msg, nil
+}
+
+// reservedHeader reports whether the key is one the package or the broker owns. RabbitMQ writes
+// x-death, x-first-death-* and x-last-death-* itself, and a delivery drops them, so memory refuses
+// them too and both give a handler the same headers.
+func reservedHeader(key string) bool {
+	return hasPrefixFold(key, headerPrefix) ||
+		hasPrefixFold(key, "x-first-death-") ||
+		hasPrefixFold(key, "x-last-death-") ||
+		len(key) == len("x-death") && hasPrefixFold(key, "x-death")
 }
 
 // idReason is "" for a valid ID: 1 to 255 bytes of "!" to "~". An empty ID never gets here: it is replaced.

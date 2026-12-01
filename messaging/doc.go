@@ -27,7 +27,10 @@
 // ("x-messaging-attempt", decimal text), and on a dead letter HeaderReason ("x-messaging-reason":
 // "permanent" or "exhausted"), HeaderError ("x-messaging-error": the fault code number as decimal
 // text, never the message or its pairs) and HeaderQueue ("x-messaging-queue"). A published message may
-// not set a header whose key starts with "x-messaging-", in any case.
+// not set a header whose key starts with "x-messaging-", is "x-death" or starts with "x-first-death-"
+// or "x-last-death-", in any case: RabbitMQ writes the last three itself and a delivery drops them,
+// so memory and RabbitMQ give a handler the same headers. Publish ignores Message.Attempt (the broker
+// numbers the attempts), and a delivery's is 1 or more.
 //
 // # Handlers
 //
@@ -51,7 +54,9 @@
 // have arrived yet; a use case that knows a transition can never succeed returns Permanent.
 //
 // The handler gets a context that ends after HandlerTimeout; one that returns after that deadline has
-// failed with ErrHandlerTimeout (the pair "timeout"), wrapping its own error. A handler that ignores
+// failed with ErrHandlerTimeout (the pair "timeout"), wrapping its own error, except that a late
+// Permanent or InvalidArgument failure still dead-letters as permanent with its own code, and a late
+// panic still reports ErrPanic, since those say more than "ran out of time". A handler that ignores
 // its context keeps its slot until it returns, because Process does not return before it does. A
 // panic is recovered and becomes ErrPanic (the pairs "panic" and "stack"), retried like any error; it
 // never stops the subscriber or the process. ErrPanic, ErrHandlerTimeout and ErrDecode are what a
@@ -61,15 +66,21 @@
 // A dead letter is the message as delivered, with Attempt the number of attempts made, plus
 // HeaderReason, HeaderQueue and HeaderError. HeaderError is only the number: the error's text, pairs,
 // cause and stack stay in the log, since a dead-letter queue can be read by more people than the logs.
-// A Retry's message is a copy with Attempt+1 and no dead-letter headers. Neither shares Headers or Body
-// with the delivery.
+// A Retry's message is a copy with Attempt+1 and no dead-letter headers, even when the delivery arrived
+// with some. Neither shares Headers or Body with the delivery. The handler gets its own copy of Headers,
+// so editing them changes nothing that is sent on; Body is shared with it, not copied (it can be 1 MiB),
+// and a handler must not write to it.
 //
 // JSON adapts a handler that wants a decoded payload: the body is decoded with encoding/json into a
 // new T, unknown fields are accepted, and a body that does not decode is Permanent(ErrDecode), since
 // the same bytes will never decode later. The ErrDecode fault has the pairs "topic", "type" (T's Go
-// name) and "reason": "Malformed JSON", or "Wrong type" with "field", the path encoding/json names for
-// the value (left out when the wrong type is the body itself). The decoder's own error is not wrapped,
-// because it can quote a byte of the payload.
+// name) and "reason": "Wrong type" (a value the Go type cannot hold) with "field", the path of struct
+// field names (left out when the wrong type is the body itself, and never holding a map key or a slice
+// index, which are payload), or "Malformed JSON", which covers every other decode error: a syntax
+// error, truncated input or an empty body. The decoder's own error is not wrapped, because it can
+// quote a byte of the payload. A Permanent inside another fault, such as
+// fault.Wrap(messaging.Permanent(err), code), still dead-letters as permanent, and the dead letter's
+// HeaderError is the outer fault's number.
 //
 // # Names and limits
 //
@@ -79,7 +90,9 @@
 //   - A queue may not end in the segment "dlq" nor have a segment "retry". A driver's exchange may not
 //     start with "amq.".
 //   - A message ID is 1 to 255 bytes of "!" to "~"; an empty one is replaced by 32 lowercase hex
-//     characters from crypto/rand. A body is at most 1048576 bytes. A header key is not empty.
+//     characters from crypto/rand. A body is at most 1048576 bytes. A header key is 1 to 255 bytes
+//     (AMQP's short string) and not reserved (see the headers above), and the keys and values of the
+//     headers together are at most 65536 bytes.
 //   - A subscription has 1 to 64 topics, and a topic listed twice counts once. It needs a handler.
 //   - Concurrency is 1 to 256 handlers per subscription (default 8). HandlerTimeout is 1ms to 15m
 //     (default 30s). RetryDelays has 1 to 10 items, each 1ms to 24h and a whole number of
@@ -91,9 +104,10 @@
 // # Faults
 //
 // When several rules are broken, the first of these checks names the reason. A name is checked for
-// empty, too long, wildcard, then malformed. PrepareMessage checks Topic, ID, Body, then Headers (which
-// bad header key is named is unspecified); Subscription.Validate checks Handler, Queue, then Topics;
-// Config.Resolve checks Concurrency, HandlerTimeout, then RetryDelays (the count, then each delay for
+// empty, too long, wildcard, then malformed. PrepareMessage checks Topic, ID, Body, then Headers: each
+// key for empty, reserved, then too long, and afterwards the total size. When several keys fail, which
+// key is named, and so which reason, is unspecified (the map is not sorted); Subscription.Validate
+// checks Handler, Queue, then Topics; Config.Resolve checks Concurrency, HandlerTimeout, then RetryDelays (the count, then each delay for
 // below the minimum, above the maximum and not whole milliseconds).
 //
 // Every failure is a fault of module 908 (ErrInvalidConfig 90801 to ErrShutdownTimeout 90813), and none
@@ -103,8 +117,8 @@
 //
 //   - PrepareMessage returns ErrInvalidMessage with the pair "field" ("Topic", "ID", "Body" or
 //     "Headers") and the pair "reason": "empty", "too long", "malformed" or "wildcard" for a topic;
-//     "too long" or "not printable ASCII" for an ID; "too large" for a body; "empty" or "reserved
-//     prefix" for a header key.
+//     "too long" or "not printable ASCII" for an ID; "too large" for a body; "empty", "reserved
+//     prefix" or "too long" for a header key, or "too large" for the headers' total size.
 //   - Subscription.Validate returns ErrInvalidSubscription with "field" ("Handler", "Queue" or
 //     "Topics") and "reason": "missing" for a nil handler or no topics; "empty", "too long",
 //     "malformed" or "reserved name" for a queue; "empty", "too long", "malformed" or "too many" for a

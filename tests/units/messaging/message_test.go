@@ -2,6 +2,7 @@ package messaging_test
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -90,6 +91,13 @@ func TestPrepareMessage_Refusals(t *testing.T) {
 		{"header key empty", messaging.Message{Topic: "a", Headers: map[string]string{"": "v"}}, "Headers", "empty"},
 		{"header key reserved", messaging.Message{Topic: "a", Headers: map[string]string{"x-messaging-attempt": "9"}}, "Headers", "reserved prefix"},
 		{"header key reserved in capitals", messaging.Message{Topic: "a", Headers: map[string]string{"X-Messaging-Foo": "v"}}, "Headers", "reserved prefix"},
+		{"header key x-death", messaging.Message{Topic: "a", Headers: map[string]string{"x-death": "v"}}, "Headers", "reserved prefix"},
+		{"header key x-death in capitals", messaging.Message{Topic: "a", Headers: map[string]string{"X-Death": "v"}}, "Headers", "reserved prefix"},
+		{"header key x-first-death-", messaging.Message{Topic: "a", Headers: map[string]string{"x-first-death-queue": "v"}}, "Headers", "reserved prefix"},
+		{"header key x-last-death- in capitals", messaging.Message{Topic: "a", Headers: map[string]string{"X-Last-Death-Reason": "v"}}, "Headers", "reserved prefix"},
+		{"header key of 256 bytes", messaging.Message{Topic: "a", Headers: map[string]string{strings.Repeat("k", 256): "v"}}, "Headers", "too long"},
+		{"headers of 65537 bytes", messaging.Message{Topic: "a", Headers: map[string]string{"k": strings.Repeat("v", 65536)}}, "Headers", "too large"},
+		{"headers of 65537 bytes in many keys", messaging.Message{Topic: "a", Headers: manyHeaders(65537)}, "Headers", "too large"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,6 +105,44 @@ func TestPrepareMessage_Refusals(t *testing.T) {
 			_, err := messaging.PrepareMessage(tt.give)
 			requireRefusal(t, err, messaging.ErrInvalidMessage, "field", tt.wantField, tt.wantReason)
 		})
+	}
+}
+
+// manyHeaders is headers whose keys and values add up to total bytes: keys of 100 bytes (an index
+// padded with zeros) and values of up to 500, the last one making up the rest. total must leave
+// 100 bytes or more after whole steps of 600, as 65536 and 65537 do.
+func manyHeaders(total int) map[string]string {
+	headers := map[string]string{}
+	for i := 0; total > 0; i++ {
+		key := fmt.Sprintf("%0100d", i)
+		value := min(total-len(key), 500)
+		headers[key] = strings.Repeat("v", value)
+		total -= len(key) + value
+	}
+	return headers
+}
+
+func TestManyHeaders(t *testing.T) {
+	t.Parallel()
+	for _, total := range []int{65536, 65537} {
+		sum := 0
+		for k, v := range manyHeaders(total) {
+			sum += len(k) + len(v)
+		}
+		if sum != total {
+			t.Errorf("manyHeaders(%d) adds up to %d bytes", total, sum)
+		}
+	}
+}
+
+func TestPrepareMessage_AttemptIsReset(t *testing.T) {
+	t.Parallel()
+	got, err := messaging.PrepareMessage(messaging.Message{Topic: "a", Attempt: 7})
+	if err != nil {
+		t.Fatalf("PrepareMessage() error = %v", err)
+	}
+	if got.Attempt != 0 {
+		t.Errorf("Attempt = %d, want 0: the broker sets it, not the caller", got.Attempt)
 	}
 }
 
@@ -113,6 +159,10 @@ func TestPrepareMessage_Accepts(t *testing.T) {
 		{"empty body", messaging.Message{Topic: "a"}},
 		{"correlation header", messaging.Message{Topic: "a", Headers: map[string]string{"x-correlation-id": "c1"}}},
 		{"header close to the reserved prefix", messaging.Message{Topic: "a", Headers: map[string]string{"x-messaging": "v", "x-message-id": "v"}}},
+		{"header key x-death-like but not reserved", messaging.Message{Topic: "a", Headers: map[string]string{"x-deaths": "v", "x-death-": "v", "x-first-death": "v", "x-last-death": "v"}}},
+		{"header key of 255 bytes", messaging.Message{Topic: "a", Headers: map[string]string{strings.Repeat("k", 255): "v"}}},
+		{"headers of 65536 bytes", messaging.Message{Topic: "a", Headers: map[string]string{"k": strings.Repeat("v", 65535)}}},
+		{"headers of 65536 bytes in many keys", messaging.Message{Topic: "a", Headers: manyHeaders(65536)}},
 		{"camel case topic", messaging.Message{Topic: "user.emailUpdated"}},
 		{"topic with dash and underscore", messaging.Message{Topic: "my-svc.order_paid"}},
 	}

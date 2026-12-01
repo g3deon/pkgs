@@ -160,6 +160,9 @@ type Message struct {
 	Attempt int               // on delivery: 1, then +1 per retry; Publish ignores it
 }
 
+// On delivery, Body is read-only (it is shared with the retry or dead letter that may follow, not
+// copied, to save up to 1 MiB per delivery); Headers is the handler's own copy.
+
 type Handler func(ctx context.Context, msg Message) error
 
 type Subscription struct {
@@ -324,7 +327,15 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
   - An ID is 1 to 255 bytes of printable ASCII without spaces (`!` to `~`).
   - A body is at most 1 MiB (1048576 bytes), well under RabbitMQ 4's maximum message size. Events carry
     IDs (events.md).
-  - A header key is non-empty and does not start with `x-messaging-` (in any case). Values are any text.
+  - A header key is 1 to 255 bytes (AMQP's short string: amqp091-go closes the whole connection on a
+    longer key) and not reserved. Reserved, in any case (ASCII), are keys starting `x-messaging-`, the
+    key `x-death`, and keys starting `x-first-death-` or `x-last-death-`: the broker owns the last
+    three and a delivery drops them, so memory and RabbitMQ give a handler the same headers. The keys and
+    values of the headers together are at most 65536 bytes, since the header table travels in one frame
+    that is not split. Values are any text. When several keys are refused, which key (and so which
+    reason: empty, reserved prefix, too long) is reported is unspecified: the map is not sorted.
+  - `PrepareMessage` sets `Attempt` to 0: `Publish` ignores a caller's `Attempt`, and the broker numbers
+    the attempts.
 - **Subscriptions.** A subscription has 1 to 64 topics, each valid; a topic listed twice counts once.
   It needs a non-nil handler. On one broker, a queue may be subscribed only once.
 - **Settings.**
@@ -350,16 +361,22 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
    - A panic becomes `fault.New(ErrPanic, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))`.
    - `Process` waits for the handler to return, whatever happens: it cannot run past
      `Concurrency` handlers at once.
+   - The handler gets a copy of `Headers` (`maps.Clone`), so its edits never reach a retry or a dead
+     letter. `Body` is shared, not copied, and read-only: a copy would cost up to 1 MiB per delivery.
 3. **Classification.** Each case below is checked in order:
    - The handler returned nil: **Ack**, even when ctx ended meanwhile; the work is done.
    - The handler failed and ctx is done (shutdown passed its deadline): **Requeue**. The failure is the
      shutdown's, not the message's, so it is neither counted nor dead-lettered.
    - The handler's own deadline passed, and ctx did not end: the error is
-     `fault.Wrap(err, ErrHandlerTimeout, "timeout", cfg.HandlerTimeout.String())`.
+     `fault.Wrap(err, ErrHandlerTimeout, "timeout", cfg.HandlerTimeout.String())`, except when it is
+     permanent (the next step's test) or the recovered-panic fault `ErrPanic`. Those keep their meaning
+     when they come back late: a late `Permanent` or `InvalidArgument` still dead-letters as permanent
+     and a late panic still reports 90810, where the wrap would turn them into a retried timeout.
    - The error is permanent, meaning `errors.As` finds a `Permanent` wrapper, or `fault.CodeOf(err).Kind()`
      is `fault.InvalidArgument`: **DeadLetter**, reason `permanent`.
    - `Attempt < max`: **Retry** with `Delay = cfg.RetryDelays[Attempt-1]`, and `Message` is a copy
-     with `Attempt+1`.
+     with `Attempt+1` and without `HeaderReason`, `HeaderError` and `HeaderQueue`, which may have
+     arrived with the delivery: a message that is retried is not dead.
    - Otherwise: **DeadLetter**, reason `exhausted`.
 4. **What a dead letter carries.** `Outcome.Message` of a dead letter is the message as delivered (ID,
    topic, body, the caller's headers, `Attempt` = the attempts made). Its headers also carry
@@ -374,13 +391,20 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
 5. **Copies.** `Outcome.Message` never shares `Headers` or `Body` with `msg`.
 
 `Permanent(nil)` is nil. `Permanent(err).Error()` is `err.Error()`; it unwraps to err, so `fault.Is` and
-`fault.CodeOf` see through it.
+`fault.CodeOf` see through it. It implements `slog.LogValuer` by returning the wrapped error's
+`LogValue()` (a fault logs its code and pairs as fields) or its text, so the mark does not flatten a
+structured log. A `Permanent` inside another fault (`fault.Wrap(Permanent(x), code)`) is still
+permanent, since `errors.As` finds it anywhere in the chain; the dead letter's `HeaderError` is then
+the outer fault's number.
 
 `JSON[T]` decodes with `encoding/json` into a new `T`:
 - A body that is not JSON is `Permanent(fault.New(ErrDecode, "topic", msg.Topic, "type", <T's name>,
   "reason", "Malformed JSON"))`.
-- A value of the wrong type is the same fault, with `reason` "Wrong type" and `field` (the Go field
-  path `encoding/json` names).
+- A value of the wrong type is the same fault, with `reason` "Wrong type" and `field` (the path of Go
+  struct field names `encoding/json` names; a map key or a slice index, which is payload, never
+  appears).
+- "Malformed JSON" covers every decode error that is not a type mismatch (a syntax error, truncated
+  input, an empty body).
 
 The JSON error itself is not wrapped. A `SyntaxError` quotes a byte of the payload, and the payload
 never reaches an error.
@@ -638,7 +662,7 @@ the header names and the queue names.
 
 ## Calls made by the lead engineer
 
-- The limits: names up to 200 bytes; a body of 1 MiB; 1 to 64 topics; `Concurrency` up to 256;
+- The limits: names up to 200 bytes; a body of 1 MiB; header keys of 255 bytes and headers of 64 KiB in all; 1 to 64 topics; `Concurrency` up to 256;
   `HandlerTimeout` up to 15 min; 1 to 10 retry delays from 1 ms to 24 h.
 - The defaults: 8 handlers; 30 s per handler; delays of 1 s, 10 s, 1 min and 10 min (5 attempts); a
   delivery limit of 20; reconnection backoff from 100 ms to 15 s.
@@ -646,7 +670,7 @@ the header names and the queue names.
 - `Process`, `Outcome`, `PrepareMessage`, `Resolve` and `Validate` are exported for drivers, so the
   rules live once. An `internal` package could not be shared safely across separately versioned modules.
 - Quorum queues everywhere, which gives replication, at-least-once dead-lettering and a delivery limit.
-- The header prefix `x-messaging-`, with every header value as text.
+- The header prefix `x-messaging-` (and the broker's `x-death`, `x-first-death-*`, `x-last-death-*`), with every header value as text.
 - No wildcard topics.
 - The message ID format (32 hex characters).
 - `memory.Wait` and `messagingtest.Recorder` as the helpers for consumers' tests.
