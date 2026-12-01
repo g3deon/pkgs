@@ -8,6 +8,8 @@ require (
 	go.g3deon.com/pkgs/objectstore/local v0.0.0
 )
 
+require golang.org/x/sys v0.50.0 // indirect
+
 replace go.g3deon.com/pkgs/fault => ../../../fault
 
 replace go.g3deon.com/pkgs/objectstore => ../../../objectstore

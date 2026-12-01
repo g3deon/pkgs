@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -63,6 +66,52 @@ func TestOpen_Refusals(t *testing.T) {
 			},
 			wantCode:  objectstore.ErrOpen,
 			wantPairs: func(root string) string { return "root=" + root + " reason=Not writable" },
+		},
+		{
+			name: "a read-only directory that already holds .tmp",
+			giveSetup: func(t *testing.T) string {
+				if os.Geteuid() == 0 {
+					t.Skip("root can write to any directory")
+				}
+				dir := filepath.Join(t.TempDir(), "readonly")
+				if err := os.MkdirAll(filepath.Join(dir, ".tmp"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(dir, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				return dir
+			},
+			wantCode:  objectstore.ErrOpen,
+			wantPairs: func(root string) string { return "root=" + root + " reason=Not writable" },
+		},
+		{
+			name: ".tmp is a file",
+			giveSetup: func(t *testing.T) string {
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, ".tmp"), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return dir
+			},
+			wantCode:  objectstore.ErrOpen,
+			wantPairs: func(root string) string { return "root=" + root + " reason=Temporary directory is not a directory" },
+		},
+		{
+			name: ".tmp is a link to a directory",
+			giveSetup: func(t *testing.T) string {
+				dir := t.TempDir()
+				if err := os.Mkdir(filepath.Join(dir, "users"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("users", filepath.Join(dir, ".tmp")); err != nil {
+					t.Fatal(err)
+				}
+				return dir
+			},
+			wantCode:  objectstore.ErrOpen,
+			wantPairs: func(root string) string { return "root=" + root + " reason=Temporary directory is not a directory" },
 		},
 		{
 			name:      "empty root",
@@ -497,6 +546,21 @@ func TestPut_KeyConflict(t *testing.T) {
 			t.Errorf(".tmp after the refused Put holds %v", left)
 		}
 	})
+	t.Run("a directory holding only empty directories is a conflict", func(t *testing.T) {
+		t.Parallel()
+		s, root := open(t)
+		if err := os.MkdirAll(filepath.Join(root, "e", "f"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.Put(ctx, "e", strings.NewReader("x"), objectstore.PutOptions{})
+		wantFault(t, err, objectstore.ErrKeyConflict, "key=e")
+		if !exists(t, onDisk(root, "e/f")) {
+			t.Error("the refused Put removed e/f")
+		}
+		if left := names(t, filepath.Join(root, ".tmp")); len(left) != 0 {
+			t.Errorf(".tmp after the refused Put holds %v", left)
+		}
+	})
 	t.Run("an empty directory is not a key", func(t *testing.T) {
 		t.Parallel()
 		if err := os.Mkdir(filepath.Join(root, "e"), 0o700); err != nil {
@@ -809,4 +873,142 @@ func TestCalls_LogNothingPerCall(t *testing.T) {
 	if got := logs.String(); got != opened {
 		t.Errorf("calls that succeeded logged %q, want nothing beyond the opened line", strings.TrimPrefix(got, opened))
 	}
+}
+
+// TestOpen_TempLinkIsNotFollowed: a .tmp that links to a key directory must neither be cleaned (the
+// stale files in it are objects) nor become where Puts write.
+func TestOpen_TempLinkIsNotFollowed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	users := filepath.Join(dir, "users")
+	if err := os.Mkdir(users, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	avatar := filepath.Join(users, "avatar")
+	forgeObject(t, avatar)
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(avatar, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("users", filepath.Join(dir, ".tmp")); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := local.Open(local.Config{Root: dir}, slog.New(slog.DiscardHandler))
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("Open succeeded over a .tmp that is a link")
+	}
+	if !exists(t, avatar) {
+		t.Error("Open deleted an old object through the .tmp link")
+	}
+}
+
+// TestPut_ParentRacesDeleteOfChild: Put(a) meets the directory a that Delete(a/b) is about to remove.
+// The only error a Put may return is the conflict, and a Put that succeeded left its object: Delete's
+// cleanup of the parent never removes a file.
+func TestPut_ParentRacesDeleteOfChild(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := context.Background()
+	const rounds = 300
+
+	for round := range rounds {
+		parent := fmt.Sprintf("r%d/a", round)
+		mustPut(t, s, parent+"/b", "x", "")
+		mustPut(t, s, parent+"/c", "x", "")
+
+		var wg sync.WaitGroup
+		errs := make(chan error, 8)
+		wg.Go(func() {
+			for _, child := range []string{"/b", "/c"} {
+				if err := s.Delete(ctx, parent+child); err != nil {
+					errs <- err
+				}
+			}
+		})
+		wg.Go(func() {
+			if err := s.Delete(ctx, parent+"/c"); err != nil {
+				errs <- err
+			}
+		})
+		wg.Go(func() {
+			for {
+				_, err := s.Put(ctx, parent, strings.NewReader("parent"), objectstore.PutOptions{})
+				if err == nil {
+					return
+				}
+				if !isCode(err, objectstore.ErrKeyConflict) {
+					errs <- err
+					return
+				}
+				runtime.Gosched()
+			}
+		})
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: a call failed that may only conflict: %v", round, err)
+		}
+		info, err := s.Stat(ctx, parent)
+		if err != nil {
+			t.Fatalf("round %d: Put(%s) succeeded and Stat then says %v: a Delete removed its object", round, parent, err)
+		}
+		if info.Size != int64(len("parent")) {
+			t.Fatalf("round %d: Stat(%s).Size = %d", round, parent, info.Size)
+		}
+	}
+}
+
+// TestGet_LinkInsideTheRootIsNotAnObject: a link is never an object, even one that stays inside the
+// root and leads to a valid object.
+func TestGet_LinkInsideTheRootIsNotAnObject(t *testing.T) {
+	t.Parallel()
+	s, root := open(t)
+	ctx := context.Background()
+	mustPut(t, s, "real", "content", "")
+	if err := os.Symlink("real", filepath.Join(root, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+
+	rc, _, err := s.Get(ctx, "lnk")
+	if rc != nil {
+		_ = rc.Close()
+	}
+	wantFault(t, err, objectstore.ErrStorage, "op=Get key=lnk reason=Not an object file")
+	_, err = s.Stat(ctx, "lnk")
+	wantFault(t, err, objectstore.ErrStorage, "op=Stat key=lnk reason=Not an object file")
+}
+
+// TestFIFO_NeverBlocks: a FIFO planted in the root is no object and no directory, and no call may
+// wait for a writer to open it.
+func TestFIFO_NeverBlocks(t *testing.T) {
+	t.Parallel()
+	s, root := open(t)
+	ctx := context.Background()
+	fifo := filepath.Join(root, "f")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A reader's open of a FIFO ends when a writer opens it: this frees a call that blocked.
+	unblock := func() {
+		if f, err := os.OpenFile(fifo, os.O_RDWR, 0); err == nil {
+			_ = f.Close()
+		}
+	}
+
+	within(t, 3*time.Second, unblock, func() {
+		rc, _, err := s.Get(ctx, "f")
+		if rc != nil {
+			_ = rc.Close()
+		}
+		wantFault(t, err, objectstore.ErrStorage, "op=Get key=f reason=Not an object file")
+		_, err = s.Stat(ctx, "f")
+		wantFault(t, err, objectstore.ErrStorage, "op=Stat key=f reason=Not an object file")
+		for _, prefix := range []string{"f/", "f/x", "f"} {
+			for info, err := range s.List(ctx, prefix) {
+				t.Errorf("List(%q) yielded (%q, %v), want nothing", prefix, info.Key, err)
+			}
+		}
+	})
 }

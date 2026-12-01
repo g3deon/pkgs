@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/objectstore"
@@ -133,4 +134,47 @@ func mustGet(t *testing.T, s objectstore.Store, key string) io.ReadCloser {
 // isCode reports whether err is a fault of code.
 func isCode(err error, code fault.Code) bool {
 	return err != nil && fault.Is(err, code)
+}
+
+// forgeObject writes a well-formed object file at path: the header and bytes of a real Put, made by
+// a throwaway store (so the file is at least 512 bytes and parses). A test that plants it where a
+// misbehaving store would find it can tell a store that followed a link and served it from one that
+// refused: a file too short or too strange fails either way and proves nothing.
+func forgeObject(t *testing.T, path string) []byte {
+	t.Helper()
+	s, dir := open(t)
+	mustPut(t, s, "forged", strings.Repeat("forged object ", 50), "text/plain")
+	b, err := os.ReadFile(onDisk(dir, "forged"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// within runs fn and fails the test when it has not returned after d: a call that blocks on a FIFO
+// must fail the test, not hang it. After a timeout unblock is called every 10 ms until fn returns, so a
+// stuck call ends and the test can report it.
+func within(t *testing.T, d time.Duration, unblock func(), fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		for finished := false; !finished; {
+			unblock()
+			select {
+			case <-done:
+				finished = true
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		t.Fatalf("the call was still blocked after %v", d)
+	}
 }

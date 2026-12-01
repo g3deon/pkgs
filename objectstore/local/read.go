@@ -71,24 +71,15 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 
 // removeEmptyParents removes each directory above rel that the Delete left empty, up to the root,
 // and stops at the first that is not. The object is already gone, so a failure here is logged
-// and never returned. A symlink is never removed: it is not a directory the store made.
+// and never returned. It only ever rmdirs: a file that replaced a directory since, or a symlink, is
+// left alone (ENOTDIR), as is a directory that got a new entry (ENOTEMPTY).
 func (s *Store) removeEmptyParents(rel, key string) {
 	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
-		info, err := s.root.Lstat(dir)
+		err := s.rmdir(dir)
 		switch {
-		case err != nil && isAbsent(err):
-			continue // a concurrent Delete removed it; its parents may be empty now
-		case err != nil:
-			s.logger.Warn("objectstore.cleanup.failed", "op", "Delete", "key", key, "error", err)
-			return
-		case !info.IsDir():
-			return
-		}
-		err = s.root.Remove(dir)
-		switch {
-		case err == nil || isAbsent(err):
-			continue
-		case errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST):
+		case err == nil || errors.Is(err, fs.ErrNotExist):
+			continue // gone, or a concurrent Delete removed it: its parents may be empty now
+		case errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.ENOTDIR):
 			return
 		default:
 			s.logger.Warn("objectstore.cleanup.failed", "op", "Delete", "key", key, "error", err)
@@ -121,30 +112,27 @@ func notAnObject(op, key string) error {
 
 // openObject opens the object's file, positioned after the header, with its Info. The caller closes
 // the file. A missing object is ErrNotFound here, so Get never hands out a reader that fails on
-// its first Read.
+// its first Read. What kind of entry is at rel is decided on the file that was opened, so a path
+// swapped between a look and the open cannot make Get serve another entry; a link, a FIFO or a
+// device is ErrStorage ("Not an object file").
 func (s *Store) openObject(op, key, rel string) (*os.File, objectstore.Info, error) {
-	if _, isObject, err := s.lookup(op, key, rel); err != nil {
-		return nil, objectstore.Info{}, err
-	} else if !isObject {
+	f, isDir, err := s.openObjectFile(rel)
+	switch {
+	case err != nil && isAbsent(err): // missing, or a file where a directory of the path should be
 		return nil, objectstore.Info{}, fault.New(objectstore.ErrNotFound, "key", key)
-	}
-
-	f, err := s.root.Open(rel)
-	if err != nil {
-		if isAbsent(err) { // deleted since the lookup
-			return nil, objectstore.Info{}, fault.New(objectstore.ErrNotFound, "key", key)
-		}
+	case errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EMLINK): // a link at the end
+		return nil, objectstore.Info{}, notAnObject(op, key)
+	case err != nil:
 		return nil, objectstore.Info{}, storageFault(err, op, "key", key)
+	case isDir:
+		return nil, objectstore.Info{}, fault.New(objectstore.ErrNotFound, "key", key)
+	case f == nil:
+		return nil, objectstore.Info{}, notAnObject(op, key)
 	}
-	// The file is looked at again once open: it is the one that is read, whatever the path now names.
 	st, err := f.Stat()
 	if err != nil {
 		_ = f.Close() // the Stat's error is the one to report
 		return nil, objectstore.Info{}, storageFault(err, op, "key", key)
-	}
-	if !st.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, objectstore.Info{}, notAnObject(op, key)
 	}
 	corrupt := func() error {
 		_ = f.Close()

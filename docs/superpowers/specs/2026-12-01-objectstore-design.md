@@ -53,6 +53,8 @@ Each line is a real choice; the build follows the default until the founder rule
     `feature/s3/transfermanager`, which is `v0.6.0` (pre-1.0, its API may change). Default: use
     `transfermanager` pinned, since `PutObject` alone cannot take a non-seekable body over plain
     HTTP (probed). Alternative: our own multipart loop on `service/s3` (~120 lines, one module fewer).
+15. **`local` depends on `golang.org/x/sys/unix`** (`Unlinkat`, `Openat`: `os.Root` has no rmdir-only
+    removal and no open that refuses a final link). Linux and macOS only, which the doc already states.
 
 ## Intent
 
@@ -339,7 +341,12 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   A reader that opened the old file keeps reading it whole.
 - **Parent and child keys.** `MkdirAll` failing with `ENOTDIR` (a file is where a directory must be)
   and `Rename` failing because the target is a non-empty directory are `ErrKeyConflict`. A target
-  that is an empty directory (left by a crash or a race) is removed and the rename retried.
+  that is an empty directory (left by a crash or a race) is removed and the rename retried; a
+  directory holding anything, even only empty directories, is a conflict. Directories are removed
+  only by `unlinkat(..., AT_REMOVEDIR)` on the parent opened through the root, never by
+  `os.Root.Remove` (which unlinks a file first, so a file that a concurrent `Put` renamed into place
+  where the directory was could be lost); `EISDIR` from the rename (a directory a `Delete` removed
+  meanwhile) is retried like `EEXIST`.
 - **Empty directories.** `Delete` removes the file, then each parent directory that became empty, up
   to the root (stopping at the first that is not). `Put` retries `MkdirAll` + `Rename` when a
   concurrent `Delete` removed the directory in between (`ENOENT`), until the context ends (at most
@@ -351,14 +358,25 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
 - **`List`** walks the tree in order without reading it all: in each directory it sorts the decoded
   names, a directory's as `name/`, which is byte order of the full keys (`a-b` < `a.b` < `a/b`
   because `-` < `.` < `/`). It descends only into the directories the prefix allows, and reads no
-  header.
+  header. It never goes through a link, not even among the prefix's directories (each is `Lstat`ed),
+  and opens directories with `O_DIRECTORY|O_NOFOLLOW`, so a FIFO is never waited on.
+- **Opening files.** `Get` and `Stat` open the object through its parent directory with `openat(
+  O_RDONLY|O_NOFOLLOW|O_NONBLOCK)` and decide by `fstat` on the opened file: a regular file, a
+  directory (`ErrNotFound`) or anything else (a link, a FIFO, a device: `Not an object file`).
+- **`.tmp`.** `Open` refuses a `.tmp` that is a file or a symlink (`ErrOpen`, `reason` `Temporary
+  directory is not a directory`), and proves the root writable by renaming a probe file from `.tmp`
+  into the root and removing it. Stale cleanup removes only regular files directly in `.tmp`.
+- **A dependency.** `local` requires `golang.org/x/sys` (`unix.Unlinkat`, `Openat`): `os.Root` has no
+  rmdir-only removal and no open that refuses a link at the end. Linux and macOS only, as the doc
+  already states.
 
 ### Errors and logs
 
 `ENOENT` and `ENOTDIR` on a read path, and a directory where the file should be, are `ErrNotFound`
 (`Delete`: nil). `EACCES`/`EPERM` are `ErrAccessDenied`. Anything else (disk full, a link out of the
 root, a closed store) is `ErrStorage` wrapping the `os` error. `Open` fails with `ErrOpen` (`root`,
-`reason`: `Not a directory`, `Does not exist`, `Not writable`; wraps). Logs: `objectstore.opened`
+`reason`: `Not a directory`, `Does not exist`, `Not writable` (only for EACCES, EPERM, EROFS),
+`Temporary directory is not a directory`; wraps, with no `reason` for any other failure). Logs: `objectstore.opened`
 (info: `driver` `local`, `root` as an absolute path); `objectstore.cleanup.failed` (warn: `op`,
 `key`, `error`) when a temporary file or an empty directory cannot be removed after the call's result
 is already decided; nothing per call (the edge logs failures once).

@@ -40,22 +40,23 @@ func TestList_SkipsForeignEntries(t *testing.T) {
 	if err := os.Symlink(onDisk(root, "dir"), filepath.Join(root, "zdir")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".dotfile"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "BAD"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Well-formed object files under names no key escapes to ("%61" is not the canonical form of "a"): only the name rule can hide them.
+	forgeObject(t, filepath.Join(root, ".dotfile"))
+	forgeObject(t, filepath.Join(root, "BAD"))
+	forgeObject(t, filepath.Join(root, "dir", "%zz"))
+	forgeObject(t, filepath.Join(root, "dir", "%61"))
 	if err := syscall.Mkfifo(filepath.Join(root, "fifo"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".tmp", "stale"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	forgeObject(t, filepath.Join(root, ".tmp", "stale"))
 
 	got := listKeys(t, s, "")
 	if want := []string{"a", "dir/b"}; !slices.Equal(got, want) {
 		t.Errorf("List(\"\") = %q, want only the stored keys %q", got, want)
+	}
+	// ".tmp/" is not a prefix of any key: List must not walk into the store's own directory.
+	if got := listKeys(t, s, ".tmp/"); len(got) != 0 {
+		t.Errorf("List(\".tmp/\") = %q, want nothing", got)
 	}
 }
 
@@ -220,5 +221,36 @@ func TestOpen_RemovesStaleTempFiles(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no objectstore.tempFiles.removed line in\n%s", logs)
+	}
+}
+
+// TestList_PrefixNeverFollowsALink: a listing by prefix is the part of the full listing that has the
+// prefix, so a link in the prefix's directories hides what is behind it, as it does from List("").
+func TestList_PrefixNeverFollowsALink(t *testing.T) {
+	t.Parallel()
+	s, root := open(t)
+	mustPut(t, s, "real/x", "1", "")
+	mustPut(t, s, "real/deep/y", "1", "")
+	if err := os.Symlink("real", filepath.Join(root, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("deep", filepath.Join(root, "real", "dlnk")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := listKeys(t, s, ""), []string{"real/deep/y", "real/x"}; !slices.Equal(got, want) {
+		t.Errorf("List(\"\") = %q, want %q", got, want)
+	}
+	for _, prefix := range []string{"lnk/", "lnk/x", "lnk", "lnk/deep/", "real/dlnk/", "real/dlnk/y"} {
+		got := listKeys(t, s, prefix)
+		if prefix == "lnk" {
+			got = nil // a partial name that matches no key; only the link has it
+		}
+		if len(got) != 0 {
+			t.Errorf("List(%q) = %q, want nothing: it goes through a link", prefix, got)
+		}
+	}
+	if got, want := listKeys(t, s, "real/"), []string{"real/deep/y", "real/x"}; !slices.Equal(got, want) {
+		t.Errorf("List(\"real/\") = %q, want %q", got, want)
 	}
 }

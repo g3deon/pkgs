@@ -1,2 +1,4 @@
 go.g3deon.com/pkgs/fault v0.1.0 h1:VEgBfYIuOofEkLYnuZaxilUVafItiveYsOKxymQfYrA=
 go.g3deon.com/pkgs/fault v0.1.0/go.mod h1:KTB/+9K63JbJWNl80FaZXvMce+5YYP0atntgAVe0YoE=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=

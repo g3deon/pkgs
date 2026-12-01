@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/objectstore"
 )
@@ -60,9 +62,9 @@ func Open(cfg Config, logger *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, openFault(err, abs)
 	}
-	if err := root.MkdirAll(tmpDir, 0o700); err != nil {
+	if err := prepareTemp(root); err != nil {
 		_ = root.Close() // the Open already failed; its own error is the one to report
-		return nil, fault.Wrap(err, objectstore.ErrOpen, "root", abs, "reason", "Not writable")
+		return nil, openFault(err, abs)
 	}
 	s := &Store{root: root, logger: logger}
 	s.removeStaleTemp()
@@ -70,31 +72,74 @@ func Open(cfg Config, logger *slog.Logger) (*Store, error) {
 	return s, nil
 }
 
-// openFault is the ErrOpen for an error from opening the root directory: the three reasons a
-// directory can be unusable, or none for anything else.
+// errTempNotDirectory says .tmp exists and is not a real directory (a file, or a link).
+var errTempNotDirectory = errors.New("local: .tmp is not a directory")
+
+// prepareTemp makes sure tmpDir is a real directory of the root and that the root can be written:
+// it creates a probe file in tmpDir, renames it into the root (what every Put does at its end,
+// which a read-only root refuses even when tmpDir already exists and is writable) and removes it.
+// The probe's name starts with a dot, so no key can be it.
+func prepareTemp(root *os.Root) error {
+	// A .tmp that is a link would be followed, and its target cleaned and written to as scratch.
+	info, err := root.Lstat(tmpDir)
+	if err != nil && errors.Is(err, fs.ErrNotExist) {
+		if err = root.Mkdir(tmpDir, 0o700); err != nil && errors.Is(err, fs.ErrExist) { // another process made it
+			err = nil
+		}
+		if err == nil {
+			info, err = root.Lstat(tmpDir)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errTempNotDirectory
+	}
+
+	name := newETag()
+	probeTmp, probe := tmpDir+"/"+name, ".probe-"+name
+	f, err := root.OpenFile(probeTmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_ = f.Close() // empty and unused: nothing to lose
+	if err := root.Rename(probeTmp, probe); err != nil {
+		_ = root.Remove(probeTmp) // the Rename's error is the one to report
+		return err
+	}
+	return root.Remove(probe)
+}
+
+// openFault is the ErrOpen for an error from opening the root directory or preparing it: the four
+// reasons a directory can be unusable, or none for anything else (a full disk, say). "Not writable"
+// is only for the errors that say so (EACCES, EPERM, EROFS), never for a failure of another kind.
 func openFault(err error, root string) error {
 	switch {
+	case errors.Is(err, errTempNotDirectory):
+		return fault.Wrap(err, objectstore.ErrOpen, "root", root, "reason", "Temporary directory is not a directory")
 	case errors.Is(err, fs.ErrNotExist):
 		return fault.Wrap(err, objectstore.ErrOpen, "root", root, "reason", "Does not exist")
 	case errors.Is(err, syscall.ENOTDIR):
 		return fault.Wrap(err, objectstore.ErrOpen, "root", root, "reason", "Not a directory")
-	case errors.Is(err, fs.ErrPermission):
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
 		return fault.Wrap(err, objectstore.ErrOpen, "root", root, "reason", "Not writable")
 	default:
 		return fault.Wrap(err, objectstore.ErrOpen, "root", root)
 	}
 }
 
-// removeStaleTemp deletes what crashed Puts left in tmpDir. It is housekeeping: a failure is
-// logged and never stops Open.
+// removeStaleTemp deletes what crashed Puts left in tmpDir: regular files directly in it, never
+// anything else, and never through a link. It is housekeeping: a failure is logged and never stops
+// Open.
 func (s *Store) removeStaleTemp() {
-	dir, err := s.root.Open(tmpDir)
+	dir, err := s.openDir(tmpDir)
 	if err != nil {
 		s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
 		return
 	}
+	defer dir.Close() // read only: nothing to lose
 	entries, err := dir.ReadDir(-1)
-	_ = dir.Close() // read only: nothing to lose
 	if err != nil {
 		s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
 		return
@@ -105,7 +150,9 @@ func (s *Store) removeStaleTemp() {
 		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) < staleTemp {
 			continue
 		}
-		if err := s.root.Remove(tmpDir + "/" + e.Name()); err != nil {
+		// Unlinkat without AT_REMOVEDIR removes a file and refuses a directory.
+		err = withFD(dir, func(fd int) error { return unix.Unlinkat(fd, e.Name(), 0) })
+		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) { // another process removed it first
 				s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
 			}

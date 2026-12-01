@@ -13,15 +13,15 @@ import (
 	"go.g3deon.com/pkgs/objectstore/local"
 )
 
-const secretContent = "outside secret"
-
-// jail is a store whose root is base/root, with base/outside beside it holding one file, secret. The
-// test ends by checking that outside still holds exactly that file, unchanged.
+// jail is a store whose root is base/root, with base/outside beside it holding one file, secret: a
+// well-formed object file, so a store that followed a link to it would serve it. The test ends by
+// checking that outside still holds exactly that file, unchanged.
 type jail struct {
 	store   *local.Store
 	base    string
 	root    string
 	outside string
+	secret  []byte
 }
 
 func newJail(t *testing.T) jail {
@@ -38,9 +38,7 @@ func newJail(t *testing.T) jail {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(j.outside, "secret"), []byte(secretContent), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	j.secret = forgeObject(t, filepath.Join(j.outside, "secret"))
 	j.store = openAt(t, j.root, new(bytes.Buffer))
 	t.Cleanup(func() { j.wantOutsideUntouched(t) })
 	return j
@@ -52,8 +50,8 @@ func (j jail) wantOutsideUntouched(t *testing.T) {
 		t.Errorf("outside holds %q, want only secret", got)
 	}
 	b, err := os.ReadFile(filepath.Join(j.outside, "secret"))
-	if err != nil || string(b) != secretContent {
-		t.Errorf("outside/secret = %q (error %v), want it unchanged", b, err)
+	if err != nil || !bytes.Equal(b, j.secret) {
+		t.Errorf("outside/secret changed (error %v), want it as it was", err)
 	}
 }
 
@@ -75,23 +73,33 @@ func TestLocal_SymlinkPlantedAfterOpen_NothingOutsideTouched(t *testing.T) {
 			t.Errorf("Put(%s/x) = %v, want ErrStorage", dir, err)
 		}
 	}
-	key := "evil/secret"
-	if _, _, err := j.store.Get(ctx, key); !isCode(err, objectstore.ErrStorage) {
-		t.Errorf("Get(%q) = %v, want ErrStorage", key, err)
-	}
-	if _, err := j.store.Stat(ctx, key); !isCode(err, objectstore.ErrStorage) {
-		t.Errorf("Stat(%q) = %v, want ErrStorage", key, err)
-	}
-	if err := j.store.Delete(ctx, key); !isCode(err, objectstore.ErrStorage) {
-		t.Errorf("Delete(%q) = %v, want ErrStorage", key, err)
+	// The secret is a valid object: a store that followed the link would answer, so ErrStorage here
+	// means the link was refused. "Corrupt object file" would mean the file was read.
+	for _, key := range []string{"evil/secret", "evilrel/secret"} {
+		rc, _, err := j.store.Get(ctx, key)
+		if rc != nil {
+			_ = rc.Close()
+		}
+		wantRefusedLink(t, "Get", key, err)
+		_, err = j.store.Stat(ctx, key)
+		wantRefusedLink(t, "Stat", key, err)
+		wantRefusedLink(t, "Delete", key, j.store.Delete(ctx, key))
 	}
 
-	for _, prefix := range []string{"", "evil/", "evilrel/"} {
+	// Nothing is stored under the links, and List never follows them, so it yields nothing at all.
+	for _, prefix := range []string{"", "evil/", "evilrel/", "evil/sec"} {
 		for info, err := range j.store.List(ctx, prefix) {
-			if err == nil && strings.Contains(info.Key, "secret") {
-				t.Errorf("List(%q) yielded %q, a file outside the root", prefix, info.Key)
-			}
+			t.Errorf("List(%q) yielded (%q, %v), want nothing", prefix, info.Key, err)
 		}
+	}
+}
+
+// wantRefusedLink fails the test unless err is ErrStorage: the file behind the link is a valid
+// object, so a call that followed the link would have succeeded.
+func wantRefusedLink(t *testing.T, op, key string, err error) {
+	t.Helper()
+	if !isCode(err, objectstore.ErrStorage) {
+		t.Errorf("%s(%q) = %v, want ErrStorage", op, key, err)
 	}
 }
 

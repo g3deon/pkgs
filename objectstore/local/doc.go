@@ -1,6 +1,7 @@
 // Package local is an objectstore.Store that keeps objects in a directory: one file per object, for
 // a developer's machine or a single server. It runs on Linux and macOS (it relies on os.Root, whose
-// guarantees hold there); Windows is not supported.
+// guarantees hold there, and on golang.org/x/sys/unix for the calls os.Root lacks); Windows is not
+// supported.
 //
 // # Usage
 //
@@ -24,7 +25,9 @@
 // "%41" and still sorts before "a") and reads no header, so it reports Size and Modified and no
 // content type or ETag, as every driver does. It skips what the store did not make: symlinks, FIFOs
 // and other special files, names that are not an escape of a valid key segment, ".tmp", and a file
-// shorter than the header. A directory or file that vanishes while it walks is skipped.
+// shorter than the header. A directory or file that vanishes while it walks is skipped. A listing by
+// prefix never goes through a link either: List("lnk/") yields nothing, as List("") skips lnk, and
+// a FIFO is never opened, so a listing never waits on one.
 //
 // # Opening
 //
@@ -32,7 +35,12 @@
 // panics. The directory must exist and be writable: an empty Root is objectstore.ErrInvalidConfig
 // (setting "Root", reason "Empty"), and a directory that is missing, is a file or cannot be written
 // is objectstore.ErrOpen (pairs "root" and "reason": "Does not exist", "Not a directory", "Not
-// writable"). Open logs "objectstore.opened" at info level (driver "local", root as an absolute
+// writable"; "Not writable" only when the system says permission denied or read-only file system).
+// Open proves the directory is writable by making a file in .tmp, renaming it into the directory
+// and removing it, so a read-only directory is refused even when it already holds .tmp. A .tmp that
+// is a file or a link is refused with the reason "Temporary directory is not a directory": it is
+// never followed, and nothing in it is cleaned. Any other failure is ErrOpen wrapping the os error,
+// with no reason. Open logs "objectstore.opened" at info level (driver "local", root as an absolute
 // path). Close releases the directory; calls after it fail with objectstore.ErrStorage and the
 // reason "Closed". Several processes may share a root.
 //
@@ -43,7 +51,9 @@
 // once, at Open. A symlink is never an object: Get, Stat and Delete of a key whose file is a link
 // fail with objectstore.ErrStorage (reason "Not an object file"), and List skips links. A link in
 // the middle of a path is followed only while it stays inside the root; one that leads out fails
-// with ErrStorage wrapping the os error. A Put over a key whose file is a link replaces the link
+// with ErrStorage wrapping the os error. The decision is taken on the file that was opened (a link
+// at the end is refused by the open itself, a FIFO is never waited on), so a path swapped for a
+// link while a call runs cannot make it serve another key. A Put over a key whose file is a link replaces the link
 // and leaves its target alone. Files are created 0600 and directories 0700 (the process's umask may
 // narrow them further).
 //
@@ -81,11 +91,12 @@
 // # Parent and child keys
 //
 // A key that is the parent or the child of another ("a" and "a/b") is refused with
-// objectstore.ErrKeyConflict, as the memory driver does: a file cannot also be a directory. A
-// directory that holds no object (left by a crash or a race) is not a key, and a Put over it
-// replaces it. Delete removes the file and then every directory above it that became empty, up to
-// the root; it never removes the root or .tmp, and Delete of a directory name is not an error and
-// removes nothing.
+// objectstore.ErrKeyConflict, as the memory driver does: a file cannot also be a directory. Only an
+// empty directory at the key (left by a crash or a race) is not a key, and a Put over it replaces
+// it; a directory holding anything, even only empty directories, is a conflict. Delete removes the
+// file and then every directory above it that became empty, up to the root, with rmdir only (it
+// never removes a file, and never follows a link); it never removes the root or .tmp, and Delete of
+// a directory name is not an error and removes nothing.
 //
 // # Errors and logs
 //

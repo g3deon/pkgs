@@ -190,10 +190,11 @@ func (s *Store) publish(ctx context.Context, tmpName, rel, key string) error {
 			if err := s.removeEmptyTarget(rel, key); err != nil {
 				return err
 			}
-		case errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EEXIST):
+		case errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.EISDIR):
 			// MkdirAll says ENOTDIR for a file in the middle of the path and EEXIST for one at its
-			// end, but also EEXIST when a concurrent Delete removed the directory it had just found:
-			// only a file that is really there is a conflict.
+			// end, but also EEXIST when a concurrent Delete removed the directory it had just found,
+			// and Rename says EISDIR for a directory at the key that a Delete has removed since the
+			// Lstat above: only a file that is really there is a conflict.
 			switch s.blocker(dir) {
 			case blockedByFile:
 				return fault.New(objectstore.ErrKeyConflict, "key", key)
@@ -215,7 +216,13 @@ func (s *Store) publish(ctx context.Context, tmpName, rel, key string) error {
 		if (capped || !hasDeadline) && try >= maxPublishTries {
 			return storageFault(err, "Put", "key", key)
 		}
-		time.Sleep(time.Duration(min(try, 10)) * time.Millisecond)
+		// The wait ends with the context, which the next pass reports.
+		wait := time.NewTimer(time.Duration(min(try, 10)) * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+		case <-wait.C:
+		}
 	}
 }
 
@@ -251,11 +258,14 @@ func (s *Store) isDirectory(rel string) bool {
 }
 
 // removeEmptyTarget clears the empty directory that sits where an object's file must go. A directory
-// with something in it holds other keys: this key is their parent.
+// with anything in it, even only empty directories, holds other keys or what may become them: this
+// key is their parent. It only rmdirs, so a file a concurrent Put renamed into place meanwhile is
+// never removed.
 func (s *Store) removeEmptyTarget(rel, key string) error {
-	err := s.root.Remove(rel)
+	err := s.rmdir(rel)
 	switch {
 	case err == nil || isAbsent(err):
+		// Gone, or a file (ENOTDIR) is there now: nothing to clear, and the next rename decides.
 		return nil
 	case errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST):
 		return fault.New(objectstore.ErrKeyConflict, "key", key)
@@ -268,7 +278,7 @@ func (s *Store) removeEmptyTarget(rel, key string) error {
 // object is already in place, and an error here must not turn a stored Put into a failed one: it is
 // logged.
 func (s *Store) syncDir(dir, key string) {
-	d, err := s.root.Open(dir)
+	d, err := s.openDir(dir)
 	if err == nil {
 		err = d.Sync()
 		_ = d.Close() // read only: nothing to lose

@@ -32,6 +32,16 @@ func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[objectstore.I
 		if !ok {
 			return // a segment no file name can hold: nothing is stored there
 		}
+		// A listing by prefix is the part of the full listing that has the prefix, which never
+		// goes through a link: so a link among the prefix's directories hides what is behind it.
+		real, err := s.realDirectories(start)
+		if err != nil {
+			yield(objectstore.Info{}, storageFault(err, "List", "prefix", prefix))
+			return
+		}
+		if !real {
+			return
+		}
 		w := &walker{s: s, ctx: ctx, prefix: prefix, yield: yield}
 		keyPrefix := ""
 		if dirPart != "" {
@@ -57,6 +67,27 @@ func dirPath(dirPart string) (string, bool) {
 		segments[i] = escaped
 	}
 	return strings.Join(segments, "/"), true
+}
+
+// realDirectories reports whether dir, and each directory above it, is a real directory: not
+// missing, not a file and not a link, which os.Root would follow while it stays in the root.
+func (s *Store) realDirectories(dir string) (bool, error) {
+	if dir == "." {
+		return true, nil
+	}
+	parts := strings.Split(dir, "/")
+	for i := range parts {
+		info, err := s.root.Lstat(strings.Join(parts[:i+1], "/"))
+		switch {
+		case err != nil && isAbsent(err):
+			return false, nil
+		case err != nil:
+			return false, err
+		case !info.IsDir():
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // walker is one listing's state: after it yields an error or the loop breaks, it yields nothing more.
@@ -89,7 +120,9 @@ func (w *walker) walk(rel, keyPrefix, namePrefix string) {
 		w.fail(err)
 		return
 	}
-	dir, err := w.s.root.Open(rel)
+	// O_DIRECTORY: a FIFO, a file or a link swapped in since the ReadDir that named it is not opened
+	// (and never waited on) but skipped.
+	dir, err := w.s.openDir(rel)
 	if err != nil {
 		if !isAbsent(err) {
 			w.fail(storageFault(err, "List", "prefix", w.prefix))
