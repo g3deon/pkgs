@@ -460,11 +460,11 @@ are the program's. `kvstore/memory` returns `91001`–`91005`, the driver `kvsto
 **2. `CLAUDE.md`:**
 - Row 16 becomes: `| 16 | \`kvstore\` (+ \`redis\`) | Short-lived shared values: revocations, counters,
   markers; every value expires. Memory for tests, Redis or Valkey (one Lua script makes a counter's
-  expiry atomic) | <the winner> (chosen by \`tests/bench/kvstore\`) |`.
+  expiry atomic) | \`github.com/valkey-io/valkey-go\` (chosen by \`tests/bench/kvstore\`) |`.
 - Add to "State": `\`kvstore\` (16, 2026-12-01; design in
   \`docs/superpowers/specs/2026-12-01-kvstore-design.md\`): five methods, every write with a TTL,
   faults of module \`910\`, \`memory\` and \`kvstoretest\` in the core module, the driver
-  \`kvstore/redis\` on <the winner> tested against Redis 8.12 and Valkey 9.2. Not merged or tagged yet;
+  \`kvstore/redis\` on \`github.com/valkey-io/valkey-go\` tested against Redis 8.12 and Valkey 9.2. Not merged or tagged yet;
   \`kvstore/redis\` requires \`kvstore\` v0.0.0 with \`replace\` until \`kvstore/v0.1.0\` is tagged.`
 - Add any founder rulings on "Open for the founder".
 
@@ -593,3 +593,56 @@ runs the unit modules; no module here needs cgo.
 File splits inside a package; the unexported helpers; the exact client calls of the winner (its script
 helper, its nil check, its closed-client error); the TCP proxy's code; the benchmark's key naming and
 seeding.
+
+## Results
+
+Run on 2026-12-01 by the Task 3 implementer, with the rule above applied as written.
+
+**Machine.** Apple M5 (10 cores, 16 GiB), macOS 27.0.1, `go1.26.0 darwin/arm64`; Docker 27.5.1 in a 2-CPU, 3.9 GiB VM, with `redis:8.12.0-alpine` and `valkey/valkey:9.2.1-alpine` published on 127.0.0.1. Candidates: `github.com/valkey-io/valkey-go` v1.0.80, `github.com/redis/rueidis` v1.0.80, `github.com/redis/go-redis/v9` v9.24.1. Each run used a fresh pair of servers (`.superpowers/with-redis.sh`, as the rule says), `-count 5`; the raw output is in `.superpowers/kvstore/bench-run-{1,2,3}.txt` (240 benchmark lines each, ignored by git). `go test -bench` runs packages one after another, so the three candidates never ran at the same time.
+
+**Load, honestly.** The machine was **not idle**: other sessions were running `go test` on it. Before each run no other `go test`/`go build` process was running (the controller asked for that check; I waited until it held), but the one-minute load average was 17.6 at the start of run 1, 11.9 at the start of run 2 and 10.5 at the start of run 3, and the end-of-run snapshots of every run show another test binary busy: `password.test` started at 12:23 (run 1) and 12:31 (run 2), `atta.test` at 12:42 (run 3, about 416% CPU). The packages run in the order valkeygo, rueidis, goredis (the `pkg:` lines of the raw files confirm it in all three runs), so that load fell on go-redis's segment each time, a bias against go-redis, not for it. Load was sampled only at the start and the end of each run, so run 2's slow rueidis (ratio 1.3161, against 1.0000 and 1.0859) is unexplained. The scores move by tens of percent between runs: rueidis is best in run 1, go-redis in run 2 and valkey-go in run 3.
+
+**Gates.** All 36 lines (3 candidates × 2 servers × 6) print `pass`; no gate failed.
+
+**Medians of run 1** (ns/op / B/op / allocs/op; each cell the median of 5):
+
+| Benchmark | Server | valkey-go | rueidis | go-redis |
+|---|---|---|---|---|
+| Get | redis | 61933 / 248 / 1 | 64341 / 286 / 1 | 66382 / 364 / 9 |
+| Get | valkey | 62626 / 206 / 1 | 72626 / 234 / 1 | 86181 / 364 / 9 |
+| Set | redis | 66460 / 306 / 2 | 124851 / 492 / 3 | 127345 / 391 / 12 |
+| Set | valkey | 61410 / 291 / 2 | 64990 / 302 / 2 | 127412 / 391 / 12 |
+| SetIfAbsent | redis | 64042 / 357 / 4 | 64496 / 350 / 4 | 121284 / 463 / 14 |
+| SetIfAbsent | valkey | 63287 / 346 / 4 | 64407 / 352 / 4 | 93132 / 460 / 14 |
+| Increment | redis | 64098 / 231 / 1 | 64442 / 233 / 1 | 122385 / 423 / 14 |
+| Increment | valkey | 108455 / 382 / 2 | 64170 / 232 / 1 | 214989 / 423 / 13 |
+| GetParallel | redis | 15605 / 104 / 1 | 14432 / 114 / 1 | 40356 / 380 / 9 |
+| GetParallel | valkey | 19386 / 112 / 1 | 14403 / 98 / 1 | 44570 / 382 / 9 |
+| SetParallel | redis | 15344 / 120 / 2 | 14763 / 121 / 2 | 48044 / 410 / 12 |
+| SetParallel | valkey | 15943 / 121 / 2 | 15016 / 122 / 2 | 48447 / 402 / 12 |
+| SetIfAbsentParallel | redis | 16446 / 177 / 4 | 18897 / 180 / 4 | 25032 / 473 / 14 |
+| SetIfAbsentParallel | valkey | 18113 / 184 / 4 | 15580 / 177 / 4 | 24491 / 470 / 14 |
+| IncrementParallel | redis | 21377 / 79 / 1 | 15991 / 60 / 1 | 23557 / 430 / 14 |
+| IncrementParallel | valkey | 22279 / 80 / 1 | 16589 / 61 / 1 | 23561 / 430 / 14 |
+
+**Scores** (geometric mean of the 16 median ns/op, in ns) and **ratios** (score ÷ the run's lowest score):
+
+| Run | valkey-go | rueidis | go-redis |
+|---|---|---|---|
+| 1 | 34826 (1.0442) | 33352 (1.0000) | 61256 (1.8367) |
+| 2 | 39253 (1.0489) | 49252 (1.3161) | 37423 (1.0000) |
+| 3 | 33457 (1.0000) | 36331 (1.0859) | 48315 (1.4441) |
+| **Median ratio** | **1.0442** | **1.0859** | **1.4441** |
+
+**Applying the rule.**
+1. The lowest median ratio is valkey-go's, 1.0442. Within 1.10 of it: rueidis (1.0859), so **valkey-go and rueidis are tied**. go-redis is out because its median ratio, 1.4441, is beyond 1.10. Apart from the rule: it sends 9 to 14 allocations per call where the other two send 1 to 4, and even in run 2, its best, it led valkey-go by only 1.049 (39253 / 37423), so no tie that included go-redis could have survived tie-break 1 (4 modules against 2).
+2. Tie-break 1, modules that provide packages to a build (`go list -deps -f '{{with .Module}}{{.Path}}{{end}}' . | sort -u | grep -v '^x$' | wc -l`, in a scratch module `x` whose `main.go` imports only the candidate and makes a client): valkey-go **2** (itself and `golang.org/x/sys`), rueidis **2** (itself and `golang.org/x/sys`); for the record go-redis 4. **Still tied.**
+3. Tie-break 2, geometric mean of the median allocs/op. The rule does not say how to combine three runs, so both readings are given: per run valkey-go 1.7563, 1.8059, 1.6818 and rueidis 1.7250, 1.9530, 1.7563. On the geometric mean over all 48 medians, valkey-go is lower (**1.7473** against **1.8087**), and **valkey-go wins here**. On the median of the three per-run figures, the two are equal (**1.7563** each), and the tie goes on to steps 3 and 4, which both end at valkey-go. The winner is the same either way.
+4. Tie-break 3, API fit: the two clients are the same code at v1.0.80 (Open item 1), and both adapters are line for line the same; the script helper, the explicit nil reply (`IsValkeyNil`/`IsRedisNil`) and the absence of a global logger hold for both. **Still tied.**
+5. Tie-break 4, Open item 1: **valkey-go**, the client of the Valkey project. It also has the lowest median ratio and, on the pooled figure, the fewest allocations, so every step that separates the two points the same way.
+
+**Notes for the driver.**
+- go-redis's `Set` and `SetNX` send `EX` for a whole-second TTL, so the go-redis adapter sent `SET ... PX` through `Do` to match the design's commands. This does not affect the verdict (go-redis was out on allocations and ratio) but a go-redis driver would have needed the same.
+- The serial benchmarks are dominated by one network round trip through Docker (about 60 µs); only the parallel ones show the clients' own cost, where valkey-go and rueidis auto-pipeline.
+
+**Winner: github.com/valkey-io/valkey-go v1.0.80**
