@@ -23,6 +23,7 @@ func TestParse_Valid(t *testing.T) {
 		{"us dollar", "USD", currency.USD, 840, false},
 		{"no currency", "XXX", currency.XXX, 999, false},
 		{"withdrawn lev", "BGN", currency.BGN, 975, true},
+		{"last letters of the alphabet", "ZWG", currency.ZWG, 924, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -65,6 +66,13 @@ func TestParse_Invalid(t *testing.T) {
 		{"four letters", "USDD", wantShape},
 		{"non-ASCII letter", "ÜSD", wantShape},
 		{"digit inside", "U1D", wantShape},
+		{"byte before A first", "@AA", wantShape},
+		{"byte before A last", "AA@", wantShape},
+		{"byte after Z first", "[AA", wantShape},
+		{"byte after Z last", "ZZ[", wantShape},
+		{"lowercase last", "ZZz", wantShape},
+		{"backtick first", "`AA", wantShape},
+		{"all before A", "@@@", wantShape},
 		{"one MiB after a valid code", "USD" + strings.Repeat("D", 1<<20), wantShape},
 		{"three letters in no list", "AAA", wantUnknown},
 		{"code with no numeric code", "ANG", wantUnknown},
@@ -205,6 +213,7 @@ func TestErrors_NeverHoldTheText(t *testing.T) {
 	}{
 		{"six characters", give},
 		{"three lowercase characters", give[:3]},
+		{"well-formed but not assigned", "AAA"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -221,6 +230,17 @@ func TestErrors_NeverHoldTheText(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// FromNumeric's pair is the number given, never text, so only its fault line is checked here.
+func TestErrors_FromNumericLine(t *testing.T) {
+	t.Parallel()
+	_, err := currency.FromNumeric(1)
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Error("x", "error", err)
+	if !strings.Contains(buf.String(), "Not assigned") || !strings.Contains(buf.String(), `"numericCode":1`) {
+		t.Errorf("slog line = %q, want the reason and the number", buf.String())
 	}
 }
 

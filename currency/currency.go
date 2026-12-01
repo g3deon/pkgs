@@ -51,13 +51,14 @@ func FromNumeric(code int) (Currency, error) {
 	return Currency(code), nil
 }
 
-// info is the table's row of c, or the zero row for a value outside the table, so every accessor
-// answers its zero value instead of indexing out of range.
-func (c Currency) info() info {
+// info is the table's row of c, or row 0 for a value outside the table. Row 0 is always empty (the
+// generator refuses numeric code 000, which is the zero Currency), so every accessor answers its
+// zero value instead of indexing out of range, and a pointer saves copying the 40-byte row.
+func (c Currency) info() *info {
 	if c >= Currency(len(infos)) {
-		return info{}
+		return &infos[0]
 	}
-	return infos[c]
+	return &infos[c]
 }
 
 // Valid reports whether c names a currency in the table; the zero Currency does not.
