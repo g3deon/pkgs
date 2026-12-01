@@ -104,6 +104,34 @@ func load(tb testing.TB) lists {
 	return loaded
 }
 
+// Entry is one currency of list one, for a candidate that builds its own table from the committed
+// list instead of holding ISO's facts itself.
+type Entry struct {
+	Code    string
+	Numeric int
+	// Minor is the minor units, or -1 when ISO gives none (`N.A.`).
+	Minor int
+}
+
+// ListOne is list one's currencies in the order of their alphabetic codes. It reads the committed XML
+// and takes no testing.TB, so a package that is not a test can fill its table with it.
+func ListOne() ([]Entry, error) {
+	loadOnce.Do(func() { loaded, loadErr = read() })
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	entries := make([]Entry, 0, len(loaded.codes))
+	for _, code := range loaded.codes {
+		e := loaded.one[code]
+		minor := -1
+		if e.hasMinor {
+			minor = e.minor
+		}
+		entries = append(entries, Entry{Code: code, Numeric: e.numeric, Minor: minor})
+	}
+	return entries, nil
+}
+
 // Numerics is list one's numeric codes in ascending order.
 func Numerics(tb testing.TB) []int {
 	tb.Helper()

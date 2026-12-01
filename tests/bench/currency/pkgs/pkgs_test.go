@@ -10,7 +10,7 @@ import (
 )
 
 var candidate = benchkit.Candidate{
-	Name: "pkgs",
+	Name: "go.g3deon.com/pkgs/currency",
 	ByNumeric: func(n int) (string, int, bool, bool) {
 		c, err := currency.FromNumeric(n)
 		if err != nil {
