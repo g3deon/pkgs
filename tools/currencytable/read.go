@@ -81,7 +81,7 @@ const (
 // cleanName turns a no-break space into a space and trims the ends. Nothing else is touched, so
 // the names stay as ISO wrote them.
 func cleanName(s string) string {
-	return strings.TrimSpace(strings.ReplaceAll(s, " ", " "))
+	return strings.TrimSpace(strings.ReplaceAll(s, "\u00a0", " "))
 }
 
 // previousTable is what a generated file said: which code held each numeric code and which

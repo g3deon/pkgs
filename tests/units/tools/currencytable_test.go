@@ -293,96 +293,96 @@ func TestGenerate_Rules(t *testing.T) {
 	}
 	tests := []struct {
 		name       string
-		one        string
-		three      string
+		giveOne    string
+		giveThree  string
 		want       []want
 		wantAbsent []string
 	}{
 		{
-			name: "an entry with no Ccy is skipped, and so is the country it names",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "an entry with no Ccy is skipped, and so is the country it names",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want:       []want{{code: "DOP", numeric: 214, name: "Dominican Peso", minor: 2}},
 			wantAbsent: []string{"No universal currency"},
 		},
 		{
-			name: "one code in two countries gives one constant",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "one code in two countries gives one constant",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want: []want{{code: "XCD", numeric: 951, name: "East Caribbean Dollar", minor: 2}},
 		},
 		{
-			name: "a trailing space in a name is trimmed",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "a trailing space in a name is trimmed",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want: []want{{code: "KMF", numeric: 174, name: "Comorian Franc", minor: 0}},
 		},
 		{
-			name: "N.A. minor units become -1",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "N.A. minor units become -1",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want: []want{{code: "XAU", numeric: 959, name: "Gold", minor: -1}},
 		},
 		{
-			name: "IsFund true becomes fund",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "IsFund true becomes fund",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want: []want{{code: "CLF", numeric: 990, name: "Unidad de Fomento", minor: 4, fund: true}},
 		},
 		{
-			name: "a current code in list three is skipped",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "a current code in list three is skipped",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want: []want{{code: "EUR", numeric: 978, name: "Euro", minor: 2}},
 		},
 		{
-			name: "an entry with no CcyNbr is skipped",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "an entry with no CcyNbr is skipped",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want:       []want{{code: "BGN", numeric: 975, name: "Bulgarian Lev", minor: -1, withdrawn: true}},
 			wantAbsent: []string{"XFO", "Gold-Franc"},
 		},
 		{
-			name: "a numeric code used in list one is skipped, and the withdrawn code with it",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "a numeric code used in list one is skipped, and the withdrawn code with it",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want:       []want{{code: "XCG", numeric: 532, name: "Caribbean Guilder", minor: 2}},
 			wantAbsent: []string{"ANG", "Netherlands Antillean Guilder"},
 		},
 		{
-			name: "two codes on one free numeric code keep the later date",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "two codes on one free numeric code keep the later date",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want:       []want{{code: "CSD", numeric: 891, name: "Serbian Dinar", minor: -1, withdrawn: true}},
 			wantAbsent: []string{"YUM", "New Dinar"},
 		},
 		{
-			name: "a repeated code gives one constant, named by its latest entry, with the no-break space a space",
-			one:  "one-basic.xml", three: "three-basic.xml",
+			name:    "a repeated code gives one constant, named by its latest entry, with the no-break space a space",
+			giveOne: "one-basic.xml", giveThree: "three-basic.xml",
 			want:       []want{{code: "ZWD", numeric: 716, name: "Zimbabwe Dollar", minor: -1, withdrawn: true}},
-			wantAbsent: []string{"Zimbabwe Dollar (old)", " "},
+			wantAbsent: []string{"Zimbabwe Dollar (old)", "\u00a0"},
 		},
 		{
-			name: "1978 to 1981 is 1981-12, not 1978",
-			one:  "one-empty.xml", three: "three-date-1978-to-1981.xml",
+			name:    "1978 to 1981 is 1981-12, not 1978",
+			giveOne: "one-empty.xml", giveThree: "three-date-1978-to-1981.xml",
 			want: []want{{code: "QQA", numeric: 900, name: "Test A", minor: -1, withdrawn: true}}, wantAbsent: []string{"QQB"},
 		},
 		{
-			name: "1989 to 1990 is 1990-12, after 1990-03",
-			one:  "one-empty.xml", three: "three-date-1989-to-1990.xml",
+			name:    "1989 to 1990 is 1990-12, after 1990-03",
+			giveOne: "one-empty.xml", giveThree: "three-date-1989-to-1990.xml",
 			want: []want{{code: "QQA", numeric: 900, name: "Test A", minor: -1, withdrawn: true}}, wantAbsent: []string{"QQB"},
 		},
 		{
-			name: "1989-1990 is read as two years, not as 1989-19",
-			one:  "one-empty.xml", three: "three-date-1989-1990.xml",
+			name:    "1989-1990 is read as two years, not as 1989-19",
+			giveOne: "one-empty.xml", giveThree: "three-date-1989-1990.xml",
 			want: []want{{code: "QQA", numeric: 900, name: "Test A", minor: -1, withdrawn: true}}, wantAbsent: []string{"QQB"},
 		},
 		{
-			name: "1990-07 to 1990-09 is 1990-09, after 1990-08",
-			one:  "one-empty.xml", three: "three-date-1990-07-to-09.xml",
+			name:    "1990-07 to 1990-09 is 1990-09, after 1990-08",
+			giveOne: "one-empty.xml", giveThree: "three-date-1990-07-to-09.xml",
 			want: []want{{code: "QQA", numeric: 900, name: "Test A", minor: -1, withdrawn: true}}, wantAbsent: []string{"QQB"},
 		},
 		{
-			name: "a tie keeps the smallest code, whatever the order",
-			one:  "one-empty.xml", three: "three-date-tie.xml",
+			name:    "a tie keeps the smallest code, whatever the order",
+			giveOne: "one-empty.xml", giveThree: "three-date-tie.xml",
 			want: []want{{code: "QQA", numeric: 900, name: "Test A", minor: -1, withdrawn: true}}, wantAbsent: []string{"QQB"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := ctGenerate(t, ctFixture(t, tt.one), ctFixture(t, tt.three), nil)
+			out, err := ctGenerate(t, ctFixture(t, tt.giveOne), ctFixture(t, tt.giveThree), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -457,47 +457,53 @@ const ctDate = "2026-01-01"
 func TestGenerate_Refusals(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name  string
-		one   string
-		three string
-		want  string // what the error must name
+		name      string
+		giveOne   string
+		giveThree string
+		want      string // what the error must name
 	}{
-		{"code with a digit", ctOne("2026-09-17", ctEntry{"A", "US1", "840", "2", ""}), ctThree(ctDate), "US1"},
-		{"lowercase code", ctOne("2026-09-17", ctEntry{"A", "usd", "840", "2", ""}), ctThree(ctDate), "usd"},
-		{"two-digit numeric code", ctOne("2026-09-17", ctEntry{"A", "USD", "84", "2", ""}), ctThree(ctDate), "84"},
-		{"four-digit numeric code", ctOne("2026-09-17", ctEntry{"A", "USD", "8400", "2", ""}), ctThree(ctDate), "8400"},
-		{"non-numeric numeric code", ctOne("2026-09-17", ctEntry{"A", "USD", "84A", "2", ""}), ctThree(ctDate), "84A"},
-		{"minor units in words", ctOne("2026-09-17", ctEntry{"A", "USD", "840", "two", ""}), ctThree(ctDate), "two"},
+		{"code with a digit", ctOne("2026-09-17", ctEntry{name: "A", code: "US1", number: "840", minor: "2"}), ctThree(ctDate), "US1"},
+		{"lowercase code", ctOne("2026-09-17", ctEntry{name: "A", code: "usd", number: "840", minor: "2"}), ctThree(ctDate), "usd"},
+		{"two-digit numeric code", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "84", minor: "2"}), ctThree(ctDate), "84"},
+		{"four-digit numeric code", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "8400", minor: "2"}), ctThree(ctDate), "8400"},
+		{"non-numeric numeric code", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "84A", minor: "2"}), ctThree(ctDate), "84A"},
+		{"minor units in words", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "two"}), ctThree(ctDate), "two"},
+		{"minor units of three digits", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "123"}), ctThree(ctDate), "123"},
+		{"numeric code 000, the zero value", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "000", minor: "2"}), ctThree(ctDate), "000"},
+		{"a newline in a current name", ctOne("2026-09-17", ctEntry{name: "Dollar&#10;func x() {}", code: "USD", number: "840", minor: "2"}), ctThree(ctDate), "USD"},
+		{"a tab in a current name", ctOne("2026-09-17", ctEntry{name: "Dol&#9;lar", code: "USD", number: "840", minor: "2"}), ctThree(ctDate), "USD"},
+		{"a newline in a withdrawn name", ctOne("2026-09-17"), ctThree(ctDate, ctEntry{name: "Old&#10;func x() {}", code: "QQA", number: "900", date: "2001-01"}), "QQA"},
+		{"a newline in the name of a skipped withdrawn entry", ctOne("2026-09-17", ctEntry{name: "Dollar", code: "USD", number: "840", minor: "2"}), ctThree(ctDate, ctEntry{name: "Old&#10;x", code: "USD", number: "840", date: "2001-01"}), "USD"},
 		{
 			"two list-one codes with one numeric code",
-			ctOne("2026-09-17", ctEntry{"A", "USD", "840", "2", ""}, ctEntry{"B", "XYZ", "840", "2", ""}), ctThree(ctDate), "840",
+			ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "2"}, ctEntry{name: "B", code: "XYZ", number: "840", minor: "2"}), ctThree(ctDate), "840",
 		},
 		{
 			"one list-one code with two numeric codes",
-			ctOne("2026-09-17", ctEntry{"A", "USD", "840", "2", ""}, ctEntry{"A", "USD", "841", "2", ""}), ctThree(ctDate), "USD",
+			ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "2"}, ctEntry{name: "A", code: "USD", number: "841", minor: "2"}), ctThree(ctDate), "USD",
 		},
 		{
 			"one list-one code with two minor units",
-			ctOne("2026-09-17", ctEntry{"A", "USD", "840", "2", ""}, ctEntry{"A", "USD", "840", "3", ""}), ctThree(ctDate), "USD",
+			ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "2"}, ctEntry{name: "A", code: "USD", number: "840", minor: "3"}), ctThree(ctDate), "USD",
 		},
 		{
 			"a withdrawn code that would keep two numeric codes",
 			ctOne("2026-09-17"),
-			ctThree(ctDate, ctEntry{"A", "QQA", "900", "", "2001-01"}, ctEntry{"A", "QQA", "901", "", "2002-01"}), "QQA",
+			ctThree(ctDate, ctEntry{name: "A", code: "QQA", number: "900", date: "2001-01"}, ctEntry{name: "A", code: "QQA", number: "901", date: "2002-01"}), "QQA",
 		},
 		{
 			"a withdrawal date that holds no year",
 			ctOne("2026-09-17"),
-			ctThree(ctDate, ctEntry{"A", "QQA", "900", "", "soon"}, ctEntry{"B", "QQB", "900", "", "2002-01"}), "QQA",
+			ctThree(ctDate, ctEntry{name: "A", code: "QQA", number: "900", date: "soon"}, ctEntry{name: "B", code: "QQB", number: "900", date: "2002-01"}), "QQA",
 		},
-		{"a list one with no Pblshd", ctOne("", ctEntry{"A", "USD", "840", "2", ""}), ctThree(ctDate), "list one"},
-		{"a list three with no Pblshd", ctOne("2026-09-17", ctEntry{"A", "USD", "840", "2", ""}), ctThree(""), "list three"},
+		{"a list one with no Pblshd", ctOne("", ctEntry{name: "A", code: "USD", number: "840", minor: "2"}), ctThree(ctDate), "list one"},
+		{"a list three with no Pblshd", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "2"}), ctThree(""), "list three"},
 		{"a list that is not XML", "not xml", ctThree(ctDate), "list one"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := ctGenerate(t, tt.one, tt.three, nil)
+			out, err := ctGenerate(t, tt.giveOne, tt.giveThree, nil)
 			if err == nil {
 				t.Fatalf("got no error, output:\n%s", out)
 			}
@@ -513,79 +519,116 @@ func TestGenerate_Refusals(t *testing.T) {
 
 func TestGenerate_PreviousGuard(t *testing.T) {
 	t.Parallel()
-	usd := ctEntry{"A", "USD", "840", "2", ""}
-	dop := ctEntry{"A", "DOP", "214", "2", ""}
-	xcg := ctEntry{"A", "XCG", "532", "2", ""}
-	angWithdrawn := ctEntry{"A", "ANG", "532", "", "2025-03"}
-	dopWithdrawn := ctEntry{"A", "DOP", "214", "", "2026-02"}
-	xyz := ctEntry{"A", "XYZ", "214", "2", ""}
+	usd := ctEntry{name: "A", code: "USD", number: "840", minor: "2"}
+	dop := ctEntry{name: "A", code: "DOP", number: "214", minor: "2"}
+	xcg := ctEntry{name: "A", code: "XCG", number: "532", minor: "2"}
+	angWithdrawn := ctEntry{name: "A", code: "ANG", number: "532", date: "2025-03"}
+	dopWithdrawn := ctEntry{name: "A", code: "DOP", number: "214", date: "2026-02"}
+	xyz := ctEntry{name: "A", code: "XYZ", number: "214", minor: "2"}
 
 	tests := []struct {
 		name          string
-		prevOne       string
-		prevThree     string
-		one           string
-		three         string
-		allow         []string
+		givePrevOne   string
+		givePrevThree string
+		giveOne       string
+		giveThree     string
+		giveAllow     []string
 		wantNames     string // empty: accepted
 		wantConstants []string
 		wantAbsent    []string
 	}{
 		{
-			name:    "a numeric code missing from the new lists is refused",
-			prevOne: ctOne("2026-09-17", usd, dop), prevThree: ctThree(ctDate),
-			one: ctOne("2026-12-17", usd), three: ctThree(ctDate),
+			name:        "a numeric code missing from the new lists is refused",
+			givePrevOne: ctOne("2026-09-17", usd, dop), givePrevThree: ctThree(ctDate),
+			giveOne: ctOne("2026-12-17", usd), giveThree: ctThree(ctDate),
 			wantNames: "DOP",
 		},
 		{
-			name:    "with that code allowed, it is accepted",
-			prevOne: ctOne("2026-09-17", usd, dop), prevThree: ctThree(ctDate),
-			one: ctOne("2026-12-17", usd), three: ctThree(ctDate),
-			allow:         []string{"DOP"},
+			name:        "with that code allowed, it is accepted",
+			givePrevOne: ctOne("2026-09-17", usd, dop), givePrevThree: ctThree(ctDate),
+			giveOne: ctOne("2026-12-17", usd), giveThree: ctThree(ctDate),
+			giveAllow:     []string{"DOP"},
 			wantConstants: []string{"USD"}, wantAbsent: []string{"DOP"},
 		},
 		{
-			name:    "an allow for another code does not help",
-			prevOne: ctOne("2026-09-17", usd, dop), prevThree: ctThree(ctDate),
-			one: ctOne("2026-12-17", usd), three: ctThree(ctDate),
-			allow:     []string{"USD"},
+			name:        "an allow for another code does not help",
+			givePrevOne: ctOne("2026-09-17", usd, dop), givePrevThree: ctThree(ctDate),
+			giveOne: ctOne("2026-12-17", usd), giveThree: ctThree(ctDate),
+			giveAllow: []string{"USD"},
 			wantNames: "DOP",
 		},
 		{
-			name:    "a numeric code that moves to another code is refused",
-			prevOne: ctOne("2026-09-17", usd), prevThree: ctThree(ctDate, angWithdrawn),
-			one: ctOne("2026-12-17", usd, xcg), three: ctThree(ctDate, angWithdrawn),
+			name:        "a numeric code that moves to another code is refused",
+			givePrevOne: ctOne("2026-09-17", usd), givePrevThree: ctThree(ctDate, angWithdrawn),
+			giveOne: ctOne("2026-12-17", usd, xcg), giveThree: ctThree(ctDate, angWithdrawn),
 			wantNames: "ANG",
 		},
 		{
-			name:    "the move is accepted with the old code allowed",
-			prevOne: ctOne("2026-09-17", usd), prevThree: ctThree(ctDate, angWithdrawn),
-			one: ctOne("2026-12-17", usd, xcg), three: ctThree(ctDate, angWithdrawn),
-			allow:         []string{"ANG"},
+			name:        "the move is accepted with the old code allowed",
+			givePrevOne: ctOne("2026-09-17", usd), givePrevThree: ctThree(ctDate, angWithdrawn),
+			giveOne: ctOne("2026-12-17", usd, xcg), giveThree: ctThree(ctDate, angWithdrawn),
+			giveAllow:     []string{"ANG"},
 			wantConstants: []string{"USD", "XCG"}, wantAbsent: []string{"ANG"},
 		},
 		{
-			name:    "a numeric code that changes its alphabetic code is refused",
-			prevOne: ctOne("2026-09-17", dop), prevThree: ctThree(ctDate),
-			one: ctOne("2026-12-17", xyz), three: ctThree(ctDate),
+			name:        "a numeric code that changes its alphabetic code is refused",
+			givePrevOne: ctOne("2026-09-17", dop), givePrevThree: ctThree(ctDate),
+			giveOne: ctOne("2026-12-17", xyz), giveThree: ctThree(ctDate),
 			wantNames: "DOP",
 		},
 		{
-			name:    "a code moving from list one to list three keeps its number and constant with no allow",
-			prevOne: ctOne("2026-09-17", usd, dop), prevThree: ctThree(ctDate),
-			one: ctOne("2026-12-17", usd), three: ctThree(ctDate, dopWithdrawn),
+			name:          "a numeric code left free while its constant stays is refused",
+			givePrevOne:   ctOne("2026-09-17", dop),
+			givePrevThree: ctThree(ctDate),
+			giveOne:       ctOne("2026-12-17", ctEntry{name: "A", code: "DOP", number: "215", minor: "2"}),
+			giveThree:     ctThree(ctDate),
+			wantNames:     "DOP",
+		},
+		{
+			name:          "that is accepted with the code allowed",
+			givePrevOne:   ctOne("2026-09-17", dop),
+			givePrevThree: ctThree(ctDate),
+			giveOne:       ctOne("2026-12-17", ctEntry{name: "A", code: "DOP", number: "215", minor: "2"}),
+			giveThree:     ctThree(ctDate),
+			giveAllow:     []string{"DOP"},
+			wantConstants: []string{"DOP"},
+		},
+		{
+			name:          "two codes that swap numeric codes are refused, constants and all",
+			givePrevOne:   ctOne("2026-09-17", dop, usd),
+			givePrevThree: ctThree(ctDate),
+			giveOne: ctOne("2026-12-17",
+				ctEntry{name: "A", code: "DOP", number: "840", minor: "2"},
+				ctEntry{name: "A", code: "USD", number: "214", minor: "2"}),
+			giveThree: ctThree(ctDate),
+			wantNames: "DOP",
+		},
+		{
+			name:          "a numeric code taken by another code is refused, naming the old holder",
+			givePrevOne:   ctOne("2026-09-17", dop, usd),
+			givePrevThree: ctThree(ctDate),
+			giveOne: ctOne("2026-12-17",
+				ctEntry{name: "A", code: "DOP", number: "840", minor: "2"},
+				ctEntry{name: "A", code: "USD", number: "215", minor: "2"}),
+			giveThree: ctThree(ctDate),
+			wantNames: "USD",
+		},
+		{
+			name:        "a code moving from list one to list three keeps its number and constant with no allow",
+			givePrevOne: ctOne("2026-09-17", usd, dop), givePrevThree: ctThree(ctDate),
+			giveOne: ctOne("2026-12-17", usd), giveThree: ctThree(ctDate, dopWithdrawn),
 			wantConstants: []string{"USD", "DOP"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			previous, err := ctGenerate(t, tt.prevOne, tt.prevThree, nil)
+			previous, err := ctGenerate(t, tt.givePrevOne, tt.givePrevThree, nil)
 			if err != nil {
 				t.Fatalf("previous: %v", err)
 			}
 
-			out, err := ctGenerate(t, tt.one, tt.three, previous, tt.allow...)
+			out, err := ctGenerate(t, tt.giveOne, tt.giveThree, previous, tt.giveAllow...)
 
 			if tt.wantNames != "" {
 				if err == nil {
@@ -639,4 +682,146 @@ func TestGenerate_PreviousGuard(t *testing.T) {
 			t.Fatalf("got no error, output:\n%s", out)
 		}
 	})
+}
+
+// ctWrite saves content in a new temporary directory and returns the path.
+func ctWrite(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func ctCommand(t *testing.T, args ...string) (stdout string, err error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	err = currencytable.Command(args, &out, &errOut)
+	return out.String(), err
+}
+
+func TestCurrencytableCommand_AllowIsSplitAndTrimmed(t *testing.T) {
+	t.Parallel()
+	usd := ctEntry{name: "A", code: "USD", number: "840", minor: "2"}
+	dop := ctEntry{name: "A", code: "DOP", number: "214", minor: "2"}
+	xcg := ctEntry{name: "A", code: "XCG", number: "532", minor: "2"}
+	previous, err := ctGenerate(t, ctOne("2026-09-17", usd, dop, xcg), ctThree(ctDate), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	one := write("one.xml", ctOne("2026-12-17", usd))
+	three := write("three.xml", ctThree(ctDate))
+	prev := write("table.go", string(previous))
+
+	tests := []struct {
+		name      string
+		giveAllow string
+		wantNames []string // empty: accepted
+	}{
+		{"both codes, with spaces around them", " DOP , XCG ", nil},
+		{"both codes, plain", "DOP,XCG", nil},
+		{"a trailing comma and an empty item", "DOP,,XCG,", nil},
+		{"one of the two is not enough", " DOP ", []string{"XCG"}},
+		{"nothing allowed", "", []string{"DOP", "XCG"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := filepath.Join(dir, strings.ReplaceAll(tt.name, " ", "_")+".go")
+
+			stdout, err := ctCommand(t, "-one", one, "-three", three, "-previous", prev, "-allow", tt.giveAllow, "-out", out)
+
+			if stdout != "" {
+				t.Errorf("stdout = %q, want nothing when -out is given", stdout)
+			}
+			if len(tt.wantNames) == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := ctParse(t, ctRead(t, out)); len(got.constants) != 1 {
+					t.Errorf("constants = %v, want only USD", got.constants)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("got no error")
+			}
+			for _, code := range tt.wantNames {
+				if !strings.Contains(err.Error(), code) {
+					t.Errorf("error %q does not name %s", err, code)
+				}
+			}
+			if _, statErr := os.Stat(out); statErr == nil {
+				t.Error("a refusal wrote -out")
+			}
+		})
+	}
+}
+
+func TestCurrencytableCommand_MissingPreviousIsTheFirstGeneration(t *testing.T) {
+	t.Parallel()
+	one := ctWrite(t, "one.xml", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "2"}))
+	three := ctWrite(t, "three.xml", ctThree(ctDate))
+	absent := filepath.Join(t.TempDir(), "nowhere", "table.go")
+
+	stdout, err := ctCommand(t, "-one", one, "-three", three, "-previous", absent)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ctParse(t, []byte(stdout)); got.constants["USD"].numeric != 840 {
+		t.Errorf("stdout is not the table: constants = %v", got.constants)
+	}
+}
+
+func TestCurrencytableCommand_RefusalLeavesOutUntouched(t *testing.T) {
+	t.Parallel()
+	one := ctWrite(t, "one.xml", ctOne("2026-09-17", ctEntry{name: "A", code: "US1", number: "840", minor: "2"}))
+	three := ctWrite(t, "three.xml", ctThree(ctDate))
+	out := ctWrite(t, "table.go", "old content")
+
+	stdout, err := ctCommand(t, "-one", one, "-three", three, "-out", out)
+
+	if err == nil || !strings.Contains(err.Error(), "US1") {
+		t.Fatalf("got %v, want an error naming US1", err)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want nothing", stdout)
+	}
+	if got := string(ctRead(t, out)); got != "old content" {
+		t.Errorf("-out was rewritten: %q", got)
+	}
+}
+
+func TestCurrencytableCommand_Flags(t *testing.T) {
+	t.Parallel()
+	one := ctWrite(t, "one.xml", ctOne("2026-09-17", ctEntry{name: "A", code: "USD", number: "840", minor: "2"}))
+	tests := []struct {
+		name     string
+		giveArgs []string
+	}{
+		{"no flags", nil},
+		{"no list three", []string{"-one", one}},
+		{"a list that is not there", []string{"-one", one, "-three", filepath.Join(t.TempDir(), "nope.xml")}},
+		{"an unknown flag", []string{"-one", one, "-three", one, "-nope"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, err := ctCommand(t, tt.giveArgs...)
+			if err == nil {
+				t.Error("got no error")
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want nothing", stdout)
+			}
+		})
+	}
 }

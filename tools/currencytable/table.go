@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // currency is one row of the generated table.
@@ -94,6 +95,9 @@ func parseCurrent(e entry) (currency, error) {
 	if err := checkCode(e.code); err != nil {
 		return currency{}, err
 	}
+	if err := checkName(e); err != nil {
+		return currency{}, err
+	}
 	number, err := parseNumber(e.code, e.number)
 	if err != nil {
 		return currency{}, err
@@ -127,6 +131,9 @@ func withdrawnCurrencies(entries []entry, current []currency) ([]currency, error
 			continue
 		}
 		if err := checkCode(e.code); err != nil {
+			return nil, err
+		}
+		if err := checkName(e); err != nil {
 			return nil, err
 		}
 		if e.number == "" {
@@ -194,6 +201,15 @@ func checkCode(code string) error {
 	return nil
 }
 
+// checkName refuses a name with a control character: the name is written into a `//` comment of
+// the generated source, where a newline would start a line of code.
+func checkName(e entry) error {
+	if strings.IndexFunc(e.name, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%s: the name %q holds a control character", e.code, e.name)
+	}
+	return nil
+}
+
 // parseNumber reads a numeric code: three digits, never 000 (the zero value of Currency).
 func parseNumber(code, text string) (int, error) {
 	if len(text) != 3 || !isDigits(text) {
@@ -227,6 +243,8 @@ func guard(prev previousTable, now []currency, allow []string) error {
 			problems[code] = append(problems[code], fmt.Sprintf("numeric code %03d now belongs to %s", number, holder))
 		}
 	}
+	// A backstop for a previous file this generator did not write: one of its own always declares
+	// exactly the constants of its infos, so the loop above has already named these codes.
 	for name := range prev.constants {
 		if !codes[name] {
 			problems[name] = append(problems[name], "its constant would be removed")
