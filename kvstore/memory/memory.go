@@ -22,8 +22,8 @@ type options struct {
 	now func() time.Time
 }
 
-// WithClock makes the store read time from now instead of time.Now, so a test controls expiry. A nil
-// now makes New panic: a store with no clock could not tell what has expired.
+// WithClock makes the store read time from now instead of time.Now, so a test controls expiry. A
+// nil now makes New panic: a store with no clock could not tell what has expired.
 func WithClock(now func() time.Time) Option {
 	return func(o *options) { o.now = now }
 }

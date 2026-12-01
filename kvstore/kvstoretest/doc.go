@@ -1,6 +1,6 @@
 // Package kvstoretest is the conformance suite every kvstore.Store passes, and the fake clock that
-// makes memory's expiry testable. A new implementation runs Run in its own tests; the same cases run
-// on memory and on a server, so the package's rules (see package kvstore) hold whichever runs.
+// makes memory's expiry testable. A new implementation runs Run in its own tests; the same cases
+// run on memory and on a server, so the package's rules (see package kvstore) hold whichever runs.
 //
 // # Running the suite
 //
@@ -26,11 +26,13 @@
 // # What it checks
 //
 // Every rule in the kvstore documentation: reads and writes of any bytes, with copies on the way in
-// and out, and keys that differ by one byte (even after a NUL) held apart; the key, value and TTL limits and the order the arguments (key, value, TTL), a closed
-// store and the context are checked in; expiry (Set replacing the TTL, SetIfAbsent giving a stored
-// key its TTL and leaving a taken one's alone, Increment keeping the window it started with); counters
-// and what is not one (a decimal outside int64 is "Not an integer"); Delete; concurrent Increment and SetIfAbsent; a canceled or expired context on
-// every method; and that no refusal, in its text or in a JSON slog line, holds a key or a value.
+// and out, and keys that differ by one byte (even after a NUL) held apart; the key, value and TTL
+// limits and the order the arguments (key, value, TTL), a closed store and the context are checked
+// in; expiry (Set replacing the TTL, SetIfAbsent giving a stored key its TTL and leaving a taken
+// one's alone, Increment keeping the window it started with); counters and what is not one (a
+// decimal outside int64 is "Not an integer"); Delete; concurrent Increment and SetIfAbsent; a
+// canceled or expired context on every method; and that no refusal, in its text or in a JSON slog
+// line, holds a key or a value.
 //
 // A store that is also an io.Closer gets one more case: Close returns nil, every method then
 // returns kvstore.ErrClosed with its op pair, and a second Close returns nil. The check-order case

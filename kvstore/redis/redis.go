@@ -14,14 +14,14 @@ import (
 	"go.g3deon.com/pkgs/kvstore"
 )
 
-// incrScript is one step on the server: a crash or a lost connection between INCR and PEXPIRE cannot
-// leave a counter that never expires. PTTL -1 means "no expiry": the script gives a TTL to a counter
-// that lacks one and never extends one that has it, so a window is fixed from its first increment.
-// PEXPIRE's NX option would say the same but fails on Redis 6, after INCR has already run.
-// replicate_commands comes first because on Redis 5.0 to 6.2 with lua-replicate-commands no, PTTL
-// (a "random" command) makes the PEXPIRE after it a refused write, again after INCR has run; it is a
-// no-op on Redis 7.0 or later and on Valkey, and the `if` keeps a server that drops the deprecated
-// call from breaking every Increment.
+// incrScript is one step on the server: a crash or a lost connection between INCR and PEXPIRE
+// cannot leave a counter that never expires. PTTL -1 means "no expiry": the script gives a TTL to a
+// counter that lacks one and never extends one that has it, so a window is fixed from its first
+// increment. PEXPIRE's NX option would say the same but fails on Redis 6, after INCR has already
+// run. replicate_commands comes first because on Redis 5.0 to 6.2 with lua-replicate-commands no,
+// PTTL (a "random" command) makes the PEXPIRE after it a refused write, again after INCR has run;
+// it is a no-op on Redis 7.0 or later and on Valkey, and the `if` keeps a server that drops the
+// deprecated call from breaking every Increment.
 const incrScript = `if redis.replicate_commands then redis.replicate_commands() end
 local n = redis.call('INCR', KEYS[1])
 if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
@@ -222,7 +222,8 @@ func (s *Store) Increment(ctx context.Context, key string, ttl time.Duration) (i
 	if err != nil {
 		return 0, err
 	}
-	// A string such as "3" would parse, but the script returns an integer and nothing else is its answer.
+	// A string such as "3" would parse, but the script returns an integer and nothing else is its
+	// answer.
 	n, perr := msg.AsInt64()
 	if perr != nil || !msg.IsInt64() {
 		return 0, s.unexpected(ctx, op)
@@ -265,7 +266,8 @@ func (s *Store) reply(ctx context.Context, op string, res valkey.ValkeyResult) (
 }
 
 // unexpected is the fault for a reply of a type the command never gets (rule 6), so that no method
-// takes a reply it did not understand for success: a SetIfAbsent that did would say "you are first".
+// takes a reply it did not understand for success: a SetIfAbsent that did would say "you are
+// first".
 func (s *Store) unexpected(ctx context.Context, op string) error {
 	return classify(ctx, op, s.closed.Load(), errUnexpectedReply, "")
 }

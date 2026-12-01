@@ -15,7 +15,8 @@ import (
 	"go.g3deon.com/pkgs/kvstore/redis"
 )
 
-// callTimeout bounds every call the harness makes, so a hung server fails a run instead of stalling it.
+// callTimeout bounds every call the harness makes, so a hung server fails a run instead of stalling
+// it.
 const callTimeout = 10 * time.Second
 
 type server struct{ name, url string }
@@ -28,8 +29,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// servers are both, set or not: a subtest for a server without a URL skips (see skipUnset), so a run
-// with one URL shows which half did not run.
+// servers are both, set or not: a subtest for a server without a URL skips (see skipUnset), so a
+// run with one URL shows which half did not run.
 func servers() []server {
 	return []server{
 		{"redis", os.Getenv("REDIS_TEST_URL")},

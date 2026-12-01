@@ -16,8 +16,9 @@ import (
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // A server's reply becomes the pair reply only when its first word is a code the server defines;
-// anything else is ERR, whatever the server wrote. The client strips "ERR " from a reply, so the first
-// word of what reaches the driver is free text there ("ACL failure in script", "invalid expire time").
+// anything else is ERR, whatever the server wrote. The driver reads the raw reply, so the first
+// word of an ERR reply is "ERR" itself and the text after it ("ACL failure in script", "invalid
+// expire time") is never read as a code.
 func TestGet_ServerReply_IsAKnownCodeOrERR(t *testing.T) {
 	const key = "alice@example.com"
 	tests := []struct {
@@ -118,7 +119,8 @@ func TestGet_ServerReply_IsAKnownCodeOrERR(t *testing.T) {
 }
 
 // Open does not look for a cluster: the design says one server, and a first CLUSTER command would
-// cost a round trip at every Open and could turn a URL that names a cluster node into a cluster client.
+// cost a round trip at every Open and could turn a URL that names a cluster node into a cluster
+// client.
 func TestOpen_AsksNoClusterQuestions(t *testing.T) {
 	t.Parallel()
 	srv := startFakeServer(t, "$-1\r\n")

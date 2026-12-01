@@ -15,11 +15,11 @@ import (
 )
 
 // replyCodes are the error codes a server's reply may start with, the only words the driver ever
-// puts in a fault's reply pair; the value says whether the code means the server cannot serve now or
-// will not let this client in, which a program should treat like a lost connection (ErrUnavailable).
-// Every other code is ErrCommand. The list is closed on purpose: after the code a reply is free text
-// that may repeat the command's arguments, a key with them. A reply that does not start with one of
-// these is reported as ERR.
+// puts in a fault's reply pair; the value says whether the code means the server cannot serve now
+// or will not let this client in, which a program should treat like a lost connection
+// (ErrUnavailable). Every other code is ErrCommand. The list is closed on purpose: after the code a
+// reply is free text that may repeat the command's arguments, a key with them. A reply that does
+// not start with one of these is reported as ERR.
 var replyCodes = map[string]bool{
 	// A command that is wrong, refused or not allowed.
 	"ERR": false, "WRONGTYPE": false, "NOPERM": false, "NOSCRIPT": false, "EXECABORT": false,
@@ -35,9 +35,10 @@ var replyCodes = map[string]bool{
 // to classify, which turns it into rule 6 and never keeps it: it leaves no function.
 var errUnexpectedReply = errors.New("unexpected reply type")
 
-// reply is what the client returned for one command. A server error is classified; a null message is
-// not an error (msg.IsNil tells it, for Get and SetIfAbsent). The client strips "ERR " from the error
-// it returns, so the code is read from the message itself, whose text is the server's as it came.
+// reply is what the client returned for one command. A server error is classified; a null message
+// is not an error (msg.IsNil tells it, for Get and SetIfAbsent). The client strips "ERR " from the
+// error it returns, so the code is read from the message itself, whose text is the server's as it
+// came.
 func reply(ctx context.Context, op string, closed bool, res valkey.ValkeyResult, extra ...any) (valkey.ValkeyMessage, error) {
 	msg, err := res.ToMessage()
 	if err == nil || valkey.IsValkeyNil(err) {
@@ -52,9 +53,9 @@ func reply(ctx context.Context, op string, closed bool, res valkey.ValkeyResult,
 
 // classify turns what the client returned into a fault of module 910, trying the design's rules in
 // order. raw is a server error's text as it came, or empty when it is not known. extra pairs (the
-// host, at Open) follow op. None of the faults holds a key, a value or the URL: a server's error text
-// is reduced to a code from replyCodes and never kept as a cause, because some errors repeat the
-// command's arguments, and a key with them.
+// host, at Open) follow op. None of the faults holds a key, a value or the URL: a server's error
+// text is reduced to a code from replyCodes and never kept as a cause, because some errors repeat
+// the command's arguments, and a key with them.
 func classify(ctx context.Context, op string, closed bool, err error, raw string, extra ...any) error {
 	pairs := append([]any{"op", op}, extra...)
 
@@ -111,10 +112,10 @@ func classifyReply(op, msg string, pairs []any) error {
 	return fault.New(kvstore.ErrCommand, pairs...)
 }
 
-// scriptCode is the first word after the position a Redis 6.2 server names in the ERR reply it wraps a
-// script's failed command in ("ERR Error running script (call to f_<sha>): @user_script:2: WRONGTYPE
-// ..."); Redis 7.0 and Valkey answer with that code at the start instead. It is "" when msg has no such
-// position. Only the word is used, and replyCodes decides whether it is one.
+// scriptCode is the first word after the position a Redis 6.2 server names in the ERR reply it
+// wraps a script's failed command in ("ERR Error running script (call to f_<sha>): @user_script:2:
+// WRONGTYPE ..."); Redis 7.0 and Valkey answer with that code at the start instead. It is "" when
+// msg has no such position. Only the word is used, and replyCodes decides whether it is one.
 func scriptCode(msg string) string {
 	const marker = "@user_script:"
 	_, rest, ok := strings.Cut(msg, marker)

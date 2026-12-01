@@ -18,7 +18,8 @@ import (
 
 // These benchmarks measure the driver's own API through kvstore.Store, once on Redis and once on
 // Valkey, with the workload the candidate clients were measured on: a 64-byte value and a 60 s TTL.
-// A server whose URL variable is unset is skipped. Keys expire by themselves, so nothing is deleted.
+// A server whose URL variable is unset is skipped. Keys expire by themselves, so nothing is
+// deleted.
 const (
 	valueBytes = 64
 	benchTTL   = 60 * time.Second
@@ -100,7 +101,8 @@ func run(b *testing.B, op string, parallel bool) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			// The first Increment loads the script on the server, so EVALSHA never falls back inside the timed loop.
+			// The first Increment loads the script on the server, so EVALSHA never falls back inside the
+			// timed loop.
 			if _, err := s.Increment(ctx, key+":warm", benchTTL); err != nil {
 				b.Fatal(err)
 			}

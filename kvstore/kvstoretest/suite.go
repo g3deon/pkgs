@@ -259,8 +259,9 @@ func binaryKeys(t *testing.T, e *env) {
 	}
 }
 
-// keysDifferAfterNUL catches a store that treats a key as a C string: each of these keys is a prefix
-// of, or equal to, another one up to its first NUL byte, and each must still hold its own value.
+// keysDifferAfterNUL catches a store that treats a key as a C string: each of these keys is a
+// prefix of, or equal to, another one up to its first NUL byte, and each must still hold its own
+// value.
 func keysDifferAfterNUL(t *testing.T, e *env) {
 	keys := []string{e.key("a"), e.key("a\x00b"), e.key("a\x00c"), e.key("a\x00")}
 	for i, key := range keys {
@@ -524,8 +525,8 @@ func notCounter(t *testing.T, e *env) {
 	}
 }
 
-// A refused Increment changes nothing, the expiry included: a driver that set a TTL before checking the
-// value, or a store that reset it, would keep the value alive past short.
+// A refused Increment changes nothing, the expiry included: a driver that set a TTL before checking
+// the value, or a store that reset it, would keep the value alive past short.
 func notCounterKeepsExpiry(t *testing.T, e *env) {
 	key := e.key("k")
 	e.set(t, key, []byte("abc"), short)

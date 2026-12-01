@@ -33,8 +33,8 @@ func eachServer(t *testing.T, fn func(t *testing.T, srv server)) {
 	}
 }
 
-// rawClient is a second connection to the server, for commands the Store does not send. It is closed
-// when the test ends.
+// rawClient is a second connection to the server, for commands the Store does not send. It is
+// closed when the test ends.
 func rawClient(t *testing.T, rawURL string) valkey.Client {
 	t.Helper()
 	opt, err := valkey.ParseURL(rawURL)
@@ -121,8 +121,9 @@ func TestIncrement_NeverExtendsTTL(t *testing.T) {
 }
 
 // Redis 5.0 to 6.2 can replicate a script verbatim (lua-replicate-commands no): PTTL is then a
-// non-deterministic command and a write after it is refused, which would leave INCR done with no expiry.
-// The setting does not exist on 7.0 or later, so the test skips where CONFIG SET refuses it.
+// non-deterministic command and a write after it is refused, which would leave INCR done with no
+// expiry. The setting does not exist on 7.0 or later, so the test skips where CONFIG SET refuses
+// it.
 func TestIncrement_VerbatimScriptReplication_StillGetsTTL(t *testing.T) {
 	eachServer(t, func(t *testing.T, srv server) {
 		store, raw, ctx, key := open(t, srv.url), rawClient(t, srv.url), callCtx(t), prefix(t)+"counter"
@@ -248,7 +249,8 @@ func TestOpen_WrongPassword_NoPassword(t *testing.T) {
 	})
 }
 
-// The URL's user and password never reach kvstore.opened, which logs the host and the database only.
+// The URL's user and password never reach kvstore.opened, which logs the host and the database
+// only.
 func TestOpen_LogsNoCredentials(t *testing.T) {
 	eachServer(t, func(t *testing.T, srv server) {
 		raw, ctx := rawClient(t, srv.url), callCtx(t)
@@ -320,9 +322,9 @@ func TestOpen_LogsHostAndDatabase(t *testing.T) {
 	})
 }
 
-// A server's reply is reported by its code, and ERR for any reply whose first word is text: a denied
-// command inside the script comes back as "ERR ACL failure in script: ...", and the client hands the
-// driver that text without the ERR, so a reply taken from its first word would be "ACL".
+// A server's reply is reported by its code, and ERR for any reply whose first word is text: a
+// denied command inside the script comes back as "ERR ACL failure in script: ...", and the client
+// hands the driver that text without the ERR, so a reply taken from its first word would be "ACL".
 func TestIncrement_Denied_ReplyIsACodeNotAWord(t *testing.T) {
 	tests := []struct {
 		name      string

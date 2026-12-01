@@ -89,6 +89,7 @@ Changed after the final review (2026-12-01): `PTTL` check instead of `PEXPIRE NX
 (`PEXPIRE ... NX` is a wrong-arity error on Redis 6.x, raised after `INCR` has run and not rolled back.)
 Changed after the second final review (2026-12-01): the script starts with `redis.replicate_commands()`, because on Redis 5.0 to 6.2 with `lua-replicate-commands no` a write after `PTTL` (a `random` command) is refused after `INCR` has run; on Redis 7.0 or later and on Valkey it is a no-op that returns true.
 Changed after the third final review (2026-12-01): the call is guarded (`if redis.replicate_commands then ... end`), so a future server that drops the deprecated function cannot break every Increment. Its Increment benchmark rows predate both script changes.
+Changed after the blind round (2026-12-01): rule 6 of the classification also covers a reply of a type the command never gets (every method checks its reply, so a `SetIfAbsent` never reads an array as "stored"); `reply` is read from the raw reply, so an `ERR` reply is `ERR` whatever its text says, with two exceptions that can only yield a code on the list: the connection's handshake (`HELLO`, `AUTH`, `SELECT`), whose error reaches the driver with `ERR ` already removed by the client, and `Increment` on Redis 6.2, which wraps the script command's error in an `ERR` reply naming the script (the word after the script position is the reply when it is on the list); `host` is the address `Open` dials, with `:6379` added when the URL has no port; a decimal outside `int64` is `Not an integer`; keys that differ after a NUL are held apart.
 
 Probed on 2026-12-01 against `redis:8.12.0-alpine` (8.12.0) and `valkey/valkey:9.2.1-alpine` (9.2.1);
 the two servers gave identical results:
@@ -173,7 +174,8 @@ type Store interface {
 - **A counter is a value.** `Increment` stores the count as canonical decimal text, so `Get` reads `"3"`.
   It can also increment a value written by `Set` when that value is canonical decimal `int64`
   (`-5`, `0` and `41` are; `01`, `+5`, ` 5` and `-0` are not, as the servers decide).
-  - A value that is not canonical decimal is refused with `ErrNotCounter` (`Not an integer`); one at
+  - A value that is not canonical decimal, or a decimal outside `int64`, is refused with
+    `ErrNotCounter` (`Not an integer`); one at
     `MaxInt64` is refused with `ErrNotCounter` (`Overflow`). Both refusals leave the value and its expiry
     unchanged.
 - **Expiry.** A value set for `ttl` at instant `t` is readable before `t+ttl` and is gone from `t+ttl`
@@ -203,7 +205,9 @@ a key, a value, the URL, the user name or the password.
 
 - **`op`** is one of `get`, `set`, `setIfAbsent`, `increment`, `delete`, `open`.
 - **A server's error text never becomes a cause** (`reply` is a code from a closed list, and `ERR` for
-  a reply whose first word is not on it). Some server errors repeat a command's arguments, and so a
+  a reply whose first word is not on it, `ERR` itself included: an `ERR` reply is `ERR` whatever its
+  text says; the two exceptions, the connection's handshake and `Increment` on Redis 6.2, are in the
+  note "Changed after the blind round" above). Some server errors repeat a command's arguments, and so a
   key: `unknown command ... with args beginning with`.
 - **A network error is kept as the cause.** Its text names the address, never the password; the tests
   check this.
@@ -293,7 +297,8 @@ func (s *Store) Close() error // later calls are ErrClosed; Close again is nil
   - A nil logger panics, naming it.
   - A failed connection or `PING` is `ErrUnavailable` (`op=open`, `host`, the network error or `reply`),
     and the client is closed.
-- **Logging.** One line, `kvstore.opened` (info), with `host` and `database`. Nothing is logged per
+- **Logging.** One line, `kvstore.opened` (info), with `host` (the address `Open` dials, `:6379` added
+  when the URL has no port) and `database`. Nothing is logged per
   call: the edge logs failures once (the guide).
 - **The wire commands:**
 
@@ -317,8 +322,8 @@ func (s *Store) Close() error // later calls are ErrClosed; Close again is nil
      connection error (a client's socket timeout is one) → `ErrUnavailable`, the network error as the
      cause;
   5. any other server reply → `ErrCommand` with `reply`;
-  6. anything else from the client (a reply it cannot parse) → `ErrUnavailable` with `op` only and no
-     cause. Its text is the client's and is not known to be free of arguments.
+  6. anything else from the client (a reply it cannot parse, or of a type the command never gets) →
+     `ErrUnavailable` with `op` only and no cause. Its text is the client's and is not known to be free of arguments.
 - **Client settings.**
   - valkey-go and rueidis: `DisableCache: true`, auto-pipelining as it comes.
   - go-redis: its default pool.

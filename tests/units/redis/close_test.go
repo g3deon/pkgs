@@ -12,8 +12,9 @@ import (
 	"go.g3deon.com/pkgs/kvstore/redis"
 )
 
-// A call that is waiting for a server that never answers returns ErrClosed when the store is closed,
-// not a hang until its deadline and not a client error, and the client leaves no goroutine behind.
+// A call that is waiting for a server that never answers returns ErrClosed when the store is
+// closed, not a hang until its deadline and not a client error, and the client leaves no goroutine
+// behind.
 func TestClose_CallInFlight(t *testing.T) {
 	tests := []struct {
 		name        string

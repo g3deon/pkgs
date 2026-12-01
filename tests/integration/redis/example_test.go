@@ -20,7 +20,8 @@ func Example() {
 	if url == "" {
 		url = os.Getenv("VALKEY_TEST_URL")
 	}
-	store, err := redis.Open(ctx, redis.Config{URL: url}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store, err := redis.Open(ctx, redis.Config{URL: url}, logger)
 	if err != nil {
 		fmt.Println(err)
 		return

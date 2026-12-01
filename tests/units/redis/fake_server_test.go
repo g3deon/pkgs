@@ -14,11 +14,12 @@ import (
 var storeCommands = []string{"GET", "SET", "EVALSHA", "EVAL", "DEL"}
 
 // fakeServer speaks just enough RESP for the store to open and for a test to script one reply: it
-// answers PING with PONG, GET with reply, and every other command with an unknown-command error (the
-// client then falls back to RESP2 and goes on). After silence, it reads the five commands a Store sends (GET, SET, EVALSHA, EVAL and
-// DEL) and answers none of them, as a server that has stopped answering does; a connection the client
-// opens afterwards still completes its handshake, which is why the others are answered. It records the connections it accepted and the
-// commands it was sent, so a test can tell what the store did before its first call.
+// answers PING with PONG, GET with reply, and every other command with an unknown-command error
+// (the client then falls back to RESP2 and goes on). After silence, it reads the five commands a
+// Store sends (GET, SET, EVALSHA, EVAL and DEL) and answers none of them, as a server that has
+// stopped answering does; a connection the client opens afterwards still completes its handshake,
+// which is why the others are answered. It records the connections it accepted and the commands it
+// was sent, so a test can tell what the store did before its first call.
 type fakeServer struct {
 	addr  string
 	reply string // the raw RESP answer to GET
@@ -29,7 +30,8 @@ type fakeServer struct {
 	commands []string
 }
 
-// startFakeServer listens on a free local port; the listener and its connections close with the test.
+// startFakeServer listens on a free local port; the listener and its connections close with the
+// test.
 func startFakeServer(t *testing.T, reply string) *fakeServer {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

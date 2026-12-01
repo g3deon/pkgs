@@ -1425,10 +1425,10 @@ func blindSweepSetup(t *testing.T) *memory.Store {
 	return s
 }
 
-// TestBlindSweepCounting: "every Set, every SetIfAbsent that stores and every Increment that is
-// not refused counts (Get and Delete do not), and when the writes since the last sweep reach the
-// larger of 1024 and the entries that sweep left, the write first removes every expired entry."
-// The exact write that sweeps (the 1024th or the 1025th) is not stated, so each side keeps a margin.
+// TestBlindSweepCounting: "every Set, every SetIfAbsent that stores and every Increment that is not
+// refused counts (Get and Delete do not), and when the writes since the last sweep reach the larger
+// of 1024 and the entries that sweep left, the write first removes every expired entry." The exact
+// write that sweeps (the 1024th or the 1025th) is not stated, so each side keeps a margin.
 func TestBlindSweepCounting(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1786,8 +1786,8 @@ func (b *blindBroken) Delete(ctx context.Context, key string) error {
 
 func (b *blindBroken) Close() error { return b.inner.Close() }
 
-// TestBlindBrokenStoreHelper runs the suite on a broken store; only TestBlindSuiteCatchesBrokenStores
-// runs it, in a child process, so its failures are the child's.
+// TestBlindBrokenStoreHelper runs the suite on a broken store; only
+// TestBlindSuiteCatchesBrokenStores runs it, in a child process, so its failures are the child's.
 func TestBlindBrokenStoreHelper(t *testing.T) {
 	mode := os.Getenv(blindBrokenEnv)
 	if mode == "" {

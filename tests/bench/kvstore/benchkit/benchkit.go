@@ -238,8 +238,9 @@ const (
 	benchTTL   = 60 * time.Second
 )
 
-// Benchmarks runs one benchmark, op being Get, Set, SetIfAbsent or Increment, once per server, serial
-// or under b.RunParallel. A server whose variable is unset is skipped. Keys expire by themselves.
+// Benchmarks runs one benchmark, op being Get, Set, SetIfAbsent or Increment, once per server,
+// serial or under b.RunParallel. A server whose variable is unset is skipped. Keys expire by
+// themselves.
 func Benchmarks(b *testing.B, c Candidate, op string, parallel bool) {
 	value := bytes.Repeat([]byte{'v'}, valueBytes)
 	for _, s := range allServers() {
