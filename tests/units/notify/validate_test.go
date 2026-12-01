@@ -249,6 +249,7 @@ func TestTemplate_Validate(t *testing.T) {
 		{name: "2048 byte button text", change: func(m *notify.Template) { m.Buttons = []notify.URLButton{{Index: 9, Text: repeat("b", 2048)}} }},
 		{name: "512 byte name", change: func(m *notify.Template) { m.Name = repeat("n", 512) }},
 		{name: "32 byte language", change: func(m *notify.Template) { m.Language = repeat("l", 32) }},
+		{name: "64 byte parameter name", change: func(m *notify.Template) { m.Body = []notify.Parameter{{Name: repeat("n", 64), Text: "1"}} }},
 
 		{name: "empty To", change: func(m *notify.Template) { m.To = "" }, wantField: "To", wantReason: "required"},
 		{name: "six digits", change: func(m *notify.Template) { m.To = "+123456" }, wantField: "To", wantReason: "not E.164"},

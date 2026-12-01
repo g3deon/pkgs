@@ -71,7 +71,8 @@ func validateAddress(a Address, prefix string) error {
 }
 
 // Validate returns nil or one ErrInvalidMessage naming the first field that fails, in the order of
-// the struct's fields. Every implementation calls it before any I/O.
+// the struct's fields, except that the recipient counts come before any address and an address's
+// Email comes before its Name. Every implementation calls it before any I/O.
 func (e Email) Validate() error {
 	if e.From != (Address{}) {
 		if err := validateAddress(e.From, "From."); err != nil {
@@ -151,8 +152,8 @@ func (t Template) Validate() error {
 	return validateButtons(t.Buttons)
 }
 
-// validateToken checks a word that goes into a path or a JSON key: required, bounded, with no
-// control character and no whitespace.
+// validateToken checks a word that goes into the request as an identifier (a template's name, its
+// language, a parameter's name): required, bounded, with no control character and no whitespace.
 func validateToken(s, field string, maxLen int) error {
 	if s == "" {
 		return invalid(field, reasonRequired)

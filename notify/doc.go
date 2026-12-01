@@ -9,8 +9,9 @@
 // # Validation
 //
 // Email.Validate, Template.Validate and Address.Validate return nil or one ErrInvalidMessage naming
-// the first field that fails and why, in the order of the struct's fields. The fault carries two
-// pairs and never the value, which is a person's address, number or text:
+// the first field that fails and why, in the order of the struct's fields, except that an Email's
+// recipient counts come before its addresses and an address's Email comes before its Name. The
+// fault carries two pairs and never the value, which is a person's address, number or text:
 //
 //   - field: the Go path of the field, such as To[1].Email, Subject or Buttons[0].Text. Address.Validate
 //     names Email or Name alone; Email.Validate prefixes the address's own path (From.Email,
