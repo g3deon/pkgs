@@ -54,9 +54,13 @@ func TestNew_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	// The exact text is the driver's: port N, the security mode, the HELO name and the timeout.
+	// The text is keyed fields, in the shape of the WhatsApp Sender's, with the credentials always
+	// shown as [redacted] (set or not, so their presence is not leaked either).
 	got := fmt.Sprint(sender)
-	for _, want := range []string{"smtp.example.com", "port 587", "starttls", "localhost", "30s", "a@example.com"} {
+	for _, want := range []string{
+		"host: smtp.example.com", "port: 587", "security: starttls", "username: [redacted]", "password: [redacted]",
+		"from: a@example.com", "heloName: localhost", "timeout: 30s",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Sprint(sender) = %q, missing %q", got, want)
 		}
@@ -182,20 +186,27 @@ func TestRedaction(t *testing.T) {
 		}
 	}
 
-	t.Run("unset password is not redacted", func(t *testing.T) {
+	t.Run("Config shows an unset password as nothing", func(t *testing.T) {
 		t.Parallel()
 		bare := email.Config{Host: "smtp.example.com", From: "a@example.com"}
-		bareSender, err := email.New(bare)
+		var line bytes.Buffer
+		slog.New(slog.NewJSONHandler(&line, nil)).Info("settings", slog.Any("cfg", bare))
+		for name, got := range map[string]string{"Config": fmt.Sprintf("%+v", bare), "slog": line.String()} {
+			if strings.Contains(got, "[redacted]") {
+				t.Errorf("%s = %q shows a password that is not set", name, got)
+			}
+		}
+	})
+
+	t.Run("Sender prints the same text with credentials or without", func(t *testing.T) {
+		t.Parallel()
+		bare, err := email.New(email.Config{Host: "smtp.example.com", From: "a@example.com"})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		var line bytes.Buffer
-		slog.New(slog.NewJSONHandler(&line, nil)).Info("settings", slog.Any("cfg", bare))
-		for name, got := range map[string]string{
-			"Config": fmt.Sprintf("%+v", bare), "Sender": fmt.Sprintf("%+v", bareSender), "slog": line.String(),
-		} {
-			if strings.Contains(got, "[redacted]") {
-				t.Errorf("%s = %q shows a password that is not set", name, got)
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+			if with, without := fmt.Sprintf(verb, sender), fmt.Sprintf(verb, bare); with != without {
+				t.Errorf("%s: with credentials %q, without %q: a Sender must not tell whether they are set", verb, with, without)
 			}
 		}
 	})

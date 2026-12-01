@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/smtp"
 	"net/textproto"
@@ -93,6 +92,9 @@ type Sender struct {
 	roots *x509.CertPool
 }
 
+// A Sender is the port notify declares for email.
+var _ notify.EmailSender = (*Sender)(nil)
+
 // New fills the zero fields of cfg with the defaults, validates it and dials nothing.
 func New(cfg Config, opts ...Option) (*Sender, error) {
 	cfg = cfg.withDefaults()
@@ -106,16 +108,14 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 	return &Sender{cfg: cfg, roots: o.roots}, nil
 }
 
-// Format prints the settings after the defaults, never a credential, for every verb of a Sender
-// printed directly or held in an exported field. It has a value receiver, so the value and the
-// pointer are both covered; a Sender in an unexported field is out of fmt's reach (see Config.Format).
-func (s Sender) Format(f fmt.State, verb rune) {
-	text := "email.Sender{" + s.cfg.Host + ", port " + strconv.Itoa(s.cfg.Port) + ", " + s.cfg.Security +
-		", from " + s.cfg.From + ", helo " + s.cfg.HeloName + ", timeout " + s.cfg.Timeout.String()
-	if s.cfg.Password != "" {
-		text += ", password " + redacted
-	}
-	io.WriteString(f, text+"}")
+// Format prints the settings after the defaults as keyed fields, the shape of the WhatsApp Sender's,
+// for every verb of a Sender printed directly or held in an exported field. The username and the
+// password are always shown as [redacted], set or not, so a log line does not tell whether the
+// program has credentials. It has a value receiver, so the value and the pointer are both covered; a
+// Sender in an unexported field is out of fmt's reach (see Config.Format).
+func (s Sender) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "email.Sender{host: %s, port: %d, security: %s, username: %s, password: %s, from: %s, heloName: %s, timeout: %s}",
+		s.cfg.Host, s.cfg.Port, s.cfg.Security, redacted, redacted, s.cfg.From, s.cfg.HeloName, s.cfg.Timeout)
 }
 
 // SendEmail sends msg and returns its Message-ID as the receipt. The order is the same as the
@@ -236,7 +236,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	}
 
 	p.stage = stageMail
-	if err := c.Mail(from); err != nil {
+	if err := mailFrom(c, from); err != nil {
 		return fail(ctx, p, err)
 	}
 	p.stage = stageRcpt

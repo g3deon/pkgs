@@ -59,6 +59,9 @@ type Sender struct {
 	authorize func(http.Header)
 }
 
+// A Sender is the port notify declares for WhatsApp templates.
+var _ notify.TemplateSender = (*Sender)(nil)
+
 // New fills the defaults (APIVersion v27.0, Timeout 15s), validates the settings and builds the
 // client. It makes no request.
 func New(cfg Config, opts ...Option) (*Sender, error) {
