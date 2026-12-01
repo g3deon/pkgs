@@ -271,8 +271,11 @@ What the lists hold, read by a script on 2026-12-01:
 - **Updating** goes like this:
   1. Download both lists over the committed files.
   2. Run `just currency-table` (a recipe the handoff gives).
-  3. Run `just check`.
-  4. Commit the XML and `table.go` together.
+  3. Run `just check`. It fails until the data tests follow: update the counts in
+     `tests/units/currency/table_test.go` and `tests/units/tools/currencytable_test.go`, and the
+     rows of `blindTable` in `tests/units/currency/blind_test.go`, for each code added, withdrawn or
+     reassigned (a data update, not a contradiction of the design), then run it again.
+  4. Commit the XML, `table.go` and the tests together.
   5. Tag the version the rule above gives. The release notes name every code added, withdrawn,
      reassigned or allowed.
 

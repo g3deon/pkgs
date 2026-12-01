@@ -79,18 +79,25 @@ splitting them keeps a corrupt row from being answered as the client's `400`.
 Add them after `bench-readme`'s helper or anywhere among the recipes, in the file's style:
 
 ```just
-# Regenerate currency/table.go from the committed ISO 4217 lists. The generator reads the table it
-# replaces and refuses an update that leaves a numeric code unassigned, reassigns it or drops a
-# constant; name such codes in allow ("ANG,CUC") only after reading why.
+# The generator reads the table it replaces and refuses an update that leaves a numeric code
+# unassigned, reassigns it or drops a constant; name such codes in allow ("ANG,CUC") only after reading why.
+# Regenerate currency/table.go from the committed ISO 4217 lists (allow: codes the update may drop or reassign).
 currency-table allow="":
     cd tools && go run ./cmd/currencytable -one currencytable/iso4217/list-one.xml -three currencytable/iso4217/list-three.xml -previous ../currency/table.go -out ../currency/table.go -allow "{{allow}}"
 
-# Download SIX's ISO 4217 lists over the committed files (their path really spells "currrency");
-# then run `just currency-table` and `just check`, and commit the XML and table.go together.
+# Their path really spells "currrency". Afterwards run currency-table and check, and commit the XML
+# and table.go together.
+# Download SIX's ISO 4217 lists over the committed files, then run currency-table and check.
 currency-download:
     curl -fsSL -o tools/currencytable/iso4217/list-one.xml https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml
     curl -fsSL -o tools/currencytable/iso4217/list-three.xml https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-three.xml
 ```
+
+When an update adds, withdraws or reassigns codes, `just check` fails until the data tests follow
+(a data update, not a contradiction of the design). After `just currency-table` and before
+`just check`, update the counts in `tests/units/currency/table_test.go` and
+`tests/units/tools/currencytable_test.go`, and the rows of `blindTable` in
+`tests/units/currency/blind_test.go`, for each code added, withdrawn or reassigned.
 
 ## 6. CLAUDE.md
 
@@ -101,10 +108,11 @@ do not tag yet, paste it with "Built, not merged or tagged yet." instead, or "Me
 `currency` (20, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-currency-design.md`) is a `uint16` numeric code over a table generated from SIX's ISO 4217 lists one (2026-09-17) and three (2026-01-01), with faults of module `903`; go-money failed the gates. Merged; tagged `currency/v0.1.0`.
 ```
 
-**The packages table:** replace row 20 with:
+**The packages table:** replace row 20 with (the column lists candidates; the choice is in the State
+line):
 
 ```markdown
-| 20 | `currency` | ISO 4217 currencies as a database stores them (numeric code), from ISO's published lists | `standard library` (chosen; go-money failed `tests/bench/currency`'s gates) |
+| 20 | `currency` | ISO 4217 currencies as a database stores them (numeric code), from ISO's published lists | standard library, `Rhymond/go-money` |
 ```
 
 **"Open, for the next session":** add the five items below until the founder rules on them (each
@@ -186,6 +194,7 @@ fixed each finding. No blocker was found at any stage.
 | Task 3 (benchmark) | 3 minor: miss inputs not checked against the lists; go-money's `NumericHit` includes its 21 misses; wording | `7c9e126` |
 | Task 4 (text, JSON, SQL) | 2 minor: the generic `parse`'s comment gave the wrong reason; the JSON `null` test started from zero | `6034ff3` |
 | Final (whole branch) | 3 minor, all in documents: the design's file list; this handoff's State line and the README sentence | `c4f68d2` |
+| Second final review | 4 minor: the handoff's recipe comments (`just --list` shows only the last line); `TestBlindNoAllocationOnHit`'s post-loop check failed a subtest run alone; the update procedure lacked a step for the data tests; row 20's Candidates column named a decision | the test in `8b2d75f`; the three documents in the commit that adds this row |
 
 The final reviewer recomputed the table from the XML with an independent script (257 rows, 257
 `byAlpha` entries), regenerated `table.go` byte for byte, confirmed 0 allocations on every hit path
