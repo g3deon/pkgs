@@ -8,9 +8,10 @@
 // sleeping. The context is the only thing that runs on the real clock.
 //
 // The store has one mutex and no goroutine, so none can leak and Close has nothing to stop. Expired
-// entries are removed when Get finds one and by a sweep: every accepted write counts, and when the
-// writes since the last sweep reach the larger of 1024 and the entries that sweep left, the write
-// first removes every expired entry. The store therefore holds at most about twice its live entries
+// entries are removed when Get finds one and by a sweep: every write that changes the store counts (a
+// SetIfAbsent that finds a value, and a refused Increment, do not), and when the writes since the
+// last sweep reach the larger of 1024 and the entries that sweep left, the write first removes every
+// expired entry. The store therefore holds at most about twice its live entries
 // plus 1024, at O(1) amortized cost per write. A Go map does not shrink, so its capacity stays at the
 // high-water mark. Len reports the entries held, expired ones not yet swept included, so a test can
 // check the bound.

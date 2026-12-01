@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"math"
@@ -33,8 +34,9 @@ type Store struct {
 	mu      sync.Mutex
 	entries map[string]entry
 	closed  bool
-	// writes counts the accepted writes since the last sweep and heldAfterSweep the entries that
-	// sweep left; together they bound the map without a goroutine.
+	// writes counts the writes that changed the store since the last sweep and heldAfterSweep the
+	// entries that sweep left; together they bound the map without a goroutine. A refused write
+	// (a taken SetIfAbsent, a refused Increment) is not counted.
 	writes         int
 	heldAfterSweep int
 }
@@ -60,6 +62,9 @@ func New(opts ...Option) *Store {
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if o.now == nil {
+		panic("memory: WithClock needs a clock")
+	}
 	return &Store{now: o.now, entries: make(map[string]entry)}
 }
 
@@ -69,16 +74,24 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	if err := checkKey(op, key); err != nil {
 		return nil, false, err
 	}
+	value, ok, err := s.read(ctx, op, key)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	// Stored slices are never changed after they are inserted (Set, SetIfAbsent and Increment put
+	// in a new one), so the copy of up to 1 MiB is safe outside the lock.
+	return clone(value), true, nil
+}
+
+// read returns the stored slice under key, not a copy, so Get can copy it after s.mu is released.
+func (s *Store) read(ctx context.Context, op, key string) ([]byte, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ready(ctx, op); err != nil {
 		return nil, false, err
 	}
 	e, ok := s.live(key, s.now())
-	if !ok {
-		return nil, false, nil
-	}
-	return clone(e.value), true, nil
+	return e.value, ok, nil
 }
 
 // Set implements kvstore.Store.
@@ -87,6 +100,8 @@ func (s *Store) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 	if err := checkWrite(op, key, value, ttl); err != nil {
 		return err
 	}
+	// The copy is made before locking so a large value does not hold other callers up.
+	value = clone(value)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ready(ctx, op); err != nil {
@@ -94,7 +109,7 @@ func (s *Store) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 	}
 	now := s.now()
 	s.countWrite(now)
-	s.entries[key] = newEntry(clone(value), now, ttl)
+	s.entries[key] = newEntry(value, now, ttl)
 	return nil
 }
 
@@ -104,17 +119,18 @@ func (s *Store) SetIfAbsent(ctx context.Context, key string, value []byte, ttl t
 	if err := checkWrite(op, key, value, ttl); err != nil {
 		return false, err
 	}
+	value = clone(value)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ready(ctx, op); err != nil {
 		return false, err
 	}
 	now := s.now()
-	s.countWrite(now)
 	if _, ok := s.live(key, now); ok {
 		return false, nil
 	}
-	s.entries[key] = newEntry(clone(value), now, ttl)
+	s.countWrite(now)
+	s.entries[key] = newEntry(value, now, ttl)
 	return true, nil
 }
 
@@ -133,9 +149,9 @@ func (s *Store) Increment(ctx context.Context, key string, ttl time.Duration) (i
 		return 0, err
 	}
 	now := s.now()
-	s.countWrite(now)
 	e, ok := s.live(key, now)
 	if !ok {
+		s.countWrite(now)
 		s.entries[key] = newEntry([]byte("1"), now, ttl)
 		return 1, nil
 	}
@@ -143,9 +159,10 @@ func (s *Store) Increment(ctx context.Context, key string, ttl time.Duration) (i
 	if err != nil {
 		return 0, err
 	}
+	s.countWrite(now)
 	n++
 	// The entry keeps its expiry: a window is fixed from its first increment.
-	e.value = []byte(strconv.FormatInt(n, 10))
+	e.value = strconv.AppendInt(nil, n, 10)
 	s.entries[key] = e
 	return n, nil
 }
@@ -244,10 +261,11 @@ func newEntry(value []byte, now time.Time, ttl time.Duration) entry {
 }
 
 func parseCounter(op string, value []byte) (int64, error) {
-	text := string(value)
-	n, err := strconv.ParseInt(text, 10, 64)
-	// ParseInt takes "+5" and "01"; the servers do not, and neither does the store.
-	if err != nil || strconv.FormatInt(n, 10) != text {
+	n, err := strconv.ParseInt(string(value), 10, 64)
+	// ParseInt takes "+5" and "01"; the servers do not, and neither does the store. The buffer
+	// holds the longest int64 ("-9223372036854775808"), so the comparison does not allocate.
+	var canonical [20]byte
+	if err != nil || !bytes.Equal(strconv.AppendInt(canonical[:0], n, 10), value) {
 		return 0, fault.New(kvstore.ErrNotCounter, "op", op, "reason", "Not an integer")
 	}
 	if n == math.MaxInt64 {

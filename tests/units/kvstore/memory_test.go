@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -352,36 +353,35 @@ func TestMemory_InvalidArguments(t *testing.T) {
 	takesValue := map[string]bool{"set": true, "setIfAbsent": true}
 	takesTTL := map[string]bool{"set": true, "setIfAbsent": true, "increment": true}
 
-	type args struct {
+	tests := []struct {
 		name       string
-		key        string
-		value      []byte
-		ttl        time.Duration
+		giveKey    string
+		giveValue  []byte
+		giveTTL    time.Duration
 		wantReason string
-		// needsValue and needsTTL skip the methods that do not take them.
-		needsValue bool
-		needsTTL   bool
-	}
-	cases := []args{
-		{"empty key", "", []byte("v"), time.Second, "Empty key", false, false},
-		{"key too long", longKey, []byte("v"), time.Second, "Key too long", false, false},
-		{"value too large", "k", bigValue, time.Second, "Value too large", true, false},
-		{"zero TTL", "k", []byte("v"), 0, "TTL not positive", false, true},
-		{"negative TTL", "k", []byte("v"), -time.Nanosecond, "TTL not positive", false, true},
+		// onlyWithValue and onlyWithTTL limit the case to the methods that take a value or a TTL.
+		onlyWithValue bool
+		onlyWithTTL   bool
+	}{
+		{name: "empty key", giveKey: "", giveValue: []byte("v"), giveTTL: time.Second, wantReason: "Empty key"},
+		{name: "key too long", giveKey: longKey, giveValue: []byte("v"), giveTTL: time.Second, wantReason: "Key too long"},
+		{name: "value too large", giveKey: "k", giveValue: bigValue, giveTTL: time.Second, wantReason: "Value too large", onlyWithValue: true},
+		{name: "zero TTL", giveKey: "k", giveValue: []byte("v"), giveTTL: 0, wantReason: "TTL not positive", onlyWithTTL: true},
+		{name: "negative TTL", giveKey: "k", giveValue: []byte("v"), giveTTL: -time.Nanosecond, wantReason: "TTL not positive", onlyWithTTL: true},
 		// The key is checked before the value, and the value before the TTL.
-		{"empty key and big value", "", bigValue, 0, "Empty key", false, false},
-		{"big value and zero TTL", "k", bigValue, 0, "Value too large", true, true},
+		{name: "empty key and big value", giveKey: "", giveValue: bigValue, giveTTL: 0, wantReason: "Empty key"},
+		{name: "big value and zero TTL", giveKey: "k", giveValue: bigValue, giveTTL: 0, wantReason: "Value too large", onlyWithValue: true, onlyWithTTL: true},
 	}
 	for op, run := range methods {
-		for _, tt := range cases {
-			if tt.needsValue && !takesValue[op] || tt.needsTTL && !takesTTL[op] {
+		for _, tt := range tests {
+			if tt.onlyWithValue && !takesValue[op] || tt.onlyWithTTL && !takesTTL[op] {
 				continue
 			}
 			t.Run(op+"/"+tt.name, func(t *testing.T) {
 				t.Parallel()
 
 				s, _ := newMemory()
-				err := run(s, tt.key, tt.value, tt.ttl)
+				err := run(s, tt.giveKey, tt.giveValue, tt.giveTTL)
 				if !fault.Is(err, kvstore.ErrInvalidArgument) {
 					t.Fatalf("err = %v, want ErrInvalidArgument", err)
 				}
@@ -471,6 +471,9 @@ func TestMemory_CheckOrder(t *testing.T) {
 			if !fault.Is(err, kvstore.ErrTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("%s: err = %v, want ErrTimeout wrapping context.DeadlineExceeded", op, err)
 			}
+			if want := "91005 The key-value store did not answer in time op=" + op + ": context deadline exceeded"; err != nil && err.Error() != want {
+				t.Errorf("%s: err = %q, want %q", op, err, want)
+			}
 			if n := s.Len(); n != 0 {
 				t.Errorf("%s: Len() = %d, want 0", op, n)
 			}
@@ -519,8 +522,9 @@ func TestMemory_Close(t *testing.T) {
 	}
 }
 
-// TestMemory_NoGoroutine is not parallel on purpose: Go runs the parallel top-level tests only after
-// the sequential ones have finished, so no other test's goroutines are counted here.
+// TestMemory_NoGoroutine is not parallel on purpose. runtime.NumGoroutine counts the goroutines of
+// the other top-level tests too; the parallel ones stay parked until the sequential tests have
+// finished, so the count cannot change while this one runs, and any change is the store's.
 func TestMemory_NoGoroutine(t *testing.T) {
 	before := runtime.NumGoroutine()
 	s, _ := newMemory()
@@ -537,4 +541,54 @@ func TestMemory_NoGoroutine(t *testing.T) {
 	if got := runtime.NumGoroutine(); got != before {
 		t.Fatalf("goroutines after Close = %d, before New = %d", got, before)
 	}
+}
+
+func TestMemory_WithClockNilPanics(t *testing.T) {
+	t.Parallel()
+
+	defer func() {
+		const want = "memory: WithClock needs a clock"
+		if got := recover(); got != want {
+			t.Fatalf("recover() = %v, want %q", got, want)
+		}
+	}()
+	memory.New(memory.WithClock(nil))
+}
+
+// TestMemory_ConcurrentReadsAndWrites is for the race detector: Get copies the stored slice after
+// the lock is released, and Set and Increment must never change a slice already stored.
+func TestMemory_ConcurrentReadsAndWrites(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newMemory()
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for range 200 {
+				if _, _, err := s.Get(ctx, "k"); err != nil {
+					t.Errorf("Get: %v", err)
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 200 {
+				if err := s.Set(ctx, "k", []byte("12345"), time.Hour); err != nil {
+					t.Errorf("Set: %v", err)
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 200 {
+				if _, err := s.Increment(ctx, "k", time.Hour); err != nil {
+					t.Errorf("Increment: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
