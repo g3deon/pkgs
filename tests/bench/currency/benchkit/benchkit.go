@@ -165,6 +165,14 @@ func read() (lists, error) {
 	}
 	slices.Sort(l.codes)
 	slices.Sort(l.numerics)
+
+	// The miss benchmarks need inputs that neither list assigns: a later ISO list could assign one.
+	if l.numericsKnown[missNumeric] {
+		return lists{}, fmt.Errorf("numeric code %d is in a committed list: NumericMiss is a hit", missNumeric)
+	}
+	if l.codesKnown[missAlpha] {
+		return lists{}, fmt.Errorf("code %s is in a committed list: AlphaMiss is a hit", missAlpha)
+	}
 	return l, nil
 }
 

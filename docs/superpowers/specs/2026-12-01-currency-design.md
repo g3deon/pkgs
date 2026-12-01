@@ -401,6 +401,10 @@ finding pkgs list_one_answered: 178 of 178 by numeric code, 178 of 178 by alphab
 A miss in this package builds a fault, so it allocates (exempt, as above); go-money's `AlphaMiss` is
 faster only because it returns `nil` with no error.
 
+go-money's scored `NumericHit` rotation includes its 21 misses (about 12% of the inputs, each a full
+map scan of about 1.1 µs), so a real go-money hit costs about 535 ns, from
+(178 × 606.8 − 21 × 1146) / 157. The ratio stays about 0.04.
+
 **Scored medians, three runs** (`ns/op`; every scored benchmark made 0 B and 0 allocs in every run):
 
 | Run | pkgs `NumericHit` | pkgs `AlphaHit` | go-money `NumericHit` | go-money `AlphaHit` |
@@ -419,7 +423,7 @@ faster only because it returns `nil` with no error.
 
 The median of the ratios is **0.0430**, below the limit of 1.10.
 
-Run 2 stands out: this package's hits took six times as long as in the other runs, and go-money's
+Run 2 stands out: this package's hits took about seven times as long as in the other runs, and go-money's
 `NumericHitSprintf` took 5416 ns against about 700, so something else was probably using the
 machine. It stays in the table, because no reason to set it aside was written before its numbers
 were read. The verdict does not depend on it: without it the ratios are 0.0367 and 0.0430, and even
