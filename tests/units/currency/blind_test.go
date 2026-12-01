@@ -1317,39 +1317,42 @@ func TestBlindConcurrentUse(t *testing.T) {
 
 // The allocation tests are not parallel: testing.AllocsPerRun counts the whole process.
 
+// Package-level, so that a subtest run alone (-run 'TestBlindNoAllocationOnHit/Parse$') does not
+// depend on the others, and so the compiler cannot drop the calls.
+var (
+	blindSink     currency.Currency
+	blindSinkStr  string
+	blindSinkInt  int
+	blindSinkBool bool
+	blindSinkB    []byte
+)
+
 func TestBlindNoAllocationOnHit(t *testing.T) {
 	c := currency.DOP
 	buf := make([]byte, 0, 16)
 	text := []byte("DOP")
 	var src any = int64(214)
-	var (
-		sink     currency.Currency
-		sinkStr  string
-		sinkInt  int
-		sinkBool bool
-		sinkB    []byte
-	)
 	tests := []struct {
 		name string
 		give func()
 	}{
-		{"Code", func() { sinkStr = c.Code() }},
-		{"Name", func() { sinkStr = c.Name() }},
-		{"MinorUnits", func() { sinkInt, sinkBool = c.MinorUnits() }},
-		{"Valid", func() { sinkBool = c.Valid() }},
-		{"IsFund", func() { sinkBool = c.IsFund() }},
-		{"Withdrawn", func() { sinkBool = c.Withdrawn() }},
-		{"Numeric", func() { sinkInt = c.Numeric() }},
-		{"String", func() { sinkStr = c.String() }},
-		{"FromNumeric", func() { sink, _ = currency.FromNumeric(214) }},
+		{"Code", func() { blindSinkStr = c.Code() }},
+		{"Name", func() { blindSinkStr = c.Name() }},
+		{"MinorUnits", func() { blindSinkInt, blindSinkBool = c.MinorUnits() }},
+		{"Valid", func() { blindSinkBool = c.Valid() }},
+		{"IsFund", func() { blindSinkBool = c.IsFund() }},
+		{"Withdrawn", func() { blindSinkBool = c.Withdrawn() }},
+		{"Numeric", func() { blindSinkInt = c.Numeric() }},
+		{"String", func() { blindSinkStr = c.String() }},
+		{"FromNumeric", func() { blindSink, _ = currency.FromNumeric(214) }},
 		// Ambiguous: the doc promises no allocation for a table hit by number; Parse's hit
 		// is read the same way, since a parsed code becomes that number.
-		{"Parse", func() { sink, _ = currency.Parse("DOP") }},
+		{"Parse", func() { blindSink, _ = currency.Parse("DOP") }},
 		// UnmarshalText's bytes "are never copied into a string".
-		{"UnmarshalText", func() { _ = sink.UnmarshalText(text) }},
-		{"AppendText with room", func() { sinkB, _ = c.AppendText(buf[:0]) }},
+		{"UnmarshalText", func() { _ = blindSink.UnmarshalText(text) }},
+		{"AppendText with room", func() { blindSinkB, _ = c.AppendText(buf[:0]) }},
 		// Ambiguous: Scan of an int64 is a table hit by number.
-		{"Scan int64", func() { _ = sink.Scan(src) }},
+		{"Scan int64", func() { _ = blindSink.Scan(src) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1357,9 +1360,6 @@ func TestBlindNoAllocationOnHit(t *testing.T) {
 				t.Errorf("%s allocates %v times per call on a hit, want 0", tt.name, got)
 			}
 		})
-	}
-	if sink != currency.DOP || sinkStr != "DOP" || sinkInt != 214 || sinkBool || string(sinkB) != "DOP" {
-		t.Errorf("sinks = %v %q %d %v %q", sink, sinkStr, sinkInt, sinkBool, sinkB)
 	}
 }
 
