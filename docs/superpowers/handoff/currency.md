@@ -198,6 +198,7 @@ fixed each finding. No blocker was found at any stage.
 | Final (whole branch) | 3 minor, all in documents: the design's file list; this handoff's State line and the README sentence | `c4f68d2` |
 | Second final review | 4 minor: the handoff's recipe comments (`just --list` shows only the last line); `TestBlindNoAllocationOnHit`'s post-loop check failed a subtest run alone; the update procedure lacked a step for the data tests; row 20's Candidates column named a decision | the test in `8b2d75f`; the three document findings in `2732abe` |
 | Third final review | 3 minor: the ISO publication dates in `doc.go` and in `TestGenerate_Shape` were not named by the update procedure, and `doc.go`'s had no test; "4 answers disagree" was 3 or 4 by the order of go-money's map; the second review's row named no commit for its document findings | the test in `2e4b651`; the documents in `b801963` |
+| Fourth final review | 1 minor: the count of 52 top-level functions included the 3 examples | the commit that adds this row |
 
 The final reviewer recomputed the table from the XML with an independent script (257 rows, 257
 `byAlpha` entries), regenerated `table.go` byte for byte, confirmed 0 allocations on every hit path
@@ -211,5 +212,5 @@ only through `IsFund`, so the blind tests cannot check that a valid non-fund cod
 (the unit tests do, from the XML).
 
 **Test counts** (2026-12-01, all passing under `-race`): `tests/units/currency` 52 top-level
-tests and fuzz targets, 816 with subtests (426 of them blind); `tests/units/tools`'
+functions (42 tests, 7 fuzz targets, 3 examples), 816 with subtests (426 of them blind); `tests/units/tools`'
 `currencytable_test.go` 10 top-level, 67 with subtests.
