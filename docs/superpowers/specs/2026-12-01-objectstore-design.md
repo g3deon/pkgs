@@ -28,13 +28,15 @@ Each line is a real choice; the build follows the default until the founder rule
    (EC2/ECS/EKS) need `aws-sdk-go-v2/config` and its ~8 modules (or minio-go's IAM provider); not in v1.
 6. **Plain `http://` endpoints.** Default: accepted (MinIO inside a private network); `s3` cannot know
    the stage. Alternative: accept `http://` only for a loopback host.
-7. **Interrupted uploads.** An unknown-length `Put` is a multipart upload; a crash or a canceled
+7. **Interrupted uploads.** An unknown-length `Put` of more than one part is a multipart upload (a body
+   that ends within `PartSizeMiB` is one plain `PUT`, below); a crash or a canceled
    context may leave an incomplete upload on the server, which AWS bills for. Default: the `s3` doc
    asks for a bucket lifecycle rule (`AbortIncompleteMultipartUpload`, 1 day); the driver aborts
    with a fresh 30 s context when it can.
 8. **Memory per `Put` on `s3`.** Default `PartSizeMiB` 8 and `Concurrency` 2: parts of 8 MiB, two
    in flight, objects of unknown length up to 78 GiB (10 000 parts). The peak live heap per upload is
-   measured by the benchmark (Results), not assumed. Larger objects need a larger part size.
+   measured by the benchmark (Results, "Shipped path, re-measured": 16.4 MiB for a 64 MiB body), not
+   assumed. Larger objects need a larger part size.
 9. **`memory` has no size limit.** Default: none; it is for tests and single-process programs.
 10. **MinIO for tests.** The official MinIO images are no longer published on Docker Hub or quay.io
     (pulls are denied). Default: Chainguard's image pinned by digest,
@@ -49,10 +51,10 @@ Each line is a real choice; the build follows the default until the founder rule
     `tests/units/objectstore`, with three packages (`.`, `local/`, `s3/`): `just progress` reads
     `tests/units/*/` one level deep, so nested modules would never be drawn, and this gives three boxes
     named `objectstore`, `objectstore/local` and `objectstore/s3`.
-14. **AWS upload path, if the AWS SDK wins.** `feature/s3/manager` is deprecated in favour of
-    `feature/s3/transfermanager`, which is `v0.6.0` (pre-1.0, its API may change). Default: use
-    `transfermanager` pinned, since `PutObject` alone cannot take a non-seekable body over plain
-    HTTP (probed). Alternative: our own multipart loop on `service/s3` (~120 lines, one module fewer).
+14. **The S3 library.** The AWS SDK scored faster (median ratio 0.757 over 3 noisy runs) but failed
+    the memory gate by 8 MiB; default minio-go, by the rule; the founder may overrule. (The gate: peak
+    40.1 MiB against 32 MiB; transfermanager v0.6.0 reads the first chunk unpooled up to its 16 MiB
+    threshold, plus `Concurrency`+1 pooled parts.)
 15. **`local` depends on `golang.org/x/sys/unix`** (`Unlinkat`, `Openat`: `os.Root` has no rmdir-only
     removal and no open that refuses a final link). Linux and macOS only, which the doc already states.
 
@@ -432,20 +434,33 @@ empty `Region` take the defaults first, as `password` does):
 | `PartSizeMiB` | 5–5120 (S3's part limits) | `below the minimum`, `above the maximum` |
 | `Concurrency` | 1–64 | `below the minimum`, `above the maximum` |
 
-**Behaviour.** Every `Put` is an unknown-length multipart upload through the library's upload path
-(parts of `PartSizeMiB`, `Concurrency` at a time; whether a body under one part becomes a single
-`PUT` is recorded by the benchmark task for each library), so memory per upload is a few parts,
-never the object; the benchmark measures the peak. The body
-is wrapped to count bytes (`Size`) and to record its own errors (`ErrBodyRead`). `Get` makes the
+**Behaviour.** The driver is built on minio-go (the benchmark's winner, Results). `Put` takes one of
+two paths by the size of the body, which it does not know in advance:
+
+- **Small object.** The body is read into a growing `bytes.Buffer` (never a whole part allocated up
+  front) up to `PartSizeMiB`. If the body ends within it, one `PutObject` with the known size makes
+  a single `PUT` (multipart disabled), with an MD5 ETag.
+- **Large object.** Otherwise `PutObject` with size -1 and `io.MultiReader(buffered, rest)`, `PartSize`
+  `PartSizeMiB`, `NumThreads` `Concurrency`, `ConcurrentStreamParts` true: a multipart upload, a few
+  parts in memory, never the object.
+
+minio-go with size -1 alone always makes three requests (initiate, one part, complete) and allocates
+about 17 MiB, even for one byte (measured: 4.35 ms and 17 MiB for 1 KiB against 1.46 ms for a known
+size); the buffer keeps the usual small upload to one request. The peak is measured (Results). The
+body is wrapped to count bytes (`Size`) and to record its own errors (`ErrBodyRead`), also while it
+is being buffered. `Get` makes the
 request before it returns (minio-go's `GetObject` is lazy: the probe got `NoSuchKey` only from the
 first `Read`, so with minio-go `Get` calls `Stat` on the object first). `List` pages through
-`ListObjectsV2` and stops the library's paging when the loop breaks. Request and response checksums
-are set to "when required", on the client and on the upload manager (the AWS SDK's default since
-2025 adds trailing checksums that some S3-compatible stores have refused; TLS protects the bytes).
+`ListObjectsV2` and stops the library's paging when the loop breaks. minio-go's default sends no
+trailing checksum headers (`Options.TrailingHeaders` stays false: probed, MinIO accepts both; the AWS
+SDK's default since 2025 adds trailing checksums that some S3-compatible stores have refused, and TLS
+protects the bytes).
 **Retries:** 3 attempts in all, backoff capped at 1 s, for 5xx, `SlowDown`, `RequestTimeout` and
-connection failures, set explicitly in either library (the AWS SDK defaults to 3 attempts with up to
-20 s backoff, minio-go to 10 retries): a store that is down answers `ErrUnavailable` in seconds, and
-the caller's context bounds it anyway. `Open` logs `objectstore.opened` (info:
+connection failures. minio-go's `Options.MaxRetries` counts attempts, not retries (probed: with 3, a
+store that always answers 503 gets exactly 3 requests), so the driver sets `MaxRetries: 3`; its
+backoff cap, `minio.DefaultRetryCap`, is already 1 s. (minio-go defaults to 10 attempts with a 1 s
+cap, the AWS SDK to 3 attempts with up to 20 s backoff.) A store that is down answers
+`ErrUnavailable` in seconds, and the caller's context bounds it anyway. `Open` logs `objectstore.opened` (info:
 `driver` `s3`, `bucket`, `host`); nothing per call.
 
 **Error mapping** (the context's error first, then the body's error as `ErrBodyRead`, then the table; as above):
@@ -521,12 +536,15 @@ test binary, as `tests/bench/snowflake`). Names parse in `tools/benchtable` (`Be
 
 | | AWS SDK for Go v2 | `minio-go` |
 |---|---|---|
-| Modules | `service/s3` v1.117.1, `aws-sdk-go-v2` v1.49.0, `feature/s3/transfermanager` v0.6.0: 12 in `go.mod` | `minio-go/v7` v7.4.1: 18 in `go.mod` (`klauspost/*`, `x/net`, `x/crypto`, `yaml`, `ini`...) |
-| Unknown length | `transfermanager.UploadObject` (parts of `PartSizeBytes`, `Concurrency`); `PutObject` with a non-seekable body over plain HTTP fails ("request stream is not seekable", probed, even with `ContentLength`) | `PutObject(size -1)` with `PartSize` set (without it: 537 MiB parts); `ConcurrentStreamParts` + `NumThreads` for parallel parts |
+| Modules | `service/s3` v1.117.1, `aws-sdk-go-v2` v1.49.0, `feature/s3/transfermanager` v0.6.0 (v0.6.1 exists): 12 linked | `minio-go/v7` v7.4.1: 19 linked (`klauspost/*`, `x/net`, `x/crypto`, `yaml`, `ini`...) |
+| Unknown length | `transfermanager.UploadObject` (parts of `PartSizeBytes`, `Concurrency`; a body up to its 16 MiB threshold is one `PUT`, not multipart); `PutObject` with a non-seekable body over plain HTTP fails ("request stream is not seekable", probed, even with `ContentLength`) | `PutObject(size -1)` with `PartSize` set (without it: 537 MiB parts); `ConcurrentStreamParts` + `NumThreads` for parallel parts |
 | Missing key | `GetObject` fails at once (`NoSuchKey`); `HeadObject` gives `NotFound` | `GetObject` is lazy: the error comes from `Read` or `Stat` |
 
-Both adapters do exactly what the driver would ship: unknown-length `Put` through the upload path
-with `PartSize` 8 MiB and `Concurrency` 2, path-style, checksums when required, plain HTTP to MinIO.
+Both adapters, as scored, send an unknown-length `Put` straight through the library's upload path
+with `PartSize` 8 MiB and `Concurrency` 2, path-style, 3 attempts, plain HTTP to MinIO. The runs then
+showed that minio-go's own path is poor for small bodies, so the driver puts a small-object path in
+front of it (the `s3` section); the minio-go adapter was changed to that path afterwards and
+re-measured ("Shipped path, re-measured"), while the scores below are the library's own path.
 
 **Gates** (printed `gate <candidate> <name>: pass|FAIL <why>` by `TestGates`; never fail the run):
 `roundtrip` (1 KiB, 1 MiB, 32 MiB: bytes, size and content type back intact); `streams` (a 64 MiB
@@ -544,7 +562,7 @@ size per library, the module count.
 **The rule, written before any number exists.** A candidate that fails a gate loses. Score = the
 geometric mean of the median `ns/op` (`-count 5`) of the eight scored benchmarks. Three runs one after
 another (`just bench objectstore` with MinIO up). **The AWS SDK wins when the median over the three
-runs of score(AWS) ÷ score(minio-go) is at most 1.10**: fewer modules (12 against 18), and the
+runs of score(AWS) ÷ score(minio-go) is at most 1.10**: fewer modules (12 against 19), and the
 protocol owner's SDK, which is the one AWS S3 itself is tested with; otherwise minio-go wins. The
 MinIO container runs in Docker's VM (Kiri on the founder's Mac: 2 CPUs, 4 GiB), so these numbers are
 comparable only with each other, never with `memory`'s or `local`'s. The candidates live only in the
@@ -559,8 +577,133 @@ accept the package.
 
 ### Results
 
-To be filled by the benchmark task: date, machine, Go version, library versions, every gate line,
-the median table, the three scores, the winner.
+Run on 2026-12-01 by the orchestrator (Task 9), nothing else on the machine, three runs one after
+another (`-count 5` each; the raw output of the runs is in `.superpowers/objectstore/bench/`, ignored, not in
+the repository).
+
+**Machine.** Apple M5, 10 cores, 16 GiB, macOS; MinIO in Docker's VM (Kiri: 2 CPUs, 4 GiB), image
+`cgr.dev/chainguard/minio` as pinned (Open item 10). Go 1.26.0. `aws-sdk-go-v2` v1.49.0,
+`service/s3` v1.117.1, `feature/s3/transfermanager` v0.6.0 (v0.6.1 exists, not used), `minio-go/v7`
+v7.4.1. The numbers compare the two libraries with each other, never with `memory` or `local`.
+
+**Gates**, the same lines in the three runs:
+
+```
+gate awssdk roundtrip: pass
+finding awssdk streams_peak: 40.1 MiB          (40.2 MiB in run 2)
+gate awssdk streams: FAIL the live heap grew 40 MiB, limit 32 MiB
+gate awssdk not_found: pass
+gate awssdk no_secret: pass
+gate miniogo roundtrip: pass
+finding miniogo streams_peak: 16.4 MiB
+gate miniogo streams: pass
+gate miniogo not_found: pass
+gate miniogo no_secret: pass
+```
+
+With the upload threshold set equal to the part size, the AWS SDK still grew the heap by 32.1 MiB
+(not under the limit). The cause is transfermanager v0.6.0: it reads the first chunk unpooled, up to
+its 16 MiB threshold, and holds `Concurrency`+1 pooled parts besides.
+
+**Probes** (Task 8):
+
+- (a) A 0-byte and a 1-byte upload work on both libraries (no special case for an empty body).
+- (b) Checksums: the AWS SDK works against MinIO with `WhenRequired` and with its default; minio-go
+  works with its default and with `TrailingHeaders`.
+- (c) Peak live-heap growth of a 64 MiB unknown-length upload: AWS SDK 40.1 MiB; minio-go 16.4 MiB
+  (8.1 MiB without `ConcurrentStreamParts`, one part buffer, parts one after the other).
+- (d) Requests for a body under one part: the AWS SDK sends one `PUT` up to its 16 MiB threshold;
+  minio-go with size -1 always makes three requests (initiate, one part, complete), even for one byte.
+- (e) Retries: defaults are 3 attempts with a 20 s backoff cap (AWS SDK) and 10 attempts with a 1 s
+  cap (minio-go); both accept 3 attempts and a 1 s cap; minio-go's `MaxRetries` counts attempts, not
+  retries. Against a store that always answers 503 both make exactly 3 requests. Against a closed
+  port, `Stat` fails in 88 ms (AWS SDK) and 988 ms (minio-go).
+- Modules linked: AWS SDK 12, minio-go 19.
+- Binary of a probe program doing one Put/Get/Stat/List, `CGO_ENABLED=0`: AWS SDK 11.7 MB (8.1 MB
+  stripped), minio-go 10.8 MB (7.4 MB stripped); an empty `main` is 2.4 MB.
+
+**Median table**, the median over the three runs of each run's median of five.
+`PutKnown` rows are findings, not scored; the eight scored benchmarks are `PutUnknown`, `Get` (each
+at three sizes), `Stat` and `List100`.
+
+| Benchmark | AWS SDK (ns/op · B/op · allocs/op) | minio-go (ns/op · B/op · allocs/op) |
+|---|---|---|
+| `S3/Get/1KiB` | 604,554 · 32,954 · 486 | 396,317 · 32,213 · 406 |
+| `S3/Get/1MiB` | 1,472,996 · 33,104 · 486 | 1,097,566 · 33,214 · 407 |
+| `S3/Get/32MiB` | 11,056,603 · 32,849 · 485 | 12,132,582 · 31,114 · 404 |
+| `S3/List100` | 1,696,036 · 256,468 · 6,041 | 3,288,877 · 501,884 · 8,601 |
+| `S3/PutKnown/1KiB` | 2,142,587 · 40,159 · 508 | 1,462,046 · 96,830 · 316 |
+| `S3/PutKnown/1MiB` | 8,002,305 · 73,834 · 509 | 6,206,226 · 418,712 · 1,041 |
+| `S3/PutKnown/32MiB` | 113,292,433 · 78,626 · 521 | 112,137,233 · 20,931,829 · 26,252 |
+| `S3/PutUnknown/1KiB` | 2,212,316 · 44,198 · 536 | 4,350,785 · 17,031,067 · 927 |
+| `S3/PutUnknown/1MiB` | 8,216,955 · 2,331,649 · 571 | 7,705,724 · 17,304,575 · 1,638 |
+| `S3/PutUnknown/32MiB` | 122,250,004 · 61,878,384 · 3,329 | 65,054,669 · 20,934,404 · 26,253 |
+| `S3/Stat` | 232,223 · 35,664 · 467 | 275,831 · 13,972 · 185 |
+`memory` and `local` (no server; their own API, Task 7, same medians):
+
+| Benchmark | ns/op · B/op · allocs/op |
+|---|---|
+| `LocalGet/1KiB` | 28,715 · 1,244 · 18 |
+| `LocalGet/1MiB` | 123,553 · 1,244 · 18 |
+| `LocalGet/32MiB` | 3,139,368 · 1,287 · 18 |
+| `LocalList100` | 1,003,235 · 46,712 · 1,129 |
+| `LocalPut/1KiB` | 8,881,001 · 33,632 · 26 |
+| `LocalPut/1MiB` | 9,600,850 · 33,632 · 26 |
+| `LocalPut/32MiB` | 41,736,247 · 33,632 · 26 |
+| `LocalStat` | 21,979 · 1,192 · 17 |
+| `MemoryGet/1KiB` | 92 · 96 · 2 |
+| `MemoryGet/1MiB` | 16,262 · 96 · 2 |
+| `MemoryGet/32MiB` | 589,600 · 100 · 2 |
+| `MemoryList100` | 3,488 · 96 · 3 |
+| `MemoryPut/1KiB` | 763 · 2,400 · 9 |
+| `MemoryPut/1MiB` | 129,105 · 2,228,212 · 29 |
+| `MemoryPut/32MiB` | 2,130,120 · 77,250,552 · 38 |
+| `MemoryStat` | 36 · 0 · 0 |
+**Scores** (geometric mean of the eight scored medians, per run):
+
+| Run | AWS SDK | minio-go | AWS ÷ minio-go |
+|---|---|---|---|
+| 1 | 5.219 ms | 7.481 ms | 0.698 |
+| 2 | 3.071 ms | 2.977 ms | 1.032 |
+| 3 | 2.203 ms | 2.912 ms | 0.757 |
+| median | | | **0.757** |
+
+Run 1's absolute scores are about twice the other two, so the runs are noisy. As a cross-check, the
+score of the median table above gives 3.104 ms (AWS SDK) and 3.179 ms (minio-go), ratio 0.976.
+
+**Winner: minio-go, chosen by the gate, not by speed.** The AWS SDK fails the `streams` gate in all
+three runs (peak 40.1 MiB against 32 MiB), and the rule says a candidate that fails a gate loses
+whatever its score. By speed alone the AWS SDK would have won (ratio 0.757, under 1.10; but run 2
+has it at 1.032 and run 1 at 0.698, so the speed difference is small next to the noise). The AWS SDK
+failed by 8 MiB; the founder may overrule (Open item 14).
+
+### Shipped path, re-measured
+
+The scored `PutUnknown` of minio-go is the library's own size -1 path, which costs three requests and
+about 17 MiB allocated even for 1 KiB (4.35 ms, against 1.46 ms for `PutKnown`). The driver ships a
+small-object path instead (the `s3` section): read the body into a growing buffer up to `PartSizeMiB`;
+if it ends there, one `PutObject` with the known size (a single `PUT`); otherwise `PutObject` with
+size -1 on `io.MultiReader(buffered, rest)`, `PartSize` 8 MiB, `NumThreads` 2,
+`ConcurrentStreamParts` true. The benchmark adapter was changed to exactly that path and measured on
+the same machine and MinIO (2026-12-01, `-count 5`, medians):
+
+| `S3/PutUnknown` | library's own path (before) | shipped path (after) |
+|---|---|---|
+| 1 KiB | 4,350,785 ns · 17,031,067 B · 927 allocs | 2,134,600 ns · 100,265 B · 323 allocs |
+| 1 MiB | 7,705,724 ns · 17,304,575 B · 1,638 allocs | 5,873,723 ns · 4,666,317 B · 1,075 allocs |
+| 32 MiB | 65,054,669 ns · 20,934,404 B · 26,253 allocs | 73,944,898 ns · 54,558,752 B · 26,293 allocs |
+
+- **Requests** (probe): 0 B, 1 B, 1 KiB and 7 MiB bodies are one `PUT`; 8 MiB is multipart with one
+  part (a body of exactly one part cannot be told from a longer one until the buffer is full), 8 MiB
+  + 1 has two parts, 17 MiB three.
+- **Memory:** `streams_peak` 16.4 MiB, the same in all six runs of the gate (one `TestGates`, then
+  five more); the `streams` gate passes (under 32 MiB). This is the shipped path.
+- **Cost:** a small object is twice as fast and allocates 170 times less; the 32 MiB object is slower
+  (the five runs ranged 67.0 to 83.5 ms against 65.1 ms before, and allocate 54.6 MB against 20.9 MB)
+  because the buffer grows by doubling to hold the first 8 MiB before the upload starts.
+- With these `PutUnknown` medians in the score, minio-go's score is 2.857 ms and the ratio AWS ÷
+  minio-go 1.086 on the median table; informational, it changes no decision.
+- **`MaxBuffered` for Task 12:** the peak rounded up to a MiB (17), plus 8 MiB: **25 MiB**.
 
 ## Tests
 
