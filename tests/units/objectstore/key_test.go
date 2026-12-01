@@ -169,3 +169,28 @@ func TestValidatePrefix(t *testing.T) {
 		})
 	}
 }
+
+// ValidateKey runs at the start of every method of every driver, so it must not allocate.
+// Not parallel: AllocsPerRun counts every allocation of the process.
+func TestValidateKey_NoAllocations(t *testing.T) {
+	tests := []struct {
+		name    string
+		giveKey string
+	}{
+		{"typical", "tenants/42/avatars/9f3a.png"},
+		{"256 segments", strings.Repeat("abc/", 255) + "abcd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := objectstore.ValidateKey(tt.giveKey); err != nil {
+				t.Fatalf("ValidateKey(%q) = %v, want nil", tt.giveKey, err)
+			}
+			if got := testing.AllocsPerRun(100, func() { _ = objectstore.ValidateKey(tt.giveKey) }); got != 0 {
+				t.Errorf("ValidateKey allocated %v times, want 0", got)
+			}
+			if got := testing.AllocsPerRun(100, func() { _ = objectstore.ValidatePrefix(tt.giveKey) }); got != 0 {
+				t.Errorf("ValidatePrefix allocated %v times, want 0", got)
+			}
+		})
+	}
+}

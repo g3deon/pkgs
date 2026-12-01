@@ -8,8 +8,8 @@ import (
 	"go.g3deon.com/pkgs/fault"
 )
 
-// ValidateKey reports whether key is a valid object key, which every Store checks before anything
-// else. A refused key is ErrInvalidKey with the pairs "argument" ("key") and "reason", never the key
+// ValidateKey reports whether key is a valid object key, which every Store checks first (see Store
+// for the order of checks). A refused key is ErrInvalidKey with the pairs "argument" ("key") and "reason", never the key
 // itself. The first rule broken, in this order, is the reason: "Empty", "Too long" (over
 // MaxKeyBytes), "Invalid UTF-8", "Control character" (unicode.IsControl), "Backslash", "Leading
 // slash", "Trailing slash", "Empty segment" (//), "Dot segment" (. or ..) and "Segment too long"
@@ -37,7 +37,7 @@ func ValidatePrefix(prefix string) error {
 
 // checkKey returns the first rule s breaks, or "" when it breaks none. Whole-string rules come first,
 // then one pass over the segments per rule, so the reason follows the documented order even when
-// several segments are wrong in different ways.
+// several segments are wrong in different ways. It allocates nothing: every Store method runs it.
 func checkKey(s string, prefix bool) string {
 	if s == "" {
 		if prefix {
@@ -66,26 +66,35 @@ func checkKey(s string, prefix bool) string {
 		return "Trailing slash"
 	}
 
-	segments := strings.Split(s, "/")
-	// A prefix's last segment is whatever the caller has typed so far: it may be empty or a dot.
-	whole := segments
-	if prefix {
-		whole = segments[:len(segments)-1]
+	// A prefix's last segment is whatever the caller has typed so far: it may be empty or a dot, so
+	// the first two rules skip it.
+	if anySegment(s, !prefix, isEmpty) {
+		return "Empty segment"
 	}
-	for _, seg := range whole {
-		if seg == "" {
-			return "Empty segment"
-		}
+	if anySegment(s, !prefix, isDot) {
+		return "Dot segment"
 	}
-	for _, seg := range whole {
-		if seg == "." || seg == ".." {
-			return "Dot segment"
-		}
-	}
-	for _, seg := range segments {
-		if len(seg) > MaxSegmentBytes {
-			return "Segment too long"
-		}
+	if anySegment(s, true, isTooLong) {
+		return "Segment too long"
 	}
 	return ""
 }
+
+// anySegment reports whether bad holds for a segment of s, split at "/", without allocating. The last
+// segment is tested only when includeLast is true.
+func anySegment(s string, includeLast bool, bad func(segment string) bool) bool {
+	for {
+		segment, rest, found := strings.Cut(s, "/")
+		if !found {
+			return includeLast && bad(segment)
+		}
+		if bad(segment) {
+			return true
+		}
+		s = rest
+	}
+}
+
+func isEmpty(segment string) bool   { return segment == "" }
+func isDot(segment string) bool     { return segment == "." || segment == ".." }
+func isTooLong(segment string) bool { return len(segment) > MaxSegmentBytes }

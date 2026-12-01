@@ -25,6 +25,11 @@ func TestValidateContentType(t *testing.T) {
 		{"longest", "text/" + strings.Repeat("a", objectstore.MaxContentTypeBytes-len("text/")), ""},
 		{"one byte over", "text/" + strings.Repeat("a", objectstore.MaxContentTypeBytes-len("text/")+1), "Too long"},
 		{"newline", "text/plain\n", "Not printable ASCII"},
+		{"leading tab", "\ttext/plain", "Not printable ASCII"},
+		// HTTP drops the spaces around a header value, so a driver over HTTP could not return it as given.
+		{"leading space", " text/plain", "Not a media type"},
+		{"trailing space", "text/plain ", "Not a media type"},
+		{"trailing space after a parameter", "text/plain; charset=utf-8 ", "Not a media type"},
 		{"non-ASCII", "téxt/plain", "Not printable ASCII"},
 		{"DEL", "text/plain\x7f", "Not printable ASCII"},
 		{"no slash", "text", "Not a media type"},

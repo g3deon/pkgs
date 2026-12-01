@@ -19,11 +19,12 @@ const (
 
 // Store is bytes under a key. Every implementation is safe for concurrent use.
 //
-// Every method validates its key (ValidateKey) or prefix (ValidatePrefix) and the content type
-// (ValidateContentType) before anything else, and checks the context before it starts: a context that
-// ends during a call returns ErrCanceled (wrapping context.Canceled) or ErrTimeout (wrapping
-// context.DeadlineExceeded), whatever the implementation's library said. Failures carry the pair "op"
-// (Put, Get, Stat, Delete, List or Read) and "key" or "prefix".
+// Order of checks, the same in every implementation: a call validates its arguments first, the key
+// (ValidateKey) or prefix (ValidatePrefix) and then the content type (ValidateContentType), and only
+// then checks the context. So an invalid key with a canceled context is ErrInvalidKey, and a valid one
+// is ErrCanceled. A context that ends during a call returns ErrCanceled (wrapping context.Canceled) or
+// ErrTimeout (wrapping context.DeadlineExceeded), whatever the implementation's library said.
+// Failures carry the pair "op" (Put, Get, Stat, Delete, List or Read) and "key" or "prefix".
 type Store interface {
 	// Put stores body under key, reading it to the end, and replaces what the key held. Readers see
 	// the old object or the new one, never part of either, and on failure the key holds what it held.
@@ -36,7 +37,8 @@ type Store interface {
 	Put(ctx context.Context, key string, body io.Reader, opts PutOptions) (Info, error)
 
 	// Get returns the object's bytes and its Info (every field set). ErrNotFound comes from Get
-	// itself, never from the first Read; the reader is nil on error. The caller closes the reader. A
+	// itself, never from the first Read; on error the reader is nil and the Info is the zero Info. The
+	// caller closes the reader. A
 	// Read returns io.EOF unchanged at the end; any other failure is a fault of module 914 with the
 	// pair "op" Read, and a Read after the context ends returns ErrCanceled or ErrTimeout.
 	Get(ctx context.Context, key string) (io.ReadCloser, Info, error)

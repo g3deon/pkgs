@@ -167,7 +167,11 @@ yields one error. Breaking out of the loop stops the listing and frees what it h
 store while listing is allowed: a key deleted or added during the loop may or may not be yielded,
 every key that stays is yielded once.
 
-**Context.** Every call checks the context first; a context that ends during a call returns
+**Order of checks.** The same in every driver: a call validates its arguments first (the key or
+prefix, then the content type) and only then checks the context, so an invalid key with a canceled
+context is `ErrInvalidKey`, and a valid one is `ErrCanceled`.
+
+**Context.** A context that ends during a call returns
 `ErrCanceled` (`context.Canceled`) or `ErrTimeout` (`context.DeadlineExceeded`), wrapping the
 context's error, whatever the driver's library said. The reader `Get` returns stays bound to the
 context: a `Read` after it ends returns the same faults.
@@ -180,7 +184,7 @@ error (so `errors.As` finds an `*http.MaxBytesError`), and nothing is stored.
 
 ### Key rules
 
-One function, `ValidateKey`, used by every driver before anything else. A key is refused with
+One function, `ValidateKey`, used by every driver (the order of checks is under "Context" above). A key is refused with
 `ErrInvalidKey`, pairs `argument` (`key`) and `reason`, never the key itself; the first rule broken,
 in this order, is the reason:
 
@@ -214,9 +218,12 @@ confirms that no key we accept is refused.
 ### Content types
 
 `""` stores `DefaultContentType`. Anything else must be at most 255 bytes of printable ASCII
-(0x20–0x7E) and parse with `mime.ParseMediaType` to a `type/subtype` (one `/`, both sides non-empty).
+(0x20–0x7E), not start or end with a space, and parse with `mime.ParseMediaType` to a `type/subtype` (one `/`, both sides non-empty).
 It is stored and returned **as given** (MinIO and S3 keep the text verbatim, probed:
-`text/plain; charset=utf-8`). No sniffing: guessing a type from uploaded bytes is how HTML ends up
+`text/plain; charset=utf-8`). A first or last space is refused (`Not a media type`) because HTTP
+trims a header value's ends (`net/http` does before writing), so over `s3` it would come back
+different; a tab there is already `Not printable ASCII`. Every driver therefore returns exactly what
+was stored. No sniffing: guessing a type from uploaded bytes is how HTML ends up
 served from an upload. A refusal is `ErrInvalidContentType` with `reason` `Too long`,
 `Not printable ASCII` or `Not a media type`, never the value.
 
@@ -238,9 +245,10 @@ served from an upload. A refusal is `ErrInvalidContentType` with `reason` `Too l
 | `91412` | `ErrOpen` | `Internal` | Cannot open the object store | `local`: `root`, `reason`; `s3`: `bucket`, `host`; wraps |
 
 `op` is one of `Put`, `Get`, `Stat`, `Delete`, `List`, `Read`. `91401`–`91405` can come from a
-client's input and may reach it as they are; `91406` is the caller's own context; the rest are the
-program's and reach clients as `10` or `12`. `ErrAccessDenied` is `Internal` on purpose: refused
-credentials are the program's misconfiguration, never a client's 403.
+client's input and may reach it as they are; `91406` and `91407` come from the caller's own context;
+`91411` and `91412` stop startup and never reach a client; `91408`, `91409` and `91410` are the
+program's and reach clients as `Unavailable` (10) or `Internal` (12). `ErrAccessDenied` is `Internal`
+on purpose: refused credentials are the program's misconfiguration, never a client's 403.
 
 **What never appears in a pair, an error's text or a log line:** a secret (`SecretAccessKey`), the
 access key ID, object contents, a content type that was refused, a key that was refused. A valid key

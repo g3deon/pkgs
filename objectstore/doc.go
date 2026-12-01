@@ -14,8 +14,8 @@
 //
 // # Keys
 //
-// ValidateKey runs before anything else in every method of every driver. A key is refused with
-// ErrInvalidKey, whose "argument" pair is "key" and whose "reason" pair is the first rule broken, in
+// Every method of every driver validates its key with ValidateKey (the order of checks is under
+// Behaviour). A key is refused with ErrInvalidKey, whose "argument" pair is "key" and whose "reason" pair is the first rule broken, in
 // this order: "Empty"; "Too long" (over MaxKeyBytes, 1024 bytes); "Invalid UTF-8"; "Control
 // character" (U+0000 to U+001F, U+007F, U+0080 to U+009F); "Backslash"; "Leading slash"; "Trailing
 // slash"; "Empty segment" (a //); "Dot segment" (a segment . or ..); "Segment too long" (a segment
@@ -38,9 +38,10 @@
 // # Content types
 //
 // A Put without a content type stores DefaultContentType (application/octet-stream). Any other must be
-// at most MaxContentTypeBytes (255) bytes of printable ASCII (0x20 to 0x7E) that mime.ParseMediaType
-// reads as type/subtype. It is stored and returned as given, parameters included
-// ("text/plain; charset=utf-8"). Nothing is sniffed from the bytes: guessing a type from an upload is
+// at most MaxContentTypeBytes (255) bytes of printable ASCII (0x20 to 0x7E), not starting or ending
+// with a space, that mime.ParseMediaType reads as type/subtype. It is stored and returned as given,
+// parameters included ("text/plain; charset=utf-8"); surrounding spaces are refused because HTTP
+// drops them from a header, so a driver over HTTP could not return them. Nothing is sniffed from the bytes: guessing a type from an upload is
 // how HTML ends up served from one. A refusal is ErrInvalidContentType with the "reason" pair "Too
 // long", "Not printable ASCII" or "Not a media type", never the value.
 //
@@ -60,9 +61,10 @@
 // any depth, as an iter.Seq2[Info, error]: an invalid prefix or a finished context yields one error and
 // stops, and a store that changes while it is listed yields every key that stays exactly once.
 //
-// Every call checks the context first. A context that ends during a call returns ErrCanceled or
-// ErrTimeout, wrapping the context's error whatever the driver's library said, and the reader Get
-// returns stays bound to the context. When the body of a Put fails, Put returns ErrBodyRead wrapping
+// Order of checks: every call validates its arguments first (the key or prefix, then the content
+// type) and only then checks the context, so an invalid key with a canceled context is ErrInvalidKey.
+// A context that ends during a call returns ErrCanceled or ErrTimeout, wrapping the context's error
+// whatever the driver's library said, and the reader Get returns stays bound to the context. When the body of a Put fails, Put returns ErrBodyRead wrapping
 // the reader's error and stores nothing.
 //
 // # Faults
@@ -84,8 +86,9 @@
 //	91411 ErrInvalidConfig      InvalidArgument     pairs setting, reason
 //	91412 ErrOpen               Internal            a driver could not open its store
 //
-// The first five can come from a client's input and may reach it as they are; ErrCanceled is the
-// caller's own context; the rest are the program's, and reach clients as Unavailable or Internal.
-// ErrAccessDenied is Internal on purpose: refused credentials are a misconfiguration, never a
-// client's 403.
+// The first five can come from a client's input and may reach it as they are. ErrCanceled and
+// ErrTimeout come from the caller's own context. ErrInvalidConfig and ErrOpen stop startup and never
+// reach a client. ErrUnavailable, ErrAccessDenied and ErrStorage are the program's and reach clients as
+// Unavailable or Internal. ErrAccessDenied is Internal on purpose: refused credentials are a
+// misconfiguration, never a client's 403.
 package objectstore

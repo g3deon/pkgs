@@ -4,9 +4,11 @@ import "go.g3deon.com/pkgs/fault"
 
 // Module 914. ErrInvalidKey, ErrInvalidContentType, ErrNotFound, ErrKeyConflict and ErrBodyRead can
 // come from a client's input, so they may reach it as they are; ErrCanceled and ErrTimeout are the
-// caller's own context; the rest are the program's (a refused credential, a store that is down, a
-// bad setting) and reach clients as Unavailable or Internal. ErrAccessDenied is Internal on purpose:
-// refused credentials are the program's misconfiguration, never a client's 403.
+// caller's own context; ErrInvalidConfig and ErrOpen stop startup and never reach a client;
+// ErrUnavailable, ErrAccessDenied and ErrStorage are the program's (a store that is down, a refused
+// credential, anything else the store failed at) and reach clients as Unavailable or Internal.
+// ErrAccessDenied is Internal on purpose: refused credentials are the program's misconfiguration,
+// never a client's 403.
 var (
 	ErrInvalidKey         = fault.Define(91401, fault.InvalidArgument, "Invalid object key")
 	ErrInvalidContentType = fault.Define(91402, fault.InvalidArgument, "Invalid content type")
