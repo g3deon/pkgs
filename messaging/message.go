@@ -43,8 +43,9 @@ const (
 )
 
 // Message is one event. On Publish, ID, Topic, Body and Headers are the caller's; on delivery, Attempt
-// says which try this is, and Headers are exactly what the publisher set: the package's own
-// x-messaging- headers are consumed by the broker and never reach a handler.
+// says which try this is, and Headers are exactly what the publisher set (a non-nil map in a handler,
+// empty when the publisher set none): the package's own x-messaging- headers are consumed by the broker
+// and never reach a handler.
 type Message struct {
 	ID      string            // unique per event, what consumers deduplicate on; Publish fills an empty one
 	Topic   string            // the event's name, <thing>.<verb>ed ("order.paid")
@@ -54,8 +55,9 @@ type Message struct {
 }
 
 // Body is read-only while a message is delivered: a delivery's Body is shared with the retry or the dead
-// letter that may follow, which saves copying up to 1 MiB per delivery. Headers is the handler's own
-// copy, so a handler may edit it, though the edits go nowhere.
+// letter that may follow, which saves copying up to 1 MiB per delivery. In a handler, Headers is never
+// nil, even for a message published without headers, and it is the handler's own copy: a handler may
+// write to it, though the edits go nowhere.
 
 // PrepareMessage checks a message for publishing (ErrInvalidMessage) and gives it an ID when it has
 // none: 32 lowercase hex characters from crypto/rand. It sets Attempt to 0, since the broker numbers

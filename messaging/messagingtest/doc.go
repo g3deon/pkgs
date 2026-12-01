@@ -59,7 +59,9 @@
 // The subtests, by name:
 //
 //   - RoundTrip: the handler sees the published ID, topic and body, Attempt 1, and exactly the headers
-//     the publisher set (no x-messaging-* key).
+//     the publisher set (no x-messaging-* key), in a non-nil map.
+//   - HandlerMayAddHeaders: a message published without headers reaches the handler with a non-nil
+//     Headers map it may write to; the handler is acknowledged once and nothing is dead-lettered.
 //   - GeneratedID: a message published without an ID arrives with 32 lowercase hex characters.
 //   - PublishIgnoresAttempt: a message published with Attempt 7 reaches the handler with Attempt 1.
 //   - FanOut: two queues on one topic each get the message once.

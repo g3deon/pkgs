@@ -157,3 +157,64 @@ func TestJSON_WrongTypeInASliceNeverHoldsTheIndex(t *testing.T) {
 		t.Errorf("error = %q, want the pair field=items and no index", err)
 	}
 }
+
+// The pair "field" is the path of the type's own JSON names: the name in the json tag, else the Go field's
+// name, joined by dots for nested structs. It is never the payload's spelling, which can differ (JSON
+// matches keys ignoring case) and is the publisher's to choose.
+func TestJSON_FieldPairIsTheTypesJSONName(t *testing.T) {
+	t.Parallel()
+	type line struct {
+		Price int `json:"unitPrice"`
+	}
+	type order struct {
+		OrderID string `json:"orderID"`
+		Amount  int    // no tag: the Go name
+		Line    line   `json:"line"`
+		Note    string `json:"-"`
+	}
+	tests := []struct {
+		name      string
+		giveBody  string
+		wantField string
+	}{
+		{"tagged", `{"orderID":7}`, "orderID"},
+		{"untagged", `{"Amount":"x"}`, "Amount"},
+		{"nested", `{"line":{"unitPrice":"x"}}`, "line.unitPrice"},
+		{"payload key in other case, tagged", `{"ORDERID":7}`, "orderID"},
+		{"payload key in other case, untagged", `{"amount":"x"}`, "Amount"},
+		{"payload key in other case, nested", `{"LINE":{"UNITPRICE":"x"}}`, "line.unitPrice"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			handler := messaging.JSON(func(context.Context, messaging.Message, order) error { return nil })
+
+			err := handler(context.Background(), jsonMessage(tt.giveBody))
+
+			requireRefusal(t, err, messaging.ErrDecode, "field", tt.wantField, "Wrong type")
+		})
+	}
+}
+
+// The pair "type" is reflect.Type.String() of T: the package's name (not its path) and the type's name.
+func TestJSON_TypePair(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		handler  messaging.Handler
+		wantType string
+	}{
+		{"named struct", messaging.JSON(func(context.Context, messaging.Message, paid) error { return nil }), "messaging_test.paid"},
+		{"slice", messaging.JSON(func(context.Context, messaging.Message, []paid) error { return nil }), "[]messaging_test.paid"},
+		{"pointer", messaging.JSON(func(context.Context, messaging.Message, *paid) error { return nil }), "*messaging_test.paid"},
+		{"built-in", messaging.JSON(func(context.Context, messaging.Message, map[string]int) error { return nil }), "map[string]int"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := tt.handler(context.Background(), jsonMessage(`{`))
+
+			requireRefusal(t, err, messaging.ErrDecode, "type", tt.wantType, "Malformed JSON")
+		})
+	}
+}

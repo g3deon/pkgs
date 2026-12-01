@@ -105,7 +105,9 @@
 // default exchange to the queue's name, mandatory and persistent, with HeaderAttempt
 // ("x-messaging-attempt", decimal text) and, for a dead letter, HeaderReason ("x-messaging-reason":
 // "permanent" or "exhausted"), HeaderError ("x-messaging-error": the fault number) and HeaderQueue
-// ("x-messaging-queue").
+// ("x-messaging-queue"). So a message in a delay queue carries the caller's headers, HeaderTopic and
+// HeaderAttempt; a dead letter carries the caller's headers, HeaderTopic, HeaderAttempt, HeaderReason,
+// HeaderError and HeaderQueue, and nothing else.
 //
 // A delivery is read like this: the topic is HeaderTopic, or else the routing key; the attempt is
 // HeaderAttempt, or else 1; the ID is MessageId; every other header with a text value is kept, and the
@@ -160,7 +162,8 @@
 // crash keeps its attempt number.
 //
 // The driver logs, with camelCase keys and never a body, a header value or the URL:
-// messaging.message.retried (warn: queue, topic, messageID, attempt, delay, error),
+// messaging.message.retried (warn: queue, topic, messageID, attempt, delay, error; delay is a
+// slog.Duration, "1m0s" through the logger package and nanoseconds through slog's JSON handler),
 // messaging.message.deadLettered (error: queue, topic, messageID, attempt, reason, error),
 // messaging.message.requeued (debug: queue, topic, messageID), messaging.message.ackFailed (warn: queue,
 // messageID, error), messaging.connection.lost (warn: host, error), messaging.connection.restored
@@ -223,9 +226,16 @@
 // holds back another, or a Publish: the topology of the others is declared, and the publishing channel
 // reopened, all the same.
 //
-// A limit: a process that only consumes is not rebound after an exchange is deleted from outside, because
-// its consumers are not canceled and nothing tells it. The bindings come back when it publishes (the 404
-// path), when its connection is lost and redialed, or when it restarts.
+// An exchange deleted from outside takes the queues' bindings with it and tells a consumer nothing, and
+// whoever declares it again first (another process, an operator, this broker's own Subscribe) leaves it
+// bare: Publish then works and the message is dropped, since no queue is bound. So each subscription's
+// keeper binds its queue to the exchange again every minute (a constant, not a setting): one QueueBind
+// per topic on a channel of its own, idempotent, logging nothing when it works and nothing while the
+// connection is down. If the exchange is gone, the broker refuses the bind with 404 (which closes only
+// that channel) and the keeper declares the topology again, the exchange included. So after an outside
+// deletion a queue is bound again within about a minute, by a process that only consumes as much as by
+// one that publishes (whose 404 path mends it at once); until then a message published to the bare
+// exchange is dropped. The rebind ends with Close.
 //
 // # Close
 //
@@ -246,8 +256,9 @@
 // that overlaps returns messaging.ErrShutdownTimeout if any handler was interrupted (the same fault,
 // also for a call whose own ctx has not ended); the connection is released, and the closing line
 // logged, once. A Close that does not overlap one in progress, made after the first returned, returns
-// nil at once. Without a deadline in ctx, releasing the connection takes at most 5 s, and a failure of
-// the connection's own goodbye is not Close's.
+// nil at once. Releasing the connection ends by ctx's deadline: without a deadline in ctx it takes at
+// most 5 s, and when the deadline has already passed at most 100 ms. A failure of the connection's own
+// goodbye is not Close's.
 //
 // # Usage
 //

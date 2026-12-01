@@ -47,7 +47,8 @@
 // and never a body or a header value: "messaging.message.retried" (warn) with queue, topic, messageID,
 // attempt (the one that failed), delay and error; "messaging.message.deadLettered" (error) with queue,
 // topic, messageID, attempt (the number made), reason and error; and "messaging.message.requeued"
-// (debug) with queue, topic and messageID. A success logs nothing.
+// (debug) with queue, topic and messageID. A success logs nothing. "delay" is a slog.Duration: the pair
+// reads "1m0s" through the logger package and as an integer of nanoseconds through slog's JSON handler.
 //
 // # Usage
 //

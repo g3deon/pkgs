@@ -26,6 +26,8 @@ func TestValidName(t *testing.T) {
 		{"a b", false},
 		{"order.*", false},
 		{"order.#", false},
+		{"order.*x", false},
+		{"or#der.paid", false},
 		{"ordér.paid", false},
 		{strings.Repeat("a", 201), false},
 	}

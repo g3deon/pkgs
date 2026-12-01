@@ -385,6 +385,29 @@ func TestReconnect_CloseDuringOutage(t *testing.T) {
 	waitDriverGoroutinesGone(t)
 }
 
+// A Close whose ctx has already expired does not wait the 5 s a ctx without a deadline gets: the
+// connection's goodbye is bounded by a moment, even to a broker that has gone silent.
+func TestClose_ExpiredContextIsBounded(t *testing.T) {
+	const queue = "rc.expired"
+	deleteQueues(t, queue)
+	b, p := openProxied(t, nil, nil)
+	subscribeOK(t, b, queue, "rc.created")
+	p.Stall()
+
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	start := time.Now()
+	err := b.Close(ctx)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("Close with an expired ctx took %v, want about 100ms, well under the 5 s of a ctx without a deadline", elapsed)
+	}
+	if err != nil {
+		t.Errorf("Close() error = %v, want nil: nothing was in flight", err)
+	}
+	p.DropAll()
+	waitDriverGoroutinesGone(t)
+}
+
 // A retry made after a reconnection goes through the new connection: the mover's channel is reopened on
 // it, and the message comes back with attempt 2.
 func TestReconnect_RetryAfterReconnect(t *testing.T) {

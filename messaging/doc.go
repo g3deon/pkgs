@@ -79,7 +79,8 @@
 // not set a header whose key starts with "x-messaging-", is "x-death" or starts with "x-first-death-"
 // or "x-last-death-", in any case: RabbitMQ writes the last three itself and a delivery drops them,
 // so memory and RabbitMQ give a handler the same headers. A delivered message's Headers are exactly
-// what the publisher set: the broker consumes HeaderTopic and HeaderAttempt (into Topic and Attempt)
+// what the publisher set, in a map that is never nil (empty when the publisher set none, so a handler may
+// write to it): the broker consumes HeaderTopic and HeaderAttempt (into Topic and Attempt)
 // and a handler never sees an "x-messaging-" key. Only a dead letter, read through a driver's own
 // means, keeps them, with HeaderReason, HeaderError and HeaderQueue. Publish ignores Message.Attempt
 // (the broker numbers the attempts), and a delivery's is 1 or more.
@@ -126,10 +127,14 @@
 //
 // JSON adapts a handler that wants a decoded payload: the body is decoded with encoding/json into a
 // new T, unknown fields are accepted, and a body that does not decode is Permanent(ErrDecode), since
-// the same bytes will never decode later. The ErrDecode fault has the pairs "topic", "type" (T's Go
-// name) and "reason": "Wrong type" (a value the Go type cannot hold) with "field", the path of struct
-// field names (left out when the wrong type is the body itself, and never holding a map key or a slice
-// index, which are payload), or "Malformed JSON", which covers every other decode error: a syntax
+// the same bytes will never decode later. The ErrDecode fault has the pairs "topic", "type" (what
+// reflect.Type.String gives for T: the package's name, not its path, and the type's name, such as
+// "messaging_test.blindPayment", "[]order.Line" or "map[string]int") and "reason": "Wrong type" (a value
+// the Go type cannot hold) with "field", the path from the body to the value in the type's own JSON
+// names, joined by dots ("line.unitPrice"): each name is the one in the json tag, or the Go field's name
+// when there is none, never the spelling the payload used (JSON matches keys without regard to case, so
+// a payload's "ORDERID" is reported as "orderID"). It is left out when the wrong type is the body itself,
+// and it never holds a map key or a slice index, which are payload. The other reason is "Malformed JSON", which covers every other decode error: a syntax
 // error, truncated input or an empty body. The decoder's own error is not wrapped, because it can
 // quote a byte of the payload. A Permanent inside another fault, such as
 // fault.Wrap(messaging.Permanent(err), code), still dead-letters as permanent, and the dead letter's
@@ -148,23 +153,31 @@
 //     headers together are at most 65536 bytes.
 //   - A subscription has 1 to 64 topics, and a topic listed twice counts once. It needs a handler. Its
 //     RetryDelays, when set, have the bounds of the setting below: 1 to 10 items, each 1ms to 24h and a
-//     whole number of milliseconds.
+//     whole number of milliseconds. A zero inside a non-empty list is not the default: it is "below the
+//     minimum" (only an empty or nil list takes the default).
 //   - Concurrency is 1 to 256 handlers per subscription (default 8). HandlerTimeout is 1ms to 15m
 //     (default 30s). RetryDelays has 1 to 10 items, each 1ms to 24h and a whole number of
 //     milliseconds (default 1s, 10s, 1m, 10m). A zero field, including an explicit 0 or an empty list
-//     in the environment or the YAML file, takes the default. Config has env, yaml and default tags
+//     in the environment or the YAML file, takes the default; but a zero item inside a non-empty list of
+//     delays (1s,0) is not replaced: it is refused as "below the minimum". Config has env, yaml and default tags
 //     (MESSAGING_CONCURRENCY, MESSAGING_HANDLER_TIMEOUT and MESSAGING_RETRY_DELAYS), so config fills it
 //     with the rest of the settings.
 //
 // # Faults
 //
 // When several rules are broken, the first of these checks names the reason. A name is checked for
-// empty, too long, wildcard, then malformed. PrepareMessage checks Topic, ID, Body, then Headers: each
+// empty, too long, wildcard, then malformed. A wildcard is a "*" or a "#" anywhere in the name, also
+// inside a segment ("order.*x", "or#der.paid"), and it is named even when the name is malformed in other
+// ways too ("a..*"). PrepareMessage checks Topic, ID, Body, then Headers: each
 // key for empty, reserved, then too long, and afterwards the total size. When several keys fail, which
 // key is named, and so which reason, is unspecified (the map is not sorted); Subscription.Validate
 // checks Handler, Queue, Topics, then RetryDelays (as Config.Resolve checks its own, with the same
 // reasons); Config.Resolve checks Concurrency, HandlerTimeout, then RetryDelays (the count, then each delay for
 // below the minimum, above the maximum and not whole milliseconds).
+//
+// The log lines of an implementation write the pair "delay" of a retry as a slog.Duration, so how it
+// reads depends on the handler: logger writes Duration.String ("1m0s"), and slog's own JSON handler an
+// integer of nanoseconds (60000000000).
 //
 // Every failure is a fault of module 908 (ErrInvalidConfig 90801 to ErrShutdownTimeout 90813), and none
 // is meant for a client: a use case wraps a failed Publish in its own error. A refusal never carries

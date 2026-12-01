@@ -357,6 +357,44 @@ func TestProcess_DeadLetterWithoutHeaders(t *testing.T) {
 	}
 }
 
+// A message with no headers (nil or empty) reaches the handler with a map it may write to, so a handler
+// that adds a key behaves the same on every implementation; the edit still goes nowhere.
+func TestProcess_HandlerGetsAHeadersMap(t *testing.T) {
+	t.Parallel()
+	cfg := processConfig(t)
+	for name, give := range map[string]map[string]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var seenNil bool
+			sub := messaging.Subscription{
+				Queue: "orders.markPaid",
+				Handler: func(_ context.Context, msg messaging.Message) error {
+					seenNil = msg.Headers == nil
+					msg.Headers["x-added"] = "v"
+					return failure
+				},
+			}
+			msg := deliveredMessage(1)
+			msg.Headers = give
+
+			out := messaging.Process(context.Background(), cfg, sub, msg)
+
+			if seenNil {
+				t.Error("the handler saw nil Headers, want a map")
+			}
+			if out.Action != messaging.Retry {
+				t.Fatalf("Action = %v, want retry", out.Action)
+			}
+			if _, ok := out.Message.Headers["x-added"]; ok {
+				t.Error("the handler's added header reached the outcome")
+			}
+			if _, ok := msg.Headers["x-added"]; ok {
+				t.Error("the handler's added header reached the caller's map")
+			}
+		})
+	}
+}
+
 func TestProcess_NilHandlerPanics(t *testing.T) {
 	t.Parallel()
 	defer func() {

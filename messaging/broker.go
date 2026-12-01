@@ -4,8 +4,8 @@ import "context"
 
 // Handler runs on one delivery. Returning nil acknowledges the message; an error sends it to a retry
 // or, for a permanent one, to the dead-letter queue. msg.Body is read-only: it is shared with the retry
-// or dead letter that may follow, not copied. msg.Headers is the handler's own copy, and editing it
-// changes nothing that is sent on.
+// or dead letter that may follow, not copied. msg.Headers is never nil, even for a message published
+// without headers; it is the handler's own copy, and editing it changes nothing that is sent on.
 type Handler func(ctx context.Context, msg Message) error
 
 // Publisher is the sending side of a Broker.

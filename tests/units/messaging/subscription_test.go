@@ -53,6 +53,8 @@ func TestSubscriptionValidate(t *testing.T) {
 		{"65 topics", messaging.Subscription{Queue: "orders.markPaid", Topics: topics(65), Handler: noop}, "Topics", "too many"},
 		{"a topic empty", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{"a.b", ""}, Handler: noop}, "Topics", "empty"},
 		{"a topic malformed", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{"a b"}, Handler: noop}, "Topics", "malformed"},
+		{"a topic with a star inside a segment", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{"order.*x"}, Handler: noop}, "Topics", "malformed"},
+		{"queue with a star inside a segment", messaging.Subscription{Queue: "orders.*x", Topics: ok, Handler: noop}, "Queue", "malformed"},
 		{"a topic with a wildcard", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{"order.*"}, Handler: noop}, "Topics", "malformed"},
 		{"a topic too long", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{strings.Repeat("a", 201)}, Handler: noop}, "Topics", "too long"},
 		{"11 retry delays", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: delays(11, time.Second)}, "RetryDelays", "too many"},

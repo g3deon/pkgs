@@ -52,9 +52,15 @@ the task named in brackets.
      through; `Close` ends it. `connection.restored` is logged when the connection and the publishing
      channel are back; the subscriptions restore on their own right after (each keeper), so one may still
      be restoring when the line is written;
-   - limit: a process that only consumes is not rebound after an exchange is deleted from outside, since
-     its consumers are not canceled and nothing tells it. The bindings come back when it publishes (the
-     404 path), reconnects or restarts.
+   - rebinds periodically: an exchange deleted from outside takes the bindings with it, and a consumer is
+     told nothing, while whoever declares the exchange again first (another process, an operator, a
+     `Subscribe`) leaves it bare, so a `Publish` succeeds and the message is dropped. Each subscription's
+     keeper therefore binds its queue again every minute (`QueueBind` per topic, idempotent, one round trip
+     each, on a channel of its own, silent on success, idle while the connection is down). If the exchange is
+     gone the bind meets 404, which closes only that channel, and the keeper declares the exchange and the
+     topology again. A queue is bound again within about a minute after an outside deletion, whether the
+     process publishes or only consumes (a publisher's 404 path mends it at once); a message published to
+     the bare exchange before then is dropped. The interval is a constant. The rebind ends with `Close`.
 
    [Task 7]
 5. **Concurrency and prefetch.** Default: **`Concurrency` 8 handlers per subscription, with prefetch
@@ -127,6 +133,19 @@ the task named in brackets.
     `messaging.subscription.retrying`, each only once the backoff has reached its 15 s cap**, so at most
     about four lines a minute per cause and an outage is not a flood. The alternative is silence until the
     connection returns, which hides a broker that never will. [Task 7]
+17. **How a queue's bindings survive an exchange deleted from outside.** Default: **each subscription's
+    keeper rebinds its queue every 1 minute** (a constant, `QueueBind` per topic, no log on success).
+    The alternative is to rebind only after a reconnect or a publishing channel that was reopened, which
+    costs no traffic but leaves a consume-only process unbound after an outside deletion (an exchange
+    recreated bare by another process, an operator or a restart of a service that declares it) until it
+    restarts or loses its connection, silently: its `Publish` callers elsewhere succeed and the messages are
+    dropped. The cost of the default is one round trip per topic per queue per minute. [Task 7]
+18. **The minimum broker version.** Default: **RabbitMQ 4.3 or later** (tested on 4.3.4). From 4.3 a
+    `nack` with requeue no longer counts toward a queue's delivery limit, which `Close` relies on to give
+    back the deliveries it prefetched, and the ones a shutdown interrupted, without moving them toward
+    `q.dlq` at 20 giveaways. On an older broker each deploy would spend a message's delivery limit.
+    A managed broker (a hosted RabbitMQ) therefore must offer 4.3 or later, or a project must pin its
+    own version; otherwise shutdowns would count against messages. [Tasks 4, 6]
 
 ## Intent
 
@@ -361,7 +380,10 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
 - **Names.** A topic, a queue and the exchange are dot-separated segments of `[A-Za-z0-9_-]+`, at
   most 200 bytes. This leaves room for the `.retry.<delay>` suffix under AMQP's 255.
   - There are no wildcards: `*` and `#` are refused. Memory matches exact names, so RabbitMQ's patterns
-    would be a behavior only one implementation had.
+    would be a behavior only one implementation had. A wildcard is the character anywhere in the name,
+    also inside a segment (`order.*x`, `or#der.paid`), not only a segment that is just `*` or `#`: a
+    message's topic is refused as "wildcard" (and a subscription's queue or topic as "malformed", its
+    reasons being a closed set without it), even when the name is malformed in other ways too.
   - A queue whose last segment is `dlq`, or that has a segment `retry`, is refused. It would collide
     with another queue's dead-letter or delay queue.
   - An exchange starting with `amq.` is refused, because RabbitMQ reserves that prefix.
@@ -390,6 +412,8 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
     becomes a TTL and part of a queue name.
   - A zero field takes its default, whether it came from a struct built by hand or an explicit 0 or
     empty value in the environment or the YAML file. So retries cannot be turned off; see question 7.
+    This is about the field, not its items: a zero inside a non-empty `RetryDelays` (`1s,0`, in `Config`
+    or in a `Subscription`) is not replaced by a default but refused, "below the minimum".
 - **The pairs of a refusal.** It is `ErrInvalidMessage`, `ErrInvalidSubscription` or
   `ErrInvalidConfig`, with the pairs `field` or `setting` and `reason`, from a closed set written in
   `doc.go`. The faults never carry the value: a topic or header could hold anything a caller put there.
@@ -406,7 +430,7 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
    - A panic becomes `fault.New(ErrPanic, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))`.
    - `Process` waits for the handler to return, whatever happens: it cannot run past
      `Concurrency` handlers at once.
-   - The handler gets a copy of `Headers` (`maps.Clone`), so its edits never reach a retry or a dead
+   - The handler gets a copy of `Headers` (`maps.Clone`, and an empty map when there are none: a handler's `Headers` is never nil, so a write cannot panic on one implementation and work on another), so its edits never reach a retry or a dead
      letter. `Body` is shared, not copied, and read-only: a copy would cost up to 1 MiB per delivery.
 3. **Classification.** Each case below is checked in order:
    - The handler returned nil: **Ack**, even when ctx ended meanwhile; the work is done.
@@ -445,9 +469,11 @@ the outer fault's number.
 `JSON[T]` decodes with `encoding/json` into a new `T`:
 - A body that is not JSON is `Permanent(fault.New(ErrDecode, "topic", msg.Topic, "type", <T's name>,
   "reason", "Malformed JSON"))`.
-- A value of the wrong type is the same fault, with `reason` "Wrong type" and `field` (the path of Go
-  struct field names `encoding/json` names; a map key or a slice index, which is payload, never
-  appears).
+- A value of the wrong type is the same fault, with `reason` "Wrong type" and `field`: the path from the
+  body to the value in the type's own JSON names (the `json` tag's name, or the Go field's name when it
+  has none), joined by dots (`line.unitPrice`), as `encoding/json` reports it, never the spelling of the
+  payload's key (a payload's `ORDERID` is `orderID`). A map key or a slice index, which is payload, never
+  appears. `type` is `reflect.Type.String()` of `T` (`messaging_test.blindPayment`, `[]order.Line`).
 - "Malformed JSON" covers every decode error that is not a type mismatch (a syntax error, truncated
   input, an empty body).
 
@@ -500,6 +526,10 @@ never reaches an error.
   own ctx has not ended: a call never returns nil for handlers another call's deadline cut. With no
   handler running, an ended ctx is no failure. The connection is released, and `messaging.broker.closed`
   logged, once.
+
+  Releasing the connection ends by the ctx's deadline. With no deadline in ctx the driver allows 5 s, and
+  when the deadline has already passed it allows 100 ms: the caller said it has no time left. A failure of
+  the connection's own goodbye is not `Close`'s.
 
   Memory drops what is still queued or waiting for a retry. It is a process's memory, and a test calls
   `Wait` first.
@@ -656,7 +686,7 @@ header value:
 | `messaging.subscription.retrying` | warn | `queue`, `attempt`, `error` (RabbitMQ): a restoration the broker refused, at the same cap |
 | `messaging.broker.opened` / `messaging.broker.closed` | info | `host`, `exchange` (RabbitMQ) |
 
-`attempt` is the attempt that just ran: a retry is scheduled after attempt n, and a dead letter says how many were made. `delay` is a duration, which `logger` writes as text.
+`attempt` is the attempt that just ran: a retry is scheduled after attempt n, and a dead letter says how many were made. `delay` is a `slog.Duration`: `logger` writes it as text (`1m0s`, `Duration.String`), and slog's own JSON handler as integer nanoseconds (`60000000000`).
 
 A success logs nothing: the use case logs its own `completed` (config-and-logging.md, "log once").
 
@@ -702,12 +732,15 @@ bugs or a bad setting. No pair holds a URL, a credential, a body, a header value
 | Close drains; Close deadline → `ErrShutdownTimeout`, handler context canceled; `ErrClosed` after | yes | | |
 | Validation faults and same-queue-twice | yes | | `PrepareMessage`/`Validate`/`Resolve` tables |
 | Publish with an ended context | yes | | |
+| `HandlerMayAddHeaders`: a message without headers reaches a handler with a non-nil `Headers` it may write to | yes | | `Process` |
 | Publish to a topic with no subscription is nil | yes | | |
 | `JSON` decode failures | | | yes |
 | Topology names and arguments | | yes (passive declare) | |
 | Wire format of a publish; a foreign producer's message | | yes (raw amqp091 in the test) | |
 | A deleted delay queue: redeclared, message not lost | | yes | |
 | Redelivery after a dropped connection mid-handler; publish and consume resume | | yes (TCP proxy) | |
+| A queue rebound within about a minute after an exchange deleted and recreated bare from outside | | yes, slow: up to ~70 s, runs only when `RABBITMQ_SLOW_TESTS` is set (the interval is a constant with no hook) | |
+| `Close` with an expired context releases the connection within about 100 ms, not 5 s | | yes (stalled proxy) | |
 | Publish while the broker is unreachable → `ErrTimeout` | | yes (proxy closed) | |
 | Unacked message after a Close deadline goes to the next broker on the queue | | yes | |
 | Persistence across a broker restart | argued, not tested: quorum queues, persistent messages, confirms; driving `docker restart` from a test is the recipe's business and not built | | |

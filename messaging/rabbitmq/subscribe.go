@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -309,26 +310,72 @@ func (s *subscription) nextFeed(old <-chan amqp.Delivery) (<-chan amqp.Delivery,
 	}
 }
 
+// rebindEvery is how often a keeper binds its queue again. It is a constant: nothing asks for another.
+const rebindEvery = time.Minute
+
 // keep is the subscription's keeper: it opens the consumer again whenever it is lost, whether the
 // connection fell or only the consumer's channel did (the broker closed it, or canceled the consumer
-// because the queue was deleted). It is the only goroutine that does, so a consumer is never opened
-// twice, and it ends when Close begins.
+// because the queue was deleted). It also binds the queue to the exchange again every rebindEvery, since
+// an exchange deleted from outside takes its bindings with it and tells a consumer nothing. It is the
+// only goroutine that does either, so a consumer is never opened twice and no channel is used by two
+// goroutines, and it ends when Close begins.
 func (s *subscription) keep() {
 	defer s.b.loops.Done()
+	tick := time.NewTicker(rebindEvery)
+	defer tick.Stop()
 	for {
 		s.mu.Lock()
 		cons, sess := s.cons, s.sess
 		s.mu.Unlock()
-		select {
-		case <-cons.closed:
-		case <-cons.canceled:
-		case <-s.b.closingCtx.Done():
-			return
+		lost := false
+		for !lost {
+			select {
+			case <-cons.closed:
+				lost = true
+			case <-cons.canceled:
+				lost = true
+			case <-tick.C:
+				s.rebind()
+			case <-s.b.closingCtx.Done():
+				return
+			}
 		}
 		if !s.restore(cons, sess) {
 			return
 		}
 	}
+}
+
+// rebind binds the queue to the exchange again for each topic: idempotent, one round trip each, on a
+// channel of its own that is thrown away, since a refusal closes it. It logs nothing, and does nothing
+// while the connection is down (the reconnection declares everything again). A refusal by the broker on
+// a connection that lives (the exchange is gone: 404) is answered by declaring the whole topology, which
+// makes the exchange, the queues and the bindings again; a refusal of that is left to the next tick.
+func (s *subscription) rebind() {
+	b := s.b
+	conn, err := b.liveConn()
+	if err != nil {
+		return
+	}
+	if s.bind(conn) == nil || conn.IsClosed() {
+		return
+	}
+	_ = b.declareTopology(conn, s.sub)
+}
+
+// bind is one QueueBind per topic on a new channel, which it closes.
+func (s *subscription) bind(conn *amqp.Connection) error {
+	ch, err := conn.Channel()
+	if err != nil {
+		return err
+	}
+	defer ch.Close()
+	for _, topic := range s.sub.Topics {
+		if err := ch.QueueBind(s.sub.Queue, topic, s.b.cfg.Exchange, false, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // restore replaces a lost consumer: it waits for a connection (the one it was on is lost, or it is not),

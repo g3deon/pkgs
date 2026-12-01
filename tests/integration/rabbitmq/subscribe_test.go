@@ -585,7 +585,9 @@ func TestClose_Overlapping(t *testing.T) {
 
 			long, cancelLong := context.WithTimeout(t.Context(), time.Minute)
 			defer cancelLong()
-			short, cancelShort := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			// The short deadline must still be ahead when the second Close is issued, or the calls do not
+			// overlap and the second one rightly returns nil: 3 s is far more than the probes of waitClosing take.
+			short, cancelShort := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancelShort()
 			first, second := short, long
 			if longFirst {
@@ -594,6 +596,16 @@ func TestClose_Overlapping(t *testing.T) {
 			firstDone := make(chan error, 1)
 			go func() { firstDone <- b.Close(first) }()
 			waitClosing(t, b, queue)
+			// The second Close overlaps the first only while the first has not returned and the short
+			// deadline has not passed: say so as a slow setup, not as a product failure.
+			select {
+			case err := <-firstDone:
+				t.Fatalf("setup too slow: the first Close returned (%v) before the second was issued, so the calls cannot overlap", err)
+			default:
+			}
+			if short.Err() != nil {
+				t.Fatal("setup too slow: the short deadline passed before the second Close was issued, so the calls cannot overlap")
+			}
 			secondDone := make(chan error, 1)
 			go func() { secondDone <- b.Close(second) }()
 

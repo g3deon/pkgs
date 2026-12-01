@@ -23,6 +23,9 @@ const (
 	defaultHandshakeTimeout = 30 * time.Second
 	// closeTimeout bounds Close when its context has no deadline.
 	closeTimeout = 5 * time.Second
+	// expiredCloseTimeout bounds Close when its context's deadline has already passed: the caller said
+	// it has no time left, so the connection's goodbye gets a moment, not closeTimeout.
+	expiredCloseTimeout = 100 * time.Millisecond
 )
 
 // The reasons of a refused URL or exchange, fixed words: the parser's own error may quote the URL, and
@@ -231,7 +234,8 @@ func (b *Broker) connect(ctx context.Context) (*session, error) {
 //   - Closed: Publish and Subscribe return ErrClosed. A Close that does not overlap one in progress,
 //     made after the first returned, returns nil.
 //
-// Without a deadline in ctx, closing the connection takes at most 5 s.
+// Releasing the connection ends by ctx's deadline. Without a deadline in ctx it takes at most 5 s, and
+// when the deadline has already passed, at most 100 ms.
 func (b *Broker) Close(ctx context.Context) error {
 	b.mu.Lock()
 	switch b.state {
@@ -281,10 +285,7 @@ func (b *Broker) Close(ctx context.Context) error {
 	b.stopFunc()
 	b.supFunc() // the supervisor stops, and a redial in progress is cut
 
-	deadline := time.Now().Add(closeTimeout)
-	if d, ok := ctx.Deadline(); ok && d.After(time.Now()) {
-		deadline = d
-	}
+	deadline := closeDeadline(ctx)
 	// The connection is released whether or not its goodbye is answered, so a failure here, after the
 	// handlers drained, is not Close's. A connection that is down has nothing to release.
 	if sess != nil {
@@ -294,6 +295,20 @@ func (b *Broker) Close(ctx context.Context) error {
 	b.logger.InfoContext(ctx, "messaging.broker.closed", "host", b.host, "exchange", b.cfg.Exchange)
 	close(b.done)
 	return shutdown
+}
+
+// closeDeadline is when releasing the connection must be over: ctx's deadline; a moment from now when
+// that has passed; closeTimeout from now when ctx has none.
+func closeDeadline(ctx context.Context) time.Time {
+	now := time.Now()
+	d, ok := ctx.Deadline()
+	switch {
+	case !ok:
+		return now.Add(closeTimeout)
+	case d.After(now):
+		return d
+	}
+	return now.Add(expiredCloseTimeout)
 }
 
 // waitLoops waits for the supervisor, the keepers and the declarations of a Subscribe to end, which they

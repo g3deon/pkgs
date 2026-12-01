@@ -73,6 +73,7 @@ var subtests = []subtest{
 	{name: "RoundTrip", run: testRoundTrip},
 	{name: "GeneratedID", run: testGeneratedID},
 	{name: "PublishIgnoresAttempt", run: testPublishIgnoresAttempt},
+	{name: "HandlerMayAddHeaders", run: testHandlerMayAddHeaders},
 	{name: "FanOut", run: testFanOut},
 	{name: "OnlySubscribedTopics", run: testOnlySubscribedTopics},
 	{name: "PublishWithoutSubscriber", run: testPublishWithoutSubscriber},
@@ -114,11 +115,41 @@ func testRoundTrip(c *conf) {
 	if !maps.Equal(got.Headers, publishedHeaders()) {
 		c.t.Errorf("handler saw headers %v, want exactly %v", got.Headers, publishedHeaders())
 	}
+	if got.Headers == nil {
+		c.t.Error("handler saw nil Headers, want a map")
+	}
 }
 
 // publishedHeaders is the header set of the messages that check what a delivery's headers are. Each
 // call returns a new map, so a subtest never compares a map with the one it published.
 func publishedHeaders() map[string]string { return map[string]string{"x-correlation-id": "c1"} }
+
+// A message published without headers still reaches the handler with a map it may write to: a nil map
+// would panic the handler on memory and not on RabbitMQ, and the broker's own headers never show.
+func testHandlerMayAddHeaders(c *conf) {
+	queue, topic := c.n.queue("addheaders"), c.n.topic("creat")
+	var p probe
+	c.subscribe(queue, []string{topic}, p.handler(func(_ context.Context, _ int, msg messaging.Message) error {
+		if msg.Headers == nil {
+			// Permanent, so a failure is dead-lettered at once and shows below, not retried after a delay.
+			return messaging.Permanent(errors.New("Headers is nil"))
+		}
+		msg.Headers["x-added"] = "v"
+		return nil
+	}))
+
+	c.publish(messaging.Message{ID: "id-1", Topic: topic})
+	eventually(c.t, "the message to be handled", func() bool { return p.finished() >= 1 })
+	c.closeBroker()
+
+	// Acknowledged once: a nil map is a dead letter, and a panic on the write is a retry (a second run).
+	if n := p.count(); n != 1 {
+		c.t.Errorf("handler ran %d times, want 1: it failed or panicked on the Headers map", n)
+	}
+	if got := c.deadLetters(queue); len(got) != 0 {
+		c.t.Errorf("dead letters = %d, want none: the handler saw nil Headers", len(got))
+	}
+}
 
 func testGeneratedID(c *conf) {
 	queue, topic := c.n.queue("generated"), c.n.topic("creat")
@@ -259,8 +290,8 @@ func testRetryThenSuccess(c *conf) {
 			c.t.Errorf("attempt %d saw ID %q, want id-1 every time", i+1, cl.msg.ID)
 		}
 		// A retry carries no header the broker added for the attempt, the topic or a death.
-		if !maps.Equal(cl.msg.Headers, publishedHeaders()) {
-			c.t.Errorf("attempt %d saw headers %v, want exactly %v", i+1, cl.msg.Headers, publishedHeaders())
+		if !maps.Equal(cl.msg.Headers, publishedHeaders()) || cl.msg.Headers == nil {
+			c.t.Errorf("attempt %d saw headers %v (nil %t), want exactly %v in a map", i+1, cl.msg.Headers, cl.msg.Headers == nil, publishedHeaders())
 		}
 	}
 	// From the failing handler's return to the next attempt's start, at least 80% of the step: a

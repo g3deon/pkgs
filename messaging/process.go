@@ -75,8 +75,8 @@ type Outcome struct {
 //   - Otherwise DeadLetter, reason "exhausted".
 //
 // A message whose Attempt is below 1 (a foreign producer) is taken as attempt 1. A panic is
-// ErrPanic and is retried like any error. The handler gets its own copy of Headers, so its edits never
-// reach the Outcome; Body is shared with it, not copied, and a handler must not write to it. The
+// ErrPanic and is retried like any error. The handler gets its own copy of Headers, never nil even for a
+// message without headers, so its edits never reach the Outcome; Body is shared with it, not copied, and a handler must not write to it. The
 // Message of an Outcome never shares Headers or Body with msg. A dead letter carries msg as delivered
 // plus HeaderReason, HeaderQueue and HeaderError, the number of the error's fault code (12 for a
 // plain error): only the number, never the text, the pairs or a stack, which stay in Outcome.Err for
@@ -96,6 +96,11 @@ func Process(ctx context.Context, cfg Config, sub Subscription, msg Message) Out
 	// Body is shared, not copied, to save up to 1 MiB per delivery: a handler must not write to it.
 	given := msg
 	given.Headers = maps.Clone(msg.Headers)
+	if given.Headers == nil {
+		// Never nil in a handler: a write to a nil map panics, and only on the implementations that
+		// delivered it so.
+		given.Headers = make(map[string]string)
+	}
 	timedOut, err := runHandler(ctx, cfg.HandlerTimeout, sub.Handler, given)
 	switch {
 	case err == nil:
