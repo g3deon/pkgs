@@ -13,7 +13,7 @@ import (
 // the data (servers_test.go). "none" is the protocol and the MIME encoding with no TLS; "starttls"
 // adds the handshake that every send pays because a Sender opens one connection per send, which is
 // the number a connection pool would save. "small" is one recipient and a short text; "64KiB" is a
-// text and an HTML body of 32 KiB each with non-ASCII characters, so the quoted-printable or base64
+// text and an HTML body of 32 KiB each with non-ASCII characters, so the quoted-printable
 // encoding is part of the cost.
 
 // bigEmail has a text and an HTML body of 32 KiB each, written in Spanish.
