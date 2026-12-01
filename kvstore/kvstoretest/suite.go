@@ -287,7 +287,7 @@ func ttlNotPositive(t *testing.T, e *env) {
 		if !takesTTL(m.op) {
 			continue
 		}
-		for _, ttl := range []time.Duration{0, -time.Second} {
+		for _, ttl := range []time.Duration{0, -time.Nanosecond, -time.Second} {
 			key := e.key(fmt.Sprintf("%s:%d", m.op, ttl))
 			err := m.do(e.ctx, e.s, key, []byte("v"), ttl)
 			wantFault(t, err, kvstore.ErrInvalidArgument, invalidText(m.op, "TTL not positive"))
@@ -307,15 +307,20 @@ func ttlMax(t *testing.T, e *env) {
 			continue
 		}
 		key := e.key(m.op)
+		// Nothing else the suite writes outlives a few seconds, so these are deleted even when the
+		// case fails: registered before the write, on a context of its own (the case's may be done).
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), callBudget)
+			defer cancel()
+			if err := e.s.Delete(ctx, key); err != nil {
+				t.Logf("Delete of %s's longest-TTL key: %v", m.op, err)
+			}
+		})
 		if err := m.do(e.ctx, e.s, key, []byte("1"), forever); err != nil {
 			t.Fatalf("%s with the longest TTL: %v", m.op, err)
 		}
 		if _, ok, err := e.s.Get(e.ctx, key); err != nil || !ok {
 			t.Fatalf("Get after %s with the longest TTL = %v, %v; want true, nil", m.op, ok, err)
-		}
-		// Nothing else the suite writes outlives a few seconds; do not leave these on a server.
-		if err := e.s.Delete(e.ctx, key); err != nil {
-			t.Fatalf("Delete: %v", err)
 		}
 	}
 }
@@ -323,11 +328,41 @@ func ttlMax(t *testing.T, e *env) {
 func checkOrder(t *testing.T, e *env) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	held := e.key("held")
+	e.set(t, held, []byte("5"), long)
 
-	for _, m := range methods {
-		err := m.do(canceled, e.s, "", []byte("v"), long)
-		wantFault(t, err, kvstore.ErrInvalidArgument, invalidText(m.op, "Empty key"))
+	// Each case breaks every rule from its own down (a bad key beside a big value beside a bad TTL),
+	// so the fault it gets shows which rule is checked first: key, then value, then TTL.
+	tooBig := bytes.Repeat([]byte{'v'}, kvstore.MaxValueBytes+1)
+	tests := []struct {
+		name       string
+		giveKey    string
+		giveValue  []byte
+		giveTTL    time.Duration
+		applies    func(op string) bool
+		wantReason string
+	}{
+		{name: "empty key first", giveKey: "", giveValue: tooBig, giveTTL: 0, applies: always, wantReason: "Empty key"},
+		{name: "long key first", giveKey: padTo(e.prefix, kvstore.MaxKeyBytes+1), giveValue: tooBig, giveTTL: 0, applies: always, wantReason: "Key too long"},
+		{name: "value before TTL", giveKey: held, giveValue: tooBig, giveTTL: 0, applies: takesValue, wantReason: "Value too large"},
+		{name: "TTL last", giveKey: held, giveValue: []byte("v"), giveTTL: 0, applies: takesTTL, wantReason: "TTL not positive"},
 	}
+	// refusals runs them with the canceled context: the argument faults beat the context's.
+	refusals := func(t *testing.T) {
+		t.Helper()
+		for _, tt := range tests {
+			for _, m := range methods {
+				if !tt.applies(m.op) {
+					continue
+				}
+				err := m.do(canceled, e.s, tt.giveKey, tt.giveValue, tt.giveTTL)
+				if !fault.Is(err, kvstore.ErrInvalidArgument) || err.Error() != invalidText(m.op, tt.wantReason) {
+					t.Fatalf("%s, %s: err = %v, want %q", m.op, tt.name, err, invalidText(m.op, tt.wantReason))
+				}
+			}
+		}
+	}
+	refusals(t)
 
 	c, ok := e.s.(io.Closer)
 	if !ok {
@@ -336,11 +371,18 @@ func checkOrder(t *testing.T, e *env) {
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
+	// A closed store still refuses bad arguments as such, and beats the context on good ones, on a
+	// key that holds something and on one that does not.
+	refusals(t)
 	for _, m := range methods {
-		err := m.do(canceled, e.s, e.key("k"), []byte("v"), long)
-		wantFault(t, err, kvstore.ErrClosed, "91003 The key-value store is closed op="+m.op)
+		for _, key := range []string{e.key("k"), held} {
+			err := m.do(canceled, e.s, key, []byte("v"), long)
+			wantFault(t, err, kvstore.ErrClosed, "91003 The key-value store is closed op="+m.op)
+		}
 	}
 }
+
+func always(string) bool { return true }
 
 func expires(t *testing.T, e *env) {
 	key := e.key("k")
@@ -378,8 +420,14 @@ func setIfAbsent(t *testing.T, e *env) {
 	if stored, err := e.s.SetIfAbsent(e.ctx, expiring, []byte("w"), long); err != nil || stored {
 		t.Fatalf("SetIfAbsent on a taken key = %v, %v; want false, nil", stored, err)
 	}
+	// A stored one gets its TTL: a driver that dropped it would leave an immortal marker.
+	marker := e.key("marker")
+	if stored, err := e.s.SetIfAbsent(e.ctx, marker, []byte("v"), short); err != nil || !stored {
+		t.Fatalf("SetIfAbsent on an absent key = %v, %v; want true, nil", stored, err)
+	}
 	e.wait(pastShort)
 	e.wantAbsent(t, expiring)
+	e.wantAbsent(t, marker)
 	if stored, err := e.s.SetIfAbsent(e.ctx, expiring, []byte("w"), long); err != nil || !stored {
 		t.Fatalf("SetIfAbsent after the expiry = %v, %v; want true, nil", stored, err)
 	}
@@ -547,17 +595,22 @@ func concurrentSetIfAbsent(t *testing.T, e *env) {
 }
 
 // endedContext runs every method with a context that has already ended, on a key that holds
-// nothing and on one that holds a counter: the fault is the code and wraps the context's error, and
-// nothing changes.
+// nothing and on one that holds a counter: the fault is the code with its op pair and wraps the
+// context's error, and nothing changes. What follows the head is the context's own text, which a
+// driver may word differently, so only the head is compared.
 func endedContext(t *testing.T, e *env, ended context.Context, code fault.Code, cause error) {
 	t.Helper()
 	absent, held := e.key("absent"), e.key("held")
 	e.set(t, held, []byte("5"), long)
 	for _, m := range methods {
+		head := code.String() + " op=" + m.op
 		for _, key := range []string{absent, held} {
 			err := m.do(ended, e.s, key, []byte("v"), long)
 			if !fault.Is(err, code) || !errors.Is(err, cause) {
 				t.Fatalf("%s: err = %v, want fault %d wrapping %v", m.op, err, code.Number(), cause)
+			}
+			if text := err.Error(); text != head && !strings.HasPrefix(text, head+":") {
+				t.Fatalf("%s: err = %q, want it to start with %q", m.op, text, head)
 			}
 		}
 	}

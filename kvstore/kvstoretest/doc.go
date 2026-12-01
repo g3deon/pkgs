@@ -26,9 +26,9 @@
 // # What it checks
 //
 // Every rule in the kvstore documentation: reads and writes of any bytes, with copies on the way in
-// and out; the key, value and TTL limits and the order the arguments, a closed store and the
-// context are checked in; expiry (Set replacing the TTL, SetIfAbsent keeping it, Increment keeping
-// the window it started with); counters and what is not one; Delete; concurrent Increment and
+// and out; the key, value and TTL limits and the order the arguments (key, value, TTL), a closed
+// store and the context are checked in; expiry (Set replacing the TTL, SetIfAbsent giving a stored
+// key its TTL and leaving a taken one's alone, Increment keeping the window it started with); counters and what is not one; Delete; concurrent Increment and
 // SetIfAbsent; a canceled or expired context on every method; and that no refusal, in its text or
 // in a JSON slog line, holds a key or a value.
 //
