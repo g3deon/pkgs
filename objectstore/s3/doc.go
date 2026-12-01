@@ -1,6 +1,85 @@
 // Package s3 is an objectstore.Store that keeps objects in an S3-compatible bucket: AWS S3,
-// Cloudflare R2 or MinIO, any server that speaks the S3 protocol. The driver is being built in steps:
-// this file describes the settings, which are complete, and the secret.
+// Cloudflare R2 or MinIO, any server that speaks the S3 protocol. It is built on minio-go, which a
+// benchmark chose (the AWS SDK's uploader holds more of a stream in memory than the 32 MiB the
+// conformance suite allows); no minio-go type appears in the API.
+//
+// # Usage
+//
+//	store, err := s3.Open(ctx, s3.Config{
+//		Endpoint:        "http://127.0.0.1:9000",
+//		Bucket:          "uploads",
+//		AccessKeyID:     "minioadmin",
+//		SecretAccessKey: "minioadmin",
+//		PathStyle:       true,
+//	}, logger)
+//	if err != nil {
+//		return err
+//	}
+//	defer store.Close()
+//
+//	info, err := store.Put(ctx, "reports/2026-12.csv", body, objectstore.PutOptions{ContentType: "text/csv"})
+//
+// Open validates the settings, builds the client and checks the bucket with one HEAD request; it
+// never creates the bucket. A bucket that does not exist, a refused credential or a server that
+// cannot be reached is objectstore.ErrOpen with the pairs "bucket" and "host", wrapping the fault of
+// the cause (objectstore.ErrAccessDenied, ErrUnavailable, ErrCanceled, ErrTimeout, or ErrStorage for
+// a missing bucket). A nil logger panics. Open logs objectstore.opened (info: driver s3, bucket, host)
+// and nothing per call. Close drops the idle connections.
+//
+// # Memory
+//
+// A Put does not know the length of its body. It reads up to one part (PartSizeMiB) into a buffer that
+// grows from 32 KiB and never beyond one part. If the body ends within it, the object goes in a
+// single PUT; so an object under one part costs about its own size in memory and one request. A
+// longer body becomes a multipart upload of parts of PartSizeMiB, Concurrency of them in flight, so
+// a large object holds about Concurrency + 1 parts, never the object (measured with the defaults,
+// 8 MiB and 2: the live heap of a 64 MiB Put peaks at 16.5 MiB). A body of exactly one part cannot be
+// told from a longer one until it is read, and becomes a multipart upload of one part. An object of
+// unknown length is at most PartSizeMiB x 10 000 bytes (S3's limit of parts): 80 GB with the default
+// part. A failed Put aborts its multipart upload, also when the context ended; the bytes of an upload
+// that was cut by a crash stay in the bucket, so give the bucket a lifecycle rule that aborts
+// incomplete multipart uploads after a day or two.
+//
+// A Get is one GET request. The reader streams the body from the connection and is bound to the
+// context of the Get; the caller closes it. A List pages through ListObjectsV2 and stops asking when
+// the loop breaks.
+//
+// # Retries
+//
+// A request is tried 3 times in all, waiting up to one second between tries, when the store answers
+// 5xx, SlowDown or RequestTimeout or the connection fails. The caller's context bounds it anyway.
+//
+// # Errors
+//
+// The context's own fault (objectstore.ErrCanceled, ErrTimeout) wins over what the store said; in a
+// Put the body's error (objectstore.ErrBodyRead) comes next and the store's last. What the store
+// answers becomes:
+//
+//	NoSuchKey, NotFound, a 404 without a code (Get, Stat)  objectstore.ErrNotFound, pair key
+//	AccessDenied, SignatureDoesNotMatch, InvalidAccessKeyId,
+//	  ExpiredToken, InvalidToken, any 401 or 403           objectstore.ErrAccessDenied
+//	SlowDown, ServiceUnavailable, InternalError,
+//	  RequestTimeout, any 500, 502, 503 or 504, a network
+//	  failure, a body cut short                            objectstore.ErrUnavailable
+//	KeyTooLongError, InvalidObjectName,
+//	  XMinioInvalidObjectName, XMinioInvalidResourceName   objectstore.ErrInvalidKey, reason "Refused by the store"
+//	anything else (NoSuchBucket after Open, EntityTooLarge...)  objectstore.ErrStorage
+//
+// Every fault but ErrNotFound and ErrInvalidKey carries the pair "op" (Put, Get, Stat, Delete, List,
+// Read, or Open for the failures inside ErrOpen) and "key" or "prefix"; ErrAccessDenied,
+// ErrUnavailable and ErrStorage add "errorCode" (the store's code) and "status" when the server
+// answered. The pair is not named "code" because fault keeps that key for its own number. Delete of a
+// key the store does not have is nil. A HEAD answer has no body, so a Stat knows the status and not
+// the store's code.
+// Neither the secret nor the access key ID is ever in an error or a log, and a key the store refuses is
+// not in the fault.
+//
+// # Servers
+//
+// Tested against MinIO. AWS S3 and Cloudflare R2 (Region "auto", Endpoint
+// "https://<account>.r2.cloudflarestorage.com") speak the same protocol and are untested. The store
+// does not check that a key and a key under it ("a" and "a/b") do not coexist: S3 has no directories,
+// so both are objects; never rely on it.
 //
 // # Settings
 //

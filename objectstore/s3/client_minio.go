@@ -1,0 +1,184 @@
+package s3
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"iter"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
+
+	"go.g3deon.com/pkgs/objectstore"
+)
+
+// client is what the driver needs of an S3 library; minioClient is the one implementation, so no
+// other file imports minio-go and the library can be replaced without touching the Store. Every
+// method returns the library's own error: errors.go turns it into a fault.
+type client interface {
+	bucketExists(ctx context.Context) (bool, error)
+	// putSmall stores data, a whole object that fits in one part, with a single request.
+	putSmall(ctx context.Context, key, contentType string, data []byte) (etag string, err error)
+	// putLarge stores body, of unknown length, as a multipart upload. The library aborts the upload
+	// when it fails, also when the context ended.
+	putLarge(ctx context.Context, key, contentType string, body io.Reader) (etag string, err error)
+	stat(ctx context.Context, key string) (objectstore.Info, error)
+	// get makes the request before it returns, so a missing key shows here and not at the first Read.
+	get(ctx context.Context, key string) (io.ReadCloser, objectstore.Info, error)
+	remove(ctx context.Context, key string) error
+	list(ctx context.Context, prefix string) iter.Seq2[objectstore.Info, error]
+	close()
+}
+
+// awsHost is where an empty Endpoint points; minio-go signs for the region it is given.
+const awsHost = "s3.amazonaws.com"
+
+// maxAttempts is the retry policy: 3 attempts in all, each wait capped at one second. minio-go's
+// MaxRetries counts attempts, not retries, and its own backoff cap (minio.DefaultRetryCap) is
+// already one second.
+const maxAttempts = 3
+
+type minioClient struct {
+	mc        *minio.Client
+	transport *http.Transport
+	bucket    string
+	partSize  uint64
+	threads   uint
+}
+
+// newMinioClient builds the client for a validated Config. It reaches no network.
+func newMinioClient(cfg Config) (*minioClient, error) {
+	host, secure := awsHost, true
+	if cfg.Endpoint != "" {
+		// validated has checked the endpoint: a scheme, a host and perhaps a port.
+		u, err := url.Parse(cfg.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		host, secure = u.Host, u.Scheme == "https"
+	}
+	lookup := minio.BucketLookupDNS
+	if cfg.PathStyle {
+		lookup = minio.BucketLookupPath
+	}
+	// Its own transport, so Close can drop the idle connections.
+	transport, err := minio.DefaultTransport(secure)
+	if err != nil {
+		return nil, err
+	}
+	mc, err := minio.New(host, &minio.Options{
+		Creds:        credentials.NewStaticV4(cfg.AccessKeyID, string(cfg.SecretAccessKey), ""),
+		Secure:       secure,
+		Transport:    transport,
+		Region:       cfg.Region,
+		BucketLookup: lookup,
+		MaxRetries:   maxAttempts,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &minioClient{
+		mc:        mc,
+		transport: transport,
+		bucket:    cfg.Bucket,
+		partSize:  uint64(cfg.PartSizeMiB) << 20,
+		threads:   uint(cfg.Concurrency),
+	}, nil
+}
+
+func (c *minioClient) bucketExists(ctx context.Context) (bool, error) {
+	return c.mc.BucketExists(ctx, c.bucket)
+}
+
+func (c *minioClient) putSmall(ctx context.Context, key, contentType string, data []byte) (string, error) {
+	opts := c.putOptions(contentType)
+	// One PUT whatever the size: the object fits in a part, and a seekable body is what lets the
+	// library retry.
+	opts.DisableMultipart = true
+	info, err := c.mc.PutObject(ctx, c.bucket, key, bytes.NewReader(data), int64(len(data)), opts)
+	return info.ETag, err
+}
+
+func (c *minioClient) putLarge(ctx context.Context, key, contentType string, body io.Reader) (string, error) {
+	info, err := c.mc.PutObject(ctx, c.bucket, key, body, -1, c.putOptions(contentType))
+	return info.ETag, err
+}
+
+func (c *minioClient) putOptions(contentType string) minio.PutObjectOptions {
+	return minio.PutObjectOptions{
+		ContentType: contentType,
+		PartSize:    c.partSize,
+		NumThreads:  c.threads,
+		// Reads the body in this goroutine into Concurrency part buffers while the parts go out,
+		// so memory stays at a few parts. Without it a part is sent before the next is read.
+		ConcurrentStreamParts: true,
+	}
+}
+
+func (c *minioClient) stat(ctx context.Context, key string) (objectstore.Info, error) {
+	st, err := c.mc.StatObject(ctx, c.bucket, key, minio.StatObjectOptions{})
+	if err != nil {
+		return objectstore.Info{}, err
+	}
+	return infoOf(key, st), nil
+}
+
+// get is one GET whose answer holds both the bytes and the Info, so the Info and the bytes are of the
+// same version and a missing key fails here. minio-go's Client.GetObject is lazy (a missing key shows
+// only at the first Read) and its Object stats with a HEAD and then pins the GET to that ETag, which
+// a Put that replaces the key in between turns into a failed Read.
+func (c *minioClient) get(ctx context.Context, key string) (io.ReadCloser, objectstore.Info, error) {
+	body, st, _, err := minio.Core{Client: c.mc}.GetObject(ctx, c.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, objectstore.Info{}, err
+	}
+	return body, infoOf(key, st), nil
+}
+
+func (c *minioClient) remove(ctx context.Context, key string) error {
+	return c.mc.RemoveObject(ctx, c.bucket, key, minio.RemoveObjectOptions{})
+}
+
+func (c *minioClient) list(ctx context.Context, prefix string) iter.Seq2[objectstore.Info, error] {
+	return func(yield func(objectstore.Info, error) bool) {
+		// The library pages in a goroutine of its own: canceling is what stops it when the loop breaks.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		for obj := range c.mc.ListObjects(ctx, c.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+			if obj.Err != nil {
+				yield(objectstore.Info{}, obj.Err)
+				return
+			}
+			info := objectstore.Info{Key: obj.Key, Size: obj.Size, Modified: obj.LastModified.UTC()}
+			if !yield(info, nil) {
+				return
+			}
+		}
+	}
+}
+
+func (c *minioClient) close() { c.transport.CloseIdleConnections() }
+
+// infoOf is an object's Info from its stat. An object that was not stored by this driver may have no
+// content type, which the interface reports as the default.
+func infoOf(key string, st minio.ObjectInfo) objectstore.Info {
+	contentType := st.ContentType
+	if contentType == "" {
+		contentType = objectstore.DefaultContentType
+	}
+	return objectstore.Info{
+		Key:         key,
+		Size:        st.Size,
+		ContentType: contentType,
+		ETag:        trimETag(st.ETag),
+		Modified:    st.LastModified.UTC(),
+	}
+}
+
+// trimETag drops the quotes a store puts around an ETag.
+func trimETag(etag string) string {
+	return strings.Trim(etag, `"`)
+}

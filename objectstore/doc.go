@@ -116,7 +116,8 @@
 // Every failure is a fault of module 914. The pairs are those of each line below: the call faults
 // (91406 to 91410) carry "op" (Put, Get, Stat, Delete, List or Read) and "key" or "prefix", and the
 // others only what their line says. None carries a refused key, a refused content type, a setting's
-// value, a secret or object bytes.
+// value, a secret or object bytes. The S3 store's "errorCode" is the server's own code; it is not
+// called "code" because fault keeps that key for its own number.
 //
 //	91401 ErrInvalidKey         InvalidArgument     pairs argument, reason
 //	91402 ErrInvalidContentType InvalidArgument     pair reason
@@ -125,9 +126,9 @@
 //	91405 ErrBodyRead           InvalidArgument     pair key; wraps the body's error
 //	91406 ErrCanceled           Canceled            pairs op, key or prefix; wraps the context's error
 //	91407 ErrTimeout            DeadlineExceeded    pairs op, key or prefix; wraps the context's error
-//	91408 ErrUnavailable        Unavailable         pairs op, key or prefix, and code, status when the server answered
-//	91409 ErrAccessDenied       Internal            pairs op, key or prefix, code, status; the program's credentials were refused
-//	91410 ErrStorage            Internal            pairs op, key or prefix, and reason (local) or code, status (s3); anything else
+//	91408 ErrUnavailable        Unavailable         pairs op, key or prefix, and errorCode, status when the server answered
+//	91409 ErrAccessDenied       Internal            pairs op, key or prefix, errorCode, status; the program's credentials were refused
+//	91410 ErrStorage            Internal            pairs op, key or prefix, and reason (local) or errorCode, status (s3); anything else
 //	91411 ErrInvalidConfig      InvalidArgument     pairs setting, reason
 //	91412 ErrOpen               Internal            a driver could not open its store
 //

@@ -1,0 +1,382 @@
+package s3_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/objectstore"
+	"go.g3deon.com/pkgs/objectstore/s3"
+)
+
+const accessKeyID = "AKIA-ID"
+
+var errBoom = errors.New("boom")
+
+// configFor is a Config that reaches the fake.
+func configFor(f *fakeS3) s3.Config {
+	cfg := valid()
+	cfg.Endpoint = f.URL
+	cfg.PathStyle = true
+	cfg.Bucket = fakeBucket
+	cfg.AccessKeyID = accessKeyID
+	return cfg
+}
+
+// openFake opens a store on the fake, closed when the test ends.
+func openFake(t *testing.T, f *fakeS3, mutate ...func(*s3.Config)) *s3.Store {
+	t.Helper()
+	cfg := configFor(f)
+	for _, m := range mutate {
+		m(&cfg)
+	}
+	store, err := s3.Open(context.Background(), cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("Close() error = %v", err)
+		}
+	})
+	return store
+}
+
+func TestFakeS3_RoundTrip(t *testing.T) {
+	t.Parallel()
+	f := newFakeS3(t)
+	store := openFake(t, f)
+	ctx := context.Background()
+	const key = "a b/é%"
+
+	put, err := store.Put(ctx, key, strings.NewReader("hello"), objectstore.PutOptions{ContentType: "text/plain; charset=utf-8"})
+	if err != nil {
+		t.Fatalf("Put() error = %v", err)
+	}
+	if put.Key != key || put.Size != 5 || put.ContentType != "text/plain; charset=utf-8" || put.ETag == "" || strings.Contains(put.ETag, `"`) || !put.Modified.IsZero() {
+		t.Errorf("Put() = %+v, want key, size 5, the content type, an ETag without quotes and no Modified", put)
+	}
+	if o := f.Stored(key); o == nil || string(o.data) != "hello" {
+		t.Fatalf("the fake holds %+v under the decoded key, want hello", o)
+	}
+
+	stat, err := store.Stat(ctx, key)
+	if err != nil {
+		t.Fatalf("Stat() error = %v", err)
+	}
+	if stat.Key != key || stat.Size != 5 || stat.ContentType != "text/plain; charset=utf-8" || stat.ETag != put.ETag || stat.Modified.IsZero() || stat.Modified.Location() != time.UTC {
+		t.Errorf("Stat() = %+v, want every field set and Modified in UTC (Put gave ETag %q)", stat, put.ETag)
+	}
+
+	rc, got, err := store.Get(ctx, key)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	data, err := io.ReadAll(rc)
+	if cerr := rc.Close(); err != nil || cerr != nil {
+		t.Fatalf("reading: %v, closing: %v", err, cerr)
+	}
+	if string(data) != "hello" || got != stat {
+		t.Errorf("Get() = %q %+v, want hello %+v", data, got, stat)
+	}
+
+	wantKeys := []string{"k/1", "k/2", "k/3", "k/4", "k/5"}
+	for _, k := range wantKeys {
+		if _, err := store.Put(ctx, k, strings.NewReader(k), objectstore.PutOptions{}); err != nil {
+			t.Fatalf("Put(%q) error = %v", k, err)
+		}
+	}
+	listRequests := func() int {
+		return f.Count(http.MethodGet, func(r request) bool { return r.Query.Get("list-type") == "2" })
+	}
+	before := listRequests()
+	var listed []string
+	for info, err := range store.List(ctx, "k/") {
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
+		if info.Size != 3 || info.Modified.IsZero() || info.ContentType != "" || info.ETag != "" {
+			t.Errorf("List() item = %+v, want Key, Size and Modified only", info)
+		}
+		listed = append(listed, info.Key)
+	}
+	if strings.Join(listed, ",") != strings.Join(wantKeys, ",") {
+		t.Errorf("List() = %v, want %v", listed, wantKeys)
+	}
+	if got := listRequests() - before; got != 3 {
+		t.Errorf("List() made %d requests for 5 keys at 2 a page, want 3", got)
+	}
+
+	if err := store.Delete(ctx, key); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if err := store.Delete(ctx, key); err != nil {
+		t.Errorf("Delete() of a missing key error = %v, want nil", err)
+	}
+	if _, err := store.Stat(ctx, key); !fault.Is(err, objectstore.ErrNotFound) {
+		t.Errorf("Stat() after Delete error = %v, want ErrNotFound", err)
+	}
+}
+
+// A Get is one GET: its answer holds the Info and the bytes of the same version, so a Put that
+// replaces the key meanwhile cannot fail the read (minio-go's own Object would HEAD first and then
+// pin the GET to that ETag).
+func TestStore_GetIsOneRequest(t *testing.T) {
+	t.Parallel()
+	f := newFakeS3(t)
+	store := openFake(t, f)
+	if _, err := store.Put(context.Background(), "k", strings.NewReader("data"), objectstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.Requests())
+
+	rc, info, err := store.Get(context.Background(), "k")
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	data, err := io.ReadAll(rc)
+	_ = rc.Close()
+
+	if err != nil || string(data) != "data" || info.Size != 4 {
+		t.Fatalf("Get() = %q %+v, read error %v", data, info, err)
+	}
+	reqs := f.Requests()[before:]
+	if len(reqs) != 1 || reqs[0].Method != http.MethodGet {
+		t.Errorf("Get() made %d requests (%v), want one GET", len(reqs), reqs)
+	}
+}
+
+func TestFakeS3_SecretNeverSent(t *testing.T) {
+	t.Parallel()
+	f := newFakeS3(t)
+	store := openFake(t, f)
+	ctx := context.Background()
+
+	if _, err := store.Put(ctx, "k", strings.NewReader("data"), objectstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rc, _, err := store.Get(ctx, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, rc)
+	_ = rc.Close()
+	for range store.List(ctx, "") {
+	}
+	if err := store.Delete(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+
+	reqs := f.Requests()
+	if len(reqs) < 5 {
+		t.Fatalf("the fake saw %d requests, want a whole round trip", len(reqs))
+	}
+	for _, r := range reqs {
+		seen := r.Method + " " + r.Path + " " + r.Query.Encode() + " " + string(r.Body)
+		for name, values := range r.Header {
+			seen += " " + name + "=" + strings.Join(values, ",")
+		}
+		if strings.Contains(seen, secretMark) {
+			t.Errorf("%s %s sent the secret", r.Method, r.Path)
+		}
+	}
+}
+
+func TestStore_SmallBodiesAreOneRequest(t *testing.T) {
+	t.Parallel()
+	const part = 5 << 20
+	tests := []struct {
+		name     string
+		giveSize int
+	}{
+		{"empty", 0},
+		{"one byte", 1},
+		{"one KiB", 1 << 10},
+		{"just under a part", part - 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeS3(t)
+			store := openFake(t, f, func(c *s3.Config) { c.PartSizeMiB = 5 })
+			want := bytes.Repeat([]byte{'x'}, tt.giveSize)
+
+			info, err := store.Put(context.Background(), "k", onlyReader(bytes.NewReader(want)), objectstore.PutOptions{})
+
+			if err != nil {
+				t.Fatalf("Put() error = %v", err)
+			}
+			if info.Size != int64(tt.giveSize) {
+				t.Errorf("Put() Size = %d, want %d", info.Size, tt.giveSize)
+			}
+			if puts, posts := f.Count(http.MethodPut, nil), f.Count(http.MethodPost, nil); puts != 1 || posts != 0 {
+				t.Errorf("Put() made %d PUT and %d POST requests, want one PUT", puts, posts)
+			}
+			if o := f.Stored("k"); o == nil || !bytes.Equal(o.data, want) {
+				t.Errorf("the fake holds the wrong bytes")
+			}
+		})
+	}
+}
+
+func TestStore_LargeBodyIsMultipart(t *testing.T) {
+	t.Parallel()
+	const part = 5 << 20
+	tests := []struct {
+		name      string
+		giveSize  int
+		wantParts int
+	}{
+		// A body of exactly one part cannot be told from a longer one until the buffer is full.
+		{"exactly one part", part, 1},
+		{"one part and a byte", part + 1, 2},
+		{"two and a half parts", 2*part + part/2, 3},
+	}
+	for _, tt := range tests {
+		for _, concurrency := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/concurrency %d", tt.name, concurrency), func(t *testing.T) {
+				t.Parallel()
+				f := newFakeS3(t)
+				store := openFake(t, f, func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 5, concurrency })
+				want := make([]byte, tt.giveSize)
+				for i := range want {
+					want[i] = byte(i * 31 / 7)
+				}
+
+				info, err := store.Put(context.Background(), "big", onlyReader(bytes.NewReader(want)), objectstore.PutOptions{ContentType: "application/x-big"})
+
+				if err != nil {
+					t.Fatalf("Put() error = %v", err)
+				}
+				if info.Size != int64(tt.giveSize) || info.ETag == "" || strings.Contains(info.ETag, `"`) {
+					t.Errorf("Put() = %+v, want Size %d and an ETag without quotes", info, tt.giveSize)
+				}
+				o := f.Stored("big")
+				if o == nil || !bytes.Equal(o.data, want) || o.contentType != "application/x-big" {
+					t.Fatalf("the fake holds the wrong object")
+				}
+				parts := f.Count(http.MethodPut, func(r request) bool { return r.Query.Has("partNumber") })
+				if parts != tt.wantParts {
+					t.Errorf("Put() sent %d parts, want %d", parts, tt.wantParts)
+				}
+				if starts := f.Count(http.MethodPost, func(r request) bool { return r.Query.Has("uploads") }); starts != 1 {
+					t.Errorf("Put() started %d uploads, want 1", starts)
+				}
+				if f.OpenUploads() != 0 {
+					t.Errorf("an upload was left open")
+				}
+			})
+		}
+	}
+}
+
+func TestStore_FailedPut(t *testing.T) {
+	t.Parallel()
+	const part = 5 << 20
+	tests := []struct {
+		name       string
+		giveBody   func(cancel context.CancelFunc) io.Reader
+		wantFault  fault.Code
+		wantBoom   bool
+		wantAbort  int
+		wantUpload bool // the multipart upload was started
+	}{
+		{
+			name:      "body fails while buffering",
+			giveBody:  func(context.CancelFunc) io.Reader { return failAfter(1<<10, errBoom, nil) },
+			wantFault: objectstore.ErrBodyRead, wantBoom: true,
+		},
+		{
+			name:      "body fails after the first part",
+			giveBody:  func(context.CancelFunc) io.Reader { return failAfter(part+part/2, errBoom, nil) },
+			wantFault: objectstore.ErrBodyRead, wantBoom: true, wantAbort: 1, wantUpload: true,
+		},
+		{
+			name:      "context ends while buffering and the body fails with it",
+			giveBody:  func(cancel context.CancelFunc) io.Reader { return failAfter(1<<10, context.Canceled, cancel) },
+			wantFault: objectstore.ErrCanceled,
+		},
+		{
+			name:      "context ends after the first part and the body fails with it",
+			giveBody:  func(cancel context.CancelFunc) io.Reader { return failAfter(part+part/2, context.Canceled, cancel) },
+			wantFault: objectstore.ErrCanceled, wantAbort: 1, wantUpload: true,
+		},
+	}
+	for _, tt := range tests {
+		for _, concurrency := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/concurrency %d", tt.name, concurrency), func(t *testing.T) {
+				t.Parallel()
+				f := newFakeS3(t)
+				store := openFake(t, f, func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 5, concurrency })
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+
+				info, err := store.Put(ctx, "k", tt.giveBody(cancel), objectstore.PutOptions{})
+
+				if !fault.Is(err, tt.wantFault) {
+					t.Fatalf("Put() error = %v, want %v", err, tt.wantFault)
+				}
+				if info != (objectstore.Info{}) {
+					t.Errorf("Put() Info = %+v, want the zero Info", info)
+				}
+				if tt.wantFault == objectstore.ErrBodyRead && !strings.Contains(err.Error(), "key=k") {
+					t.Errorf("Put() error = %q, want the pair key=k", err)
+				}
+				if got := errors.Is(err, errBoom); got != tt.wantBoom {
+					t.Errorf("errors.Is(err, boom) = %v, want %v", got, tt.wantBoom)
+				}
+				if f.Stored("k") != nil {
+					t.Errorf("a failed Put stored an object")
+				}
+				if got := f.Aborted(); got != tt.wantAbort {
+					t.Errorf("aborted uploads = %d, want %d", got, tt.wantAbort)
+				}
+				if f.OpenUploads() != 0 {
+					t.Errorf("an upload was left open")
+				}
+				if started := f.Count(http.MethodPost, func(r request) bool { return r.Query.Has("uploads") }) > 0; started != tt.wantUpload {
+					t.Errorf("multipart started = %v, want %v", started, tt.wantUpload)
+				}
+			})
+		}
+	}
+}
+
+// onlyReader hides every method of r but Read, so the driver cannot see its size or seek it.
+func onlyReader(r io.Reader) io.Reader { return struct{ io.Reader }{r} }
+
+// failAfter gives n bytes and then err; onFail, when set, runs just before err is returned.
+func failAfter(n int, err error, onFail func()) io.Reader {
+	return &failingBody{left: n, err: err, onFail: onFail}
+}
+
+type failingBody struct {
+	left   int
+	err    error
+	onFail func()
+}
+
+func (b *failingBody) Read(p []byte) (int, error) {
+	if b.left == 0 {
+		if b.onFail != nil {
+			b.onFail()
+		}
+		return 0, b.err
+	}
+	n := min(len(p), b.left)
+	clear(p[:n])
+	b.left -= n
+	return n, nil
+}
+
+func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+func newJSONLogger(w io.Writer) *slog.Logger { return slog.New(slog.NewJSONHandler(w, nil)) }

@@ -48,7 +48,7 @@ type Options struct {
 //     t.Cleanup on the t it is given: the suite closes nothing.
 //   - An error is checked by its text up to the first ": ", which must be the fault's code followed
 //     by exactly the pairs the design documents, in that order, with none added: ErrNotFound is
-//     "... key=<key>", never with "code" or "status" besides, and "op" comes before "key". The text
+//     "... key=<key>", never with "errorCode" or "status" besides, and "op" comes before "key". The text
 //     after ": " is the driver's cause and is not looked at.
 //   - A call validates its arguments first (the key or the prefix, then the content type) and only
 //     then looks at the context: an invalid key with a canceled context is ErrInvalidKey

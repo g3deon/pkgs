@@ -191,7 +191,13 @@ func TestOpen_InvalidConfig(t *testing.T) {
 			cfg := valid()
 			tt.mutate(&cfg)
 			var logs bytes.Buffer
-			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			// Without the time: a short refused value ("65") would match the digits of a timestamp.
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+				if a.Key == slog.TimeKey {
+					return slog.Attr{}
+				}
+				return a
+			}}))
 
 			store, err := s3.Open(context.Background(), cfg, logger)
 
@@ -240,10 +246,14 @@ func TestOpen_InvalidConfig(t *testing.T) {
 			cfg := valid()
 			tt.mutate(&cfg)
 
-			_, err := s3.Open(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			// The context is already canceled so that the call stops after validation and reaches no
+			// network (a Config without an Endpoint is AWS itself).
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
 
-			// Open's stub (Task 10) stops with ErrOpen after validation; the real one reaches the
-			// network. Either way the settings were accepted.
+			_, err := s3.Open(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			// The settings were accepted when the failure is the canceled context, not a setting.
 			if fault.Is(err, objectstore.ErrInvalidConfig) {
 				t.Errorf("Open() error = %v, want the settings accepted", err)
 			}

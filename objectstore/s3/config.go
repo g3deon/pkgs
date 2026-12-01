@@ -1,8 +1,6 @@
 package s3
 
 import (
-	"context"
-	"log/slog"
 	"net/url"
 	"strings"
 
@@ -53,19 +51,6 @@ type Config struct {
 	PartSizeMiB int `env:"OBJECTSTORE_S3_PART_SIZE_MIB"     yaml:"partSizeMiB"     default:"8"`
 	// Concurrency is how many parts of one large upload are sent at once.
 	Concurrency int `env:"OBJECTSTORE_S3_CONCURRENCY"       yaml:"concurrency"     default:"2"`
-}
-
-// Store is the S3-compatible store; Task 11 gives it its fields.
-type Store struct{}
-
-// Open validates cfg and, in this stub, stops there with ErrOpen; the real Open builds the client and
-// checks the bucket.
-func Open(_ context.Context, cfg Config, _ *slog.Logger) (*Store, error) {
-	cfg, err := cfg.validated()
-	if err != nil {
-		return nil, err
-	}
-	return nil, fault.New(objectstore.ErrOpen, "bucket", cfg.Bucket)
 }
 
 // validated fills the zero fields with the defaults, then refuses a setting out of range
