@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ISO_4217 Pblshd="2026-01-01">
+	<HstrcCcyTbl>
+		<HstrcCcyNtry>
+			<CtryNm>SERBIA AND MONTENEGRO</CtryNm>
+			<CcyNm>Euro</CcyNm>
+			<Ccy>EUR</Ccy>
+			<CcyNbr>978</CcyNbr>
+			<WthdrwlDt>2006-10</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>ZZ01_Gold-Franc</CtryNm>
+			<CcyNm>Gold-Franc</CcyNm>
+			<Ccy>XFO</Ccy>
+			<WthdrwlDt>2006-10</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>CURAÇAO</CtryNm>
+			<CcyNm>Netherlands Antillean Guilder</CcyNm>
+			<Ccy>ANG</Ccy>
+			<CcyNbr>532</CcyNbr>
+			<WthdrwlDt>2025-03</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>BULGARIA</CtryNm>
+			<CcyNm>Bulgarian Lev</CcyNm>
+			<Ccy>BGN</Ccy>
+			<CcyNbr>975</CcyNbr>
+			<WthdrwlDt>2026-01</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>ZIMBABWE</CtryNm>
+			<CcyNm>Zimbabwe Dollar (old)</CcyNm>
+			<Ccy>ZWD</Ccy>
+			<CcyNbr>716</CcyNbr>
+			<WthdrwlDt>2006-08</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>ZIMBABWE</CtryNm>
+			<CcyNm>Zimbabwe Dollar</CcyNm>
+			<Ccy>ZWD</Ccy>
+			<CcyNbr>716</CcyNbr>
+			<WthdrwlDt>2008-08</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>YUGOSLAVIA</CtryNm>
+			<CcyNm>New Dinar</CcyNm>
+			<Ccy>YUM</Ccy>
+			<CcyNbr>891</CcyNbr>
+			<WthdrwlDt>2003-07</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>SERBIA AND MONTENEGRO</CtryNm>
+			<CcyNm>Serbian Dinar</CcyNm>
+			<Ccy>CSD</Ccy>
+			<CcyNbr>891</CcyNbr>
+			<WthdrwlDt>2006-10</WthdrwlDt>
+		</HstrcCcyNtry>
+	</HstrcCcyTbl>
+</ISO_4217>
