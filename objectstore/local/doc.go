@@ -1,0 +1,75 @@
+// Package local is an objectstore.Store that keeps objects in a directory: one file per object, for
+// a developer's machine or a single server. It runs on Linux and macOS (it relies on os.Root, whose
+// guarantees hold there); Windows is not supported.
+//
+// # Opening
+//
+// Open takes a Config (the one setting, Root, carries the config tags) and a logger; a nil logger
+// panics. The directory must exist and be writable: an empty Root is objectstore.ErrInvalidConfig
+// (setting "Root", reason "Empty"), and a directory that is missing, is a file or cannot be written
+// is objectstore.ErrOpen (pairs "root" and "reason": "Does not exist", "Not a directory", "Not
+// writable"). Open logs "objectstore.opened" at info level (driver "local", root as an absolute
+// path). Close releases the directory; calls after it fail with objectstore.ErrStorage and the
+// reason "Closed". Several processes may share a root.
+//
+// # Containment
+//
+// Every access goes through one os.Root opened at Open, so no key, and no symlink planted inside
+// the directory later, can lead a call outside it. The root itself may be a symlink: it is resolved
+// once, at Open. A symlink is never an object: Get, Stat and Delete of a key whose file is a link
+// fail with objectstore.ErrStorage (reason "Not an object file"), and List skips links. A link in
+// the middle of a path is followed only while it stays inside the root; one that leads out fails
+// with ErrStorage wrapping the os error. A Put over a key whose file is a link replaces the link
+// and leaves its target alone. Files are created 0600 and directories 0700 (the process's umask may
+// narrow them further).
+//
+// # Names on disk
+//
+// Each key segment becomes one directory or file name, escaped so that it is safe on
+// case-insensitive and normalization-insensitive file systems (APFS by default): the bytes a-z, 0-9,
+// "-" and "_" stay; "." stays except as the first byte; every other byte (uppercase, a space, "%",
+// each byte of a non-ASCII character) becomes "%" and two lowercase hex digits. The key
+// users/123/avatar.png is the file users/123/avatar.png; "A" is "%41" and "a" is "a", so they never
+// collide. No name starts with a dot, so ".tmp" in the root is the store's own.
+//
+// An escaped segment is limited to 255 bytes, the most a file name can hold, so local refuses one
+// key that the other drivers accept: a segment of 255 lowercase ASCII letters fits, but one of 255
+// capitals (three bytes each) does not, nor does one of 86 capitals. It is
+// objectstore.ErrInvalidKey with the reason "Segment too long for a directory", from every method,
+// never the key itself.
+//
+// # On disk
+//
+// An object is one file: a header of 512 bytes, then the object's bytes. The header is the line
+// "objectstore/local 1", the ETag (32 lowercase hex digits), the content type, then newlines up to
+// 512 bytes. Size is the file's size minus 512 and Modified is the file's modification time in
+// UTC. The files are not raw copies of the objects, so a static file server cannot serve the
+// directory. A file under 512 bytes, or whose header does not parse, is objectstore.ErrStorage with
+// the reason "Corrupt object file".
+//
+// Put copies the body through a 32 KiB buffer into a file in <root>/.tmp (never holding the body in
+// memory), writes the header, flushes the file, makes the key's directories and renames the file
+// into place, then flushes the directory. A reader sees the old object or the new one, never
+// part of either, and a reader that opened the old file keeps reading it whole. A failed Put removes
+// its temporary file and leaves the key as it was. Open removes files in .tmp more than an hour old
+// (a crashed Put's) and logs "objectstore.tempFiles.removed" at debug level with their count.
+//
+// # Parent and child keys
+//
+// A key that is the parent or the child of another ("a" and "a/b") is refused with
+// objectstore.ErrKeyConflict, as the memory driver does: a file cannot also be a directory. A
+// directory that holds no object (left by a crash or a race) is not a key, and a Put over it
+// replaces it. Delete removes the file and then every directory above it that became empty, up to
+// the root; it never removes the root or .tmp, and Delete of a directory name is not an error and
+// removes nothing.
+//
+// # Errors and logs
+//
+// An absent file, a file where a directory should be, and a directory where the file should be are
+// objectstore.ErrNotFound (Delete: nil). A refused permission is objectstore.ErrAccessDenied; any
+// other disk failure (a full disk, a link out of the root) is objectstore.ErrStorage wrapping the os
+// error. A context that ends is ErrCanceled or ErrTimeout, ahead of a body's error, which is ahead of
+// the disk's. The store logs nothing per call: "objectstore.cleanup.failed" at warn level when a
+// temporary file or an empty directory cannot be removed after the call's result was decided, and
+// "objectstore.dirSync.failed" when the directory of a stored object cannot be flushed.
+package local

@@ -5,8 +5,11 @@ go 1.26.0
 require (
 	go.g3deon.com/pkgs/fault v0.1.0
 	go.g3deon.com/pkgs/objectstore v0.0.0
+	go.g3deon.com/pkgs/objectstore/local v0.0.0
 )
 
 replace go.g3deon.com/pkgs/fault => ../../../fault
 
 replace go.g3deon.com/pkgs/objectstore => ../../../objectstore
+
+replace go.g3deon.com/pkgs/objectstore/local => ../../../objectstore/local
