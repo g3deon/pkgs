@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"mime/multipart"
 	"mime/quotedprintable"
+	"net/textproto"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,40 +20,107 @@ type message struct {
 	id   string // the Message-ID without its angle brackets
 }
 
-// buildMessage writes the headers in the design's order and the body. The only text that reaches a
-// header has already passed notify's validation, so it holds no CR, LF or NUL; this file only
-// decides how to spell it.
+// The two media types of a body, and the transfer encoding of every part.
+const (
+	typeText   = "text/plain; charset=utf-8"
+	typeHTML   = "text/html; charset=utf-8"
+	encodingQP = "quoted-printable"
+)
+
+// buildMessage writes the headers in the design's order and the body: one part for Text or HTML
+// alone, multipart/alternative with the text first for both. The only text that reaches a header has
+// already passed notify's validation, so it holds no CR, LF or NUL; this file only decides how to
+// spell it.
 func buildMessage(from notify.Address, msg notify.Email, now time.Time) (message, error) {
-	if msg.HTML != "" {
-		// Task 4 adds the HTML and alternative parts. Until then a message that needs one is
-		// refused before anything is dialed, and not sent without it.
-		return message{}, errHTMLNotBuilt()
-	}
 	id := newMessageID(from.Email)
 	var b bytes.Buffer
-	header := func(name, value string) {
-		b.WriteString(name + ": " + value + "\r\n")
-	}
-	header("Date", now.Format(time.RFC1123Z))
-	header("From", formatAddress(from))
+	writeHeader(&b, "Date", now.Format(time.RFC1123Z))
+	writeHeader(&b, "From", formatAddress(from))
 	if msg.ReplyTo != (notify.Address{}) {
-		header("Reply-To", formatAddress(msg.ReplyTo))
+		writeHeader(&b, "Reply-To", formatAddress(msg.ReplyTo))
 	}
-	header("To", formatAddresses(msg.To))
+	writeHeader(&b, "To", formatAddresses(msg.To))
 	if len(msg.Cc) > 0 {
-		header("Cc", formatAddresses(msg.Cc))
+		writeHeader(&b, "Cc", formatAddresses(msg.Cc))
 	}
-	header("Subject", formatText(msg.Subject))
-	header("Message-ID", "<"+id+">")
-	header("MIME-Version", "1.0")
-	header("Content-Type", "text/plain; charset=utf-8")
-	header("Content-Transfer-Encoding", "quoted-printable")
-	b.WriteString("\r\n")
+	writeHeader(&b, "Subject", formatText(msg.Subject))
+	writeHeader(&b, "Message-ID", "<"+id+">")
+	writeHeader(&b, "MIME-Version", "1.0")
 
-	if err := writeQuotedPrintable(&b, msg.Text); err != nil {
+	var err error
+	switch {
+	case msg.Text != "" && msg.HTML != "":
+		err = writeAlternative(&b, msg.Text, msg.HTML)
+	case msg.HTML != "":
+		err = writeSinglePart(&b, typeHTML, msg.HTML)
+	default:
+		err = writeSinglePart(&b, typeText, msg.Text)
+	}
+	if err != nil {
 		return message{}, err
 	}
 	return message{data: b.Bytes(), id: id}, nil
+}
+
+// foldWidth is the column a header line is folded at when it can be (RFC 5322's 78). A line that
+// has no space to fold at stays long; the bounds of notify keep it far below the hard limit of 998.
+const foldWidth = 78
+
+// writeHeader writes "name: value" folded at the spaces of the value, which are the commas between
+// addresses and the spaces between encoded words and before an angle address: every header this
+// file writes has a space only where a fold is allowed. A fold is a CRLF before the space (RFC 5322
+// section 2.2.3), so unfolding gives back the value as it was. A space is never the only content of
+// a line, and a fold is not made before the line holds a word.
+func writeHeader(b *bytes.Buffer, name, value string) {
+	b.WriteString(name + ":")
+	col := len(name) + 1
+	lineHasWord := false
+	for i, word := range strings.Split(value, " ") {
+		if i > 0 && word != "" && lineHasWord && col+1+len(word) > foldWidth {
+			b.WriteString("\r\n")
+			col = 0
+			lineHasWord = false
+		}
+		b.WriteByte(' ')
+		b.WriteString(word)
+		col += 1 + len(word)
+		lineHasWord = lineHasWord || word != ""
+	}
+	b.WriteString("\r\n")
+}
+
+// writeSinglePart ends the headers and writes one quoted-printable body.
+func writeSinglePart(b *bytes.Buffer, contentType, text string) error {
+	writeHeader(b, "Content-Type", contentType)
+	writeHeader(b, "Content-Transfer-Encoding", encodingQP)
+	b.WriteString("\r\n")
+	return writeQuotedPrintable(b, text)
+}
+
+// writeAlternative ends the headers and writes multipart/alternative: the text first and the HTML
+// last, because a client shows the last part it can, and the richest goes last (RFC 2046). The
+// boundary is random, from multipart.Writer.
+func writeAlternative(b *bytes.Buffer, text, html string) error {
+	mw := multipart.NewWriter(b)
+	writeHeader(b, "Content-Type", "multipart/alternative; boundary="+mw.Boundary())
+	b.WriteString("\r\n")
+	for _, p := range []struct{ contentType, body string }{{typeText, text}, {typeHTML, html}} {
+		w, err := mw.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {p.contentType},
+			"Content-Transfer-Encoding": {encodingQP},
+		})
+		if err != nil {
+			return err
+		}
+		var qp bytes.Buffer
+		if err := writeQuotedPrintable(&qp, p.body); err != nil {
+			return err
+		}
+		if _, err := w.Write(qp.Bytes()); err != nil {
+			return err
+		}
+	}
+	return mw.Close()
 }
 
 // newMessageID is 32 hex characters from crypto/rand at the sender's domain. The domain is the
@@ -84,7 +153,7 @@ func crlf(s string) string {
 	return strings.ReplaceAll(s, "\n", "\r\n")
 }
 
-// formatAddresses joins mailboxes with a comma and a space. Task 4 folds the line at the commas.
+// formatAddresses joins mailboxes with a comma and a space; writeHeader folds the line at those spaces.
 func formatAddresses(list []notify.Address) string {
 	parts := make([]string, len(list))
 	for i, a := range list {
@@ -188,7 +257,7 @@ const maxWordPayload = 75 - len("=?utf-8?q?") - len("?=")
 // across two words. Only letters and digits stay as they are and a space is "_": that is what
 // RFC 2047 allows inside a phrase, where mime.QEncoding leaves commas and angle brackets and would
 // end the name early for a parser. mime.QEncoding also returns an ASCII string unchanged, which is
-// not what looksEncoded needs. Task 4 folds the line at the spaces between words.
+// not what looksEncoded needs. writeHeader folds the line at the spaces between words.
 func encodeWords(s string) string {
 	var words []string
 	var word strings.Builder

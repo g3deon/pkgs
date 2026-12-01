@@ -314,8 +314,3 @@ func contextFault(err error, stage string) error {
 	}
 	return fault.Wrap(err, code, "stage", stage)
 }
-
-// errHTMLNotBuilt is provisional, like fail.
-func errHTMLNotBuilt() error {
-	return fault.New(notify.ErrProtocol, "stage", stageData, "reason", "HTML part not built")
-}

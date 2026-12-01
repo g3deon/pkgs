@@ -57,6 +57,11 @@
 // inside an address) never stands where a client would decode it. Every line end is CRLF, whatever
 // the body held.
 //
+// A Text alone is sent as text/plain, an HTML alone as text/html, and both as multipart/alternative
+// with the text first. Every part is UTF-8 and quoted-printable, so the message is 7-bit with lines of
+// 76 characters at most, and needs neither 8BITMIME nor SMTPUTF8. A name or subject that is not ASCII
+// goes as RFC 2047 encoded words, and a header folds at 78 columns where it has a space to fold at.
+//
 // # Usage
 //
 // A program makes one Sender at startup and hands it to its infrastructure as a notify.EmailSender.
