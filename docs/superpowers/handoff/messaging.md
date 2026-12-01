@@ -195,8 +195,10 @@ Checks run at HEAD for this handoff (plan Task 9, step 1):
 
 - `just check`: exit 0 (55 modules: gofmt, vet and `-race` tests of the unit and package modules, vet with the integration tag of the integration and bench modules)
 - `just integration` (no broker): exit 0; the rabbitmq module reports `ok` in 1.2 s with no broker (`TestMain` returns 0), PostgreSQL's prints its `skipped` line
-- `just integration-rabbitmq 4.3.4-alpine -count=1`: exit 0 (table above). Not rerun here with `-count=5`,
-  which the plan asks for to expose races; run it once before tagging.
+- `just integration-rabbitmq 4.3.4-alpine -count=1`: exit 0 (table above).
+- `just integration-rabbitmq 4.3.4-alpine -count=5` at 190c2c6 (the last code change; 36ea34d only rewraps
+  comments): exit 0 in 186 s, with `-race`. The slow rebind tests passed once with `RABBITMQ_SLOW_TESTS=1`
+  in the second final review.
 
 ## 7. The blind round
 
