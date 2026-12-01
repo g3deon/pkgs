@@ -54,14 +54,28 @@ type Options struct {
 //	List/Order, List/Prefix, List/Break, List/DeleteWhileListing
 //	List/Many                            Options.ManyObjects objects listed once, in order
 //
-// Streaming and Stress follow in their own groups.
+//	Streaming/Put                        a LargeObject body of unknown length adds at most MaxBuffered to the
+//	                                     live heap (skipped with Options.BuffersPuts)
+//	Streaming/Get                        the same object read back hashes alike and adds at most MaxBuffered
+//	Stress/ContextBefore                 a canceled or expired context: ErrCanceled or ErrTimeout from every
+//	                                     call, nothing stored or deleted
+//	Stress/ContextDuringPut              a context canceled mid-body: ErrCanceled, the old object stays
+//	Stress/ContextWinsOverBodyError      a body that fails because the context ended is ErrCanceled, not
+//	                                     ErrBodyRead; a body that never ends under a deadline is ErrTimeout
+//	Stress/ContextDuringRead             a context canceled during a Read: ErrCanceled, not io.EOF
+//	Stress/FailedPutKeepsOldObject       a Put whose body fails leaves the old object whole
+//	Stress/ReadersSeeWholeVersions       readers racing replacing Puts only ever read one whole version
+//	Stress/DistinctKeys                  concurrent Put, Get and Delete on distinct keys while listing
 func Run(t *testing.T, newStore func(t *testing.T) objectstore.Store, opts Options) {
 	t.Helper()
 	s := &suite{newStore: newStore, opts: opts}
-	t.Run("Streaming", func(t *testing.T) {})
+	// First and alone: its subtests are not parallel, and the groups after it wait for their
+	// parallel subtests before the next starts, so nothing else touches the heap while it measures.
+	t.Run("Streaming", s.streaming)
 	t.Run("Basic", s.basic)
 	t.Run("Keys", s.keys)
 	t.Run("List", s.list)
+	t.Run("Stress", s.stress)
 }
 
 type suite struct {
