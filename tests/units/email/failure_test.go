@@ -118,6 +118,31 @@ func TestSendEmail_UntrustedCertificate_ImplicitTLS(t *testing.T) {
 	}
 }
 
+func TestSendEmail_HandshakeRefusedByTheServer(t *testing.T) {
+	t.Parallel()
+
+	// A server that only speaks TLS 1.0 refuses the handshake with an alert, which comes back as a
+	// network error: it is still a failed handshake, and not "unavailable" (which a caller retries).
+	for _, mode := range []string{"starttls", "tls"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{startTLS: mode == "starttls", implicitTLS: mode == "tls", oldTLSOnly: true})
+			cfg := testConfig(f)
+			cfg.Security = mode
+			sender := newTestSender(t, cfg, trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			t.Logf("%T: %v", errors.Unwrap(err), err)
+			if !fault.Is(err, notify.ErrTLS) {
+				t.Fatalf("err = %v, want ErrTLS", err)
+			}
+			if _, group := logged(t, err); group["stage"] != "starttls" {
+				t.Errorf("stage = %v, want starttls", group["stage"])
+			}
+		})
+	}
+}
+
 func TestSendEmail_ReplyMapping(t *testing.T) {
 	t.Parallel()
 

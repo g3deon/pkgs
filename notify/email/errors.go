@@ -10,6 +10,7 @@ import (
 	"net/textproto"
 	"regexp"
 	"strings"
+	"time"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
@@ -49,9 +50,10 @@ func fail(ctx context.Context, p progress, err error) error {
 	}
 
 	cause := ctx.Err()
-	if cause == nil && isTimeout(err) {
+	if deadline, ok := ctx.Deadline(); cause == nil && ok && !time.Now().Before(deadline) && isTimeout(err) {
 		// The connection's deadline is the context's, and it can fire a moment before the context's
-		// own timer flips: the same deadline, seen from the connection.
+		// own timer flips: the same deadline, seen from the connection. A timeout before the
+		// deadline is the operating system's, and no deadline.
 		cause = context.DeadlineExceeded
 	}
 	if p.stage == stageDataEnd {
@@ -66,21 +68,23 @@ func fail(ctx context.Context, p progress, err error) error {
 		return contextFault(cause, p.stage)
 	}
 
+	var protocol textproto.ProtocolError
 	switch {
 	case isTLSError(err):
 		return fault.Wrap(err, notify.ErrTLS, "stage", p.stage, "reason", reasonHandshakeFailed)
+	case errors.As(err, &protocol):
+		return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonUnparsableReply)
 	case p.stage == stageDial:
 		return withCause(connectionCause(err), notify.ErrUnavailable, "stage", p.stage)
+	case p.stage == stageStartTLS:
+		// A server's alert (a version or a cipher it will not speak) arrives as a network error, and
+		// many other handshake errors are plain values with no type to tell them by. At this stage,
+		// with the reply, the context and the TLS types ruled out, what is left is the handshake: a
+		// failed handshake is ErrTLS, which a caller does not retry. The network error is the only
+		// cause kept.
+		return withCause(connectionCause(err), notify.ErrTLS, "stage", p.stage, "reason", reasonHandshakeFailed)
 	case isConnectionError(err):
 		return fault.Wrap(err, notify.ErrUnavailable, "stage", p.stage)
-	case p.stage == stageStartTLS:
-		// Many handshake errors are plain values with no type to tell them by: at this stage, with
-		// the reply, the context and the network ruled out, what is left is the handshake.
-		return fault.New(notify.ErrTLS, "stage", p.stage, "reason", reasonHandshakeFailed)
-	}
-	var protocol textproto.ProtocolError
-	if errors.As(err, &protocol) {
-		return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonUnparsableReply)
 	}
 	return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonUnexpectedFailed)
 }

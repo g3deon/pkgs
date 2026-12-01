@@ -42,6 +42,7 @@ const (
 type fakeOptions struct {
 	startTLS    bool     // offers STARTTLS (and upgrades when the client asks)
 	implicitTLS bool     // the connection is TLS from the first byte
+	oldTLSOnly  bool     // the TLS layer speaks TLS 1.0 and 1.1 only, which the client refuses
 	authMechs   []string // advertised in EHLO whether or not the connection is TLS, so a driver that writes AUTH in clear would be caught
 
 	// reply forces a reply code at a stage, in place of the success one. Its text starts with an
@@ -104,6 +105,9 @@ func startFakeSMTP(opts fakeOptions) (*fakeSMTP, error) {
 	if opts.startTLS || opts.implicitTLS {
 		cert, _ := testCert()
 		f.conf = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		if opts.oldTLSOnly {
+			f.conf.MinVersion, f.conf.MaxVersion = tls.VersionTLS10, tls.VersionTLS11
+		}
 	}
 	f.active.Add(1)
 	go f.acceptLoop()
