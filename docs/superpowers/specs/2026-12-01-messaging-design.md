@@ -37,7 +37,15 @@ the task named in brackets.
    - redeclares the exchange and every subscription's topology, then restarts the consumers;
    - makes a `Publish` called while disconnected wait for the next connection until its context ends;
    - republishes a `Publish` whose confirm was lost with the connection on the next connection, with the
-     same ID, so it may arrive twice.
+     same ID, so it may arrive twice;
+   - mends a channel the broker closes while the connection lives (the exchange or a queue deleted from
+     outside) without redialing: the publishing channel is reopened with the exchange and every
+     subscription's topology redeclared (deleting an exchange deletes the queues' bindings), and a
+     subscription's keeper reopens its consumer and redeclares its topology;
+   - keeps running while `Close` waits for handlers, so a handler's follow-up `Publish` can still get
+     through; `Close` ends it. `connection.restored` is logged when the connection and the publishing
+     channel are back; the subscriptions restore on their own right after (each keeper), so one may still
+     be restoring when the line is written.
 
    [Task 7]
 5. **Concurrency and prefetch.** Default: **`Concurrency` 8 handlers per subscription, with prefetch
@@ -534,7 +542,12 @@ text, which may name the user: the reasons are "topology conflict", "access refu
 **Channels.**
 - **Publishing.** One channel in confirm mode serves every `Publish` (amqp091's channel is safe for
   concurrent publishes), with `PublishWithDeferredConfirmWithContext` and `WaitContext`.
-  - A nack is `ErrPublish`.
+  - A nack on a channel that stays open is `ErrPublish` with `reason` `nacked`.
+  - A channel the broker closes under a live connection fails the publish that was waiting on it, in
+    fixed words and never the broker's text: `ErrTopology` with `exchange` and the reason "not found" for
+    a 404, `ErrPublish` with `reason` "access refused" or "refused by the broker" otherwise. The next
+    `Publish` waits for the reopened channel and works. A publish that never reached the wire is sent
+    again, not refused.
   - amqp091 marks every pending confirmation as not acked when its channel closes (checked in v1.17.0,
     `deferredConfirmations.Close`). So a "not acked" on a channel that is now closed is a lost
     connection, not a nack, and the publish is sent again on the next connection.
@@ -617,7 +630,7 @@ A success logs nothing: the use case logs its own `completed` (config-and-loggin
 | `90805` | `ErrCanceled` | `Canceled` | The messaging call was canceled | `op`, `reason` when waiting for the broker; wraps the context's error |
 | `90806` | `ErrTimeout` | `DeadlineExceeded` | The messaging call timed out | `op`, `reason` when waiting for the broker; wraps the context's error |
 | `90807` | `ErrUnavailable` | `Unavailable` | The message broker is unavailable | `host`, `vhost`; wraps a network error, or a fixed reason for a refused handshake |
-| `90808` | `ErrPublish` | `Internal` | The broker refused the message | `topic`, `reason` (`nacked`) |
+| `90808` | `ErrPublish` | `Internal` | The broker refused the message | `topic`, `reason` (`nacked`, `access refused`, `refused by the broker`) |
 | `90809` | `ErrTopology` | `Internal` | Cannot declare the broker topology | `exchange` or `queue`; wraps the broker's error |
 | `90810` | `ErrPanic` | `Internal` | A message handler panicked | `panic`, `stack` |
 | `90811` | `ErrHandlerTimeout` | `DeadlineExceeded` | A message handler ran out of time | `timeout`; wraps the handler's error |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -12,20 +13,33 @@ import (
 	"go.g3deon.com/pkgs/messaging"
 )
 
-// subscription is one queue's consumer channel and workers.
+// subscription is one queue's consumer channel and workers. The consumer is replaced when its channel is
+// lost; the mover reopens its own channel when it needs one.
 type subscription struct {
 	b      *Broker
 	sub    messaging.Subscription // Topics without repeats
 	tag    string
 	mover  *mover
-	cons   *amqp.Channel
-	feed   <-chan amqp.Delivery
 	closed atomic.Bool // Close began: what is read now goes back to the queue, unprocessed
+
+	mu      sync.Mutex
+	sess    *session      // the session cons belongs to
+	cons    consumer      // the current one
+	changed chan struct{} // closed, and replaced, when cons changes or closed is set
+}
+
+// consumer is one consumer channel and what tells that it is gone: the channel closed (the connection
+// was lost, or the broker closed the channel), or the broker canceled the consumer (the queue was deleted).
+type consumer struct {
+	ch       *amqp.Channel
+	feed     <-chan amqp.Delivery
+	closed   chan *amqp.Error
+	canceled chan string
 }
 
 // Subscribe declares the queue, its dead-letter queue, a delay queue per distinct delay of
 // RetryDelays and a binding per topic, as the package documentation's topology table says, and starts
-// Concurrency workers that run until Close. ctx bounds only the declaration: ending it later changes
+// Concurrency workers that run until Close. ctx bounds the declaration: ending it afterwards changes
 // nothing.
 //
 // The checks run in this order: the subscription as Subscription.Validate says
@@ -34,6 +48,12 @@ type subscription struct {
 // then ctx (ErrCanceled or ErrTimeout, pair "op" "subscribe"). A queue that exists with other
 // arguments is ErrTopology with the pair "queue", wrapping the fixed reason "topology conflict" (never
 // the broker's own text). A Subscribe that fails after Close began is ErrClosed.
+//
+// While the broker is disconnected Subscribe waits for the next connection until ctx ends (ErrCanceled
+// or ErrTimeout with the pair "reason" "waiting for the broker"). A broker that is connected but does not
+// answer cannot hold Subscribe past ctx either: it returns ErrTimeout or ErrCanceled, and the
+// declarations it left in flight end by themselves, releasing what they opened, when the broker answers or
+// the connection is lost.
 func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) error {
 	if err := sub.Validate(); err != nil {
 		return err
@@ -80,59 +100,147 @@ func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) erro
 	for range b.cfg.Concurrency {
 		go s.work()
 	}
+	b.loops.Add(1)
+	go s.keep()
 	b.mu.Unlock()
 	return nil
 }
 
-// start declares the topology and opens the subscription's channels, without starting a worker.
+// start waits for a connection, then declares the topology and opens the subscription's channels,
+// without starting a worker. A connection that falls while it declares sends it back to wait for the next.
 func (b *Broker) start(ctx context.Context, sub messaging.Subscription) (*subscription, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, endedContext("subscribe", err)
 	}
-	sess, err := b.current(ctx, "subscribe")
-	if err != nil {
-		return nil, err
+	var failed *session
+	for {
+		sess, err := b.liveSession(ctx, "subscribe", failed)
+		if err != nil {
+			return nil, err
+		}
+		s, err := b.startBounded(ctx, sess, sub)
+		if err != nil && fault.Is(err, messaging.ErrUnavailable) && sess.conn.IsClosed() && !b.isClosed() {
+			failed = sess
+			continue
+		}
+		return s, err
 	}
+}
+
+// startBounded is openSubscription on sess, ended by ctx. amqp091's channel calls take no ctx, so a broker that is up
+// and silent holds them: they run in a goroutine of their own, on channels of their own, and when ctx
+// ends first the caller leaves. The goroutine then releases what it opened as soon as it returns, which
+// the broker's answer or the connection's loss brings about. No channel is closed from another goroutine,
+// which would itself wait for an answer.
+func (b *Broker) startBounded(ctx context.Context, sess *session, sub messaging.Subscription) (*subscription, error) {
+	b.mu.Lock()
+	if b.state != open {
+		b.mu.Unlock()
+		return nil, fault.New(messaging.ErrClosed, "op", "subscribe")
+	}
+	b.loops.Add(1) // under the lock that checked the state, as the workers' are
+	b.mu.Unlock()
+
+	type result struct {
+		s   *subscription
+		err error
+	}
+	res := make(chan result, 1)
+	var claimed atomic.Bool // whoever sets it first owns the outcome: the caller or the goroutine
+	go func() {
+		defer b.loops.Done()
+		s, err := b.openSubscription(sess, sub)
+		if claimed.CompareAndSwap(false, true) {
+			res <- result{s, err}
+			return
+		}
+		if s != nil {
+			s.release() // the caller gave up
+		}
+	}()
+	select {
+	case r := <-res:
+		return r.s, r.err
+	case <-ctx.Done():
+		if claimed.CompareAndSwap(false, true) {
+			return nil, endedContext("subscribe", ctx.Err())
+		}
+		r := <-res
+		return r.s, r.err
+	}
+}
+
+// openSubscription declares the topology on sess's connection and opens the mover's channel and the consumer.
+func (b *Broker) openSubscription(sess *session, sub messaging.Subscription) (*subscription, error) {
 	if err := b.declareTopology(sess.conn, sub.Queue, sub.Topics); err != nil {
 		return nil, err
 	}
-	s := &subscription{b: b, sub: sub, tag: "messaging." + sub.Queue}
+	s := &subscription{b: b, sub: sub, tag: "messaging." + sub.Queue, changed: make(chan struct{})}
+	var err error
 	if s.mover, err = newMover(b, sub.Queue, sess.conn); err != nil {
 		return nil, err
 	}
-	if err := s.consume(sess.conn); err != nil {
+	c, err := s.consume(sess.conn)
+	if err != nil {
 		s.release()
 		return nil, err
 	}
+	s.install(c, sess)
 	return s, nil
 }
 
-// consume opens the consumer channel: Concurrency unacknowledged deliveries at most, so the broker
+// consume opens a consumer channel: Concurrency unacknowledged deliveries at most, so the broker
 // never hands this process more messages than it can run at once. The consumer is not tied to a
 // caller's ctx, which only bounds Subscribe.
-func (s *subscription) consume(conn *amqp.Connection) error {
+func (s *subscription) consume(conn *amqp.Connection) (consumer, error) {
 	b := s.b
 	ch, err := conn.Channel()
 	if err != nil {
-		return b.unavailable(err)
+		return consumer{}, b.unavailable(err)
+	}
+	c := consumer{
+		ch:       ch,
+		closed:   ch.NotifyClose(make(chan *amqp.Error, 1)),
+		canceled: ch.NotifyCancel(make(chan string, 1)),
 	}
 	if err := ch.Qos(b.cfg.Concurrency, 0, false); err != nil {
 		_ = ch.Close()
-		return b.unavailable(err)
+		return consumer{}, b.unavailable(err)
 	}
-	feed, err := ch.Consume(s.sub.Queue, s.tag, false, false, false, false, nil)
+	c.feed, err = ch.Consume(s.sub.Queue, s.tag, false, false, false, false, nil)
 	if err != nil {
 		_ = ch.Close()
-		return b.topologyError(err, "queue", s.sub.Queue)
+		return consumer{}, b.topologyError(err, "queue", s.sub.Queue)
 	}
-	s.cons, s.feed = ch, feed
-	return nil
+	return c, nil
+}
+
+// install makes c the subscription's consumer and wakes the workers that waited for it. It reports false,
+// leaving c to the caller, when Close has begun: nothing new may be taken then.
+func (s *subscription) install(c consumer, sess *session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return false
+	}
+	s.cons, s.sess = c, sess
+	s.wakeLocked()
+	return true
+}
+
+// wakeLocked wakes the workers waiting in nextFeed. The mutex is held.
+func (s *subscription) wakeLocked() {
+	close(s.changed)
+	s.changed = make(chan struct{})
 }
 
 // release closes the subscription's channels, for a subscription that never ran.
 func (s *subscription) release() {
-	if s.cons != nil {
-		_ = s.cons.Close()
+	s.mu.Lock()
+	ch := s.cons.ch
+	s.mu.Unlock()
+	if ch != nil {
+		_ = ch.Close()
 	}
 	if s.mover != nil {
 		s.mover.close()
@@ -140,20 +248,123 @@ func (s *subscription) release() {
 }
 
 // stopTaking is the first step of Close: from now on a delivery a worker reads goes back to the queue
-// unprocessed. It is set before the consumer is canceled, so no delivery slips through between.
-func (s *subscription) stopTaking() { s.closed.Store(true) }
+// unprocessed, and no consumer is installed. It is set before the consumer is canceled, so no delivery
+// slips through between.
+func (s *subscription) stopTaking() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed.Store(true)
+	s.wakeLocked()
+}
 
 // cancel tells the broker to stop sending. The deliveries already prefetched stay in the feed, which
 // ends after them, and each goes back to the queue.
-func (s *subscription) cancel() { _ = s.cons.Cancel(s.tag, false) }
+func (s *subscription) cancel() {
+	s.mu.Lock()
+	ch := s.cons.ch
+	s.mu.Unlock()
+	_ = ch.Cancel(s.tag, false)
+}
 
-// work is one of the Concurrency workers. The feed ends when the consumer is canceled or the channel
-// closes.
+// work is one of the Concurrency workers. A feed ends when the consumer is canceled or its channel
+// closes; unless Close began, the worker then waits for the next one, which the keeper opens.
 func (s *subscription) work() {
 	defer s.b.workers.Done()
-	for d := range s.feed {
-		s.handle(d)
+	s.mu.Lock()
+	feed := s.cons.feed
+	s.mu.Unlock()
+	for {
+		for d := range feed {
+			s.handle(d)
+		}
+		var ok bool
+		if feed, ok = s.nextFeed(feed); !ok {
+			return
+		}
 	}
+}
+
+// nextFeed waits for a feed other than old, and reports false when Close began instead.
+func (s *subscription) nextFeed(old <-chan amqp.Delivery) (<-chan amqp.Delivery, bool) {
+	for {
+		s.mu.Lock()
+		if s.cons.feed != old {
+			feed := s.cons.feed
+			s.mu.Unlock()
+			return feed, true
+		}
+		if s.closed.Load() {
+			s.mu.Unlock()
+			return nil, false
+		}
+		changed := s.changed
+		s.mu.Unlock()
+		<-changed
+	}
+}
+
+// keep is the subscription's keeper: it opens the consumer again whenever it is lost, whether the
+// connection fell or only the consumer's channel did (the broker closed it, or canceled the consumer
+// because the queue was deleted). It is the only goroutine that does, so a consumer is never opened
+// twice, and it ends when Close begins.
+func (s *subscription) keep() {
+	defer s.b.loops.Done()
+	for {
+		s.mu.Lock()
+		cons, sess := s.cons, s.sess
+		s.mu.Unlock()
+		select {
+		case <-cons.closed:
+		case <-cons.canceled:
+		case <-s.b.closingCtx.Done():
+			return
+		}
+		if !s.restore(cons, sess) {
+			return
+		}
+	}
+}
+
+// restore replaces a lost consumer: it waits for a connection (the one it was on is lost, or it is not),
+// declares the topology again, since the queue may be the thing that is gone, and consumes. A refusal by
+// the broker is tried again at the backoff's pace. It reports false when Close began.
+func (s *subscription) restore(lost consumer, sess *session) bool {
+	b := s.b
+	_ = lost.ch.Close() // after a cancel the channel is open and would leak; a lost one returns at once
+	var failed *session
+	if sess.conn.IsClosed() {
+		failed = sess
+	}
+	for attempt := 0; ; attempt++ {
+		next, err := b.session(b.closingCtx, failed)
+		if err != nil {
+			return false
+		}
+		c, err := s.reopen(next)
+		if err == nil {
+			if !s.install(c, next) {
+				_ = c.ch.Close()
+				return false
+			}
+			return true
+		}
+		if next.conn.IsClosed() {
+			failed = next // the connection fell again: wait for the one after
+			continue
+		}
+		failed = nil
+		if !sleep(b.closingCtx, backoff(attempt)) {
+			return false
+		}
+	}
+}
+
+// reopen declares the topology and opens a consumer on sess's connection.
+func (s *subscription) reopen(sess *session) (consumer, error) {
+	if err := s.b.declareTopology(sess.conn, s.sub.Queue, s.sub.Topics); err != nil {
+		return consumer{}, err
+	}
+	return s.consume(sess.conn)
 }
 
 // handle runs one delivery and carries out what messaging.Process decided. The delivery is in flight
@@ -164,6 +375,12 @@ func (s *subscription) handle(d amqp.Delivery) {
 	b.inFlight.Add(1)
 	defer b.inFlight.Add(-1)
 	msg := fromDelivery(d)
+	// A delivery whose channel closed before its handler started was requeued by the broker when the
+	// channel closed: running it now would only make a second copy to deduplicate.
+	if ch, ok := d.Acknowledger.(*amqp.Channel); ok && ch.IsClosed() {
+		s.ackFailed(msg, amqp.ErrClosed)
+		return
+	}
 	if s.closed.Load() {
 		// Taken from the broker and not started: give it back, uncounted, for another replica.
 		s.requeue(d, msg)

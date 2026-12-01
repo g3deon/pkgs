@@ -4,10 +4,12 @@ package rabbitmq_test
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -18,6 +20,9 @@ type proxy struct {
 	ln    net.Listener
 	wg    sync.WaitGroup
 	stall bool // the broker's bytes stop after connection.open-ok: the handshake completes, nothing else
+	// silent drops the broker's bytes from now on (Stall): the connection stays up and nothing arrives.
+	silent atomic.Bool
+	trip   atomic.Pointer[tripwire]
 
 	mu     sync.Mutex
 	closed bool // no new connection is accepted or kept
@@ -47,6 +52,27 @@ func startProxy(t *testing.T, target string, stall bool) *proxy {
 	})
 	return p
 }
+
+// Stall makes the broker go silent on every connection: its bytes are dropped, so a call on a connection
+// that was open waits for an answer that never comes. The connection's framing is broken for good, so a
+// test that stalls drops the connections afterwards.
+func (p *proxy) Stall() { p.silent.Store(true) }
+
+// tripwire is a cut armed for the first client bytes that hold marker.
+type tripwire struct {
+	marker  []byte
+	forward bool
+}
+
+// DropOn arms a one-shot cut: the first bytes a client sends that hold marker end every connection. With
+// forward the bytes reach the broker first, so what they asked is done and only its answer is lost; without,
+// the broker never hears them. It is how a test loses the connection in the middle of one call.
+func (p *proxy) DropOn(marker string, forward bool) {
+	p.trip.Store(&tripwire{marker: []byte(marker), forward: forward})
+}
+
+// Unstall ends Stall for what is forwarded from now on.
+func (p *proxy) Unstall() { p.silent.Store(false) }
 
 // Addr is the "host:port" a client connects to.
 func (p *proxy) Addr() string { return p.ln.Addr().String() }
@@ -85,11 +111,11 @@ func (p *proxy) accept(target string) {
 		if !p.track(client, server) {
 			continue
 		}
-		p.wg.Go(func() { pipe(server, client) })
+		p.wg.Go(func() { p.pipeClient(server, client) })
 		if p.stall {
 			p.wg.Go(func() { pipeUntilOpenOK(client, server) })
 		} else {
-			p.wg.Go(func() { pipe(client, server) })
+			p.wg.Go(func() { p.pipeBroker(client, server) })
 		}
 	}
 }
@@ -114,6 +140,49 @@ func pipe(dst, src net.Conn) {
 	io.Copy(dst, src)
 	dst.Close()
 	src.Close()
+}
+
+// pipeClient is pipe for the client's bytes, which an armed DropOn watches.
+func (p *proxy) pipeClient(dst, src net.Conn) {
+	defer dst.Close()
+	defer src.Close()
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			if w := p.trip.Load(); w != nil && bytes.Contains(buf[:n], w.marker) && p.trip.CompareAndSwap(w, nil) {
+				if w.forward {
+					_, _ = dst.Write(buf[:n])
+				}
+				p.DropAll()
+				return
+			}
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// pipeBroker is pipe for the broker's bytes, which Stall drops.
+func (p *proxy) pipeBroker(dst, src net.Conn) {
+	defer dst.Close()
+	defer src.Close()
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 && !p.silent.Load() {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 // pipeUntilOpenOK copies the broker's frames to the client up to and including connection.open-ok

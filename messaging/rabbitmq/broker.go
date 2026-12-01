@@ -33,10 +33,43 @@ const (
 	reasonReservedPrefix = "reserved prefix"
 )
 
-// session is the live connection and the one channel, in confirm mode, that every Publish uses.
+// session is a live connection and the one channel, in confirm mode, that every Publish uses. It never
+// changes: a new connection, or only a new publishing channel on the same connection (the broker closed
+// the old one), is a new session, and a call that failed on one waits for another.
 type session struct {
 	conn *amqp.Connection
 	pub  *amqp.Channel
+
+	// connClosed and pubClosed are the NotifyClose of the connection and of pub. Only the supervisor
+	// reads them, so a notification is read once.
+	connClosed chan *amqp.Error
+	pubClosed  chan *amqp.Error
+
+	// pubGone closes once pubErr says why pub closed (nil: no error came with it). A publish whose
+	// confirmation was lost waits on it to tell a refusal from a lost connection.
+	pubGone chan struct{}
+	pubErr  *amqp.Error
+	gone    sync.Once
+}
+
+// newSession registers the close notifications before anyone can lose them: a connection or channel
+// already closed closes the channel it is given.
+func newSession(conn *amqp.Connection, pub *amqp.Channel) *session {
+	return &session{
+		conn:       conn,
+		pub:        pub,
+		connClosed: conn.NotifyClose(make(chan *amqp.Error, 1)),
+		pubClosed:  pub.NotifyClose(make(chan *amqp.Error, 1)),
+		pubGone:    make(chan struct{}),
+	}
+}
+
+// pubWentAway records why the publishing channel closed, once.
+func (s *session) pubWentAway(err *amqp.Error) {
+	s.gone.Do(func() {
+		s.pubErr = err
+		close(s.pubGone)
+	})
 }
 
 // state is where the broker is in its life; it only moves forward.
@@ -54,6 +87,7 @@ type Broker struct {
 	logger *slog.Logger
 	// host (host:port) and vhost name the broker in faults and logs; they are never secret.
 	host, vhost string
+	uri         amqp.URI // parsed once: the supervisor dials with it again
 
 	// stop is the handlers' context. It ends only when a Close deadline passes: a handler never sees
 	// the shutdown otherwise, since Close waits for it.
@@ -62,9 +96,20 @@ type Broker struct {
 	workers  sync.WaitGroup
 	inFlight atomic.Int64 // deliveries a worker holds: from its receipt to its last ack, nack or reject
 
+	// closingCtx ends when Close begins: the subscriptions' keepers stop restoring consumers. supCtx ends
+	// when Close has finished with the handlers: the supervisor stops redialing and a dial in progress is
+	// cut. loops counts the goroutines that are not workers (supervisor, keepers, the declarations of a
+	// Subscribe), which Close waits for.
+	closingCtx  context.Context
+	closingFunc context.CancelFunc
+	supCtx      context.Context
+	supFunc     context.CancelFunc
+	loops       sync.WaitGroup
+
 	mu    sync.Mutex
 	state state
-	sess  *session
+	sess  *session                 // nil while the connection is down
+	moved chan struct{}            // closed, and replaced, whenever sess changes or the broker closes
 	subs  map[string]*subscription // by queue; nil while its Subscribe is still declaring
 
 	// Set by the first Close and read by the calls that overlap it: done closes when that Close has
@@ -113,37 +158,54 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Broker, error)
 		logger: logger,
 		host:   net.JoinHostPort(uri.Host, strconv.Itoa(uri.Port)),
 		vhost:  uri.Vhost,
+		uri:    uri,
 		subs:   make(map[string]*subscription),
+		moved:  make(chan struct{}),
 	}
 	b.stop, b.stopFunc = context.WithCancel(context.Background())
-	conn, disarm, err := b.dial(ctx, uri)
+	b.closingCtx, b.closingFunc = context.WithCancel(context.Background())
+	b.supCtx, b.supFunc = context.WithCancel(context.Background())
+	sess, err := b.connect(ctx)
 	if err != nil {
 		b.stopFunc()
+		b.closingFunc()
+		b.supFunc()
+		return nil, err
+	}
+	b.sess = sess
+	b.loops.Add(1)
+	go b.supervise(sess)
+	logger.InfoContext(ctx, "messaging.broker.opened", "host", b.host, "exchange", cfg.Exchange)
+	return b, nil
+}
+
+// connect dials, declares the exchange and switches to confirm mode, bounded by ctx the way Open
+// documents; on success the session is ready, and on failure nothing stays open. The supervisor calls it
+// again after a loss, with a ctx that Close cancels.
+func (b *Broker) connect(ctx context.Context) (*session, error) {
+	conn, disarm, err := b.dial(ctx, b.uri)
+	if err != nil {
 		return nil, err
 	}
 	// ctx keeps its hold on the socket until the exchange is declared and confirm mode is on, so a broker
-	// that goes silent after the handshake still lets ctx end Open.
+	// that goes silent after the handshake still lets ctx end Open. It is released before the caller's
+	// cancel can close the connection that is returned.
 	pub, err := b.declare(conn)
 	interrupted := !disarm() // after this ctx no longer closes the connection: Close does
 	if ctxErr := endedBy(ctx); err != nil && ctxErr != nil {
 		// The socket was closed under the declaration, which surfaces as a closed-connection error.
-		b.stopFunc()
 		_ = conn.Close()
 		return nil, endedContext("open", ctxErr)
 	}
 	if err != nil {
-		b.stopFunc()
 		_ = conn.Close()
 		return nil, err
 	}
 	if interrupted {
-		b.stopFunc()
 		_ = conn.Close()
 		return nil, endedContext("open", ctx.Err())
 	}
-	b.sess = &session{conn: conn, pub: pub}
-	logger.InfoContext(ctx, "messaging.broker.opened", "host", b.host, "exchange", cfg.Exchange)
-	return b, nil
+	return newSession(conn, pub), nil
 }
 
 // Close stops taking messages, waits for the deliveries in flight until ctx ends, and releases the
@@ -189,8 +251,8 @@ func (b *Broker) Close(ctx context.Context) error {
 			subs = append(subs, s)
 		}
 	}
-	sess := b.sess
 	b.mu.Unlock()
+	b.closingFunc() // the keepers stop restoring consumers
 
 	for _, s := range subs {
 		s.stopTaking()
@@ -213,19 +275,42 @@ func (b *Broker) Close(ctx context.Context) error {
 	b.mu.Lock()
 	b.state = closed
 	shutdown := b.cutErr
+	sess := b.sess // the latest: the supervisor installs none once the state is closed
+	b.changedLocked()
 	b.mu.Unlock()
 	b.stopFunc()
+	b.supFunc() // the supervisor stops, and a redial in progress is cut
 
 	deadline := time.Now().Add(closeTimeout)
 	if d, ok := ctx.Deadline(); ok && d.After(time.Now()) {
 		deadline = d
 	}
 	// The connection is released whether or not its goodbye is answered, so a failure here, after the
-	// handlers drained, is not Close's.
-	_ = sess.conn.CloseDeadline(deadline)
+	// handlers drained, is not Close's. A connection that is down has nothing to release.
+	if sess != nil {
+		_ = sess.conn.CloseDeadline(deadline)
+	}
+	b.waitLoops(deadline)
 	b.logger.InfoContext(ctx, "messaging.broker.closed", "host", b.host, "exchange", b.cfg.Exchange)
 	close(b.done)
 	return shutdown
+}
+
+// waitLoops waits for the supervisor, the keepers and the declarations of a Subscribe to end, which they
+// do once the connection is closed, until deadline: a goroutine stuck past it ends with the process and
+// is not Close's to wait for.
+func (b *Broker) waitLoops(deadline time.Time) {
+	ended := make(chan struct{})
+	go func() {
+		b.loops.Wait()
+		close(ended)
+	}()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-ended:
+	case <-timer.C:
+	}
 }
 
 // joinClose is a Close that began while another one was waiting. It returns when that one has
@@ -255,15 +340,88 @@ func (b *Broker) cutHandlers(ctx context.Context) {
 	}
 }
 
-// current is the live session, or the fault of the call that cannot have one. ctx is for the wait that
-// a lost connection will need.
-func (b *Broker) current(_ context.Context, op string) (*session, error) {
+// errBrokerClosed is what session returns for a broker whose Close finished.
+var errBrokerClosed = errors.New("the broker is closed")
+
+// reasonWaiting is the pair "reason" of a call whose ctx ended while it waited for the connection.
+const reasonWaiting = "waiting for the broker"
+
+// session is a live session other than after (nil: any), waiting for the supervisor to make one while the
+// connection is down. It returns ctx's error when ctx ends first and errBrokerClosed once Close finished.
+// A caller that failed on a session passes it as after: the supervisor may not have noticed the loss yet,
+// and the same dead session must not be handed back.
+func (b *Broker) session(ctx context.Context, after *session) (*session, error) {
+	for {
+		b.mu.Lock()
+		if b.state == closed {
+			b.mu.Unlock()
+			return nil, errBrokerClosed
+		}
+		if b.sess != nil && b.sess != after {
+			s := b.sess
+			b.mu.Unlock()
+			return s, nil
+		}
+		changed := b.moved
+		b.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// liveSession is session for a call of the API: the broker's closing and the end of ctx are faults of op.
+func (b *Broker) liveSession(ctx context.Context, op string, after *session) (*session, error) {
+	s, err := b.session(ctx, after)
+	if err == nil {
+		return s, nil
+	}
+	if errors.Is(err, errBrokerClosed) {
+		return nil, fault.New(messaging.ErrClosed, "op", op)
+	}
+	return nil, endedWaiting(op, err)
+}
+
+// install makes s the live session, unless Close finished: then it reports false and s is the caller's
+// to release.
+func (b *Broker) install(s *session) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.state == closed {
-		return nil, fault.New(messaging.ErrClosed, "op", op)
+		return false
 	}
-	return b.sess, nil
+	b.sess = s
+	b.changedLocked()
+	return true
+}
+
+// down marks the connection as lost: calls wait for the next session. It does nothing if s is no longer
+// the live one.
+func (b *Broker) down(s *session) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sess == s {
+		b.sess = nil
+		b.changedLocked()
+	}
+}
+
+// changedLocked wakes everyone waiting in session. The mutex is held.
+func (b *Broker) changedLocked() {
+	close(b.moved)
+	b.moved = make(chan struct{})
+}
+
+// liveConn is the connection a move or a redeclaration uses now, not the one a subscription began on.
+func (b *Broker) liveConn() (*amqp.Connection, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sess == nil {
+		return nil, b.unavailable(amqp.ErrClosed)
+	}
+	return b.sess.conn, nil
 }
 
 func (b *Broker) isClosed() bool {
@@ -415,4 +573,14 @@ func endedContext(op string, err error) error {
 		code = messaging.ErrTimeout
 	}
 	return fault.Wrap(err, code, "op", op)
+}
+
+// endedWaiting is the fault of a call whose ctx ended while it waited for the connection: like
+// endedContext, with the pair "reason" "waiting for the broker".
+func endedWaiting(op string, err error) error {
+	code := messaging.ErrCanceled
+	if errors.Is(err, context.DeadlineExceeded) {
+		code = messaging.ErrTimeout
+	}
+	return fault.Wrap(err, code, "op", op, "reason", reasonWaiting)
 }

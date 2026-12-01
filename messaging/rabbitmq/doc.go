@@ -57,11 +57,16 @@
 // (messaging.ErrCanceled or messaging.ErrTimeout, pair "op" "publish"), then the broker's state
 // (messaging.ErrClosed, pair "op" "publish"). It returns nil only after the broker confirmed the
 // message, which for a quorum queue means a majority of replicas have it, so every call costs one round
-// trip; concurrent calls share one channel. A refusal by the broker is messaging.ErrPublish with the
-// pairs "topic" and "reason" "nacked". ctx is checked on entry and while the confirmation is awaited,
+// trip; concurrent calls share one channel. A nack by the broker on a channel that stays open is
+// messaging.ErrPublish with the pairs "topic" and "reason" "nacked". A publishing channel the broker
+// closes while the connection lives fails the publish that was waiting on it, in fixed words and never
+// the broker's text: messaging.ErrTopology with the pair "exchange" wrapping the reason "not found" (the
+// exchange was deleted), or messaging.ErrPublish with "reason" "access refused" or "refused by the
+// broker"; the next Publish works (see Reconnection). ctx is checked on entry and while the confirmation is awaited,
 // and when it ends then the message may still reach the queues; a write blocked by the broker's flow
-// control (a memory alarm) is bound only by the connection, not by ctx. A topic no queue is bound to is accepted and dropped by the broker, and Publish
-// returns nil for it.
+// control (a memory alarm) is bound only by the connection, not by ctx. A topic no queue is bound to is
+// accepted and dropped by the broker, and Publish returns nil for it. A lost connection is not a failure
+// of Publish: see Reconnection.
 //
 // # Topology
 //
@@ -112,8 +117,15 @@
 // starts Concurrency workers behind a consumer with a prefetch of Concurrency, so the broker never hands
 // the process more messages than it can run at once. A queue that exists with other arguments, or a
 // refusal of the exchange, is messaging.ErrTopology with the pair "queue" (or "exchange"), wrapping a
-// fixed reason as Open's are ("topology conflict" for PRECONDITION_FAILED), never the broker's text. A Subscribe that fails after Close began is messaging.ErrClosed. ctx
-// bounds only the declaration: the workers run until Close. The driver adds bindings and never removes
+// fixed reason as Open's are ("topology conflict" for PRECONDITION_FAILED), never the broker's text. A
+// Subscribe that fails after Close began is messaging.ErrClosed. ctx bounds the call, and nothing after
+// it: the workers run until Close. A broker that is connected but does not answer cannot hold Subscribe
+// past ctx (messaging.ErrTimeout or messaging.ErrCanceled, pair "op" "subscribe"): amqp091's channel
+// calls take no ctx, so the declarations run in a goroutine of their own, on channels of their own, and
+// when ctx ends first the call returns and the goroutine releases what it opened once the broker answers
+// or the connection is lost (a channel is never closed from another goroutine, which would wait for the
+// same answer). While the broker is disconnected Subscribe waits for the next connection, as Publish
+// does. The driver adds bindings and never removes
 // them: dropping a topic from the code leaves its binding until an operator removes it, and changing
 // RetryDelays leaves the old delay queues, which empty themselves, until an operator deletes them.
 //
@@ -139,10 +151,58 @@
 // handler may see the message twice: deduplicate on the ID). A redelivery after a lost connection or a
 // crash keeps its attempt number.
 //
-// The driver logs, with camelCase keys and never a body or a header value: messaging.message.retried
-// (warn: queue, topic, messageID, attempt, delay, error), messaging.message.deadLettered (error: queue,
-// topic, messageID, attempt, reason, error), messaging.message.requeued (debug: queue, topic,
-// messageID) and messaging.message.ackFailed (warn: queue, messageID, error).
+// The driver logs, with camelCase keys and never a body, a header value or the URL:
+// messaging.message.retried (warn: queue, topic, messageID, attempt, delay, error),
+// messaging.message.deadLettered (error: queue, topic, messageID, attempt, reason, error),
+// messaging.message.requeued (debug: queue, topic, messageID), messaging.message.ackFailed (warn: queue,
+// messageID, error), messaging.connection.lost (warn: host, error) and messaging.connection.restored
+// (info: host, downFor).
+//
+// # Reconnection
+//
+// amqp091-go's own recovery is left off: one goroutine of the driver, the supervisor, owns the
+// connection from Open to Close.
+//
+// When the connection is lost it marks the broker down, logs messaging.connection.lost (the error is
+// the failure of the connection as it came, or "closed by the broker (code n)" for a close the broker
+// sent, never the broker's own text), and redials. The wait before each attempt is 100 ms, doubling up
+// to 15 s, each with a jitter of up to 20% either way, so many processes that lost the same broker do not
+// come back together; a refusal that lasts (a changed password) is tried again at that pace and is no
+// log line. Once connected it declares the exchange, opens the publishing channel, declares the topology
+// of every subscription again (so a Publish released by the new connection finds its queues bound) and
+// logs messaging.connection.restored with downFor, how long the broker was down. The consumers come back
+// on their own, each subscription's keeper opening its consumer, so a subscription may still be
+// restoring when the line is written. The supervisor goes on through Close while
+// handlers are running, so a handler's follow-up Publish can still get through, and ends with Close.
+//
+//   - Publish and Subscribe called while the broker is down wait for the next connection until their ctx
+//     ends (messaging.ErrCanceled or messaging.ErrTimeout with the pair "reason" "waiting for the broker").
+//   - A Publish whose confirmation was lost with the connection (amqp091 marks a pending confirmation
+//     not acked when its channel closes, so that is no nack) is sent again on the next connection, with
+//     the same ID, so it may reach the queues twice. Only a nack on a channel that stayed open is
+//     messaging.ErrPublish "nacked".
+//   - A delivery in flight is requeued by the broker when its channel closes and is handled again,
+//     with the same attempt (a redelivery is not an attempt). A handler that returns after that
+//     does nothing with its delivery, neither a move nor an acknowledgement, and the driver logs
+//     messaging.message.ackFailed; a delivery already read from the old channel and not started is skipped
+//     the same way. So a failed handler is never moved while the broker's requeued original is alive.
+//   - The workers wait for the new consumer, and the mover's channel is opened again on the new
+//     connection when a move needs it.
+//
+// A channel the broker closes while the connection lives is mended without a new connection:
+//
+//   - The publishing channel (the exchange was deleted, so the publish met 404). The publish that
+//     was waiting for its confirmation fails with the refusal in fixed words (see Publish; every publish
+//     pending on that channel gets it, not only the one that caused it): the next
+//     Publish waits for the channel to be opened again, which also redeclares the exchange and the topology
+//     of every subscription (deleting an exchange deletes the queues' bindings), and then works.
+//   - A consumer (the queue was deleted, which makes the broker cancel the consumer, or the broker closed
+//     the channel). The subscription's keeper opens the channel again, declares the topology again and
+//     consumes; the messages that were in the deleted queue are gone with it.
+//   - The mover's channel is opened again the next time a move needs it.
+//
+// A restoration the broker refuses (a user without the right to declare) is tried again at the backoff's
+// pace; the subscription is not consuming meanwhile.
 //
 // # Close
 //

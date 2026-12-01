@@ -28,22 +28,21 @@ type mover struct {
 	queue string
 
 	mu      sync.Mutex // serializes moves, and guards the fields below
-	conn    *amqp.Connection
 	ch      *amqp.Channel
 	returns chan amqp.Return
 }
 
 func newMover(b *Broker, queue string, conn *amqp.Connection) (*mover, error) {
-	m := &mover{b: b, queue: queue, conn: conn}
-	if err := m.open(); err != nil {
+	m := &mover{b: b, queue: queue}
+	if err := m.open(conn); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-// open makes the channel. The mutex is held, or the mover is not shared yet.
-func (m *mover) open() error {
-	ch, err := m.conn.Channel()
+// open makes the channel on conn. The mutex is held, or the mover is not shared yet.
+func (m *mover) open(conn *amqp.Connection) error {
+	ch, err := conn.Channel()
 	if err != nil {
 		return m.b.unavailable(err)
 	}
@@ -89,7 +88,11 @@ func (m *mover) move(key string, msg messaging.Message, topics []string) error {
 	if first == nil {
 		return nil
 	}
-	if err := m.b.declareTopology(m.conn, m.queue, topics); err != nil {
+	conn, err := m.b.liveConn()
+	if err != nil {
+		return err
+	}
+	if err := m.b.declareTopology(conn, m.queue, topics); err != nil {
 		return err
 	}
 	return m.send(ctx, key, msg)
@@ -99,7 +102,12 @@ func (m *mover) move(key string, msg messaging.Message, topics []string) error {
 func (m *mover) send(ctx context.Context, key string, msg messaging.Message) error {
 	if m.ch == nil || m.ch.IsClosed() {
 		m.discard()
-		if err := m.open(); err != nil {
+		// The connection of now, not the one the subscription began on: that one may be gone.
+		conn, err := m.b.liveConn()
+		if err != nil {
+			return err
+		}
+		if err := m.open(conn); err != nil {
 			return err
 		}
 	}
