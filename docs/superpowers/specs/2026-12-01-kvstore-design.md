@@ -313,8 +313,9 @@ func (s *Store) Close() error // later calls are ErrClosed; Close again is nil
   2. the client is closed → `ErrClosed`;
   3. the server's reply is the `INCR` refusal → `ErrNotCounter` (substrings
      `value is not an integer` and `would overflow`);
-  4. a reply in the unavailable list, or a network or connection error (a client's socket timeout is
-     one) → `ErrUnavailable`, the network error as the cause;
+  4. a reply in the unavailable list → `ErrUnavailable` with `reply` and no cause; a network or
+     connection error (a client's socket timeout is one) → `ErrUnavailable`, the network error as the
+     cause;
   5. any other server reply → `ErrCommand` with `reply`;
   6. anything else from the client (a reply it cannot parse) → `ErrUnavailable` with `op` only and no
      cause. Its text is the client's and is not known to be free of arguments.
