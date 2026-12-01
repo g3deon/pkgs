@@ -70,6 +70,12 @@ func (db *DB) inTx(
 			return err
 		}
 	}
+	// database/sql watches a context of its own, cancelled only after the caller's Done closes, so
+	// Commit's own check can miss a context that has just ended and commit anyway. Checked here, the
+	// transaction rolls back (not done) and never reaches the engine's commit.
+	if err := ctx.Err(); err != nil {
+		return db.Wrap(err, "op", "database.InTx")
+	}
 	if err := tx.Commit(); err != nil {
 		// Not done: when ctx has ended, Commit returns ctx.Err() before it closes the transaction (the
 		// rollback above then closes it), or sql.ErrTxDone when database/sql's goroutine rolled it back

@@ -40,6 +40,30 @@ check:
         (cd "$mod" && go test -race -count=1 ./...)
     done
 
+# Draw docs/progress.svg from one run of the unit suite and of the integration modules that need no
+# server (PostgreSQL's needs one, so it is left out). Failing tests are drawn red; the picture is
+# written anyway and the recipe then fails, so the red cells are seen. A package that ran no test
+# makes the recipe fail without touching the old picture. Needs cgo, for SQLite.
+progress:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=$(mktemp)
+    trap 'rm -f "$out"' EXIT
+    status=0
+    {
+        for mod in tests/units/*/; do
+            (cd "$mod" && go test -race -count=1 -json ./... || true)
+        done
+        for mod in httpserver sqlite turso; do
+            (cd "tests/integration/$mod" && go test -race -count=1 -json -tags integration ./... || true)
+        done
+    } | (cd tools && go run ./cmd/progress) > "$out" || status=$?
+    # An empty file is a suite that did not run: keep the old picture.
+    if [ -s "$out" ]; then
+        cat "$out" > docs/progress.svg
+    fi
+    exit "$status"
+
 # Run a benchmark module under tests/bench: its gates (they report, never fail), then its benchmarks.
 bench pkg:
     cd tests/bench/{{pkg}} && go test -count=1 -v -run 'TestGates' ./... && go test -run '^$' -bench . -benchmem -count 5 ./...
