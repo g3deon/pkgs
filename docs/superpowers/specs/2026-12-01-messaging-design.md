@@ -575,6 +575,8 @@ header value:
 | `messaging.connection.restored` | info | `host`, `downFor` (RabbitMQ) |
 | `messaging.broker.opened` / `messaging.broker.closed` | info | `host`, `exchange` (RabbitMQ) |
 
+`attempt` is the attempt that just ran: a retry is scheduled after attempt n, and a dead letter says how many were made. `delay` is a duration, which `logger` writes as text.
+
 A success logs nothing: the use case logs its own `completed` (config-and-logging.md, "log once").
 
 ## Faults (module 908, for `docs/ERRORS.md`)

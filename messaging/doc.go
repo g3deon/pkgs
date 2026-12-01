@@ -4,6 +4,50 @@
 // production cannot drift apart. A Broker is a Publisher and a Subscriber; a program makes one, passes
 // it where it is needed, and closes it at shutdown.
 //
+// # Usage
+//
+// A program makes one Broker (memory.New in a test, rabbitmq.Open in production), subscribes its
+// queues, publishes after its writes, and closes the broker at shutdown. Here a handler decodes a JSON
+// body into its own type, on the in-memory broker:
+//
+//	ctx := context.Background()
+//	broker, err := memory.New(messaging.Config{}, slog.New(slog.DiscardHandler))
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	defer broker.Close(ctx)
+//
+//	// A queue is <service>.<purpose>; JSON decodes the body into the handler's own type.
+//	type payment struct {
+//		OrderID string `json:"orderID"`
+//	}
+//	err = broker.Subscribe(ctx, messaging.Subscription{
+//		Queue:  "orders.markPaid",
+//		Topics: []string{"payment.captured"},
+//		Handler: messaging.JSON(func(_ context.Context, msg messaging.Message, p payment) error {
+//			fmt.Printf("paid order %s (message %s, attempt %d)\n", p.OrderID, msg.ID, msg.Attempt)
+//			return nil
+//		}),
+//	})
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//
+//	err = broker.Publish(ctx, messaging.Message{ID: "evt-1", Topic: "payment.captured", Body: []byte(`{"orderID":"7"}`)})
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	// Wait is the memory broker's: a test calls it instead of sleeping.
+//	if err := broker.Wait(ctx); err != nil {
+//		fmt.Println(err)
+//	}
+//	// Output: paid order 7 (message evt-1, attempt 1)
+//
+// Runnable example: tests/units/messaging/example_test.go (Example).
+//
 // # Delivery
 //
 // A delivery is acknowledged only after its handler returned nil, or after its copy is safely in a
