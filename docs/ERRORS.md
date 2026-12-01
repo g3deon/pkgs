@@ -116,7 +116,16 @@ value past July 2080).
 
 ### 906 password
 
-To be filled.
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `90601` | `ErrInvalidConfig` | `InvalidArgument` | Invalid password hashing setting | `setting` (`Memory`, `Iterations`, `MaxConcurrent`), `reason`: `above the maximum`, `below the minimum`, `below the minimum for the threads`; never the value |
+| `90602` | `ErrPasswordTooLong` | `InvalidArgument` | The password is too long | `maxBytes` |
+| `90603` | `ErrMismatch` | `Unauthenticated` | The password does not match | |
+| `90604` | `ErrInvalidHash` | `Internal` | The stored password hash is invalid | `reason`: `Malformed hash`, `Too long`, `Not Argon2id`, `Unsupported version`, `Malformed parameters`, `Parameter out of range`, `Malformed salt`, `Malformed key`, `Salt length out of range`, `Key length out of range`; never the text |
+| `90605` | `ErrCanceled` | `Canceled` | Password hashing was canceled | wraps the context's error |
+| `90606` | `ErrTimeout` | `DeadlineExceeded` | Password hashing timed out | wraps the context's error |
+
+`90602` and `90603` can come from a client and reach it as they are; the rest are the program's. No pair or text holds the password, a stored hash or a setting's value. A zero setting, including an explicit 0 in the environment or the YAML file, takes its default, so it is never refused.
 
 ### 907 telemetry
 
