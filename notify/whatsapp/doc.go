@@ -90,8 +90,10 @@
 // "connection failed" instead. A certificate error is never wrapped, nor is an error around one: an
 // x509 error quotes the certificate's DNS names and its authority's name, text, newlines included,
 // that whoever presents the certificate (an on-path attacker, a corporate proxy) chooses, so the
-// fault holds only the closed reason. The dial and the TLS handshake are bounded by Timeout too, so a
-// stalled handshake leaves no goroutine or socket behind after ErrTimeout.
+// fault holds only the closed reason. The dial and the TLS handshake are bounded by Timeout too:
+// when the caller's context ends first, SendTemplate returns at once with ErrCanceled or ErrTimeout,
+// and the socket of a stalled handshake is closed by the end of Timeout at the latest, because
+// net/http runs the dial apart from the request's context.
 //
 // A context that had ended before the call gives ErrCanceled or ErrTimeout with no stage, and
 // nothing is dialed.

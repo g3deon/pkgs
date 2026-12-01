@@ -41,6 +41,10 @@
 //     with no username and no password, so a local catcher such as Mailpit works without a
 //     certificate.
 //
+// In every mode a reply other than 250 to EHLO (the one after STARTTLS too) ends the send at stage
+// "ehlo" with its status and enhanced code, and 421 is notify.ErrUnavailable: there is no fallback to
+// HELO, which net/smtp would make on the same connection, because a submission server speaks ESMTP.
+//
 // AUTH runs only when a username is set, and only on a connection that is TLS at that moment, whatever
 // the host: net/smtp's own PLAIN lets credentials through in clear to localhost, so this driver
 // runs AUTH itself. It uses PLAIN when the server offers it and LOGIN otherwise; with neither the send
@@ -72,7 +76,8 @@
 // 76 characters at most, and needs neither 8BITMIME nor SMTPUTF8. A name or subject that is not ASCII
 // goes as RFC 2047 encoded words, written by the driver's own Q encoder (only letters and digits stay
 // as they are), and a header folds at 78 columns where it has a space to fold at, 76 when it holds an
-// encoded word, and never inside a run of spaces.
+// encoded word, and never inside a run of spaces. A line is cut at the last space at or before the
+// column, and passes it only when it has none.
 //
 // # Failures
 //
@@ -88,7 +93,9 @@
 // included. It becomes a closed reason.
 //
 // What a send reads from the server is capped at 1 MiB, under the TLS layer, so a server that never
-// ends a line cannot make the driver allocate without bound.
+// ends a line cannot make the driver allocate without bound. A reply cut off by the cap is never
+// taken for a whole one: it is "reply too long" at the stage it was read (notify.ErrMaybeSent after
+// the final dot).
 //
 //   - 454 at starttls: notify.ErrTLS, reason "STARTTLS refused".
 //   - 421 and any other 4xx: notify.ErrUnavailable.

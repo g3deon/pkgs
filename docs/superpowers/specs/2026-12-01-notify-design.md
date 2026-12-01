@@ -432,6 +432,9 @@ never the value:
 - `starttls` sends EHLO and requires the `STARTTLS` extension: without it, `ErrTLS` with reason
   `STARTTLS not offered`, and nothing else is sent. It is never opportunistic. After the upgrade it
   sends EHLO again (which `net/smtp` does).
+- A reply other than `250` to EHLO ends the send, at stage `ehlo`, with its status and enhanced code
+  (`4xx` is `ErrUnavailable`). There is no HELO fallback, which `net/smtp` would make on the same
+  connection: a submission server speaks ESMTP, and `STARTTLS` and `AUTH` need EHLO.
 - The handshake of `tls` is stage `tls`, and that of `starttls` is stage `starttls`: each failure
   names the step that ran.
 - The TLS configuration has `MinVersion` TLS 1.2 and `ServerName` set to `Host`. `RootCAs` come from
@@ -471,7 +474,11 @@ defence in depth, kept so that a future mode cannot leak.
 **Reads are capped.** What a send reads from the server is capped at 1 MiB (room for any real
 certificate chain), by a `net.Conn` that wraps the TCP connection under the TLS layer (never the
 `*tls.Conn`, which `net/smtp` must still see). A server that never ends a line is `ErrProtocol`,
-reason `reply too long`, or `ErrMaybeSent` after the final dot.
+reason `reply too long`, or `ErrMaybeSent` after the final dot. The wrapper remembers that it
+refused a read, and every reply of the send is checked against that before it is trusted, at the
+stage it was read: a reader that holds a partial line when its next read fails (`bufio`, under
+`net/textproto`) returns the line and drops the error, so a reply cut off at the cap would otherwise
+pass for a whole one.
 
 **Deadlines and cancellation.** `net/smtp` has no context, so:
 - the dial uses `DialContext`;
@@ -556,7 +563,8 @@ server.
   folds:
   - after each address's comma, and at the spaces between encoded words, at 78 columns when
     possible, and at 76 for a header that holds an encoded word (RFC 2047 §2), where the first word
-    may fold right after the colon;
+    may fold right after the colon. A line is cut at the last place to fold at or before the width,
+    and passes it only when it has none;
   - never inside a run of spaces: a fold goes only where a word follows a word, so no line ends in
     a space;
   - no header line ever exceeds 998 bytes, which the bounds above guarantee.
@@ -640,7 +648,9 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
 - the dial and the TLS handshake are bounded by `Config.Timeout` (`Dialer.Timeout`,
   `TLSHandshakeTimeout`): `net/http` runs them on a context cut loose from the request, so without
   the bound a stalled handshake would keep a goroutine and a socket after `ErrTimeout`. The send's
-  context starts first, so it still ends first;
+  context starts first, so it still ends first: when the caller's context ends before `Timeout`,
+  `SendTemplate` returns at once, and the handshake's socket is closed by the end of `Timeout` at the
+  latest;
 - what a no-answer fault wraps is a closed list (the context's errors, a dial `*net.OpError`, the
   `*net.OpError` of a server's alert, a `tls.RecordHeaderError`, `syscall.Errno`, the end of a stream,
   `http.ErrSchemeMismatch`); never a certificate
