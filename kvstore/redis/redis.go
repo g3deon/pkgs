@@ -20,8 +20,9 @@ import (
 // PEXPIRE's NX option would say the same but fails on Redis 6, after INCR has already run.
 // replicate_commands comes first because on Redis 5.0 to 6.2 with lua-replicate-commands no, PTTL
 // (a "random" command) makes the PEXPIRE after it a refused write, again after INCR has run; it is a
-// no-op on Redis 7.0 or later and on Valkey.
-const incrScript = `redis.replicate_commands()
+// no-op on Redis 7.0 or later and on Valkey, and the `if` keeps a server that drops the deprecated
+// call from breaking every Increment.
+const incrScript = `if redis.replicate_commands then redis.replicate_commands() end
 local n = redis.call('INCR', KEYS[1])
 if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return n`

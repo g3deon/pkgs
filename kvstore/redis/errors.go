@@ -56,8 +56,8 @@ func classify(ctx context.Context, op string, closed bool, err error, extra ...a
 		// A network error's text names the address and never the password.
 		return fault.Wrap(err, kvstore.ErrUnavailable, pairs...)
 	}
-	// A reply the client could not parse, a timeout of its own: its text is the client's, and is not
-	// known to be free of arguments.
+	// Neither a deadline nor a network error (those are above), only a reply the client could not
+	// parse: its text is the client's, and is not known to be free of arguments.
 	return fault.New(kvstore.ErrUnavailable, pairs...)
 }
 

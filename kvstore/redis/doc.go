@@ -51,9 +51,9 @@
 // that has none (one another tool wrote) and never extends one that has it. It starts with
 // redis.replicate_commands() because, on Redis 5.0 to 6.2 with lua-replicate-commands no, PTTL makes
 // the PEXPIRE after it a refused write, after INCR has run; on Redis 7.0 or later and on Valkey the
-// call changes nothing:
+// call changes nothing, and the `if` keeps a server that drops it from breaking Increment:
 //
-//	redis.replicate_commands()
+//	if redis.replicate_commands then redis.replicate_commands() end
 //	local n = redis.call('INCR', KEYS[1])
 //	if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 //	return n

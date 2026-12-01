@@ -79,7 +79,7 @@ store never fills with values nobody removes. Faults are module **910**. Written
 The script, verbatim:
 
 ```lua
-redis.replicate_commands()
+if redis.replicate_commands then redis.replicate_commands() end
 local n = redis.call('INCR', KEYS[1])
 if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return n
@@ -87,7 +87,8 @@ return n
 
 Changed after the final review (2026-12-01): `PTTL` check instead of `PEXPIRE NX`, so Redis 6 cannot leave a counter without expiry.
 (`PEXPIRE ... NX` is a wrong-arity error on Redis 6.x, raised after `INCR` has run and not rolled back.)
-Changed after the second final review (2026-12-01): the script starts with `redis.replicate_commands()`, because on Redis 5.0 to 6.2 with `lua-replicate-commands no` a write after `PTTL` (a `random` command) is refused after `INCR` has run; on Redis 7.0 or later and on Valkey it is a no-op that returns true. Its Increment benchmark rows predate both script changes.
+Changed after the second final review (2026-12-01): the script starts with `redis.replicate_commands()`, because on Redis 5.0 to 6.2 with `lua-replicate-commands no` a write after `PTTL` (a `random` command) is refused after `INCR` has run; on Redis 7.0 or later and on Valkey it is a no-op that returns true.
+Changed after the third final review (2026-12-01): the call is guarded (`if redis.replicate_commands then ... end`), so a future server that drops the deprecated function cannot break every Increment. Its Increment benchmark rows predate both script changes.
 
 Probed on 2026-12-01 against `redis:8.12.0-alpine` (8.12.0) and `valkey/valkey:9.2.1-alpine` (9.2.1);
 the two servers gave identical results:
@@ -306,15 +307,17 @@ func (s *Store) Close() error // later calls are ErrClosed; Close again is nil
 
 - **Classifying a failure.** Before sending, the driver checks the arguments, then whether it is
   closed, then the context. After a failure it tries these in order:
-  1. the context ended → `ErrCanceled` or `ErrTimeout`, wrapping `ctx.Err()`;
+  1. the context ended, or the client reports that the call ran out of its context's time (its
+     connection deadline can fire an instant before the context's own timer) → `ErrCanceled` or
+     `ErrTimeout`, wrapping `context.Canceled` or `context.DeadlineExceeded`;
   2. the client is closed → `ErrClosed`;
   3. the server's reply is the `INCR` refusal → `ErrNotCounter` (substrings
      `value is not an integer` and `would overflow`);
-  4. a reply in the unavailable list, or a network or connection error → `ErrUnavailable`;
+  4. a reply in the unavailable list, or a network or connection error (a client's socket timeout is
+     one) → `ErrUnavailable`, the network error as the cause;
   5. any other server reply → `ErrCommand` with `reply`;
-  6. anything else from the client (a reply it cannot parse, an internal timeout of its own) →
-     `ErrUnavailable` with `op` only and no cause. Its text is the client's and is not known to be free
-     of arguments.
+  6. anything else from the client (a reply it cannot parse) → `ErrUnavailable` with `op` only and no
+     cause. Its text is the client's and is not known to be free of arguments.
 - **Client settings.**
   - valkey-go and rueidis: `DisableCache: true`, auto-pipelining as it comes.
   - go-redis: its default pool.
