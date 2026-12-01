@@ -29,6 +29,48 @@
 // text, never the message or its pairs) and HeaderQueue ("x-messaging-queue"). A published message may
 // not set a header whose key starts with "x-messaging-", in any case.
 //
+// # Handlers
+//
+// A Handler returns nil when the work is done. Any other result is a failure, which Process (the one
+// function every implementation calls on a delivery) turns into an Outcome. Each rule is checked in
+// this order, and the first that applies decides:
+//
+//	handler result                                   Action      then
+//	-----------------------------------------------  ----------  ------------------------------------
+//	nil, even if shutdown began meanwhile            Ack
+//	a failure while the subscriber's context is done Requeue     not counted, not dead-lettered
+//	Permanent(err), or an outermost InvalidArgument  DeadLetter  reason "permanent"
+//	a failure on attempt n of len(RetryDelays)       Retry       after RetryDelays[n-1], attempt n+1
+//	any other failure on the last attempt            DeadLetter  reason "exhausted"
+//
+// Attempt 1 is the first delivery, so with the default delays a message is tried 5 times. A message
+// whose Attempt is below 1, from a producer that does not set it, is attempt 1. A redelivery after a
+// lost connection or a crash is not an attempt, because the handler did not fail. Only the outermost
+// fault's kind counts: a use case that wraps a validation error in a retryable code of its own asked
+// for a retry. NotFound, FailedPrecondition and AlreadyExists are retried, since another event may not
+// have arrived yet; a use case that knows a transition can never succeed returns Permanent.
+//
+// The handler gets a context that ends after HandlerTimeout; one that returns after that deadline has
+// failed with ErrHandlerTimeout (the pair "timeout"), wrapping its own error. A handler that ignores
+// its context keeps its slot until it returns, because Process does not return before it does. A
+// panic is recovered and becomes ErrPanic (the pairs "panic" and "stack"), retried like any error; it
+// never stops the subscriber or the process. ErrPanic, ErrHandlerTimeout and ErrDecode are what a
+// failure is logged as, and their numbers 90810, 90811 and 90812 are what a dead letter's HeaderError
+// holds; an error that is not a fault holds 12.
+//
+// A dead letter is the message as delivered, with Attempt the number of attempts made, plus
+// HeaderReason, HeaderQueue and HeaderError. HeaderError is only the number: the error's text, pairs,
+// cause and stack stay in the log, since a dead-letter queue can be read by more people than the logs.
+// A Retry's message is a copy with Attempt+1 and no dead-letter headers. Neither shares Headers or Body
+// with the delivery.
+//
+// JSON adapts a handler that wants a decoded payload: the body is decoded with encoding/json into a
+// new T, unknown fields are accepted, and a body that does not decode is Permanent(ErrDecode), since
+// the same bytes will never decode later. The ErrDecode fault has the pairs "topic", "type" (T's Go
+// name) and "reason": "Malformed JSON", or "Wrong type" with "field", the path encoding/json names for
+// the value (left out when the wrong type is the body itself). The decoder's own error is not wrapped,
+// because it can quote a byte of the payload.
+//
 // # Names and limits
 //
 // A topic, a queue and a driver's exchange are names (ValidName): dot-separated segments of one or
@@ -67,6 +109,8 @@
 //     "Topics") and "reason": "missing" for a nil handler or no topics; "empty", "too long",
 //     "malformed" or "reserved name" for a queue; "empty", "too long", "malformed" or "too many" for a
 //     topic or the topic list. A wildcard in a queue or a topic is "malformed" here.
+//   - JSON returns Permanent(ErrDecode) with "topic", "type" and "reason" ("Malformed JSON" or "Wrong
+//     type"), and "field" for the latter when the wrong value is inside the body.
 //   - Config.Resolve returns ErrInvalidConfig with "setting" ("Concurrency", "HandlerTimeout" or
 //     "RetryDelays") and "reason": "below the minimum", "above the maximum", "too many" (RetryDelays
 //     only) or "not whole milliseconds" (RetryDelays only).

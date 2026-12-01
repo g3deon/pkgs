@@ -1,0 +1,141 @@
+package messaging
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"runtime/debug"
+	"strconv"
+	"time"
+
+	"go.g3deon.com/pkgs/fault"
+)
+
+// Action is what an implementation does with a delivery once its handler has run.
+type Action int
+
+const (
+	Ack        Action = iota + 1 // the handler succeeded
+	Retry                        // send Outcome.Message to the queue again after Outcome.Delay
+	DeadLetter                   // send Outcome.Message to the queue's dead-letter queue
+	Requeue                      // shutdown interrupted the handler: give the delivery back, uncounted
+)
+
+// String is "ack", "retry", "deadLetter" or "requeue", the words a log line uses for the action.
+func (a Action) String() string {
+	switch a {
+	case Ack:
+		return "ack"
+	case Retry:
+		return "retry"
+	case DeadLetter:
+		return "deadLetter"
+	case Requeue:
+		return "requeue"
+	}
+	return "Action(" + strconv.Itoa(int(a)) + ")"
+}
+
+// The values of HeaderReason.
+const (
+	reasonPermanent = "permanent"
+	reasonExhausted = "exhausted"
+)
+
+// Outcome is Process's decision about one delivery.
+type Outcome struct {
+	Action  Action
+	Delay   time.Duration // Retry only
+	Message Message       // Retry and DeadLetter: what to send, Attempt and headers already set
+	Err     error         // what the handler's failure is logged as (nil for Ack)
+}
+
+// Process runs sub's handler on one delivery and says what to do with it, so every implementation
+// applies the same rules. ctx is the subscriber's: it is canceled when Close's deadline passes. cfg
+// must come from Config.Resolve. It panics on a subscription without a handler, a wiring bug.
+//
+// Process returns only after the handler does, whatever happens, so an implementation that starts
+// Process in Concurrency goroutines never runs more handlers than that. The handler runs in the
+// calling goroutine, with a deadline of cfg.HandlerTimeout and a recover.
+//
+// The decision, in this order:
+//
+//   - The handler returned nil: Ack, even when ctx ended meanwhile, since the work is done.
+//   - It failed and ctx is done: Requeue. The shutdown caused the failure, not the message, so it is
+//     neither counted nor dead-lettered.
+//   - It failed after its own deadline, with ctx alive: the error is wrapped in ErrHandlerTimeout.
+//   - The error is permanent (see Permanent) or an InvalidArgument fault: DeadLetter, reason
+//     "permanent".
+//   - Attempt is below the number of attempts, len(cfg.RetryDelays)+1: Retry after
+//     cfg.RetryDelays[Attempt-1], with Attempt+1.
+//   - Otherwise DeadLetter, reason "exhausted".
+//
+// A message whose Attempt is below 1 (a foreign producer) is taken as attempt 1. A panic is
+// ErrPanic and is retried like any error. The Message of an Outcome never shares Headers or Body with
+// msg. A dead letter carries msg as delivered plus HeaderReason, HeaderQueue and HeaderError, the
+// number of the error's fault code (12 for a plain error): only the number, never the text, the pairs
+// or a stack, which stay in Outcome.Err for the log.
+func Process(ctx context.Context, cfg Config, sub Subscription, msg Message) Outcome {
+	if sub.Handler == nil {
+		panic("messaging: Process needs a handler")
+	}
+	attempt := max(msg.Attempt, 1)
+	msg.Attempt = attempt
+
+	timedOut, err := runHandler(ctx, cfg.HandlerTimeout, sub.Handler, msg)
+	switch {
+	case err == nil:
+		return Outcome{Action: Ack}
+	case ctx.Err() != nil:
+		return Outcome{Action: Requeue, Err: err}
+	case timedOut:
+		err = fault.Wrap(err, ErrHandlerTimeout, "timeout", cfg.HandlerTimeout.String())
+	}
+
+	switch {
+	case isPermanent(err):
+		return deadLetter(sub, msg, reasonPermanent, err)
+	case attempt <= len(cfg.RetryDelays):
+		next := copyMessage(msg)
+		next.Attempt = attempt + 1
+		return Outcome{Action: Retry, Delay: cfg.RetryDelays[attempt-1], Message: next, Err: err}
+	}
+	return deadLetter(sub, msg, reasonExhausted, err)
+}
+
+// runHandler calls h with a deadline of timeout. A panic comes back as an ErrPanic fault. timedOut
+// says the handler's own deadline had passed when it returned, which is not the same as the parent
+// context ending.
+func runHandler(ctx context.Context, timeout time.Duration, h Handler, msg Message) (timedOut bool, err error) {
+	hctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	defer func() {
+		if v := recover(); v != nil {
+			err = fault.New(ErrPanic, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+		}
+		// Read the deadline after the handler's return and before cancel runs.
+		timedOut = err != nil && errors.Is(hctx.Err(), context.DeadlineExceeded)
+	}()
+	err = h(hctx, msg)
+	return
+}
+
+func deadLetter(sub Subscription, msg Message, reason string, err error) Outcome {
+	dead := copyMessage(msg)
+	if dead.Headers == nil {
+		dead.Headers = make(map[string]string, 3)
+	}
+	dead.Headers[HeaderReason] = reason
+	dead.Headers[HeaderQueue] = sub.Queue
+	dead.Headers[HeaderError] = strconv.Itoa(fault.CodeOf(err).Number())
+	return Outcome{Action: DeadLetter, Message: dead, Err: err}
+}
+
+// copyMessage shares neither Headers nor Body with msg. A nil map stays nil: a dead letter makes its own.
+func copyMessage(msg Message) Message {
+	msg.Headers = maps.Clone(msg.Headers)
+	msg.Body = bytes.Clone(msg.Body)
+	return msg
+}
