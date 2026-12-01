@@ -70,6 +70,8 @@ func TestMemory_SweepBoundsEntries(t *testing.T) {
 // sweep waits for as many writes as the last sweep left, so a write stays O(1) on average. A fixed
 // threshold of 1024 would scan all of them every 1024 writes.
 func TestMemory_SweepThresholdGrowsWithLiveEntries(t *testing.T) {
+	t.Parallel()
+
 	s, clk := newMemory()
 	ctx := context.Background()
 	const live = 3000
@@ -123,6 +125,8 @@ func TestMemory_SweepThresholdGrowsWithLiveEntries(t *testing.T) {
 // TestMemory_RefusedWritesDoNotCountTowardSweep: only a write that changes the store counts, so a
 // caller hammering a taken marker or a non-counter cannot trigger sweeps.
 func TestMemory_RefusedWritesDoNotCountTowardSweep(t *testing.T) {
+	t.Parallel()
+
 	s, clk := newMemory()
 	ctx := context.Background()
 	set := func(key string, ttl time.Duration) {
