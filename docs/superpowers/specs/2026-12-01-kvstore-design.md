@@ -29,6 +29,18 @@ Each item has the lead engineer's default, which the plan is written on.
    service's single endpoint). Cluster would need a hash tag in keys and a different client setup. It is
    a later request.
 
+Added during the build (2026-12-01); the build follows each default:
+
+7. **The benchmark ran on a loaded machine** (other sessions building, load 10–18), and its
+   `Increment` rows predate the script changes below. The verdict holds under every load-resistant
+   scoring the reviewer tried. **Default: keep it**; `just bench-readme` publishes fresh numbers.
+8. **The Increment script changed after the final reviews** (see "Changed after ..." under
+   Approaches): a guarded `redis.replicate_commands()`, then `PEXPIRE` only when `PTTL` is -1, instead
+   of `PEXPIRE ... NX`, so Redis 5.0–6.x cannot leave a counter without an expiry. **Default: keep it.**
+9. **A `Get` with no deadline against a dead server** waits as long as valkey-go retries. The doc
+   tells callers to give every call a deadline and to treat `ErrUnavailable` as revoked in a
+   revocation check. **Default: document, don't cap.**
+
 ## Intent
 
 Services need a few short-lived values shared between their replicas:
@@ -449,7 +461,8 @@ tests/bench/kvstore/           own module: benchkit/, valkeygo/, rueidis/, gored
 
 ## Shared changes
 
-These go into `docs/superpowers/handoff/kvstore.md`. None of them is made on this branch.
+These go into `docs/superpowers/handoff/kvstore.md`, which supersedes this section where the two
+differ (its README rows and `CLAUDE.md` text are the final ones). None of them is made on this branch.
 
 **1. `docs/ERRORS.md`:** replace `### 910 kvstore` / `To be filled.` with:
 
@@ -571,8 +584,8 @@ every container:
 ```
 
 …and before the `benchtable` call, `table=$(mktemp)` alone. The recipe's comment adds: "Redis and
-Valkey likewise without REDIS_TEST_URL / VALKEY_TEST_URL." **Not yet checked in a copy:** the
-controller runs `just bench-readme` once with the change before merging.
+Valkey likewise without REDIS_TEST_URL / VALKEY_TEST_URL." The container and trap block was
+smoke-tested on its own in a throwaway justfile; the full `bench-readme` with the change has not run.
 
 **4. `README.md`:** add a row to the packages table: `kvstore` — "Short-lived shared values that always
 expire (revocations, rate-limit counters, idempotency markers), in memory or on Redis/Valkey". Then

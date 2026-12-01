@@ -56,17 +56,99 @@ are the program's. `kvstore/memory` returns `91001`–`91005`, the driver `kvsto
 
 ### 2. `justfile`
 
-Exactly as the design's "Shared changes", item 3:
+Three changes, verbatim. **Required before the next `just bench-readme`**: without them,
+`tools/benchtable` refuses `tests/bench/kvstore`'s server packages (`ErrNoBenchmarks`) and the
+recipe fails without touching the README. What was tested: the container and trap block of
+`bench-readme` ran on its own in a throwaway justfile on 2026-12-01 (PostgreSQL, Redis and Valkey
+started, their URLs were exported, the trap removed the containers and the table file); the full
+`bench-readme` with the change has not run. `integration-redis` does what `.superpowers/with-redis.sh`
+did for every integration run of the build.
 
-- `integration`: the new comment and the `tests/integration/redis)` case that skips without
-  `REDIS_TEST_URL` and `VALKEY_TEST_URL`.
-- The new recipe `integration-redis` (Redis 8.12.0 and Valkey 9.2.1 in Docker, `-race -count=5`).
-- `bench-readme`: the block that starts PostgreSQL, Redis and Valkey when their variables are unset,
-  with one trap for every container and the table file. **Required before the next
-  `just bench-readme`**: without it, `tools/benchtable` refuses `tests/bench/kvstore`'s server
-  packages (`ErrNoBenchmarks`) and the recipe fails without touching the README. The block was
-  smoke-tested in a throwaway justfile on 2026-12-01: all three servers start, their URLs are
-  exported, and the trap removes the containers and the table file.
+In `integration`, change the comment to `# Run every integration module under tests/integration
+(SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; Redis/Valkey only with
+REDIS_TEST_URL or VALKEY_TEST_URL).` and add this case after the `postgres` one:
+
+```bash
+            tests/integration/redis)
+                if [ -z "${REDIS_TEST_URL:-}" ] && [ -z "${VALKEY_TEST_URL:-}" ]; then
+                    echo "   skipped: needs Redis or Valkey (just integration-redis starts both)"
+                    continue
+                fi ;;
+```
+
+Add this recipe:
+
+```just
+# Run kvstore's driver tests against a throwaway Redis and a throwaway Valkey in Docker.
+integration-redis redis="8.12.0-alpine" valkey="9.2.1-alpine":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    r="pkgs-redis-test-$$"
+    v="pkgs-valkey-test-$$"
+    trap 'docker rm -f "$r" "$v" >/dev/null 2>&1 || true' EXIT
+    docker run -d --rm --name "$r" -p 127.0.0.1::6379 "redis:{{redis}}" >/dev/null
+    docker run -d --rm --name "$v" -p 127.0.0.1::6379 "valkey/valkey:{{valkey}}" >/dev/null
+    for _ in $(seq 1 60); do
+        docker exec "$r" redis-cli ping >/dev/null 2>&1 && docker exec "$v" valkey-cli ping >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    docker exec "$r" redis-cli ping >/dev/null
+    docker exec "$v" valkey-cli ping >/dev/null
+    export REDIS_TEST_URL="redis://127.0.0.1:$(docker port "$r" 6379/tcp | head -1 | sed 's/.*://')/0"
+    export VALKEY_TEST_URL="redis://127.0.0.1:$(docker port "$v" 6379/tcp | head -1 | sed 's/.*://')/0"
+    cd tests/integration/redis && go test -race -count=5 -tags integration ./...
+```
+
+`bench-readme` must start both servers when their variables are unset. `tools/benchtable` refuses a
+package that printed no benchmark line (`ErrNoBenchmarks`; checked on 2026-12-01 with
+`tests/bench/postgres` and no server). With both variables unset, `kvstore/valkeygo`, `rueidis`,
+`goredis` and `redis` would print none.
+
+In `bench-readme`, replace the block from `if [ -z "${POSTGRES_TEST_URL:-}" ]; then` through its
+`fi`, and the later `table=$(mktemp)` / `[ -n "${name:-}" ] || trap ...` lines, with one trap for
+every container:
+
+```bash
+    containers=""
+    table=""
+    trap '[ -z "$containers" ] || docker rm -f $containers >/dev/null 2>&1; [ -z "$table" ] || rm -f "$table"' EXIT
+    if [ -z "${POSTGRES_TEST_URL:-}" ]; then
+        # As integration-postgres: a throwaway server in Docker. Through Docker's network on macOS,
+        # so PostgreSQL's times are not comparable with SQLite's and Turso's local files.
+        name="pkgs-postgres-bench-$$"
+        docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 postgres:18.7-alpine >/dev/null
+        containers="$containers $name"
+        for _ in $(seq 1 60); do
+            docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres && break
+            sleep 1
+        done
+        docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres
+        port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
+        export POSTGRES_TEST_URL="postgres://postgres:test@127.0.0.1:${port}/postgres?sslmode=disable"
+    fi
+    # kvstore's candidates and driver: a package whose servers are all missing prints no benchmark,
+    # and benchtable refuses it.
+    if [ -z "${REDIS_TEST_URL:-}" ]; then
+        r="pkgs-redis-bench-$$"
+        docker run -d --rm --name "$r" -p 127.0.0.1::6379 redis:8.12.0-alpine >/dev/null
+        containers="$containers $r"
+        for _ in $(seq 1 60); do docker exec "$r" redis-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
+        docker exec "$r" redis-cli ping >/dev/null
+        export REDIS_TEST_URL="redis://127.0.0.1:$(docker port "$r" 6379/tcp | head -1 | sed 's/.*://')/0"
+    fi
+    if [ -z "${VALKEY_TEST_URL:-}" ]; then
+        v="pkgs-valkey-bench-$$"
+        docker run -d --rm --name "$v" -p 127.0.0.1::6379 valkey/valkey:9.2.1-alpine >/dev/null
+        containers="$containers $v"
+        for _ in $(seq 1 60); do docker exec "$v" valkey-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
+        docker exec "$v" valkey-cli ping >/dev/null
+        export VALKEY_TEST_URL="redis://127.0.0.1:$(docker port "$v" 6379/tcp | head -1 | sed 's/.*://')/0"
+    fi
+```
+
+…and before the `benchtable` call, `table=$(mktemp)` alone. The recipe's comment adds: "Redis and
+Valkey likewise without REDIS_TEST_URL / VALKEY_TEST_URL." The container and trap block was
+smoke-tested on its own in a throwaway justfile; the full `bench-readme` with the change has not run.
 
 ### 3. `README.md`
 
@@ -108,7 +190,7 @@ PostgreSQL's does.
 `kvstore/redis` requires `go.g3deon.com/pkgs/kvstore v0.0.0` with `replace => ..` (the plan's rule
 while a sibling is untagged). In order:
 
-1. Tag `kvstore/v0.1.0`.
+1. Tag `kvstore/v0.1.0` and push the tag (`go mod tidy` in step 2 resolves it through the proxy).
 2. In `kvstore/redis/go.mod`, require `go.g3deon.com/pkgs/kvstore v0.1.0` and remove the `replace`;
    `go mod tidy`; commit.
 3. Tag `kvstore/redis/v0.1.0`.
@@ -140,8 +222,9 @@ New since the design, to confirm:
 8. **The Increment script changed after the final reviews** (lead engineer's calls, recorded in the
    design). The first line is `if redis.replicate_commands then redis.replicate_commands() end`. It
    then checks `PTTL == -1` instead of `PEXPIRE ... NX`. With this, Redis 6.x, and Redis 5.0–6.2 with
-   `lua-replicate-commands no`, can no longer leave a counter without an expiry. The script works from
-   Redis 3.2 on, and the doc states what was run: 6.2.24, 8.12.0 and Valkey 9.2.1.
+   `lua-replicate-commands no`, can no longer leave a counter without an expiry. The guarded script
+   was run on Redis 6.2.24 (both settings), 8.12.0 and Valkey 9.2.1; an earlier version was also
+   probed on 4.0, 5.0 and 7.0. Nothing older was run.
 9. **A `Get` with no deadline against a dead server** waits as long as valkey-go retries. The doc
    tells callers to give every call a deadline, and that a revocation check should treat
    `ErrUnavailable` as revoked (fail closed). Default: **document, don't cap**.
