@@ -4,7 +4,8 @@ package cgo_test
 
 import "testing"
 
-func TestGates(t *testing.T) { t.Skip("needs cgo") }
+func TestGates(t *testing.T)  { t.Skip("needs cgo") }
+func TestMemory(t *testing.T) { t.Skip("needs cgo") }
 
 func BenchmarkNumericHit(b *testing.B)  { b.Skip("needs cgo") }
 func BenchmarkAlphaHit(b *testing.B)    { b.Skip("needs cgo") }

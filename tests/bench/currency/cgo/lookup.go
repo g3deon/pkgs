@@ -28,6 +28,10 @@ static void set_currency(int numeric, const char *code, int minor) {
 	by_alpha_table[(code[0] - 'A') * 676 + (code[1] - 'A') * 26 + (code[2] - 'A')] = (unsigned short)numeric;
 }
 
+static size_t table_bytes(void) {
+	return sizeof(infos) + sizeof(has_info) + sizeof(by_alpha_table);
+}
+
 static const info *by_numeric(int n) {
 	if (n < 1 || n > 999 || !has_info[n]) {
 		return NULL;
@@ -79,3 +83,6 @@ func ByAlpha(code string) (numeric int, ok bool) {
 	n := int(C.by_alpha((*C.char)(unsafe.Pointer(unsafe.StringData(code))), C.int(len(code))))
 	return n, n != 0
 }
+
+// TableBytes is the size of the C arrays, which sit outside Go's heap.
+func TableBytes() int { return int(C.table_bytes()) }

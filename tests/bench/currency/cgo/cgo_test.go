@@ -3,6 +3,7 @@
 package cgo_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -19,6 +20,8 @@ func TestMain(m *testing.M) {
 	for _, e := range entries {
 		cgo.Set(e.Numeric, e.Code, e.Minor)
 	}
+	// The XML's entries are the test's, not the library's: TestMemory should not count them.
+	benchkit.Unload()
 	os.Exit(m.Run())
 }
 
@@ -29,6 +32,13 @@ var candidate = benchkit.Candidate{
 }
 
 func TestGates(t *testing.T) { benchkit.RunGates(t, candidate) }
+
+func TestMemory(t *testing.T) {
+	benchkit.RunMemory(t, candidate)
+	// The C arrays are outside Go's heap, so MemStats does not count them: the bytes are the C
+	// compiler's sizeof, in bss.
+	fmt.Fprintf(t.Output(), "memory %s c_arrays: %d bytes\n", candidate.Name, cgo.TableBytes())
+}
 
 func BenchmarkNumericHit(b *testing.B)  { benchkit.NumericHit(b, candidate) }
 func BenchmarkAlphaHit(b *testing.B)    { benchkit.AlphaHit(b, candidate) }

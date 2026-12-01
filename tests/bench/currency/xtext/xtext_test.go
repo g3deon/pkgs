@@ -23,7 +23,8 @@ var candidate = benchkit.Candidate{
 	},
 }
 
-func TestGates(t *testing.T) { benchkit.RunGates(t, candidate) }
+func TestGates(t *testing.T)  { benchkit.RunGates(t, candidate) }
+func TestMemory(t *testing.T) { benchkit.RunMemory(t, candidate) }
 
 func BenchmarkNumericHit(b *testing.B)  { benchkit.NumericHit(b, candidate) }
 func BenchmarkAlphaHit(b *testing.B)    { benchkit.AlphaHit(b, candidate) }

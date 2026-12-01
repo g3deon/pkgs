@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,6 +131,14 @@ func ListOne() ([]Entry, error) {
 		entries = append(entries, Entry{Code: code, Numeric: e.numeric, Minor: minor})
 	}
 	return entries, nil
+}
+
+// Unload forgets the lists, so a candidate that filled its own table from ListOne does not leave the
+// XML's entries on the heap that TestMemory measures.
+func Unload() {
+	loadOnce = sync.Once{}
+	loaded = lists{}
+	loadErr = nil
 }
 
 // Numerics is list one's numeric codes in ascending order.
@@ -429,4 +438,38 @@ func AlphaMiss(b *testing.B, c Candidate) {
 	for b.Loop() {
 		sinkNumber, sinkOK = c.ByAlpha(missAlpha)
 	}
+}
+
+// The inputs of RunMemory's lookups: USD, whose numeric code and minor units were grepped from list
+// one. They are only to wake a table that is built on first use.
+const (
+	memoryNumeric = 840
+	memoryAlpha   = "USD"
+)
+
+// RunMemory prints the heap after a collection, `memory <candidate> <phase>: HeapAlloc=<bytes>
+// HeapObjects=<n> Sys=<bytes>`, before and after one lookup by numeric code and one by alphabetic
+// code, so a table built on first use shows up in the second line. A candidate with no lookups is the
+// baseline: the same binary without a library, and the difference is what a library costs. It never
+// fails the test. Memory outside Go's heap (C arrays) is not in these numbers.
+func RunMemory(t *testing.T, c Candidate) {
+	t.Helper()
+	printMemory(t, c.Name, "start")
+	if c.ByNumeric != nil {
+		sinkAlpha, sinkMinor, sinkHasMinor, sinkOK = c.ByNumeric(memoryNumeric)
+	}
+	if c.ByAlpha != nil {
+		sinkNumber, sinkOK = c.ByAlpha(memoryAlpha)
+	}
+	printMemory(t, c.Name, "after_lookups")
+}
+
+func printMemory(t *testing.T, name, phase string) {
+	t.Helper()
+	// Twice: the first collection can leave finalizer-freed objects for the second.
+	runtime.GC()
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	fmt.Fprintf(t.Output(), "memory %s %s: HeapAlloc=%d HeapObjects=%d Sys=%d\n", name, phase, m.HeapAlloc, m.HeapObjects, m.Sys)
 }
