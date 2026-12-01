@@ -10,9 +10,30 @@ Spanish.
 
 ## Tests, when there is code
 
-The README shows every test as a cell of a picture by area and requirement, passing, pending or
-failing, in the style of Atta's `docs/progress.svg` (drawn by `just progress` from one run of the
-suite; Atta's `tools/progress` and QLT-6). Not built yet.
+The README shows every test as a cell of a picture, passing, pending or failing, in the style of
+Atta's `docs/progress.svg`: `docs/progress.svg`, drawn by `just progress` from one run of the unit
+suite and of the integration modules that need no server (`tools/progress`, adapted from Atta's, its
+tests in `tests/units/tools`; built 2026-11-30). A box is a package and holds all its tests:
+`pkgs` has no requirements file, so Atta's "area and requirement" became just the package (read from the
+founder's 2026-11-30 "fewer subdivisions"; no divisions inside a box), a call the founder may overturn. A
+package that ran no test (a build failure, a `TestMain` that stops) fails the recipe without
+touching the picture; PostgreSQL's integration module needs a server and is left out. Redraw it when
+a package is added or its tests change.
+
+`.github/workflows/ci.yml` (badge "tests" in the README) runs `just check` on Linux for every push to
+`main` and every pull request; not run on GitHub yet. The README is short on purpose (founder,
+2026-11-30): the picture and badges, one table of packages, install, usage; the rest is in `docs/`.
+
+## Blind tests (2026-11-30)
+
+Each package has a `blind_test.go` (`TestBlind*`, every identifier prefixed `blind`, fault module `399`)
+written by an Opus agent that saw only the package's `go doc -all` header, `docs/ERRORS.md` and
+`docs/CONVENTIONS.md`, never the code or the other tests; a second Opus agent, which may read
+everything, then fixed the code until they passed (a test is edited only if it contradicts the
+package's own design). The first round added 197 tests and found three bugs: a key printable
+through `fmt`'s `%s` (`encryption`), a commit after the deadline (`database.InTx`) and a stale status
+table (`httpserver`). To repeat it for a new package: `go doc -all` into `.superpowers/blind/`, a
+tester, then a fixer. The picture counts them like any other test.
 
 ## State (2026-11-30)
 
