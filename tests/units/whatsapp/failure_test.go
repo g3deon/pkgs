@@ -336,6 +336,53 @@ func TestSendTemplate_BoundedResponse(t *testing.T) {
 	})
 }
 
+// TestSendTemplate_BoundedResponseHeaders: "at most 64 KiB of Meta's answer is read" holds for the
+// headers too. An answer whose headers are over the bound cannot be used, and as the request's
+// headers were written Meta may have the message, so it is ErrMaybeSent, whatever the status; the
+// header's text (it can quote anything) is not in the fault. Over HTTP/2 and over HTTP/1.1.
+func TestSendTemplate_BoundedResponseHeaders(t *testing.T) {
+	t.Parallel()
+
+	withHeader := func(size int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Padding", leakToken+strings.Repeat("a", size))
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, successBody)
+		}
+	}
+	servers := map[string]func(t *testing.T, h http.HandlerFunc) *whatsapp.Sender{
+		"HTTP/2": func(t *testing.T, h http.HandlerFunc) *whatsapp.Sender {
+			return newSender(t, newFakeGraph(t, h), testConfig())
+		},
+		"HTTP/1.1": func(t *testing.T, h http.HandlerFunc) *whatsapp.Sender {
+			url, pool := startTLS(t, httptest.NewUnstartedServer(h))
+			return senderTrusting(t, url, pool, testConfig())
+		},
+	}
+	for name, start := range servers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			t.Run("headers of 128 KiB", func(t *testing.T) {
+				t.Parallel()
+				s := start(t, withHeader(128<<10))
+
+				_, err := s.SendTemplate(context.Background(), validTemplate())
+				wantFault(t, err, notify.ErrMaybeSent, "stage=response", "reason=connection broken")
+				assertNoLeak(t, err)
+			})
+			t.Run("headers of 32 KiB are fine", func(t *testing.T) {
+				t.Parallel()
+				s := start(t, withHeader(32<<10))
+
+				receipt, err := s.SendTemplate(context.Background(), validTemplate())
+				if err != nil || receipt.ID != successID {
+					t.Errorf("SendTemplate = %q, %v; want %q", receipt.ID, err, successID)
+				}
+			})
+		})
+	}
+}
+
 func TestSendTemplate_BadSuccessBodies(t *testing.T) {
 	t.Parallel()
 

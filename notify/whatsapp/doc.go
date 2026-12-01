@@ -5,7 +5,7 @@
 // It speaks the Graph API over HTTPS with the standard library only: one POST to
 // {base}/{version}/{phoneNumberID}/messages with a bearer token and a JSON body. TLS is 1.2 or
 // later, there is no setting to skip verification, a redirect is never followed (so the token never
-// goes to another host), and at most 64 KiB of Meta's answer is read.
+// goes to another host), and at most 64 KiB of Meta's answer is read: of its headers and of its body, each.
 //
 // # Settings
 //
@@ -78,7 +78,9 @@
 //     timeout, a cancellation or a dropped connection). Meta may have the message, since under HTTP/2
 //     the body can reach it after the call returned, so it is never ErrTimeout, ErrCanceled or
 //     ErrUnavailable, and a caller retries it only when a second message is harmless. A 2xx whose
-//     body breaks off is the same: the message was accepted and its ID is lost.
+//     body breaks off is the same: the message was accepted and its ID is lost. So is an answer whose
+//     headers are over 64 KiB: it is an answer that cannot be read, the same as one that breaks off,
+//     and the fault says reason "connection broken".
 //
 // What a fault wraps is a closed list: the context's errors, a failed dial, a TLS alert, a TLS record
 // header error, a system error number and the end of a stream. Anything else net/http reports (its

@@ -85,9 +85,10 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 	}, nil
 }
 
-// newClient is net/http's default client with three differences: TLS 1.2 or later with the given
+// newClient is net/http's default client with four differences: TLS 1.2 or later with the given
 // roots, no redirects (a redirect would carry the token to whatever host Location names, so the 3xx
-// comes back as the answer), and the dial and the handshake bounded by timeout, Config.Timeout.
+// comes back as the answer), the answer's headers capped at maxResponse as its body is (net/http's
+// default is 1 MiB), and the dial and the handshake bounded by timeout, Config.Timeout.
 //
 // The bounds are there because net/http runs the dial and the handshake on a context cut loose from
 // the request: when the send's context ends, a stalled handshake would go on, holding a goroutine
@@ -96,14 +97,15 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 func newClient(roots *x509.CertPool, timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout:   timeout,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			ExpectContinueTimeout: time.Second,
-			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+			Proxy:                  http.ProxyFromEnvironment,
+			DialContext:            (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:    timeout,
+			MaxResponseHeaderBytes: maxResponse,
+			ForceAttemptHTTP2:      true,
+			MaxIdleConns:           100,
+			IdleConnTimeout:        90 * time.Second,
+			ExpectContinueTimeout:  time.Second,
+			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
