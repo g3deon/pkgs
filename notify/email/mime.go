@@ -74,32 +74,38 @@ const (
 // writeHeader writes "name: value" folded at the spaces of the value, which are the commas between
 // addresses and the spaces between encoded words and before an angle address: a space of the value
 // is a place to fold, except inside a run of them, which the display name or the subject may hold.
-// A fold is a CRLF before the space (RFC 5322 section 2.2.3), so unfolding gives back the value as it
-// was. A fold is made only where a word follows a word, so no line holds nothing but a space and no
-// line ends in one, and the first word may fold right after the colon, which is how an encoded word
-// of 75 characters fits a line of 76.
+// A line is cut at the last place to fold at or before the width, so a line passes the width only
+// when it has no place to fold at. A fold is a CRLF before the space (RFC 5322 section 2.2.3), so
+// unfolding gives back the value as it was. A fold is made only where a word follows a word, so no
+// line holds nothing but a space and no line ends in one, and the first word may fold right after
+// the colon, which is how an encoded word of 75 characters fits a line of 76.
 func writeHeader(b *bytes.Buffer, name, value string) {
 	width := foldWidth
 	if strings.Contains(value, "=?") {
 		width = encodedFoldWidth
 	}
-	b.WriteString(name + ":")
-	col := len(name) + 1
+	line := []byte(name + ":")
+	foldAt := -1 // where the last place to fold is in line, or -1
 	lineHasWord := false
 	words := strings.Split(value, " ")
 	for i, word := range words {
 		// A word that follows an empty one follows a space: the fold would fall inside the run.
-		canFold := word != "" && (i == 0 || (lineHasWord && words[i-1] != ""))
-		if canFold && col+1+len(word) > width {
-			b.WriteString("\r\n")
-			col = 0
-			lineHasWord = false
+		if word != "" && (i == 0 || (lineHasWord && words[i-1] != "")) {
+			foldAt = len(line)
 		}
-		b.WriteByte(' ')
-		b.WriteString(word)
-		col += 1 + len(word)
+		if foldAt >= 0 && len(line)+1+len(word) > width {
+			b.Write(line[:foldAt])
+			b.WriteString("\r\n")
+			line = line[foldAt:]
+			// What stays on the line holds a word, and no place to fold: a later one would have been
+			// the last.
+			foldAt, lineHasWord = -1, true
+		}
+		line = append(line, ' ')
+		line = append(line, word...)
 		lineHasWord = lineHasWord || word != ""
 	}
+	b.Write(line)
 	b.WriteString("\r\n")
 }
 

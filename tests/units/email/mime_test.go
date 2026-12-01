@@ -464,6 +464,58 @@ func TestMIME_FoldingNeverInsideARunOfSpaces(t *testing.T) {
 	}
 }
 
+func TestMIME_FoldingAtTheLastSingleSpace(t *testing.T) {
+	t.Parallel()
+
+	// Single spaces alternate with runs of three, so some words follow a run and cannot start a
+	// line. A line is cut at the last single space at or before the width, and not at the first one
+	// after a word that follows a run: that left lines of 79 and 80 columns with a place to cut earlier.
+	var b strings.Builder
+	for i := range 30 {
+		if i > 0 && i%2 == 0 {
+			b.WriteString("   ")
+		} else if i > 0 {
+			b.WriteString(" ")
+		}
+		fmt.Fprintf(&b, "word%02d", i)
+	}
+	msg := textEmail()
+	msg.Subject = b.String()
+	raw := sendNone(t, msg)
+	head, _ := splitMessage(t, raw)
+
+	lines := headerLines(head, "Subject")
+	if len(lines) < 2 {
+		t.Fatalf("the subject was not folded: %q", lines)
+	}
+	for i, line := range lines {
+		if len(line) > 78 || strings.HasSuffix(line, " ") {
+			t.Errorf("line %d has %d columns or ends in a space: %q", i, len(line), line)
+		}
+	}
+	if got := parse(t, raw).Header.Get("Subject"); got != msg.Subject {
+		t.Errorf("Subject = %q, want %q", got, msg.Subject)
+	}
+}
+
+// headerLines returns the lines of one header, the first with its name, as they are on the wire.
+func headerLines(head, name string) []string {
+	var out []string
+	in := false
+	for _, line := range strings.Split(head, "\r\n") {
+		switch {
+		case strings.HasPrefix(line, name+":"):
+			in = true
+			out = append(out, line)
+		case in && strings.HasPrefix(line, " "):
+			out = append(out, line)
+		default:
+			in = false
+		}
+	}
+	return out
+}
+
 func TestMIME_FoldingAlternativeContentType(t *testing.T) {
 	t.Parallel()
 
