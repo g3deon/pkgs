@@ -23,8 +23,12 @@ type info struct {
 // Parse reads an alphabetic code: exactly three ASCII uppercase letters that name a currency in the
 // table, so one currency has one spelling in keys and logs. Anything else is ErrUnknownCurrency, and
 // the error never holds the text given.
-func Parse(code string) (Currency, error) {
-	if code == "" {
+func Parse(code string) (Currency, error) { return parse(code) }
+
+// parse is Parse over a string or bytes, so UnmarshalText reads its bytes without building a string:
+// a conversion that reaches a fault's pair would allocate on every call, hits included.
+func parse[T ~string | ~[]byte](code T) (Currency, error) {
+	if len(code) == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Empty")
 	}
 	if len(code) != 3 || !upper(code[0]) || !upper(code[1]) || !upper(code[2]) {
