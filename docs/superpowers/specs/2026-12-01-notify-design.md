@@ -8,16 +8,32 @@ The build follows the default given for each point. If the founder changes one, 
 limited to what that point names.
 
 1. **The SMTP library.**
-   - (a) The standard library's `net/smtp`. It is frozen but complete for submission: EHLO,
-     STARTTLS, AUTH through its `Auth` interface, and dot-stuffing in `Data`. It has no context
-     support, so the driver sets the connection's deadlines itself. It adds no module.
+   - (a) The standard library's `net/smtp`. It is frozen, and it gives the protocol's skeleton:
+     the client with EHLO (`Hello`), `StartTLS`, the `Extension` lookup, `Rcpt`, `Reset` and `Quit`,
+     the `Data` writer that dot-stuffs, a check for CR and LF in the commands it builds, and the
+     `Text` connection a driver can write its own commands to. It adds no module. It has no context,
+     no deadlines and no cap on what it reads, and its `Mail` and `Auth` do not suit this driver, so
+     the driver wrote these itself: AUTH PLAIN and LOGIN on `c.Text` (65 lines in `auth.go`, with the
+     bare `MAIL FROM` and the helper both use), the connection's deadline and its cancellation through
+     `context.AfterFunc`, the bounded `QUIT` and `RSET` after a failure (21 lines), the 1 MiB read cap
+     (16 lines), and the MIME builder with its Q encoder (228 lines in `mime.go`). That is 330
+     non-comment lines out of the email driver's 889 in five files (`auth.go` 65, `config.go` 181,
+     `errors.go` 159, `mime.go` 228, `sender.go` 256); `errors.go`, which turns replies and I/O
+     failures into faults, would be needed on any library. WhatsApp's driver is 582 lines in four
+     files, on `net/http`. Why not `net/smtp`'s own `Auth` and `Mail`: its `PlainAuth` sends the
+     password in clear to `localhost`, where the tests' fake lives; after a refused AUTH it sends `*`
+     and waits for an answer RFC 4954 allows only to a `334`, which a server may never give; and its
+     `Mail` adds `BODY=8BITMIME` and `SMTPUTF8` whenever the server offers them, which a 7-bit ASCII
+     message does not want.
    - (b) `github.com/wneessen/go-mail`. It supports contexts, more AUTH mechanisms (SCRAM, XOAUTH2)
-     and builds MIME itself. It is one more module in every program that sends mail, and its MIME
-     rules would become ours.
+     and builds MIME itself, which would remove most of those 330 lines (it would still need a
+     fault mapping, and its MIME rules would become ours). It is one more module in every program
+     that sends mail, with its own dependencies, a release cadence and defaults that we would have to
+     test against the rules in this document (no cleartext AUTH, bounded reads, no reply text in an
+     error).
 
-   **Default: (a).** v1 needs PLAIN and LOGIN over TLS, which take about 40 lines. The MIME builder
-   is about 200 lines, and we test it ourselves. Choose (b) the day a provider requires OAuth
-   (XOAUTH2).
+   **Default: (a).** v1 needs PLAIN and LOGIN over TLS, and the code the driver adds is small, owned
+   and tested at the boundaries above. Choose (b) the day a provider requires OAuth (XOAUTH2).
 2. **Which provider failures may reach a client.** `httpserver` sends an expected fault's code and
    message to the client. A recipient refused (`550` to `RCPT`, Meta's `131026`), or the limit on
    messages to one recipient, would tell an anonymous caller of a sign-up or password-reset
@@ -108,8 +124,8 @@ Each targets a protocol, not a vendor (architecture design).
 |---|---|---|
 | One `Notifier` with `Send(ctx, Message)`, where `Message` is an interface implemented by `Email` and `Template` | One port, but every driver accepts a type it cannot send, and a type switch fails at run time | Rejected |
 | Two narrow ports, `EmailSender` and `TemplateSender`, each with one method, and one driver module per protocol | A program depends on exactly the channel it uses; a driver cannot be handed the wrong message | **Chosen** |
-| SMTP on `net/smtp`, with our own MIME builder and AUTH PLAIN/LOGIN | No new module; we own deadlines, MIME and AUTH (about 300 lines, all tested) | **Chosen** (question 1) |
-| SMTP on `wneessen/go-mail` | Contexts and MIME for free; one more module and its rules | Kept for question 1 |
+| SMTP on `net/smtp`, with our own MIME builder and AUTH PLAIN/LOGIN | No new module; we own deadlines, cancellation, the read cap, bounded `QUIT`/`RSET`, MIME and AUTH (330 of the email driver's 889 non-comment lines, all tested) | **Chosen** (question 1) |
+| SMTP on `wneessen/go-mail` | Contexts and MIME for free, more AUTH mechanisms; one more module and its rules, to be checked against ours | Kept for question 1 |
 | Vendor HTTP APIs (SES v2, SendGrid, Postmark) | Delivery events and attachments, but one driver per vendor | Rejected: a driver targets a protocol |
 | WhatsApp through a provider (Twilio and others) | A provider's API and pricing between us and Meta | Rejected: the Cloud API is Meta's own and open to any business |
 | A connection pool for SMTP | Saves a TCP and TLS handshake (tens of ms) per message, but brings health checks, idle timeouts and a server's limit on messages per connection | Rejected for v1: notifications are a few per user action; one connection per send has no shared state. Measured in `tests/bench/notify` so a pool can be argued from numbers |
@@ -238,11 +254,13 @@ func WithRootCAs(pool *x509.CertPool) Option
 // New fills zero fields with the defaults above, validates, and dials nothing.
 func New(cfg Config, opts ...Option) (*Sender, error)
 
-// Sender is safe for concurrent use; each send opens its own connection.
+// Sender is safe for concurrent use; each send opens its own connection. It is a notify.EmailSender,
+// asserted at compile time.
 type Sender struct{ /* the settings after defaults, the TLS roots */ }
 
-// Format prints the settings after defaults (host, port, security, from, heloName, timeout), with
-// the password as "[redacted]", for every verb.
+// Format prints the settings after defaults as keyed fields (host, port, security, username,
+// password, from, heloName, timeout), in the shape of the WhatsApp Sender's, with the username and
+// the password always "[redacted]", set or not, so the text does not tell whether it has credentials.
 func (s Sender) Format(f fmt.State, verb rune)
 
 func (s *Sender) SendEmail(ctx context.Context, msg notify.Email) (notify.Receipt, error)
@@ -275,10 +293,11 @@ func WithRootCAs(pool *x509.CertPool) Option
 
 func New(cfg Config, opts ...Option) (*Sender, error)
 
+// Sender is a notify.TemplateSender, asserted at compile time.
 type Sender struct{ /* the http.Client, the endpoint, the token */ }
 
-// Format prints the endpoint (base URL, version, phone number ID) and the timeout, with the token
-// as "[redacted]", for every verb.
+// Format prints the endpoint (base URL, version, phone number ID) and the timeout as keyed fields,
+// with the token always "[redacted]", for every verb.
 func (s Sender) Format(f fmt.State, verb rune)
 
 func (s *Sender) SendTemplate(ctx context.Context, msg notify.Template) (notify.Receipt, error)
@@ -404,6 +423,8 @@ never the value:
 - `starttls` sends EHLO and requires the `STARTTLS` extension: without it, `ErrTLS` with reason
   `STARTTLS not offered`, and nothing else is sent. It is never opportunistic. After the upgrade it
   sends EHLO again (which `net/smtp` does).
+- The handshake of `tls` is stage `tls`, and that of `starttls` is stage `starttls`: each failure
+  names the step that ran.
 - The TLS configuration has `MinVersion` TLS 1.2 and `ServerName` set to `Host`. `RootCAs` come from
   the option, or the system's.
 - There is no setting to skip verification, and `New` takes no `*tls.Config`.
@@ -428,7 +449,10 @@ defence in depth, kept so that a future mode cannot leak.
 - CRAM-MD5 is never used.
 
 **Transaction.**
-1. `MAIL FROM` gets the message's `From`, or else the configured one.
+1. `MAIL FROM` gets the message's `From`, or else the configured one, as the bare command
+   `MAIL FROM:<address>`, written by the driver on `c.Text` as AUTH is. `net/smtp`'s `Client.Mail`
+   would append `BODY=8BITMIME` and `SMTPUTF8` whenever the server offers them; the message is 7-bit
+   ASCII, so neither is wanted. A reply other than `250` is read like any other reply.
 2. `RCPT TO` is sent for each of `To` then `Cc`. If any recipient is refused, the whole send fails
    with `ErrRecipientRefused` and pair `index` (0-based over `To` then `Cc`); the driver sends `RSET`
    and `QUIT`.
@@ -450,8 +474,8 @@ A stall at any stage up to `data` ends at the deadline with `ErrTimeout` and tha
 a cancellation or a dropped connection after the final dot is `ErrMaybeSent` with stage `dataEnd`.
 A reply to the final dot (`250`, or a `4xx` or `5xx`) is a definite outcome.
 
-**Stages** (the pair `stage`): `dial`, `greeting`, `ehlo`, `starttls`, `auth`, `mail`, `rcpt`,
-`data`, `dataEnd`. A failure of the `QUIT` or `RSET` courtesies is never reported, so there is no
+**Stages** (the pair `stage`): `dial`, `tls` (the handshake of an implicit-TLS connection),
+`greeting`, `ehlo`, `starttls`, `auth`, `mail`, `rcpt`, `data`, `dataEnd`. A failure of the `QUIT` or `RSET` courtesies is never reported, so there is no
 stage for them.
 
 **Replies to faults.** The pairs are `status` (the reply code), `enhanced` (the RFC 3463 code, such
@@ -469,7 +493,7 @@ The reply's text is never kept.
 | An unreadable reply, or a code that fits nowhere (a `2xx` other than `250`, a `3xx`), to the final dot | `ErrMaybeSent`: the server said something, but not whether it took the message |
 | A reply of more than 1 MiB without a line end | `ErrProtocol`, reason `reply too long` (`ErrMaybeSent` after the final dot) |
 | A refused or failed dial, or a hang-up before the handshake began or after it completed | `ErrUnavailable`, wrapping the network error |
-| A failed handshake: an alert, a hang-up during it, a `454` | `ErrTLS`, reason `handshake failed` (`STARTTLS refused` for the `454`), wrapping only an alert or a record error |
+| A failed handshake: an alert, a hang-up during it, a `454` | `ErrTLS`, reason `handshake failed` (`STARTTLS refused` for the `454`, which also has `status` and `enhanced`), at stage `tls` or `starttls`, wrapping an alert, a record error or the network error or hang-up that stopped it |
 | A certificate that does not verify | `ErrTLS`, reason `certificate name mismatch`, `unknown authority` or `certificate invalid`, wrapping nothing |
 
 The closed `reason` words of the email driver: `required`, `invalid character`, `out of range`,
@@ -527,7 +551,9 @@ server being unavailable; one during it is a failed handshake.
   - `net/smtp`'s `Data` writer dot-stuffs, so a body with a line holding a single `.` arrives whole
     as one message.
 - **Injection.** The only text that reaches a header has already passed validation: no CR or LF
-  anywhere in a name, subject or address. `net/smtp` also refuses CR and LF in `MAIL` and `RCPT`.
+  anywhere in a name, subject or address. `MAIL FROM` is written by the driver, and its address is
+  validated as a dot-atom and a host name (no CR, LF or angle bracket), so `net/smtp`'s own check of
+  its commands is not repeated there; `RCPT` still goes through `net/smtp`, which refuses CR and LF.
 - `Receipt.ID` is the `Message-ID` without its angle brackets.
 
 **Secrets.** `Config` and `Sender` each have a value-receiver `Format`, which covers every verb
@@ -538,7 +564,10 @@ server being unavailable; one during it is a failed handshake.
   `Config` held in an unexported field. Both print the secret, and `doc.go` says so. The email
   `Sender` holds its whole `Config`, password included, in an unexported field, so only its own
   value-receiver `Format` keeps the password out, and a `Sender` held in an unexported field is out
-  of `fmt`'s reach like a `Config`.
+  of `fmt`'s reach like a `Config`. Both drivers' `Sender.Format` print keyed fields with the
+  credential always shown as `[redacted]` (the email username too), set or not, so the text does not
+  say whether the program has credentials; `Config` prints a set secret as `[redacted]` and an unset
+  one as nothing.
 - A `String` method on an unexported field's type would not do: `fmt` never calls methods on
   unexported fields. This was checked with `%v`, `%+v` and `%#v` of a pointer to a struct holding
   such a field, which printed the raw value.
@@ -585,6 +614,10 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
 - the proxy from the standard variables, as `net/http`'s default transport does;
 - redirects are not followed (`CheckRedirect` returns `http.ErrUseLastResponse`), so a redirect
   never carries the token to another host. A `3xx` is `ErrProtocol`, reason `redirect`;
+- the answer's headers are capped at 64 KiB (`Transport.MaxResponseHeaderBytes`, `net/http`'s default
+  being 1 MiB), as its body is. Headers over the cap give no usable answer, and the request's
+  headers were already written, so it is `ErrMaybeSent` at stage `response`, reason
+  `connection broken` (the same rule as a body that breaks off after a `2xx`);
 - the dial and the TLS handshake are bounded by `Config.Timeout` (`Dialer.Timeout`,
   `TLSHandshakeTimeout`): `net/http` runs them on a context cut loose from the request, so without
   the bound a stalled handshake would keep a goroutine and a socket after `ErrTimeout`. The send's
@@ -597,7 +630,8 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
   `connection failed` (`ErrUnavailable`).
 
 **Response.**
-- At most 64 KiB is read (`io.LimitReader`).
+- At most 64 KiB of the body is read (`io.LimitReader`), and at most 64 KiB of the headers (see the
+  client above).
 - On `2xx`, `messages[0].id` is required: non-empty, at most 256 bytes, printable ASCII. It becomes
   `Receipt.ID`. A missing ID, an oversized body or JSON that does not parse is `ErrProtocol` with a
   `reason`.
@@ -607,7 +641,18 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
 - **Stages** (the pair `stage`): `request` (before any header byte left: connecting, TLS) and
   `response` (once the headers were written; see the note on outcome unknown). A failure at `request` is `ErrTimeout`, `ErrCanceled`,
   `ErrUnavailable` or `ErrTLS`. A failure at `response` with no answer is `ErrMaybeSent`. An answer
-  (any status) carries `status` and no `stage`.
+  (any status) carries `status` and no `stage`; the one fault with `stage` that is not about the
+  network is `ErrProtocol` at `request` with reason `encode`, for a request body that cannot be
+  written (unreachable with validated input).
+
+The closed `reason` words of the WhatsApp driver: `required`, `not visible ASCII`,
+`not 1 to 32 digits`, `not a version`, `negative`, `not a URL`, `scheme must be https`, `no host`,
+`credentials`, `query or fragment` and `needs https` (`ErrInvalidConfig`); `certificate name
+mismatch`, `unknown authority`, `certificate invalid` and `handshake failed` (`ErrTLS`);
+`connection failed` (`ErrUnavailable`); `connection broken` (`ErrMaybeSent`); `redirect`,
+`unexpected status`, `response too large`, `not JSON`, `no message ID`, `bad message ID` and
+`encode` (`ErrProtocol`). The same failure has the same word in both drivers: `handshake failed`
+and the three certificate reasons are shared.
 
 **Errors.** Meta's error body is
 `{"error":{"message","type","code","error_data":{"messaging_product","details"},"fbtrace_id"}}`, and
@@ -666,18 +711,18 @@ parameter, a token, a password, a username, a remote reply or a response body.
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91201` | `ErrInvalidMessage` | `InvalidArgument` | The message is invalid | `field`, `reason` |
-| `91202` | `ErrInvalidConfig` | `InvalidArgument` | Invalid notify setting | `setting`, `reason`; wraps `91201` for `From` |
-| `91203` | `ErrCanceled` | `Canceled` | Sending was canceled | `stage` (when started); wraps the context's error |
-| `91204` | `ErrTimeout` | `DeadlineExceeded` | Sending timed out | `stage`; wraps the context's error |
-| `91205` | `ErrUnavailable` | `Unavailable` | The message service is unavailable | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` (as known); wraps a dial error |
-| `91206` | `ErrRateLimited` | `Unavailable` | The message service is limiting the rate | `status`, `metaCode`, `fbtraceID` |
-| `91207` | `ErrUnauthorized` | `Internal` | The message service refused the credentials | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` |
-| `91208` | `ErrRecipientRefused` | `Internal` | The message service refused a recipient | `index` (email), `status`, `enhanced`, `metaCode`, `fbtraceID` |
-| `91209` | `ErrRejected` | `Internal` | The message service refused the message | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` |
-| `91210` | `ErrTLS` | `Internal` | Cannot secure the connection to the message service | `stage`, `reason`; wraps a TLS alert or record error at most, never a certificate error |
-| `91211` | `ErrProtocol` | `Internal` | The message service answered unexpectedly | `stage`, `reason` |
-| `91212` | `ErrMaybeSent` | `Unavailable` | The message may have been sent | `stage` (`dataEnd`, `response`); wraps the context's error or the connection's |
+| `91201` | `ErrInvalidMessage` | `InvalidArgument` | The message is invalid | `field`, `reason` (both drivers; the check is the core's) |
+| `91202` | `ErrInvalidConfig` | `InvalidArgument` | Invalid notify setting | `setting`, `reason`; the email driver's `From` and `FromName` wrap `91201` |
+| `91203` | `ErrCanceled` | `Canceled` | Sending was canceled | wraps `context.Canceled`; `stage` when the send started (email: the stage it was at; WhatsApp: `request`), none when the context had ended before the call |
+| `91204` | `ErrTimeout` | `DeadlineExceeded` | Sending timed out | `stage` as for `91203`; wraps `context.DeadlineExceeded`. WhatsApp's own timer of the connection (the dial's or the handshake's) has `stage=request` and wraps a known cause (a dial `*net.OpError`) or nothing |
+| `91205` | `ErrUnavailable` | `Unavailable` | The message service is unavailable | email: `stage`; for a `4xx` reply also `status` and `enhanced`; otherwise wraps a network error or a hang-up. WhatsApp: an answer has `status`, `metaCode` and `fbtraceID` (as known) and no `stage`; no answer has `stage=request`, `reason=connection failed` and wraps a dial error, a system error number or the end of a stream, or nothing |
+| `91206` | `ErrRateLimited` | `Unavailable` | The message service is limiting the rate | WhatsApp only (email never gives it): `status`, `metaCode`, `fbtraceID`, no `stage` |
+| `91207` | `ErrUnauthorized` | `Internal` | The message service refused the credentials | email: `stage`, `status`, `enhanced`. WhatsApp: `status`, `metaCode`, `fbtraceID`, no `stage` |
+| `91208` | `ErrRecipientRefused` | `Internal` | The message service refused a recipient | email: `stage` (`rcpt`), `index`, `status`, `enhanced`. WhatsApp: `status`, `metaCode`, `fbtraceID`, no `stage` and no `index` |
+| `91209` | `ErrRejected` | `Internal` | The message service refused the message | email: `stage`, `status`, `enhanced`. WhatsApp: `status`, `metaCode`, `fbtraceID`, no `stage` |
+| `91210` | `ErrTLS` | `Internal` | Cannot secure the connection to the message service | `stage` (email: `tls`, `starttls` or `auth`; WhatsApp: `request`) and `reason`; email's `454` (`STARTTLS refused`) also has `status` and `enhanced`. Wraps at most a TLS alert, a record-header or ECH error, `http.ErrSchemeMismatch` (WhatsApp) or the network error or hang-up that stopped the handshake (email), never a certificate error |
+| `91211` | `ErrProtocol` | `Internal` | The message service answered unexpectedly | `reason`. Email: `stage`, and `status` and `enhanced` with `unexpected reply code`. WhatsApp: `status` and no `stage`, except `encode`, which has `stage=request` |
+| `91212` | `ErrMaybeSent` | `Unavailable` | The message may have been sent | Email: `stage=dataEnd`, and `status` and `enhanced` when the reply to the final dot fits nowhere; no `reason`. WhatsApp: `stage=response`, and `reason=connection broken` when there is no cause to wrap. Wraps the context's error or the connection's, or nothing |
 
 - **Reaching a client.** `91201` and `91203` reach a client as they are (their kinds are
   expected). `91202` has an expected kind too, but stops startup and never meets a request. The
@@ -745,6 +790,8 @@ Tests:
 - a stall at greeting, EHLO and RCPT, each ending at the deadline with `ErrTimeout` and its stage;
 - a stall or a drop after the final dot, giving `ErrMaybeSent`;
 - cancellation mid-send;
+- a failed handshake at stage `tls` (implicit TLS) and at `starttls`, each named by the step that ran;
+- a server that advertises `8BITMIME` and `SMTPUTF8` receiving a bare `MAIL FROM:<address>`;
 - every `Config` refusal;
 - `%v`, `%+v`, `%#v` and `slog` of `Config` and `Sender` without the password.
 
@@ -761,6 +808,8 @@ Tests:
   `errors.As`, and no marker in the text or the JSON log line;
 - a server echoing the token, phone and parameters in `message`/`details` that never reach the
   fault;
+- an answer whose headers are over 64 KiB (over HTTP/2 and HTTP/1.1), giving `ErrMaybeSent` at
+  `response` with no header text in the fault, and headers under the cap that succeed;
 - a server that reads the whole request and then stalls, giving `ErrMaybeSent` at `response`;
 - a server that stalls before reading it, giving `ErrTimeout` at `request` (a TLS handshake that
   never completes);
