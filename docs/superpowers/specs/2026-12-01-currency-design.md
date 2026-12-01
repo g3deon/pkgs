@@ -360,6 +360,77 @@ section, so that a later go-money that passes can be judged by the same rule.
 package's own code. Only the two lookups would call go-money, behind a check against our table. Its
 mutable global table and its case folding would remain, so the gates would have to pass first.
 
+### Results
+
+Measured 2026-12-01 with `just bench currency` (module `tests/bench/currency`), three runs one after
+another, on an Apple M5 (darwin/arm64, 10 CPUs), Go 1.26.0, go-money v1.0.15. `go list -m -versions`
+ends at v1.0.15; nothing newer exists. The rule above was not changed. No run was set aside: no
+reason was written down before the numbers were read. The raw output of the three runs is in
+`.superpowers/currency/bench-run-{1,2,3}.txt`, which git ignores.
+
+**Gates** (run 1; each line is `gate <candidate> <name>`):
+
+```text
+gate gomoney iso_list_one: FAIL 42 lookups find nothing (BOV by alpha, BOV by numeric, CHE by alpha, CHE by numeric, CHW by alpha, CHW by numeric, COU by alpha, COU by numeric, MXV by alpha, MXV by numeric); 4 answers disagree (XAG minor units 0, want none, XAU minor units 0, want none, 532 is ANG, want XCG, XDR minor units 0, want none); 3 answers for a code in neither list (alpha GGP, alpha IMP, alpha JEP)
+gate gomoney numeric_deterministic: FAIL 1 numeric codes vary: 532
+finding gomoney list_one_answered: 157 of 178 by numeric code, 157 of 178 by alphabetic code
+gate pkgs iso_list_one: pass
+gate pkgs numeric_deterministic: pass
+finding pkgs list_one_answered: 178 of 178 by numeric code, 178 of 178 by alphabetic code
+```
+
+- Runs 2 and 3 print the same lines. The only difference is that go-money's `iso_list_one` names
+  "532 is ANG, want XCG" in run 2 but not in run 3, because its map's order decides which of ANG and
+  XCG answers for 532 (the same cause as `numeric_deterministic`).
+- 42 lookups are 21 list-one codes, each missed by alphabetic and by numeric code: the probe's 21.
+
+**Medians of run 1** (`-count 5`):
+
+| Benchmark | Candidate | ns/op | B/op | allocs/op | |
+|---|---|---|---|---|---|
+| `NumericHit` | pkgs | 3.50 | 0 | 0 | scored |
+| `NumericHit` | go-money | 606.8 | 0 | 0 | scored |
+| `AlphaHit` | pkgs | 2.98 | 0 | 0 | scored |
+| `AlphaHit` | go-money | 12.79 | 0 | 0 | scored |
+| `NumericMiss` | pkgs | 88.71 | 240 | 4 | finding |
+| `NumericMiss` | go-money | 1146 | 0 | 0 | finding |
+| `AlphaMiss` | pkgs | 46.48 | 112 | 2 | finding |
+| `AlphaMiss` | go-money | 11.05 | 0 | 0 | finding |
+| `NumericHitSprintf` | go-money | 723.2 | 13 | 1 | finding |
+
+A miss in this package builds a fault, so it allocates (exempt, as above); go-money's `AlphaMiss` is
+faster only because it returns `nil` with no error.
+
+**Scored medians, three runs** (`ns/op`; every scored benchmark made 0 B and 0 allocs in every run):
+
+| Run | pkgs `NumericHit` | pkgs `AlphaHit` | go-money `NumericHit` | go-money `AlphaHit` |
+|---|---|---|---|---|
+| 1 | 3.50 | 2.98 | 606.8 | 12.79 |
+| 2 | 24.09 | 19.30 | 589.1 | 14.84 |
+| 3 | 4.91 | 2.67 | 600.6 | 11.85 |
+
+**Scores** (geometric mean of the two medians) and the ratio pkgs ÷ go-money:
+
+| Run | pkgs | go-money | pkgs ÷ go-money |
+|---|---|---|---|
+| 1 | 3.231 | 88.10 | 0.0367 |
+| 2 | 21.56 | 93.50 | 0.2306 |
+| 3 | 3.623 | 84.36 | 0.0430 |
+
+The median of the ratios is **0.0430**, below the limit of 1.10.
+
+Run 2 stands out: this package's hits took six times as long as in the other runs, and go-money's
+`NumericHitSprintf` took 5416 ns against about 700, so something else was probably using the
+machine. It stays in the table, because no reason to set it aside was written before its numbers
+were read. The verdict does not depend on it: without it the ratios are 0.0367 and 0.0430, and even
+run 2's 0.2306 is far below 1.10.
+
+**Verdict.** go-money v1.0.15 fails both gates, so it is disqualified, as the design expected, and
+the standard library wins. It would have won the timings as well: its numeric hit scans the map and
+costs about 600 ns against about 3.5 ns for an array load, and its alphabetic hit costs about 12 ns
+(`strings.ToUpper` and a map lookup) against about 3 ns. The decision rule gave the result the
+design foresaw.
+
 ## Files
 
 ```text
