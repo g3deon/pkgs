@@ -45,8 +45,9 @@ never sent by a server.
 | `907` | `telemetry` | | `914` | `objectstore` |
 | `908` | `messaging` | | `915` | `autoenv` |
 | `902` | `logger` | | `916` | `fieldmask` |
+| `917` | `ids` | | | |
 
-A package not in the table takes the next free number (`917` onward) when it is designed.
+A package not in the table takes the next free number (`918` onward) when it is designed.
 
 ## Codes
 
@@ -211,3 +212,12 @@ Pairs never hold a setting's value. `field` is the Go path (`HTTP.Port`), `key` 
 - `91601` carries `Fields` keyed by path (`"Malformed path"`, `"Unknown field"`) and is sent to clients. Context pair `type` (the struct's type, as `reflect.Type.String` gives it) from `Check` and `Keep`; `New` and `Parse` give none, since they know no type.
 - `91602` is a bug (the program passed something that is not a struct) and is never sent. Context pair `type` (`%T` of the value, `<nil>` for nil).
 - `91603` is a bug (a struct type with a field `fieldmask` cannot name) and is never sent. Context pairs `type` (the struct's type) and `field` (the Go name of the field). Three causes: an embedded struct, or pointer to one, with no `json` name; an unexported embedded struct, or pointer to one, even with a `json` name; or a second field whose name is already taken by another field of the struct (`field` names the second).
+
+### 917 ids
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91701` | `ErrInvalidList` | `InvalidArgument` | Invalid ID list | `reason`: `Empty`, `Empty item`, `Not a decimal number`, `Out of range`; `index` (zero-based among the items as written; not with `Empty`); never the text given |
+| `91702` | `ErrTooManyIDs` | `InvalidArgument` | Too many IDs | `count` (items as written, repeats included), `max` |
+
+Both codes reach clients as they are.

@@ -20,7 +20,7 @@ check:
         # They are or import the cgo SQLite engine, which does not build without a C compiler.
         # (No `;;&` here: macOS's /bin/bash is 3.2.)
         case "$mod" in
-            ./database/sqlite|./tests/integration/sqlite|./tests/bench/sqlite)
+            ./database/sqlite|./tests/integration/sqlite|./tests/bench/sqlite|./tests/bench/database)
                 if [ "$(go env CGO_ENABLED)" = 0 ]; then
                     echo "   skipped: needs cgo (CGO_ENABLED=0)"
                     continue
@@ -67,6 +67,82 @@ progress:
 # Run a benchmark module under tests/bench: its gates (they report, never fail), then its benchmarks.
 bench pkg:
     cd tests/bench/{{pkg}} && go test -count=1 -v -run 'TestGates' ./... && go test -run '^$' -bench . -benchmem -count 5 ./...
+
+# The raw output is kept in docs/bench/raw.txt. The README changes only if every module ran and the
+# tool accepted the output. The cgo modules (those whose go.mod names sqlite) are skipped without a C
+# compiler, as in check, and PostgreSQL's without POSTGRES_TEST_URL, where all its benchmarks skip
+# and print nothing. Leave the machine idle meanwhile.
+# Redraw the benchmark tables in README.md, between its bench markers (five runs of every module under tests/bench, minutes).
+bench-readme:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Minutes of benchmarks are not worth running into a README that cannot take the table.
+    {{just_executable()}} _bench-splice README.md
+    # A run that skipped a module would rewrite the README without its table: every module runs.
+    if [ "$(go env CGO_ENABLED)" = 0 ]; then
+        echo "bench-readme: needs cgo for SQLite (CGO_ENABLED=0); README.md is untouched" >&2
+        exit 1
+    fi
+    if [ -z "${POSTGRES_TEST_URL:-}" ]; then
+        # As integration-postgres: a throwaway server in Docker. Through Docker's network on macOS,
+        # so PostgreSQL's times are not comparable with SQLite's and Turso's local files.
+        name="pkgs-postgres-bench-$$"
+        docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 postgres:18.7-alpine >/dev/null
+        trap 'docker rm -f "$name" >/dev/null; rm -f "${table:-}"' EXIT
+        for _ in $(seq 1 60); do
+            docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres && break
+            sleep 1
+        done
+        docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres
+        port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
+        export POSTGRES_TEST_URL="postgres://postgres:test@127.0.0.1:${port}/postgres?sslmode=disable"
+    fi
+    mkdir -p docs/bench
+    raw=docs/bench/raw.txt
+    : > "$raw"
+    failed=""
+    for mod in tests/bench/*/; do
+        mod=${mod%/}
+        [ -f "$mod/go.mod" ] || continue
+        echo "== $mod" >&2
+        # stderr too: a build error is printed there. A module that fails does not stop the others.
+        (cd "$mod" && go test -run '^$' -bench . -benchmem -count 5 ./...) >> "$raw" 2>&1 || failed="$failed $mod"
+    done
+    if [ -n "$failed" ]; then
+        echo "bench-readme: failed:$failed (see $raw); README.md is untouched" >&2
+        exit 1
+    fi
+    # The EXIT trap above (when it started a server) removes the table too.
+    table=$(mktemp)
+    [ -n "${name:-}" ] || trap 'rm -f "$table"' EXIT
+    (cd tools && go run ./cmd/benchtable -go "$(go env GOVERSION)" -date "$(date +%F)") < "$raw" > "$table"
+    {{just_executable()}} _bench-splice README.md "$table"
+
+# Put the file TABLE between the bench markers of README, keeping the markers; with no TABLE, only
+# check that README has exactly one start marker before exactly one end marker. Changes nothing
+# unless the check passes. (bench-readme's; `just _bench-splice README.md` runs the check alone.)
+_bench-splice $README $TABLE="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    start='<!-- bench:start -->'
+    end='<!-- bench:end -->'
+    # Exact lines only, and in order: an end marker before the start would swallow the rest.
+    awk -v start="$start" -v end="$end" '
+        $0 == start { starts++; if (!s) s = NR }
+        $0 == end   { ends++;   if (!e) e = NR }
+        END { exit !(starts == 1 && ends == 1 && s < e) }
+    ' "$README" || { echo "$README: want one $start line, then one $end line" >&2; exit 1; }
+    [ -n "$TABLE" ] || exit 0
+    [ -s "$TABLE" ] || { echo "$TABLE: empty, nothing to put in $README" >&2; exit 1; }
+    out=$(mktemp)
+    trap 'rm -f "$out"' EXIT
+    # getline reads the table as it is: awk -v would take its backslashes as escapes.
+    awk -v start="$start" -v end="$end" -v table="$TABLE" '
+        $0 == start { print; while ((getline line < table) > 0) print line; skipping = 1; next }
+        $0 == end   { skipping = 0 }
+        !skipping   { print }
+    ' "$README" > "$out"
+    cat "$out" > "$README"
 
 # Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL).
 integration:
