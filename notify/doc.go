@@ -23,4 +23,32 @@
 // invalid UTF-8, not E.164, space, mixed named and positional, duplicate and out of range.
 //
 // A driver validates before any I/O, so a message it would refuse is never dialed.
+//
+// # Usage
+//
+// A use case depends on the port it needs, and its test hands it a notifytest.Recorder, which
+// refuses what a driver would refuse and keeps what it was given. In production the same use case
+// receives an email.Sender (or a whatsapp.Sender for a TemplateSender). FailWith makes the Recorder
+// fail like a provider would. The example is tests/units/notify/example_test.go.
+//
+//	// sendWelcome is a use case: it depends on the port, not on SMTP.
+//	func sendWelcome(ctx context.Context, sender notify.EmailSender, name, address string) error {
+//		_, err := sender.SendEmail(ctx, notify.Email{
+//			To:      []notify.Address{{Name: name, Email: address}},
+//			Subject: "Welcome",
+//			Text:    "Hello " + name,
+//		})
+//		return err
+//	}
+//
+//	var recorder notifytest.Recorder
+//
+//	if err := sendWelcome(context.Background(), &recorder, "Ana", "ana@example.com"); err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//
+//	sent := recorder.Emails()
+//	fmt.Println(sent[0].Subject, len(sent[0].To))
+//	// Output: Welcome 1
 package notify
