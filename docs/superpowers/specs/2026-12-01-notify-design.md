@@ -1,0 +1,723 @@
+# notify: design
+
+Status: Draft, 2026-12-01: built on the recommended defaults; open points below wait for the founder.
+
+## Open for the founder
+
+The build follows the default given for each point. If the founder changes one, the change is
+limited to what that point names.
+
+1. **The SMTP library.**
+   - (a) The standard library's `net/smtp`. It is frozen but complete for submission: EHLO,
+     STARTTLS, AUTH through its `Auth` interface, and dot-stuffing in `Data`. It has no context
+     support, so the driver sets the connection's deadlines itself. It adds no module.
+   - (b) `github.com/wneessen/go-mail`. It supports contexts, more AUTH mechanisms (SCRAM, XOAUTH2)
+     and builds MIME itself. It is one more module in every program that sends mail, and its MIME
+     rules would become ours.
+
+   **Default: (a).** v1 needs PLAIN and LOGIN over TLS, which take about 40 lines. The MIME builder
+   is about 200 lines, and we test it ourselves. Choose (b) the day a provider requires OAuth
+   (XOAUTH2).
+2. **Which provider failures may reach a client.** `httpserver` sends an expected fault's code and
+   message to the client. A recipient refused (`550` to `RCPT`, Meta's `131026`), or the limit on
+   messages to one recipient, would tell an anonymous caller of a sign-up or password-reset
+   endpoint whether that mailbox or number exists.
+   - (a) Every provider failure has an unexpected kind (`Internal`, `Unavailable`,
+     `DeadlineExceeded`) and its own code. The program can `fault.Is` it and translate it into a
+     domain fault when it wants the client to know.
+   - (b) A refused recipient is `FailedPrecondition` (422) and a rate limit is `ResourceExhausted`
+     (429), both reaching the client as they are.
+
+   **Default: (a).** Only `91201` (an invalid message), `91202` (a setting, which stops startup)
+   and `91203` (canceled) have expected kinds.
+3. **Plain SMTP in development.** TLS is required, and there is no skip-verify setting.
+   - (a) `Security: none` is accepted only when the host is loopback (`localhost`, `127.0.0.0/8`,
+     `::1`) and no username or password is set. A local catcher such as Mailpit or MailHog then works
+     with no certificate. This is `telemetry`'s rule for `http://`.
+   - (b) No plain SMTP at all. Development uses `notifytest.Recorder` or a catcher with a trusted
+     certificate.
+
+   **Default: (a).**
+4. **The Graph API version.** Meta publishes a Graph API version about every three to six months,
+   and each lives about two years (sources below).
+   - (a) `WHATSAPP_API_VERSION` is a setting with default `v27.0`, the newest on 2026-12-01. A
+     `pkgs` release moves the default forward, and a program can pin another one.
+   - (b) No setting: the version is a constant.
+
+   **Default: (a).**
+5. **Which parts of a template v1 fills.**
+   - (a) Body text parameters (positional `{{1}}` or named) and URL-button parameters. These cover
+     authentication templates (the code goes in the body and in button `0`) and links with a
+     dynamic suffix.
+   - (b) Also header parameters (text, image, document) and quick-reply payloads.
+
+   **Default: (a).** Header media needs media IDs or URLs, which is `objectstore`'s territory, and
+   no program needs them yet.
+6. **What an email leaves out in v1.** Attachments, `Bcc`, and non-ASCII (SMTPUTF8) addresses.
+   - Attachments add a third MIME shape and memory bounds. A notification links to a document; it
+     does not carry it.
+   - `Bcc` is better done as separate messages: one recipient per message also keeps one person's
+     address out of another's mail.
+   - An internationalized domain can be written in punycode by the caller.
+
+   **Default: all three out of v1.** Each is a later request, without breaking the API.
+
+## Intent
+
+A G3deon program tells a person something: a sign-in code, a receipt, a reminder. It does so by email
+or by a WhatsApp template. `notify` gives three things:
+
+- the message types and the two narrow ports a program's infrastructure depends on;
+- validation that every implementation shares, so a test's recorder refuses exactly what a real
+  driver would;
+- a recording implementation for tests.
+
+The drivers are their own modules. `notify/email` speaks SMTP submission (RFC 6409) to any server:
+Postfix, Amazon SES's SMTP interface, Mailgun, Postmark, SendGrid, Gmail with an app password, or
+Mailpit in development. `notify/whatsapp` speaks Meta's WhatsApp Cloud API (Graph API over HTTPS).
+Each targets a protocol, not a vendor (architecture design).
+
+**Goals:**
+- `email.New(cfg.Email)` returns something that satisfies `notify.EmailSender`, and
+  `whatsapp.New(cfg.WhatsApp)` something that satisfies `notify.TemplateSender`. A use case's test
+  swaps in `notifytest.Recorder` and asserts what was sent.
+- No header or recipient injection.
+- TLS always, and AUTH never over cleartext.
+- No personal data in an error, a pair or a log line: no address, phone number, name, body,
+  parameter, token, password or remote reply.
+- Every send is bounded by its context and by a timeout.
+
+**Non-goals:**
+- Delivery status. WhatsApp reports it through webhooks; SMTP reports it through bounces.
+- Retries. The caller or `messaging` retries; the faults say which failures are worth a retry.
+- Templating of email bodies: the program renders its text and HTML.
+- Queues, batching and pooling.
+- SMS, push notifications and vendor HTTP APIs (SES API, SendGrid API).
+- Also out: OAuth for SMTP, and the parts that question 5 and question 6 leave out.
+
+**Anti-goals:**
+- A driver that sends a message the core would refuse.
+- A header built from text that holds CR or LF.
+- A `Config` or a `Sender` that prints its secret through `fmt` or `slog`.
+- A fault that wraps a remote reply.
+- A test that talks to a real server.
+
+## Approaches
+
+| Approach | Trade-off | Outcome |
+|---|---|---|
+| One `Notifier` with `Send(ctx, Message)`, where `Message` is an interface implemented by `Email` and `Template` | One port, but every driver accepts a type it cannot send, and a type switch fails at run time | Rejected |
+| Two narrow ports, `EmailSender` and `TemplateSender`, each with one method, and one driver module per protocol | A program depends on exactly the channel it uses; a driver cannot be handed the wrong message | **Chosen** |
+| SMTP on `net/smtp`, with our own MIME builder and AUTH PLAIN/LOGIN | No new module; we own deadlines, MIME and AUTH (about 300 lines, all tested) | **Chosen** (question 1) |
+| SMTP on `wneessen/go-mail` | Contexts and MIME for free; one more module and its rules | Kept for question 1 |
+| Vendor HTTP APIs (SES v2, SendGrid, Postmark) | Delivery events and attachments, but one driver per vendor | Rejected: a driver targets a protocol |
+| WhatsApp through a provider (Twilio and others) | A provider's API and pricing between us and Meta | Rejected: the Cloud API is Meta's own and open to any business |
+| A connection pool for SMTP | Saves a TCP and TLS handshake (tens of ms) per message, but brings health checks, idle timeouts and a server's limit on messages per connection | Rejected for v1: notifications are a few per user action; one connection per send has no shared state. Measured in `tests/bench/notify` so a pool can be argued from numbers |
+
+There is no candidate library to benchmark against (the table in `CLAUDE.md` says "—"). The
+benchmark module measures the package's own API.
+
+## The API
+
+### `go.g3deon.com/pkgs/notify`: standard library and `fault`
+
+```go
+// Address is a mailbox: an optional display name and an ASCII address local@domain.
+type Address struct {
+	Name  string // "Ana Pérez"; encoded per RFC 2047 when needed
+	Email string // "ana@example.com"
+}
+
+// Email is one message. From is optional: zero means the driver's configured sender.
+type Email struct {
+	From    Address
+	To      []Address // at least one
+	Cc      []Address
+	ReplyTo Address // zero: none
+	Subject string
+	Text    string // text/plain; Text, HTML or both
+	HTML    string // text/html; with Text, multipart/alternative
+}
+
+// Template is one WhatsApp template message.
+type Template struct {
+	To       string      // recipient in E.164: "+5215512345678"
+	Name     string      // the approved template's name
+	Language string      // the template's language code: "es_MX", "en_US"
+	Body     []Parameter // the body's text parameters, in order
+	Buttons  []URLButton // dynamic parts of URL buttons
+}
+
+// Parameter fills one body variable: positional ({{1}}) when Name is empty, named otherwise.
+// All the parameters of a template are positional, or all are named.
+type Parameter struct {
+	Name string
+	Text string
+}
+
+// URLButton fills the dynamic suffix of the URL button at Index (0-based). An authentication
+// template's code goes here, at index 0, and also in Body.
+type URLButton struct {
+	Index int
+	Text  string
+}
+
+// Receipt identifies a sent message to its provider: the Message-ID the email driver wrote (without
+// angle brackets), or the WhatsApp message ID ("wamid..."). It is not personal data, so a program
+// may log it.
+type Receipt struct {
+	ID string
+}
+
+type EmailSender interface {
+	SendEmail(ctx context.Context, msg Email) (Receipt, error)
+}
+
+type TemplateSender interface {
+	SendTemplate(ctx context.Context, msg Template) (Receipt, error)
+}
+
+// Validate returns nil or one ErrInvalidMessage naming the first field that fails and why. Every
+// implementation calls it before any I/O; a program may call it earlier (before queueing).
+func (e Email) Validate() error
+func (t Template) Validate() error
+func (a Address) Validate() error // what Email.Validate checks per address; the email driver checks its From with it
+```
+
+### `go.g3deon.com/pkgs/notify/notifytest`: part of the `notify` module
+
+```go
+// Recorder is an EmailSender and a TemplateSender that keeps what it is given. The zero Recorder is
+// ready. It is safe for concurrent use.
+type Recorder struct{ /* mutex, emails, templates, failure, counter */ }
+
+func (r *Recorder) SendEmail(ctx context.Context, msg notify.Email) (notify.Receipt, error)
+func (r *Recorder) SendTemplate(ctx context.Context, msg notify.Template) (notify.Receipt, error)
+func (r *Recorder) Emails() []notify.Email        // what was sent, in order; deep copies
+func (r *Recorder) Templates() []notify.Template
+func (r *Recorder) FailWith(err error)             // every later send returns err and records nothing; nil restores
+func (r *Recorder) Reset()                         // forgets the messages and the failure
+```
+
+A send follows the same order as a driver's, so a test sees the same outcome:
+
+1. A context that has ended gives `ErrCanceled` or `ErrTimeout`.
+2. `Validate` runs.
+3. The failure set by `FailWith` is returned, if any.
+4. A deep copy of the message is recorded, and the send returns `Receipt{ID: "recorded-<n>"}`. `n`
+   starts at 1 and is shared by both kinds of message.
+
+Later changes to the caller's slices never change what was recorded.
+
+### `go.g3deon.com/pkgs/notify/email`: standard library, `notify`, `fault`
+
+```go
+type Config struct {
+	Host     string        `env:"SMTP_HOST" yaml:"host"`
+	Port     int           `env:"SMTP_PORT" yaml:"port" default:"587"`
+	Security string        `env:"SMTP_SECURITY" yaml:"security" default:"starttls" options:"starttls,tls,none"`
+	Username string        `env:"SMTP_USERNAME" yaml:"username"`
+	Password string        `env:"SMTP_PASSWORD" yaml:"password"` // secret: the environment, or sealed in the stage file
+	From     string        `env:"SMTP_FROM" yaml:"from"`         // the default sender's address
+	FromName string        `env:"SMTP_FROM_NAME" yaml:"fromName"`
+	HeloName string        `env:"SMTP_HELO_NAME" yaml:"heloName" default:"localhost"`
+	Timeout  time.Duration `env:"SMTP_TIMEOUT" yaml:"timeout" default:"30s"`
+}
+
+// Format (every fmt verb) and LogValue print Password as "[redacted]" when set.
+func (c Config) Format(f fmt.State, verb rune)
+func (c Config) LogValue() slog.Value
+
+type Option func(*options)
+
+// WithRootCAs trusts pool instead of the system's roots: the test seam, never a setting.
+func WithRootCAs(pool *x509.CertPool) Option
+
+// New fills zero fields with the defaults above, validates, and dials nothing.
+func New(cfg Config, opts ...Option) (*Sender, error)
+
+// Sender is safe for concurrent use; each send opens its own connection.
+type Sender struct{ /* the settings after defaults, the TLS roots */ }
+
+// Format prints the settings after defaults (host, port, security, from, heloName, timeout), with
+// the password as "[redacted]", for every verb.
+func (s Sender) Format(f fmt.State, verb rune)
+
+func (s *Sender) SendEmail(ctx context.Context, msg notify.Email) (notify.Receipt, error)
+```
+
+### `go.g3deon.com/pkgs/notify/whatsapp`: standard library, `notify`, `fault`
+
+```go
+type Config struct {
+	Token         string        `env:"WHATSAPP_TOKEN" yaml:"token"` // secret: the environment, or sealed in the stage file
+	PhoneNumberID string        `env:"WHATSAPP_PHONE_NUMBER_ID" yaml:"phoneNumberID"`
+	APIVersion    string        `env:"WHATSAPP_API_VERSION" yaml:"apiVersion" default:"v27.0"`
+	Timeout       time.Duration `env:"WHATSAPP_TIMEOUT" yaml:"timeout" default:"15s"`
+}
+
+func (c Config) Format(f fmt.State, verb rune) // Token "[redacted]"
+func (c Config) LogValue() slog.Value
+
+type Option func(*options)
+
+// WithBaseURL replaces https://graph.facebook.com, for tests. http:// is accepted only for a
+// loopback host.
+func WithBaseURL(url string) Option
+// WithRootCAs trusts pool instead of the system's roots (httptest.NewTLSServer's certificate).
+func WithRootCAs(pool *x509.CertPool) Option
+
+func New(cfg Config, opts ...Option) (*Sender, error)
+
+type Sender struct{ /* the http.Client, the endpoint, the token */ }
+
+// Format prints the endpoint (base URL, version, phone number ID) and the timeout, with the token
+// as "[redacted]", for every verb.
+func (s Sender) Format(f fmt.State, verb rune)
+
+func (s *Sender) SendTemplate(ctx context.Context, msg notify.Template) (notify.Receipt, error)
+```
+
+A program wires the driver once in `internal/app` and passes the result where its infrastructure
+adapter asks for a `notify.EmailSender`. The domain declares its own port (for example,
+`SendSignInCode(ctx, userID, code)`), as the guide requires, and the adapter builds the message.
+
+## Rules
+
+### Validation (core, shared)
+
+Every failure is `ErrInvalidMessage` with these pairs:
+
+- `field`: the Go path, such as `To[1].Email`, `Subject` or `Buttons[0].Text`;
+- `reason`: a word from a closed set: `required`, `too long`, `too many`, `control character`,
+  `not an address`, `not ASCII`, `invalid UTF-8`, `not E.164`, `space`, `mixed named and
+  positional`, `duplicate`, `out of range`.
+
+The value is never in the fault.
+
+**Address**
+- `Email` is required and is ASCII `dot-atom@domain`, at most 254 bytes, with a local part of at
+  most 64 bytes.
+  - The local part is RFC 5322 atext with single dots inside.
+  - The domain is LDH labels of 1 to 63 bytes joined by dots, each starting and ending with a letter
+    or a digit.
+  - Quoted local parts, domain literals (`a@[127.0.0.1]`), comments, groups, a display name inside
+    `Email`, spaces, and a second `@` are all refused (`not an address`).
+  - It is checked by hand, not with `net/mail` alone: `net/mail` accepts all of these forms.
+- `Name` is optional, valid UTF-8, at most 256 bytes, and has no control character (CR, LF, NUL,
+  DEL, C0 and C1).
+
+**Email**
+- `To` has at least one address.
+- `To` and `Cc` together hold at most 50 addresses, which is SES's limit and is enough for a
+  notification.
+- `From` and `ReplyTo` are checked as addresses when they are not zero.
+- `Subject` is required, valid UTF-8, at most 512 bytes, and has no control character.
+- `Text` or `HTML` is required. Each is valid UTF-8, at most 1 MiB, and has no control character
+  except tab, CR and LF.
+
+**Template**
+- `To` matches `^\+[1-9][0-9]{6,14}$`: E.164 with its `+`.
+  - Meta also accepts other forms (spaces, hyphens, a number without `+` that it prefixes with the
+    business's own country code).
+  - We send only the one form that cannot be read as another country.
+- `Name` is required, at most 512 bytes, with no control character (`control character`) and no
+  whitespace (`space`).
+- `Language` is required, at most 32 bytes, with no control character and no whitespace.
+- `Body` holds at most 100 parameters.
+  - Each `Text` is non-empty, valid UTF-8 and at most 4096 bytes.
+  - All parameters have a `Name` or none does.
+  - Names are unique, at most 64 bytes, with no control character and no whitespace.
+- `Buttons` holds at most 10.
+  - Each `Index` is from 0 to 9 and unique.
+  - Each `Text` is non-empty, valid UTF-8, at most 2048 bytes, with no control character.
+- Meta's own rules are not repeated locally: placeholder counts, name characters and the text rules
+  inside parameters. A copy from memory would refuse valid templates, so Meta's refusal comes back
+  as `ErrRejected` with its `metaCode`.
+
+### Sending (both drivers)
+
+1. A context that has already ended gives `ErrCanceled` (`context.Canceled`) or `ErrTimeout`
+   (`DeadlineExceeded`), and nothing is dialed.
+2. `Validate` runs.
+3. The send runs under `context.WithTimeout(ctx, cfg.Timeout)`; the earlier of the two deadlines
+   wins.
+   - When the parent was canceled, the result is `ErrCanceled`.
+   - When either deadline passed, the result is `ErrTimeout`, wrapping the context's error, with the
+     pair `stage`.
+4. **Outcome unknown.** A timeout, a cancellation or a broken connection after the message was
+   handed over, but before the provider answered, is `ErrMaybeSent`, never `ErrTimeout`,
+   `ErrCanceled` or `ErrUnavailable`.
+   - For email, "handed over" means after the final dot of `DATA`: stage `dataEnd`.
+   - For WhatsApp, it means after the request was fully written, as `httptrace`'s `WroteRequest`
+     reports: stage `response`.
+   - A caller that retries `ErrMaybeSent` may send twice, for example a second sign-in code. A
+     distinct code makes the difference testable with `fault.Is`; pairs are not readable from code.
+5. No retries.
+6. Neither driver logs and neither takes a logger. A failure is returned, following the single
+   handling rule; success is the caller's event (`<service>.<useCase>.completed`, with the
+   `Receipt.ID` if it wants).
+
+**What a fault may wrap.** A wrapped cause's text becomes part of the fault's text, so:
+
+- Wrapped: the context's error; `net` dial errors (which name the configured host and port, a
+  setting and not a secret); TLS and x509 errors (which name hosts).
+- Wrapped as the inner error only: the `*url.Error` of `net/http`, because its URL holds the phone
+  number ID.
+- Never wrapped: `*textproto.Error` (an SMTP reply quotes addresses and usernames), `net/mail`
+  errors (they quote their input), `encoding/json` errors, and any remote body. These become
+  numbers (`status`, `enhanced`, `metaCode`) and the closed `reason` words.
+
+### Email driver
+
+**Settings.** `New` fills zero fields with their defaults: Port 587, Security `starttls`, HeloName
+`localhost`, Timeout 30s. It then refuses, with `ErrInvalidConfig`, `setting` and `reason`, and
+never the value:
+
+- `Host` that is empty, or holds a space, `/` or a control character;
+- `Port` outside 1 to 65535;
+- `Security` that is not `starttls`, `tls` or `none`;
+- `none` with a host that is not loopback (reason `needs TLS`), or with a username or password set
+  (reason `auth needs TLS`);
+- a `Username` without a `Password`, or a `Password` without a `Username`;
+- `From` that is not an address: `notify.Address.Validate`, wrapped, with setting `From` or
+  `FromName`;
+- `HeloName` that is not LDH labels;
+- a negative `Timeout`.
+
+**TLS.**
+- `tls` dials TLS directly, on port 465 by custom.
+- `starttls` sends EHLO and requires the `STARTTLS` extension: without it, `ErrTLS` with reason
+  `STARTTLS not offered`, and nothing else is sent. It is never opportunistic. After the upgrade it
+  sends EHLO again (which `net/smtp` does).
+- The TLS configuration has `MinVersion` TLS 1.2 and `ServerName` set to `Host`. `RootCAs` come from
+  the option, or the system's.
+- There is no setting to skip verification, and `New` takes no `*tls.Config`.
+
+**AUTH.** Through the public API, a connection is always TLS by the time AUTH could run:
+`starttls` stops without `STARTTLS`, and `New` refuses `none` with credentials. The check below is
+defence in depth, kept so that a future mode cannot leak.
+- AUTH runs only when a username is set.
+- It runs only on a connection that is TLS at that moment: a `*tls.Conn`, or `TLSConnectionState()`
+  reporting ok. Otherwise `ErrTLS`, reason `auth needs TLS`, and no AUTH line is written. The driver
+  checks this itself, because `smtp.PlainAuth` lets credentials through in clear to `localhost`, and
+  the tests' fake runs on loopback.
+- Mechanisms are `PLAIN` when the server offers it, else `LOGIN` (both are our own `smtp.Auth`, and
+  each refuses a non-TLS `ServerInfo`). With neither offered, the result is `ErrProtocol`, reason
+  `no supported AUTH mechanism`.
+- CRAM-MD5 is never used.
+
+**Transaction.**
+1. `MAIL FROM` gets the message's `From`, or else the configured one.
+2. `RCPT TO` is sent for each of `To` then `Cc`. If any recipient is refused, the whole send fails
+   with `ErrRecipientRefused` and pair `index` (0-based over `To` then `Cc`); the driver sends `RSET`
+   and `QUIT`.
+3. `DATA` writes the message, then `QUIT`. An error from `QUIT` after a `250` to the final dot is
+   ignored: the message was accepted.
+
+**Deadlines and cancellation.** `net/smtp` has no context, so:
+- the dial uses `DialContext`;
+- the connection's deadline is set to the send's deadline before `smtp.NewClient`, which reads the
+  greeting;
+- `context.AfterFunc(ctx, …)` sets a deadline in the past, which wakes any read or write in progress.
+
+A stall at any stage up to `data` ends at the deadline with `ErrTimeout` and that stage. A stall,
+a cancellation or a dropped connection after the final dot is `ErrMaybeSent` with stage `dataEnd`.
+A reply to the final dot (`250`, or a `4xx` or `5xx`) is a definite outcome.
+
+**Stages** (the pair `stage`): `dial`, `greeting`, `ehlo`, `starttls`, `auth`, `mail`, `rcpt`,
+`data`, `dataEnd`, `quit`.
+
+**Replies to faults.** The pairs are `status` (the reply code), `enhanced` (the RFC 3463 code, such
+as `5.1.1`, when the text starts with one matching `^[245]\.[0-9]{1,3}\.[0-9]{1,3}$`) and `stage`.
+The reply's text is never kept.
+
+| Reply | Fault |
+|---|---|
+| `454` at `starttls` | `ErrTLS` |
+| `421`, and any other `4xx` | `ErrUnavailable` |
+| `530`, `534`, `535`, `538` | `ErrUnauthorized` |
+| `5xx` at `rcpt` | `ErrRecipientRefused` |
+| Any other `5xx` | `ErrRejected` |
+| A reply that does not parse, or a code where none fits | `ErrProtocol` |
+| A refused or failed dial | `ErrUnavailable`, wrapping the dial error |
+| A failed handshake, or a certificate that does not verify | `ErrTLS`, wrapping |
+
+**MIME**, built by the driver with the standard library (`mime`, `mime/quotedprintable`,
+`mime/multipart`):
+
+- **Headers**, in this order:
+  - `Date` (`time.RFC1123Z`);
+  - `From`;
+  - `Reply-To` (when set);
+  - `To`;
+  - `Cc` (when set);
+  - `Subject`;
+  - `Message-ID`: `<32 hex characters from crypto/rand@the From domain>`;
+  - `MIME-Version: 1.0`;
+  - `Content-Type`;
+  - `Content-Transfer-Encoding` (single part only).
+- **Names and subject.**
+  - A display name that is ASCII atext with spaces is written as it is.
+  - Other ASCII is written as a quoted string, with `\` and `"` escaped.
+  - Anything non-ASCII is written as RFC 2047 `Q` encoded words (`mime.QEncoding`). The subject
+    follows the same rule.
+- **Folding.** `mime`'s encoder splits encoded words with a space but never folds, so the builder
+  folds:
+  - after each address's comma, and at the spaces between encoded words, at 78 columns when
+    possible;
+  - no header line ever exceeds 998 bytes, which the bounds above guarantee.
+- **Bodies.**
+  - `Text` only: `text/plain; charset=utf-8`.
+  - `HTML` only: `text/html; charset=utf-8`.
+  - Both: `multipart/alternative`, text first, with a random boundary.
+  - Each part is quoted-printable, so every line is at most 76 characters, 7-bit, and needs neither
+    8BITMIME nor SMTPUTF8. Line ends become CRLF.
+  - `net/smtp`'s `Data` writer dot-stuffs, so a body with a line holding a single `.` arrives whole
+    as one message.
+- **Injection.** The only text that reaches a header has already passed validation: no CR or LF
+  anywhere in a name, subject or address. `net/smtp` also refuses CR and LF in `MAIL` and `RCPT`.
+- `Receipt.ID` is the `Message-ID` without its angle brackets.
+
+**Secrets.** `Config` and `Sender` each have a value-receiver `Format`, which covers every verb on
+both the value and the pointer, and `Config` has a `LogValue` that prints the password as
+`[redacted]`. This is the `encryption` fix (`Keyring.Format`).
+- A `String` method on an unexported field's type would not do: `fmt` never calls methods on
+  unexported fields. This was checked with `%v`, `%+v` and `%#v` of a pointer to a struct holding
+  such a field, which printed the raw value.
+- `Format` on `Config` also covers a program that prints its whole configuration struct, since
+  `Config` is an exported field there.
+- `LogValue` covers `slog`'s JSON handler, which would otherwise marshal the struct.
+- The username never appears in a fault.
+
+### WhatsApp driver
+
+Verified on 2026-12-01 against Meta's documentation; the sources are listed below.
+
+**Settings.** `New` fills the defaults: APIVersion `v27.0`, Timeout 15s. It then refuses, with
+`ErrInvalidConfig`, and never the value:
+
+- `Token` that is empty, or holds a character outside visible ASCII `0x21`–`0x7E` (it goes into a
+  header; no space);
+- `PhoneNumberID` that is not 1 to 32 ASCII digits (it goes into a path);
+- `APIVersion` not matching `^v[0-9]{1,3}\.[0-9]{1,2}$`;
+- a negative `Timeout`;
+- a `WithBaseURL` value that is not an absolute `https` URL without user info, query or fragment
+  (`http` is accepted for a loopback host only).
+
+**Request.** `POST {base}/{APIVersion}/{PhoneNumberID}/messages`, with headers
+`Authorization: Bearer <token>` and `Content-Type: application/json`, and this body, written with
+`encoding/json`:
+
+```json
+{"messaging_product":"whatsapp","recipient_type":"individual","to":"+5215512345678","type":"template",
+ "template":{"name":"sign_in_code","language":{"code":"es_MX"},
+  "components":[
+   {"type":"body","parameters":[{"type":"text","text":"482913"}]},
+   {"type":"button","sub_type":"url","index":"0","parameters":[{"type":"text","text":"482913"}]}]}}
+```
+
+- A named parameter adds `"parameter_name":"<name>"`.
+- `components` is left out when there are no parameters. A body component is written only when
+  `Body` is not empty, and there is one button component per `URLButton`, with `index` as a decimal
+  string.
+
+**The HTTP client** belongs to the `Sender`:
+- TLS 1.2 or later, `RootCAs` from the option or the system's;
+- the proxy from the standard variables, as `net/http`'s default transport does;
+- redirects are not followed (`CheckRedirect` returns `http.ErrUseLastResponse`), so a redirect
+  never carries the token to another host. A `3xx` is `ErrProtocol`, reason `redirect`.
+
+**Response.**
+- At most 64 KiB is read (`io.LimitReader`).
+- On `2xx`, `messages[0].id` is required: non-empty, at most 256 bytes, printable ASCII. It becomes
+  `Receipt.ID`. A missing ID, an oversized body or JSON that does not parse is `ErrProtocol` with a
+  `reason`.
+- `contacts` (which echoes the phone number) is never read into anything.
+- A `2xx` means Meta accepted the message, not that it was delivered. Failures after acceptance
+  arrive by webhook and are outside this package.
+- **Stages** (the pair `stage`): `request` (before the request is fully written: connecting, TLS,
+  writing) and `response` (after it). A failure at `request` is `ErrTimeout`, `ErrCanceled`,
+  `ErrUnavailable` or `ErrTLS`. A failure at `response` with no answer is `ErrMaybeSent`. An answer
+  (any status) carries `status` and no `stage`.
+
+**Errors.** Meta's error body is
+`{"error":{"message","type","code","error_data":{"messaging_product","details"},"fbtrace_id"}}`, and
+Meta says to handle errors by `code`, not by HTTP status. The driver reads only `code` and
+`fbtrace_id`; `fbtrace_id` is kept when it is at most 64 bytes of `[A-Za-z0-9_-]`, for Meta's
+support.
+- `message` and `details` are never read, because they can quote parameters.
+- The pairs are `status` (HTTP), `metaCode` and `fbtraceID`.
+- When the body has no parsable `error.code`, the HTTP status decides:
+  - `401` and `403` give `ErrUnauthorized`;
+  - `429` gives `ErrRateLimited`;
+  - `5xx` gives `ErrUnavailable`;
+  - any other `4xx` gives `ErrRejected`.
+
+| `error.code` | Meaning (Meta's error-code page) | Fault |
+|---|---|---|
+| `0`, `190` | Token invalid or expired | `ErrUnauthorized` |
+| `3`, `10`, `200`–`299`, `131005` | Permission missing | `ErrUnauthorized` |
+| `4`, `80007`, `130429`, `131048`, `131056` | App, account, throughput, spam-rate or per-recipient limit | `ErrRateLimited` |
+| `131000`, `131016`, `131057` | Unknown failure, service unavailable, account in maintenance | `ErrUnavailable` |
+| `131021`, `131026` | Recipient is the sender, or the message cannot be delivered to the recipient | `ErrRecipientRefused` |
+| Anything else (`100`, `131008`, `131009`, `132000`, `132001`, `132012`, `132015`, `132016`, `368`, `131031`, `131042`, `133010`, `130472`…) | Parameters, template, account or policy | `ErrRejected` |
+
+**Sources** (read 2026-12-01):
+
+- [Graph API changelog](https://developers.facebook.com/docs/graph-api/changelog): v27.0 released
+  2026-11-04, latest; v26.0 2026-07-29; v25.0 available until 2028-07-29; v21.0, the oldest still
+  available, until 2027-01-21.
+- [Send messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages.md):
+  the example `POST https://graph.facebook.com/v27.0/<PHONE_NUMBER_ID>/messages`, the
+  `Authorization: Bearer` header, and the success shape `messaging_product`, `contacts[{input,
+  wa_id}]`, `messages[{id, message_status}]`. `message_status` appears only for templates. It also
+  covers the `to` formats ("include both the plus sign and country calling code"). The page never
+  names E.164.
+- [Templates overview](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview.md):
+  `type: template`, `template.name`, `language.code`, body components with positional
+  `{"type":"text","text":…}` or named `parameter_name` parameters.
+- [Copy-code authentication templates](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/copy-code-button-authentication-templates.md):
+  the code goes in the body and in a `button` component, `sub_type: url`, `index: "0"`, at most 15
+  characters; the example also uses v27.0.
+- [Cloud API error codes](https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes):
+  - the error object above;
+  - "handle by code";
+  - no HTTP status documented per Cloud API code;
+  - the meanings in the table, read as paraphrases;
+  - `131030` is not on the page, so it is not mapped by name.
+
+## Faults
+
+Module `912`, defined once in `notify/faults.go` and used by both drivers, as the database engines
+share `904`. No pair or text holds an address, a phone number, a name, a subject, a body, a
+parameter, a token, a password, a username, a remote reply or a response body.
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91201` | `ErrInvalidMessage` | `InvalidArgument` | The message is invalid | `field`, `reason` |
+| `91202` | `ErrInvalidConfig` | `InvalidArgument` | Invalid notify setting | `setting`, `reason`; wraps `91201` for `From` |
+| `91203` | `ErrCanceled` | `Canceled` | Sending was canceled | `stage` (when started); wraps the context's error |
+| `91204` | `ErrTimeout` | `DeadlineExceeded` | Sending timed out | `stage`; wraps the context's error |
+| `91205` | `ErrUnavailable` | `Unavailable` | The message service is unavailable | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` (as known); wraps a dial error |
+| `91206` | `ErrRateLimited` | `Unavailable` | The message service is limiting the rate | `status`, `metaCode`, `fbtraceID` |
+| `91207` | `ErrUnauthorized` | `Internal` | The message service refused the credentials | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` |
+| `91208` | `ErrRecipientRefused` | `Internal` | The message service refused a recipient | `index` (email), `status`, `enhanced`, `metaCode`, `fbtraceID` |
+| `91209` | `ErrRejected` | `Internal` | The message service refused the message | `stage`, `status`, `enhanced`, `metaCode`, `fbtraceID` |
+| `91210` | `ErrTLS` | `Internal` | Cannot secure the connection to the message service | `stage`, `reason`; wraps a TLS or x509 error |
+| `91211` | `ErrProtocol` | `Internal` | The message service answered unexpectedly | `stage`, `reason` |
+| `91212` | `ErrMaybeSent` | `Unavailable` | The message may have been sent | `stage` (`dataEnd`, `response`); wraps the context's error or the connection's |
+
+- **Reaching a client.** `91201` and `91203` reach a client as they are (their kinds are
+  expected). `91202` has an expected kind too, but stops startup and never meets a request. The
+  others reach a client as their kind only: `10`/503, `12`/500 or `9`/504.
+- **Worth a retry later:** `91204`, `91205` and `91206`. `91212` is not, unless sending twice is
+  harmless. The rest need a person or a different message.
+- **Translating.** A program that wants a client to know that, for example, "this number has no
+  WhatsApp" translates `91208` into its own expected domain fault (question 2).
+
+## Module layout
+
+```text
+notify/go.mod                    go.g3deon.com/pkgs/notify; requires fault v0.1.0 (no replace)
+notify/doc.go faults.go message.go validate.go
+notify/notifytest/recorder.go    package notifytest (same module)
+notify/email/go.mod              go.g3deon.com/pkgs/notify/email; requires fault v0.1.0, notify v0.1.0
+                                 + replace go.g3deon.com/pkgs/notify => ..
+notify/email/doc.go config.go sender.go mime.go auth.go errors.go
+notify/whatsapp/go.mod           as email's
+notify/whatsapp/doc.go config.go sender.go request.go errors.go
+tests/units/notify/              go.g3deon.com/pkgs/tests/units/notify (core and notifytest)
+tests/units/email/               go.g3deon.com/pkgs/tests/units/email (named by the last path element, as tests/units/postgres)
+tests/units/whatsapp/            go.g3deon.com/pkgs/tests/units/whatsapp
+tests/bench/notify/              go.g3deon.com/pkgs/tests/bench/notify
+```
+
+- The test and bench modules `replace` every sibling they use (`../../../fault`, `../../../notify`,
+  `../../../notify/email`…).
+- Tag order at the handoff:
+  1. `notify/v0.1.0`;
+  2. then in each driver, the `replace` is removed and `notify v0.1.0` stays required;
+  3. then `notify/email/v0.1.0` and `notify/whatsapp/v0.1.0`.
+- No integration module: the in-process SMTP server and `httptest` speak the protocols.
+- No `fx` or OpenTelemetry module in v1: there is nothing to wire beyond `New`, and a program that
+  wants a span around a send writes one in its adapter with `telemetry`.
+
+## Tests
+
+Each module is standard `testing` with fakes, tables `tests`/`tt`/`give*`/`want*` with a `name`, and
+`-race`.
+
+**`tests/units/notify`:**
+- every validation rule at its boundary (the address forms of the Rules, 50/51 recipients, 512/513
+  subject bytes, 1 MiB + 1, E.164 edges, mixed parameters, duplicate button index);
+- each fault's number, kind and message;
+- every refusal's `Error()` and JSON `slog` line free of the value given;
+- the Recorder's order (context, validation, `FailWith`, record), deep copies, receipts,
+  `Reset`, concurrent use;
+- `Example` functions, copied into `doc.go`.
+
+**`tests/units/email`:** an in-process SMTP server on `127.0.0.1` with a certificate made at test
+start (ECDSA, SAN `127.0.0.1` and `localhost`). It offers or withholds `STARTTLS`, implicit TLS and
+`AUTH PLAIN LOGIN`, and is scripted per stage: a reply code, a stall, or a dropped connection. It
+records the envelope, the AUTH lines and the data, and its refusal texts echo the recipient, the
+username and the password, so a leak would show.
+
+Tests:
+- a round trip over STARTTLS and over implicit TLS, the received message parsed with `net/mail` and
+  `mime/multipart` (headers, encodings, QP bodies, folding of a long non-ASCII subject under 998
+  bytes, a name with `"`, a body with `\n.\n` arriving whole);
+- `STARTTLS` not offered: nothing after EHLO, no `AUTH` line, and the password's bytes never on the
+  wire;
+- an untrusted certificate refused;
+- each reply mapped to its fault with `status` and `enhanced`, and with no echoed text in the fault;
+- a stall at greeting, EHLO and RCPT, each ending at the deadline with `ErrTimeout` and its stage;
+- a stall or a drop after the final dot, giving `ErrMaybeSent`;
+- cancellation mid-send;
+- every `Config` refusal;
+- `%v`, `%+v`, `%#v` and `slog` of `Config` and `Sender` without the password.
+
+**`tests/units/whatsapp`:** `httptest.NewTLSServer`, scripted per test.
+
+Tests:
+- the exact request (method, path, headers, JSON body) for positional, named and button parameters;
+- `Receipt.ID` from the response;
+- every row of the error table, the status fallbacks, a `3xx` not followed, a 10 MiB body bounded,
+  2xx bodies that do not parse;
+- a server echoing the token, phone and parameters in `message`/`details` that never reach the
+  fault;
+- a server that reads the whole request and then stalls, giving `ErrMaybeSent` at `response`;
+- a server that stalls before reading it, giving `ErrTimeout` at `request` (a TLS handshake that
+  never completes);
+- cancellation;
+- every `Config` refusal;
+- the redaction of `Config` and `Sender`.
+
+The blind round follows later, as for every package.
+
+## Benchmarks
+
+`tests/bench/notify` measures the package's own API; there are no candidates and no gates, so the
+module has no `TestGates`, and `just bench notify`'s first command runs nothing and passes. Two
+in-process servers live in the module: a minimal SMTP server that accepts everything (STARTTLS, or
+plain on loopback with `Security: none`), and an `httptest.NewTLSServer` that answers Meta's success
+body. Nothing leaves the machine. The bench module's fault, if it needs one, is of module `398`.
+
+Benchmarks:
+- `Email.Validate` and `Template.Validate`, small and at the limits;
+- `Recorder.SendEmail`, serial and parallel;
+- `Sender.SendEmail` to the local server, with `none` (protocol and MIME) and with `starttls` (plus a
+  handshake per send: the number a pool would save), each with a small message and with 64 KiB text
+  and HTML (encoding);
+- `Sender.SendTemplate` to the local server, with 1 and 10 parameters, serial and parallel.
+
+## Left to the builder
+
+- File names inside each module, beyond the layout above.
+- The exact `reason` words of `ErrInvalidConfig`, `ErrTLS` and `ErrProtocol` (a small closed set,
+  documented in `doc.go`).
+- The SMTP fake's shape.
+- Transport tuning beyond the rules (idle connections per host).
+- Whether the MIME builder writes into a `bytes.Buffer` or streams into `Data`.
+
+Every other point above is decided, on the defaults of "Open for the founder".
