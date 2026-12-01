@@ -197,7 +197,7 @@ fixed each finding. No blocker was found at any stage.
 | Task 4 (text, JSON, SQL) | 2 minor: the generic `parse`'s comment gave the wrong reason; the JSON `null` test started from zero | `6034ff3` |
 | Final (whole branch) | 3 minor, all in documents: the design's file list; this handoff's State line and the README sentence | `c4f68d2` |
 | Second final review | 4 minor: the handoff's recipe comments (`just --list` shows only the last line); `TestBlindNoAllocationOnHit`'s post-loop check failed a subtest run alone; the update procedure lacked a step for the data tests; row 20's Candidates column named a decision | the test in `8b2d75f`; the three document findings in `2732abe` |
-| Third final review | 3 minor: the ISO publication dates in `doc.go` and in `TestGenerate_Shape` were not named by the update procedure, and `doc.go`'s had no test; "4 answers disagree" was 3 or 4 by the order of go-money's map; the second review's row named no commit for its document findings | the test in `2e4b651`; the documents in `__D__` |
+| Third final review | 3 minor: the ISO publication dates in `doc.go` and in `TestGenerate_Shape` were not named by the update procedure, and `doc.go`'s had no test; "4 answers disagree" was 3 or 4 by the order of go-money's map; the second review's row named no commit for its document findings | the test in `2e4b651`; the documents in `b801963` |
 
 The final reviewer recomputed the table from the XML with an independent script (257 rows, 257
 `byAlpha` entries), regenerated `table.go` byte for byte, confirmed 0 allocations on every hit path
