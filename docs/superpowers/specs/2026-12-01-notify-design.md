@@ -13,12 +13,13 @@ limited to what that point names.
      the `Data` writer that dot-stuffs, a check for CR and LF in the commands it builds, and the
      `Text` connection a driver can write its own commands to. It adds no module. It has no context,
      no deadlines and no cap on what it reads, and its `Mail` and `Auth` do not suit this driver, so
-     the driver wrote these itself: AUTH PLAIN and LOGIN on `c.Text` (65 lines in `auth.go`, with the
-     bare `MAIL FROM` and the helper both use), the connection's deadline and its cancellation through
-     `context.AfterFunc`, the bounded `QUIT` and `RSET` after a failure (21 lines), the 1 MiB read cap
-     (16 lines), and the MIME builder with its Q encoder (228 lines in `mime.go`). That is 330
-     non-comment lines out of the email driver's 889 in five files (`auth.go` 65, `config.go` 181,
-     `errors.go` 159, `mime.go` 228, `sender.go` 256); `errors.go`, which turns replies and I/O
+     the driver wrote these itself: AUTH PLAIN and LOGIN on `c.Text` (66 lines in `auth.go`, with the
+     bare `MAIL FROM` and the helper both use), a guard that stops `Hello`'s fallback to `HELO` after
+     a refused `EHLO` (50 lines in `hello.go`), the connection's deadline and its cancellation through
+     `context.AfterFunc`, the bounded `QUIT` and `RSET` after a failure, the 1 MiB read cap and its
+     check at every reply, and the MIME builder with its Q encoder (231 lines in `mime.go`). That is
+     about 390 non-comment lines out of the email driver's 978 in six files (`auth.go` 66, `config.go`
+     181, `errors.go` 159, `hello.go` 50, `mime.go` 231, `sender.go` 291); `errors.go`, which turns replies and I/O
      failures into faults, would be needed on any library. WhatsApp's driver is 582 lines in four
      files, on `net/http`. Why not `net/smtp`'s own `Auth` and `Mail`: its `PlainAuth` sends the
      password in clear to `localhost`, where the tests' fake lives; after a refused AUTH it sends `*`
@@ -26,7 +27,7 @@ limited to what that point names.
      `Mail` adds `BODY=8BITMIME` and `SMTPUTF8` whenever the server offers them, which a 7-bit ASCII
      message does not want.
    - (b) `github.com/wneessen/go-mail`. It supports contexts, more AUTH mechanisms (SCRAM, XOAUTH2)
-     and builds MIME itself, which would remove most of those 330 lines (it would still need a
+     and builds MIME itself, which would remove most of those 390 lines (it would still need a
      fault mapping, and its MIME rules would become ours). It is one more module in every program
      that sends mail, with its own dependencies, a release cadence and defaults that we would have to
      test against the rules in this document (no cleartext AUTH, bounded reads, no reply text in an
@@ -124,7 +125,7 @@ Each targets a protocol, not a vendor (architecture design).
 |---|---|---|
 | One `Notifier` with `Send(ctx, Message)`, where `Message` is an interface implemented by `Email` and `Template` | One port, but every driver accepts a type it cannot send, and a type switch fails at run time | Rejected |
 | Two narrow ports, `EmailSender` and `TemplateSender`, each with one method, and one driver module per protocol | A program depends on exactly the channel it uses; a driver cannot be handed the wrong message | **Chosen** |
-| SMTP on `net/smtp`, with our own MIME builder and AUTH PLAIN/LOGIN | No new module; we own deadlines, cancellation, the read cap, bounded `QUIT`/`RSET`, MIME and AUTH (330 of the email driver's 889 non-comment lines, all tested) | **Chosen** (question 1) |
+| SMTP on `net/smtp`, with our own MIME builder and AUTH PLAIN/LOGIN | No new module; we own deadlines, cancellation, the read cap, bounded `QUIT`/`RSET`, MIME and AUTH (about 390 of the email driver's 978 non-comment lines, all tested) | **Chosen** (question 1) |
 | SMTP on `wneessen/go-mail` | Contexts and MIME for free, more AUTH mechanisms; one more module and its rules, to be checked against ours | Kept for question 1 |
 | Vendor HTTP APIs (SES v2, SendGrid, Postmark) | Delivery events and attachments, but one driver per vendor | Rejected: a driver targets a protocol |
 | WhatsApp through a provider (Twilio and others) | A provider's API and pricing between us and Meta | Rejected: the Cloud API is Meta's own and open to any business |
