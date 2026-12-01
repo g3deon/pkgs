@@ -626,6 +626,11 @@ func (s *session) writePlain() {
 // would to make a reader allocate without bound. It stops by itself at 64 MiB, so a client that
 // never limits its reads costs a test that much memory and not the machine; then it stalls.
 func (s *session) floodUntilClosed() {
+	// It starts as a reply would ("250 "), so a reader that took the bytes it had for a whole line
+	// would call it a success.
+	if _, err := s.conn.Write([]byte("250 ")); err != nil {
+		return
+	}
 	chunk := []byte(strings.Repeat("x", 4096))
 	for sent := 0; sent < 64<<20; sent += len(chunk) {
 		if _, err := s.conn.Write(chunk); err != nil {

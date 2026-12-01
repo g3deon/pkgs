@@ -51,13 +51,20 @@ var errReplyTooLong = errors.New("email: server reply too long")
 // cappedConn fails its reads after maxReadPerSend bytes. It wraps the TCP connection and sits under
 // the TLS layer, which wraps it in turn: wrapping the *tls.Conn instead would hide it from net/smtp,
 // which checks for one to know the connection is TLS. A send reads from one goroutine at a time.
+//
+// It remembers that it refused a read, because the refusal alone is not enough: a reader that has a
+// partial line when its next read fails (bufio, under net/textproto) returns the line and drops the
+// error, so a reply cut off at the cap would be taken for a complete one. Every reply read of a send
+// is checked against tripped before the reply is trusted, see Sender.deliver.
 type cappedConn struct {
 	net.Conn
-	read int
+	read    int
+	tripped bool
 }
 
 func (c *cappedConn) Read(p []byte) (int, error) {
 	if c.read >= maxReadPerSend {
+		c.tripped = true
 		return 0, errReplyTooLong
 	}
 	if room := maxReadPerSend - c.read; len(p) > room {
@@ -199,7 +206,8 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	if err != nil {
 		return fail(ctx, p, err)
 	}
-	raw := net.Conn(&cappedConn{Conn: dialed})
+	capped := &cappedConn{Conn: dialed}
+	raw := net.Conn(capped)
 	// The raw connection is the one closed, under a TLS layer too: tls.Conn.Close first writes a
 	// close_notify with a deadline of its own (5 s), which would hold a send whose peer stopped
 	// reading past the context.
@@ -223,14 +231,24 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		conn, p.handshake = secured, false
 	}
 
+	// seen is every reply read's last word: a reply that hit the cap is no reply, whatever the reader
+	// made of the bytes it had, and it is told at the stage it happened (after the final dot, the
+	// outcome stays unknown). It replaces any error, since the cap is what stopped the exchange.
+	seen := func(err error) error {
+		if capped.tripped {
+			return errReplyTooLong
+		}
+		return err
+	}
+
 	p.stage = stageGreeting
 	c, err := smtp.NewClient(conn, s.cfg.Host)
-	if err != nil {
+	if err = seen(err); err != nil {
 		return fail(ctx, p, err)
 	}
 
 	p.stage = stageEHLO
-	if err := c.Hello(s.cfg.HeloName); err != nil {
+	if err := seen(hello(c, conn, s.cfg.HeloName)); err != nil {
 		return fail(ctx, p, err)
 	}
 
@@ -240,7 +258,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 			return fault.New(notify.ErrTLS, "stage", stageStartTLS, "reason", reasonSTARTTLSNotOffered)
 		}
 		p.stage = stageStartTLS
-		if err := c.StartTLS(s.tlsConfig()); err != nil {
+		if err := seen(c.StartTLS(s.tlsConfig())); err != nil {
 			return fail(ctx, startTLSProgress(c, p), err)
 		}
 	}
@@ -251,10 +269,11 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		if err != nil {
 			return err
 		}
-		if usable, err := s.authenticate(c, mech); err != nil {
+		usable, err := s.authenticate(c, mech)
+		if err = seen(err); err != nil {
 			// As after a refused recipient: the fault first, then a QUIT that is only a courtesy.
 			refusal := fail(ctx, p, err)
-			if usable {
+			if usable && !capped.tripped {
 				s.quit(ctx, c, raw, deadline)
 			}
 			return refusal
@@ -262,13 +281,13 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	}
 
 	p.stage = stageMail
-	if err := mailFrom(c, from); err != nil {
+	if err := seen(mailFrom(c, from)); err != nil {
 		return fail(ctx, p, err)
 	}
 	p.stage = stageRcpt
 	for i, addr := range to {
 		p.index = i
-		if err := c.Rcpt(addr); err != nil {
+		if err := seen(c.Rcpt(addr)); err != nil {
 			// The fault is built from the refusal and the context as they are now, before the
 			// cleanup spends any time: a courtesy must not change what the send reports.
 			refusal := fail(ctx, p, err)
@@ -281,7 +300,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 
 	p.stage = stageData
 	w, err := c.Data()
-	if err != nil {
+	if err = seen(err); err != nil {
 		return fail(ctx, p, err)
 	}
 	if _, err := w.Write(data); err != nil {
@@ -295,13 +314,23 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	}
 	// From the final dot on, the outcome is unknown until the server answers.
 	p.stage = stageDataEnd
-	if err := w.Close(); err != nil {
+	if err := seen(w.Close()); err != nil {
 		return fail(ctx, p, err)
 	}
 	// The message was accepted: a failure of QUIT changes nothing, and a server that is slow to
 	// answer it must not hold the success either.
 	s.quit(ctx, c, raw, deadline)
 	return nil
+}
+
+// hello sends EHLO and stops on any answer but 250: net/smtp would send HELO, see heloGuard. The
+// guard is on the client's textproto connection for this exchange only.
+func hello(c *smtp.Client, conn net.Conn, name string) error {
+	text := c.Text
+	c.Text = textproto.NewConn(&heloGuard{Conn: conn})
+	err := c.Hello(name)
+	c.Text = text
+	return err
 }
 
 // startTLSProgress says where a failed STARTTLS stopped. net/smtp upgrades the connection once the

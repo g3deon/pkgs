@@ -47,6 +47,30 @@ func assertNoEcho(t *testing.T, err error, line string) {
 	}
 }
 
+func TestSendEmail_RefusedEHLO_NoHELO(t *testing.T) {
+	t.Parallel()
+
+	// net/smtp answers a refused EHLO with HELO on the same connection; a submission server speaks
+	// ESMTP, so the send stops at the refusal and says what it was.
+	f := newFakeSMTP(t, fakeOptions{reply: map[string]int{stageEHLO: 421}})
+	sender := newTestSender(t, testConfig(f), trusting())
+
+	_, err := sender.SendEmail(context.Background(), textEmail())
+	if !fault.Is(err, notify.ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	_, group := logged(t, err)
+	if group["stage"] != "ehlo" || group["status"] != float64(421) || group["enhanced"] != "4.1.1" {
+		t.Errorf("pairs = %v, want stage ehlo, status 421, enhanced 4.1.1", group)
+	}
+	f.waitIdle(t)
+	for _, c := range f.commandsSeen() {
+		if strings.HasPrefix(c, "HELO") {
+			t.Errorf("command %q after a refused EHLO", c)
+		}
+	}
+}
+
 func TestSendEmail_NoStartTLS_NothingAfterEHLO(t *testing.T) {
 	t.Parallel()
 
