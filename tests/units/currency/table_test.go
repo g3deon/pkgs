@@ -2,6 +2,7 @@ package currency_test
 
 import (
 	"encoding/xml"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -190,6 +191,24 @@ func TestTable_PublicationDates(t *testing.T) {
 		}
 		if !strings.Contains(header, "(published "+published+")") {
 			t.Errorf("table.go's first line %q does not hold %s's date %q", header, name, published)
+		}
+	}
+
+	// doc.go states both dates in prose, where nothing generates them: read it as one line of words,
+	// so a change of wrapping does not matter.
+	doc, err := os.ReadFile("../../../currency/doc.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := strings.Fields(strings.ReplaceAll(string(doc), "//", " "))
+	text := strings.Join(words, " ")
+	for _, tt := range []struct{ name, file, want string }{
+		{"list one", listOneFile, "list one (current, published %s)"},
+		{"list three", listThreeFile, "list three (published %s)"},
+	} {
+		want := fmt.Sprintf(tt.want, readList(t, tt.file).Published)
+		if !strings.Contains(text, want) {
+			t.Errorf("doc.go does not say %q for %s", want, tt.name)
 		}
 	}
 }
