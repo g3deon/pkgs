@@ -146,12 +146,12 @@ func TestJSON(t *testing.T) {
 
 	t.Run("null leaves the field as it was", func(t *testing.T) {
 		t.Parallel()
-		var got body
+		got := body{C: currency.USD}
 		if err := json.Unmarshal([]byte(`{"currency":null}`), &got); err != nil {
 			t.Fatalf("Unmarshal error = %v, want nil (the caller refuses zero)", err)
 		}
-		if got.C != 0 {
-			t.Errorf("C = %v, want the zero Currency", got.C)
+		if got.C != currency.USD {
+			t.Errorf("C = %v, want USD, the value it had", got.C)
 		}
 	})
 

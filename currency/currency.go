@@ -25,8 +25,9 @@ type info struct {
 // the error never holds the text given.
 func Parse(code string) (Currency, error) { return parse(code) }
 
-// parse is Parse over a string or bytes, so UnmarshalText reads its bytes without building a string:
-// a conversion that reaches a fault's pair would allocate on every call, hits included.
+// parse is Parse over a string or bytes, so UnmarshalText reads its bytes in place. Converting them
+// with string(b) would also be allocation-free on a hit, but it would copy a long refused input (a
+// 1 MiB body field, say) to the heap before the length check could refuse it.
 func parse[T ~string | ~[]byte](code T) (Currency, error) {
 	if len(code) == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Empty")

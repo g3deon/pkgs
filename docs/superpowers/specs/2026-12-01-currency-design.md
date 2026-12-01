@@ -132,7 +132,8 @@ func (c *Currency) Scan(src any) error          // int64, or []byte/string of 1-
 - **JSON reads only a string.** A JSON number (`{"currency":214}`) is a `*json.UnmarshalTypeError`
   (verified). `httpserver/decode.go` answers it as `400 90102` with
   `Fields{"currency": "Wrong type"}`. JSON `null` does not call `UnmarshalText` and leaves the field
-  zero (verified), so the domain refuses the zero value, as it refuses a missing field. A string
+  unchanged (verified), so a field of a new struct stays zero and the domain refuses the zero value,
+  as it refuses a missing field. A string
   that does not parse returns `90301` unwrapped (verified for `snowflake`). `decode.go` returns a
   fault as it is before it looks for a type error. A zero field marshaled without `omitzero` fails
   with an error that `errors.Is` finds through json's wrapper; with `omitzero` it is left out (both
