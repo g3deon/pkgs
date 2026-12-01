@@ -74,20 +74,21 @@ func validateAddress(a Address, prefix string) error {
 // the struct's fields, except that the recipient counts come before any address and an address's
 // Email comes before its Name. Every implementation calls it before any I/O.
 func (e Email) Validate() error {
-	if e.From != (Address{}) {
-		if err := validateAddress(e.From, "From."); err != nil {
-			return err
-		}
-	}
+	// The counts (at least one To included) come before every address, From too, so a huge list
+	// costs one comparison, not a scan.
 	if len(e.To) == 0 {
 		return invalid("To", reasonRequired)
 	}
-	// The counts come before the addresses, so a huge list costs one comparison, not a scan.
 	if len(e.To) > maxRecipients {
 		return invalid("To", reasonTooMany)
 	}
 	if len(e.To)+len(e.Cc) > maxRecipients {
 		return invalid("Cc", reasonTooMany)
+	}
+	if e.From != (Address{}) {
+		if err := validateAddress(e.From, "From."); err != nil {
+			return err
+		}
 	}
 	if err := validateAddresses(e.To, "To"); err != nil {
 		return err

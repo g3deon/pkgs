@@ -171,6 +171,16 @@ func TestEmail_Validate(t *testing.T) {
 		{name: "bad From", change: func(e *notify.Email) { e.From = notify.Address{Name: "G3deon", Email: "nope"} }, wantField: "From.Email", wantReason: "not an address"},
 		{name: "From with only a name", change: func(e *notify.Email) { e.From = notify.Address{Name: "G3deon"} }, wantField: "From.Email", wantReason: "required"},
 		{name: "bad From name", change: func(e *notify.Email) { e.From = notify.Address{Name: "G\r\n", Email: "a@b.co"} }, wantField: "From.Name", wantReason: "control character"},
+		// The recipient counts come before every address, From included.
+		{name: "no To before a bad From", change: func(e *notify.Email) {
+			e.To, e.From = nil, notify.Address{Email: "nope"}
+		}, wantField: "To", wantReason: "required"},
+		{name: "51 in To before a bad From", change: func(e *notify.Email) {
+			e.To, e.From = addrs(51), notify.Address{Email: "nope"}
+		}, wantField: "To", wantReason: "too many"},
+		{name: "51 over To and Cc before a bad From", change: func(e *notify.Email) {
+			e.To, e.Cc, e.From = addrs(30), addrs(21), notify.Address{Email: "nope"}
+		}, wantField: "Cc", wantReason: "too many"},
 		{name: "bad ReplyTo", change: func(e *notify.Email) { e.ReplyTo = notify.Address{Email: "a@b.co, c@d.co"} }, wantField: "ReplyTo.Email", wantReason: "not an address"},
 
 		{name: "no subject", change: func(e *notify.Email) { e.Subject = "" }, wantField: "Subject", wantReason: "required"},
