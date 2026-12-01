@@ -36,6 +36,10 @@ func TestClose_CallInFlight(t *testing.T) {
 		// Not parallel: the goroutine count below is the process's.
 		t.Run(tt.name, func(t *testing.T) {
 			srv := startFakeServer(t, "$-1\r\n")
+			// Taken after the fake server's accept loop starts (it lives until cleanup) and before the
+			// store opens: the server's connection goroutine, which ends with Close, is not in it, so the
+			// count after Close can only reach it if the store leaves nothing behind.
+			before := runtime.NumGoroutine()
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			store, err := redis.Open(ctx, redis.Config{URL: srv.url()}, discard())
@@ -44,7 +48,6 @@ func TestClose_CallInFlight(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = store.Close() }) // so a failed run does not leave the fake server waiting
 			srv.silence()
-			before := runtime.NumGoroutine()
 			done := make(chan error, 1)
 			go func() { done <- tt.give(ctx, store) }()
 			// Close only once the command is on the server, so the call is in flight and the check made
@@ -71,8 +74,8 @@ func TestClose_CallInFlight(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatalf("%s() still waiting 10s after Close", tt.name)
 			}
-			// The server's connection goroutines are the test's own and end with its cleanup; the store's
-			// must end with Close. Allow the fake server's and the runtime's, not a leak per call.
+			// The store opened one connection to the fake server, whose goroutine ends once Close shuts
+			// it; the store's own must end with Close too, so the count is back to where it was.
 			waitFor(t, "the store's goroutines to end", func() bool {
 				return runtime.NumGoroutine() <= before
 			})

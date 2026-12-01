@@ -18,7 +18,11 @@ import (
 // leave a counter that never expires. PTTL -1 means "no expiry": the script gives a TTL to a counter
 // that lacks one and never extends one that has it, so a window is fixed from its first increment.
 // PEXPIRE's NX option would say the same but fails on Redis 6, after INCR has already run.
-const incrScript = `local n = redis.call('INCR', KEYS[1])
+// replicate_commands comes first because on Redis 5.0 to 6.2 with lua-replicate-commands no, PTTL
+// (a "random" command) makes the PEXPIRE after it a refused write, again after INCR has run; it is a
+// no-op on Redis 7.0 or later and on Valkey.
+const incrScript = `redis.replicate_commands()
+local n = redis.call('INCR', KEYS[1])
 if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return n`
 

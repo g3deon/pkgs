@@ -120,6 +120,37 @@ func TestIncrement_NeverExtendsTTL(t *testing.T) {
 	})
 }
 
+// Redis 5.0 to 6.2 can replicate a script verbatim (lua-replicate-commands no): PTTL is then a
+// non-deterministic command and a write after it is refused, which would leave INCR done with no expiry.
+// The setting does not exist on 7.0 or later, so the test skips where CONFIG SET refuses it.
+func TestIncrement_VerbatimScriptReplication_StillGetsTTL(t *testing.T) {
+	eachServer(t, func(t *testing.T, srv server) {
+		store, raw, ctx, key := open(t, srv.url), rawClient(t, srv.url), callCtx(t), prefix(t)+"counter"
+		const setting = "lua-replicate-commands"
+		old, err := raw.Do(ctx, raw.B().Arbitrary("CONFIG", "GET", setting).Build()).AsStrMap()
+		if err != nil || old[setting] == "" {
+			t.Skipf("skipped: the server has no %s setting (%v)", setting, err)
+		}
+		if err := raw.Do(ctx, raw.B().Arbitrary("CONFIG", "SET", setting, "no").Build()).Error(); err != nil {
+			t.Skipf("skipped: the server refuses CONFIG SET %s no: %v", setting, err)
+		}
+		t.Cleanup(func() {
+			if err := raw.Do(context.Background(), raw.B().Arbitrary("CONFIG", "SET", setting, old[setting]).Build()).Error(); err != nil {
+				t.Errorf("restoring %s to %q: %v", setting, old[setting], err)
+			}
+		})
+
+		n, err := store.Increment(ctx, key, time.Minute)
+
+		if err != nil || n != 1 {
+			t.Fatalf("Increment() = %d, %v, want 1, nil", n, err)
+		}
+		if got := pttl(t, raw, key); got <= 0 || got > 60_000 {
+			t.Errorf("PTTL = %d ms, want in (0, 60000]: a counter is never left immortal", got)
+		}
+	})
+}
+
 func TestIncrement_AfterScriptFlush(t *testing.T) {
 	eachServer(t, func(t *testing.T, srv server) {
 		store, raw, ctx, key := open(t, srv.url), rawClient(t, srv.url), callCtx(t), prefix(t)+"counter"

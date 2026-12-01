@@ -79,6 +79,7 @@ store never fills with values nobody removes. Faults are module **910**. Written
 The script, verbatim:
 
 ```lua
+redis.replicate_commands()
 local n = redis.call('INCR', KEYS[1])
 if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return n
@@ -86,6 +87,7 @@ return n
 
 Changed after the final review (2026-12-01): `PTTL` check instead of `PEXPIRE NX`, so Redis 6 cannot leave a counter without expiry.
 (`PEXPIRE ... NX` is a wrong-arity error on Redis 6.x, raised after `INCR` has run and not rolled back.)
+Changed after the second final review (2026-12-01): the script starts with `redis.replicate_commands()`, because on Redis 5.0 to 6.2 with `lua-replicate-commands no` a write after `PTTL` (a `random` command) is refused after `INCR` has run; on Redis 7.0 or later and on Valkey it is a no-op that returns true. Its Increment benchmark rows predate both script changes.
 
 Probed on 2026-12-01 against `redis:8.12.0-alpine` (8.12.0) and `valkey/valkey:9.2.1-alpine` (9.2.1);
 the two servers gave identical results:
@@ -194,13 +196,14 @@ a key, a value, the URL, the user name or the password.
 | `91003` | `ErrClosed` | `FailedPrecondition` | The key-value store is closed | `op` |
 | `91004` | `ErrCanceled` | `Canceled` | The key-value store call was canceled | `op`; wraps the context's error |
 | `91005` | `ErrTimeout` | `DeadlineExceeded` | The key-value store did not answer in time | `op`; wraps the context's error |
-| `91006` | `ErrUnavailable` | `Unavailable` | The key-value store is unavailable | `op`; `host` (only with `op=open`); either `reply` (the first word of the server's error, without its cause), or the client's network error as the cause |
-| `91007` | `ErrCommand` | `Internal` | A key-value store command failed | `op`, `reply` (the first word of the server's error: `WRONGTYPE`, `NOPERM`, `ERR`…); no cause |
+| `91006` | `ErrUnavailable` | `Unavailable` | The key-value store is unavailable | `op`; `host` (only with `op=open`); either `reply` (a server error code from a closed list, `ERR` for any other; never the error's text), or the client's network error as the cause |
+| `91007` | `ErrCommand` | `Internal` | A key-value store command failed | `op`, `reply` (a server error code from the closed list: `WRONGTYPE`, `NOPERM`, `ERR`…; `ERR` for any other); no cause |
 | `91008` | `ErrInvalidConfig` | `InvalidArgument` | Invalid key-value store setting | `setting` (`URL`), `reason`: `Empty`, `Invalid URL`; no cause |
 
 - **`op`** is one of `get`, `set`, `setIfAbsent`, `increment`, `delete`, `open`.
-- **A server's error text never becomes a cause** (`reply` keeps only its first word). Some server
-  errors repeat a command's arguments, and so a key: `unknown command ... with args beginning with`.
+- **A server's error text never becomes a cause** (`reply` is a code from a closed list, and `ERR` for
+  a reply whose first word is not on it). Some server errors repeat a command's arguments, and so a
+  key: `unknown command ... with args beginning with`.
 - **A network error is kept as the cause.** Its text names the address, never the password; the tests
   check this.
 - **What reaches a client.** `91001` may come from a client's input (an idempotency key too long). A
@@ -445,8 +448,8 @@ These go into `docs/superpowers/handoff/kvstore.md`. None of them is made on thi
 ### 910 kvstore
 
 Pairs never hold a key, a value, the URL, a user name or a password. `op` is one of `get`, `set`,
-`setIfAbsent`, `increment`, `delete`, `open`; `reply` is only the first word of a server's error (its
-text can repeat a command's arguments).
+`setIfAbsent`, `increment`, `delete`, `open`; `reply` is only an error code from a closed list, and `ERR`
+for any other (a reply's text can repeat a command's arguments).
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|

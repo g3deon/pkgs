@@ -17,7 +17,8 @@ import (
 
 // Script is the design's counter script, verbatim: the adapters hand it to their client's script
 // helper, which sends EVALSHA and falls back to EVAL.
-const Script = `local n = redis.call('INCR', KEYS[1])
+const Script = `redis.replicate_commands()
+local n = redis.call('INCR', KEYS[1])
 if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return n`
 

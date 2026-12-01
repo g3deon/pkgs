@@ -63,10 +63,11 @@
 //	91004 ErrCanceled         Canceled             pair op; wraps the context's error
 //	91005 ErrTimeout          DeadlineExceeded     pair op; wraps the context's error
 //	91006 ErrUnavailable      Unavailable          pair op; host (only with op "open"); either reply
-//	                                               (the first word of the server's error) or the
+//	                                               (a server error code from the closed list the
+//	                                               driver documents, ERR for any other) or the
 //	                                               client's network error as the cause
-//	91007 ErrCommand          Internal             pairs op, reply (the first word of a server's
-//	                                               error); no cause
+//	91007 ErrCommand          Internal             pairs op, reply (a server error code from that
+//	                                               list, ERR for any other); no cause
 //	91008 ErrInvalidConfig    InvalidArgument      pair setting ("URL"), reason: "Empty",
 //	                                               "Invalid URL"; no cause
 //

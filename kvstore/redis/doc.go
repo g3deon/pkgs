@@ -1,8 +1,8 @@
 // Package redis is the kvstore.Store driver for Redis and Valkey. It targets the protocol (RESP), not
 // a vendor: it is tested against Redis 8.12.0 and Valkey 9.2.1, and its test suite was run once on Redis
 // 6.2.24. It needs the commands it sends, SET with PX and NX (Redis 2.6.12) and Lua scripting with
-// EVALSHA (2.6.0); servers older than 5.0 were not run. It talks to one server
-// through github.com/valkey-io/valkey-go v1.0.80, which a benchmark chose over rueidis and go-redis
+// EVALSHA (2.6.0); servers older than 6.2 were not run. It talks to one server through
+// github.com/valkey-io/valkey-go v1.0.80, which a benchmark chose over rueidis and go-redis
 // (docs/superpowers/specs/2026-12-01-kvstore-design.md, "Results"). Cluster and Sentinel are not
 // supported: the client is set to talk to the one server the URL names (ForceSingleClient), so Open
 // never asks it for a cluster's slots, and a URL that names a cluster node is still one server.
@@ -35,8 +35,8 @@
 // client's parser, connects and sends PING with ctx, and returns *Store after logging one line,
 // "kvstore.opened" at info level, with the attributes host (the URL's host and port) and database (the
 // database number). Nothing else is logged: no call logs, because the edge logs a failure once. When
-// ctx has ended when Open is called, it returns at once and makes no connection; when ctx ends before the
-// connection is made, Open returns at once, and the connection that arrives later is closed.
+// ctx has ended when Open is called, it returns at once and makes no connection; when ctx ends before
+// the connection is made, Open returns at once, and the connection that arrives later is closed.
 //
 // # Commands
 //
@@ -48,8 +48,12 @@
 //
 // A TTL is rounded up to whole milliseconds, as in memory. The script is one step on the server, so a
 // crash or a lost connection cannot leave a counter without an expiry; it gives a TTL to a counter
-// that has none (one another tool wrote) and never extends one that has it:
+// that has none (one another tool wrote) and never extends one that has it. It starts with
+// redis.replicate_commands() because, on Redis 5.0 to 6.2 with lua-replicate-commands no, PTTL makes
+// the PEXPIRE after it a refused write, after INCR has run; on Redis 7.0 or later and on Valkey the
+// call changes nothing:
 //
+//	redis.replicate_commands()
 //	local n = redis.call('INCR', KEYS[1])
 //	if redis.call('PTTL', KEYS[1]) == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 //	return n
@@ -64,8 +68,9 @@
 // code, as the pair reply, and only when the code is on the list below. A failure is classified in this
 // order:
 //
-//  1. The context has ended: 91004 ErrCanceled (wraps context.Canceled) or 91005 ErrTimeout (wraps
-//     context.DeadlineExceeded), pair op.
+//  1. The context has ended, or the client reports that the call ran out of its context's time (its
+//     connection deadline can fire an instant before the context's own timer): 91004 ErrCanceled (wraps
+//     context.Canceled) or 91005 ErrTimeout (wraps context.DeadlineExceeded), pair op.
 //  2. The store is closed: 91003 ErrClosed, pair op.
 //  3. The server refused an Increment because the value is not an integer or would overflow:
 //     91002 ErrNotCounter, pairs op ("increment") and reason ("Not an integer" or "Overflow"). The
@@ -76,17 +81,17 @@
 //     names the address and never the password.
 //  5. Any other server reply (WRONGTYPE, NOPERM, ERR...): 91007 ErrCommand, pairs op and reply (the
 //     reply's code); no cause.
-//  6. Anything else from the client (a reply it cannot parse, a timeout of its own): 91006
-//     ErrUnavailable with op only and no cause, because its text is the client's and is not known to
-//     be free of arguments.
+//  6. Anything else from the client (a reply it cannot parse): 91006 ErrUnavailable with op only and
+//     no cause, because its text is the client's and is not known to be free of arguments.
 //
 // The pair reply is always one of these server error codes, and ERR for anything else: ERR, WRONGTYPE,
 // NOPERM, NOSCRIPT, EXECABORT, BUSYKEY, MISCONF, NOREPLICAS, NOTBUSY, UNBLOCKED, UNKILLABLE, NOGROUP,
 // BUSYGROUP, NOPROTO, CROSSSLOT, MOVED, ASK (all 91007) and, the codes of 91006, OOM, LOADING, BUSY,
-// MASTERDOWN, READONLY, TRYAGAIN, CLUSTERDOWN, NOAUTH and WRONGPASS. The list is closed because after its code a reply is
-// free text that may repeat the command's arguments, and the client removes the code ERR itself: an
-// ERR reply (a command the user may not run inside a script, a syntax error) is reported as ERR, never
-// by the first word of its text. A reply with a code that is not on the list is ERR as well.
+// MASTERDOWN, READONLY, TRYAGAIN, CLUSTERDOWN, NOAUTH and WRONGPASS. The list is closed because after
+// its code a reply is free text that may repeat the command's arguments, and the client removes the
+// code ERR itself: an ERR reply (a command the user may not run inside a script, a syntax error) is
+// reported as ERR, never by the first word of its text. A reply with a code that is not on the list is
+// ERR as well.
 //
 // Before anything is sent, the arguments, the closed store and the context are checked, in that
 // order, as in memory; those refusals are 91001 ErrInvalidArgument (pairs op and reason: "Empty key",
