@@ -82,7 +82,8 @@
 // code), "enhanced" (the RFC 3463 code at the start of the reply, such as 5.1.1, when there is one),
 // and for a refused recipient, and only then, "index" (0-based over To and then Cc). A cause is wrapped
 // only when it is the context's error, a network error (which names the configured host and port),
-// or a TLS alert or record error, whose text is fixed. A certificate error is never wrapped: x509's
+// a hang-up (io.EOF or io.ErrUnexpectedEOF), or a TLS alert, record-header or ECH-rejection error,
+// whose text is fixed. A certificate error is never wrapped: x509's
 // errors quote the names inside the certificate, which whoever presents it chose, a line end
 // included. It becomes a closed reason.
 //

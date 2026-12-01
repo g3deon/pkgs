@@ -85,7 +85,7 @@
 //     and the fault says reason "connection broken".
 //
 // What a fault wraps is a closed list: the context's errors, a failed dial, a TLS alert, a TLS record
-// header error, a system error number and the end of a stream. Anything else net/http reports (its
+// header error, a system error number, the end of a stream and http.ErrSchemeMismatch. Anything else net/http reports (its
 // text can quote what the server wrote) is dropped, and the fault says reason "connection broken" or
 // "connection failed" instead. A certificate error is never wrapped, nor is an error around one: an
 // x509 error quotes the certificate's DNS names and its authority's name, text, newlines included,

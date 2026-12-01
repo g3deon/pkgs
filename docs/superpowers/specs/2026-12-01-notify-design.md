@@ -256,11 +256,12 @@ func New(cfg Config, opts ...Option) (*Sender, error)
 
 // Sender is safe for concurrent use; each send opens its own connection. It is a notify.EmailSender,
 // asserted at compile time.
-type Sender struct{ /* the settings after defaults, the TLS roots */ }
+type Sender struct{ /* the settings after defaults but the credentials, the TLS roots, a func that returns the credentials */ }
 
 // Format prints the settings after defaults as keyed fields (host, port, security, username,
 // password, from, heloName, timeout), in the shape of the WhatsApp Sender's, with the username and
 // the password always "[redacted]", set or not, so the text does not tell whether it has credentials.
+// The credentials are in a closure, as the WhatsApp token is, so no verb and no position prints them.
 func (s Sender) Format(f fmt.State, verb rune)
 
 func (s *Sender) SendEmail(ctx context.Context, msg notify.Email) (notify.Receipt, error)
@@ -385,21 +386,29 @@ The value is never in the fault.
    handling rule; success is the caller's event (`<service>.<useCase>.completed`, with the
    `Receipt.ID` if it wants).
 
-**What a fault may wrap.** A wrapped cause's text becomes part of the fault's text, so:
+**What a fault may wrap.** A wrapped cause's text becomes part of the fault's text, so each driver
+wraps a closed list, by type and never by text. This is exactly what the code wraps:
 
-- Wrapped: the context's error; `net` dial errors (which name the configured host and port, a
-  setting and not a secret); a TLS alert and a `tls.RecordHeaderError` (fixed text).
-- Wrapped as the inner error only: the `*url.Error` of `net/http`, because its URL holds the phone
-  number ID.
-- Never wrapped: any certificate error: an `x509` error (`HostnameError` and `UnknownAuthorityError`
-  quote the certificate's DNS names and its authority's name, arbitrary text with newlines chosen by
-  whoever presents the certificate: an on-path attacker, a corporate proxy), a
-  `*tls.CertificateVerificationError`, and a `*url.Error` or `*net.OpError` that holds one. A
+- Email wraps: the context's errors; any `net.Error` (a dial error, and the read and write
+  `*net.OpError`s of an open connection: their text names only the configured host and port and the
+  local address, a setting and not a secret); `io.EOF` and `io.ErrUnexpectedEOF` (a hang-up); and the
+  errors of `crypto/tls` that have a fixed text: an alert, a `tls.RecordHeaderError` and a
+  `*tls.ECHRejectionError`. Where each lands depends on the failure (the table below).
+- WhatsApp wraps: the context's errors; the dial `*net.OpError` and the `*net.OpError` of a `remote
+  error` (a server's alert), each itself and never the error around it; a `tls.RecordHeaderError`;
+  `syscall.Errno`; `io.EOF` and `io.ErrUnexpectedEOF`; and `http.ErrSchemeMismatch`.
+- Never wrapped, by either: any certificate error: an `x509` error (`HostnameError` and
+  `UnknownAuthorityError` quote the certificate's DNS names and its authority's name, arbitrary text
+  with newlines chosen by whoever presents the certificate: an on-path attacker, a corporate proxy),
+  a `*tls.CertificateVerificationError`, and a `*url.Error` or `*net.OpError` that holds one. A
   certificate failure becomes `ErrTLS` with a closed `reason`: `certificate name mismatch`,
-  `unknown authority` or `certificate invalid`, and nothing is wrapped. Also never wrapped:
-  `*textproto.Error` (an SMTP reply quotes addresses and usernames), `net/mail` errors (they quote
-  their input), `encoding/json` errors, and any remote body. These become numbers (`status`,
-  `enhanced`, `metaCode`) and the closed `reason` words.
+  `unknown authority` or `certificate invalid`, and nothing is wrapped. Also never wrapped: the
+  `*url.Error` of `net/http` (its URL holds the phone number ID; WhatsApp looks inside it and keeps
+  only what is on the list above), `*textproto.Error` (an SMTP reply quotes addresses and
+  usernames), `net/mail` errors (they quote their input), `encoding/json` errors, and any remote
+  body. These become numbers (`status`, `enhanced`, `metaCode`) and the closed `reason` words.
+- The faults of `Config.From` and `FromName` wrap the `notify.ErrInvalidMessage` that says which
+  part of the address failed: a fault of the package's own, which holds no value.
 
 ### Email driver
 
@@ -492,8 +501,8 @@ The reply's text is never kept.
 | A reply that does not parse, or a code where none fits, before the final dot | `ErrProtocol` (`unparsable reply`, `unexpected reply code`) |
 | An unreadable reply, or a code that fits nowhere (a `2xx` other than `250`, a `3xx`), to the final dot | `ErrMaybeSent`: the server said something, but not whether it took the message |
 | A reply of more than 1 MiB without a line end | `ErrProtocol`, reason `reply too long` (`ErrMaybeSent` after the final dot) |
-| A refused or failed dial, or a hang-up before the handshake began or after it completed | `ErrUnavailable`, wrapping the network error |
-| A failed handshake: an alert, a hang-up during it, a `454` | `ErrTLS`, reason `handshake failed` (`STARTTLS refused` for the `454`, which also has `status` and `enhanced`), at stage `tls` or `starttls`, wrapping an alert, a record error or the network error or hang-up that stopped it |
+| A refused or failed dial, a hang-up before the handshake began or after it completed, or a TLS error after it completed (plain text where a record is due, a late alert) | `ErrUnavailable`, wrapping the network error, the hang-up or the TLS error, at the stage it happened and with no `reason` (`ErrMaybeSent` after the final dot) |
+| A failed handshake, while it is under way: an alert, a record that is not TLS, a hang-up during it, a `454` | `ErrTLS`, reason `handshake failed` (`STARTTLS refused` for the `454`, which also has `status` and `enhanced`), at stage `tls` or `starttls`, wrapping an alert, a record error or the network error or hang-up that stopped it |
 | A certificate that does not verify | `ErrTLS`, reason `certificate name mismatch`, `unknown authority` or `certificate invalid`, wrapping nothing |
 
 The closed `reason` words of the email driver: `required`, `invalid character`, `out of range`,
@@ -503,10 +512,15 @@ and `negative` (`ErrInvalidConfig`); `STARTTLS not offered`, `STARTTLS refused`,
 (`ErrTLS`); `no supported AUTH mechanism`, `unexpected AUTH challenge`, `unparsable reply`,
 `unexpected reply code`, `reply too long` and `unexpected failure` (`ErrProtocol`).
 
-Where a hang-up falls decides what it is. The handshake is under way from the `220` to `STARTTLS`
-(or from connecting, in `tls` mode) until it completes. A connection error before that, such as a
-server that drops instead of answering `STARTTLS`, and one after it, at the `EHLO` over TLS, is the
-server being unavailable; one during it is a failed handshake.
+Where a hang-up or a TLS error falls decides what it is. The handshake is under way from the `220`
+to `STARTTLS` (or from connecting, in `tls` mode) until it completes. A connection error before
+that, such as a server that drops instead of answering `STARTTLS`, and one after it, at the `EHLO`
+over TLS, is the server being unavailable; one during it is a failed handshake. The same goes for a
+TLS error: an alert or a record that is not TLS is a failed handshake only while the handshake is
+under way. After it completed, at any stage up to the final dot, the same error (a server that
+writes plain text where a record is due, a late alert) is `ErrUnavailable` at that stage, wrapping
+it (its text is fixed), and after the final dot `ErrMaybeSent`. No `reason` word is needed: every
+TLS error type that `fail` tells apart has a fixed text, so none is closed away.
 
 **MIME**, built by the driver with the standard library (`mime`, `mime/quotedprintable`,
 `mime/multipart`):
@@ -560,14 +574,15 @@ server being unavailable; one during it is a failed handshake.
 `fmt` calls it for, on both the value and the pointer, and `Config` has a `LogValue` and a
 `MarshalJSON` that print the password as `[redacted]`. This is the `encryption` fix
 (`Keyring.Format`).
-- What is not covered, because `fmt` never calls `Format` there: `%p` of a `Config` value and a
-  `Config` held in an unexported field. Both print the secret, and `doc.go` says so. The email
-  `Sender` holds its whole `Config`, password included, in an unexported field, so only its own
-  value-receiver `Format` keeps the password out, and a `Sender` held in an unexported field is out
-  of `fmt`'s reach like a `Config`. Both drivers' `Sender.Format` print keyed fields with the
-  credential always shown as `[redacted]` (the email username too), set or not, so the text does not
-  say whether the program has credentials; `Config` prints a set secret as `[redacted]` and an unset
-  one as nothing.
+- What is not covered for a `Config`, because `fmt` never calls `Format` there: `%p` of a `Config`
+  value and a `Config` held in an unexported field. Both print the secret, and `doc.go` says so.
+  A `Sender` has no such gap: each driver holds its credential in a closure (the email username and
+  password, the WhatsApp token) and the rest of its fields are not secret, so `%p`, a `Sender` in an
+  unexported field and a pointer to one print no credential (a func prints as an address, and the
+  closure is never nil, so a `Sender` without credentials prints the same shape). A test pins it for
+  the email `Sender`. Both drivers' `Sender.Format` print keyed fields with the credential always
+  shown as `[redacted]` (the email username too), set or not, so the text does not say whether the
+  program has credentials; `Config` prints a set secret as `[redacted]` and an unset one as nothing.
 - A `String` method on an unexported field's type would not do: `fmt` never calls methods on
   unexported fields. This was checked with `%v`, `%+v` and `%#v` of a pointer to a struct holding
   such a field, which printed the raw value.
@@ -622,8 +637,9 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
   `TLSHandshakeTimeout`): `net/http` runs them on a context cut loose from the request, so without
   the bound a stalled handshake would keep a goroutine and a socket after `ErrTimeout`. The send's
   context starts first, so it still ends first;
-- what a no-answer fault wraps is a closed list (the context's errors, a dial `*net.OpError`, a TLS
-  alert, a `tls.RecordHeaderError`, `syscall.Errno`, the end of a stream); never a certificate
+- what a no-answer fault wraps is a closed list (the context's errors, a dial `*net.OpError`, the
+  `*net.OpError` of a server's alert, a `tls.RecordHeaderError`, `syscall.Errno`, the end of a stream,
+  `http.ErrSchemeMismatch`); never a certificate
   error, whose text quotes the certificate's names (reason `certificate name mismatch`,
   `unknown authority` or `certificate invalid`, nothing wrapped). Anything else from `net/http`
   can quote what the server wrote, so it is dropped: reason `connection broken` (`ErrMaybeSent`) or
@@ -715,14 +731,14 @@ parameter, a token, a password, a username, a remote reply or a response body.
 | `91202` | `ErrInvalidConfig` | `InvalidArgument` | Invalid notify setting | `setting`, `reason`; the email driver's `From` and `FromName` wrap `91201` |
 | `91203` | `ErrCanceled` | `Canceled` | Sending was canceled | wraps `context.Canceled`; `stage` when the send started (email: the stage it was at; WhatsApp: `request`), none when the context had ended before the call |
 | `91204` | `ErrTimeout` | `DeadlineExceeded` | Sending timed out | `stage` as for `91203`; wraps `context.DeadlineExceeded`. WhatsApp's own timer of the connection (the dial's or the handshake's) has `stage=request` and wraps a known cause (a dial `*net.OpError`) or nothing |
-| `91205` | `ErrUnavailable` | `Unavailable` | The message service is unavailable | email: `stage`; for a `4xx` reply also `status` and `enhanced`; otherwise wraps a network error or a hang-up. WhatsApp: an answer has `status`, `metaCode` and `fbtraceID` (as known) and no `stage`; no answer has `stage=request`, `reason=connection failed` and wraps a dial error, a system error number or the end of a stream, or nothing |
+| `91205` | `ErrUnavailable` | `Unavailable` | The message service is unavailable | email: `stage`; for a `4xx` reply also `status` and `enhanced`; otherwise wraps a network error, a hang-up or, after the handshake completed, a TLS alert or record-header error, with no `reason`. WhatsApp: an answer has `status`, `metaCode` and `fbtraceID` (as known) and no `stage`; no answer has `stage=request`, `reason=connection failed` and wraps a dial error, a system error number or the end of a stream, or nothing |
 | `91206` | `ErrRateLimited` | `Unavailable` | The message service is limiting the rate | WhatsApp only (email never gives it): `status`, `metaCode`, `fbtraceID`, no `stage` |
 | `91207` | `ErrUnauthorized` | `Internal` | The message service refused the credentials | email: `stage`, `status`, `enhanced`. WhatsApp: `status`, `metaCode`, `fbtraceID`, no `stage` |
 | `91208` | `ErrRecipientRefused` | `Internal` | The message service refused a recipient | email: `stage` (`rcpt`), `index`, `status`, `enhanced`. WhatsApp: `status`, `metaCode`, `fbtraceID`, no `stage` and no `index` |
 | `91209` | `ErrRejected` | `Internal` | The message service refused the message | email: `stage`, `status`, `enhanced`. WhatsApp: `status`, `metaCode`, `fbtraceID`, no `stage` |
-| `91210` | `ErrTLS` | `Internal` | Cannot secure the connection to the message service | `stage` (email: `tls`, `starttls` or `auth`; WhatsApp: `request`) and `reason`; email's `454` (`STARTTLS refused`) also has `status` and `enhanced`. Wraps at most a TLS alert, a record-header or ECH error, `http.ErrSchemeMismatch` (WhatsApp) or the network error or hang-up that stopped the handshake (email), never a certificate error |
+| `91210` | `ErrTLS` | `Internal` | Cannot secure the connection to the message service | `stage` (email: `tls`, `starttls` or `auth`; WhatsApp: `request`) and `reason`; email's `454` (`STARTTLS refused`) also has `status` and `enhanced`. During the handshake it wraps at most a TLS alert, a record-header or ECH error, `http.ErrSchemeMismatch` (WhatsApp) or the network error or hang-up that stopped it (email); never a certificate error, and never a TLS error that came after the handshake completed (that is `91205`) |
 | `91211` | `ErrProtocol` | `Internal` | The message service answered unexpectedly | `reason`. Email: `stage`, and `status` and `enhanced` with `unexpected reply code`. WhatsApp: `status` and no `stage`, except `encode`, which has `stage=request` |
-| `91212` | `ErrMaybeSent` | `Unavailable` | The message may have been sent | Email: `stage=dataEnd`, and `status` and `enhanced` when the reply to the final dot fits nowhere; no `reason`. WhatsApp: `stage=response`, and `reason=connection broken` when there is no cause to wrap. Wraps the context's error or the connection's, or nothing |
+| `91212` | `ErrMaybeSent` | `Unavailable` | The message may have been sent | Email: `stage=dataEnd`, and `status` and `enhanced` when the reply to the final dot fits nowhere; no `reason`. WhatsApp: `stage=response`, and `reason=connection broken` when there is no cause to wrap. Wraps the context's error or the connection's (email: a network error, a hang-up or a TLS error, since the handshake can have completed), or nothing |
 
 - **Reaching a client.** `91201` and `91203` reach a client as they are (their kinds are
   expected). `91202` has an expected kind too, but stops startup and never meets a request. The
@@ -791,9 +807,13 @@ Tests:
 - a stall or a drop after the final dot, giving `ErrMaybeSent`;
 - cancellation mid-send;
 - a failed handshake at stage `tls` (implicit TLS) and at `starttls`, each named by the step that ran;
+- a server that completes the handshake and then writes plain text, at the greeting in `tls` mode and
+  at each stage after `STARTTLS` (`ErrUnavailable` there, `ErrMaybeSent` after the final dot, never
+  `ErrTLS`);
 - a server that advertises `8BITMIME` and `SMTPUTF8` receiving a bare `MAIL FROM:<address>`;
 - every `Config` refusal;
-- `%v`, `%+v`, `%#v` and `slog` of `Config` and `Sender` without the password.
+- `%v`, `%+v`, `%#v` and `slog` of `Config` and `Sender` without the password, and a `Sender` with no
+  credential in any position (`%p`, an unexported field, a pointer in one).
 
 **`tests/units/whatsapp`:** `httptest.NewTLSServer`, scripted per test.
 
