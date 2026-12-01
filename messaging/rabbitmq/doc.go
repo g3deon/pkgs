@@ -155,8 +155,9 @@
 // messaging.message.retried (warn: queue, topic, messageID, attempt, delay, error),
 // messaging.message.deadLettered (error: queue, topic, messageID, attempt, reason, error),
 // messaging.message.requeued (debug: queue, topic, messageID), messaging.message.ackFailed (warn: queue,
-// messageID, error), messaging.connection.lost (warn: host, error) and messaging.connection.restored
-// (info: host, downFor).
+// messageID, error), messaging.connection.lost (warn: host, error), messaging.connection.restored
+// (info: host, downFor), messaging.connection.retrying (warn: host, attempt, error) and
+// messaging.subscription.retrying (warn: queue, attempt, error); see Reconnection for the last two.
 //
 // # Reconnection
 //
@@ -167,10 +168,14 @@
 // the failure of the connection as it came, or "closed by the broker (code n)" for a close the broker
 // sent, never the broker's own text), and redials. The wait before each attempt is 100 ms, doubling up
 // to 15 s, each with a jitter of up to 20% either way, so many processes that lost the same broker do not
-// come back together; a refusal that lasts (a changed password) is tried again at that pace and is no
-// log line. Once connected it declares the exchange, opens the publishing channel, declares the topology
-// of every subscription again (so a Publish released by the new connection finds its queues bound) and
-// logs messaging.connection.restored with downFor, how long the broker was down. The consumers come back
+// come back together. The backoff starts over only after a connection lived 15 s: a broker that accepts
+// and drops at once is not redialed every 100 ms. A refusal that lasts (a changed password) is tried again
+// at the slowest pace and, from there, each failed attempt logs messaging.connection.retrying (warn: host,
+// attempt, error; the error is the failure as it came, or "closed by the broker (code n)", never the
+// broker's text), so at most about four lines a minute. Once connected it declares the exchange, opens the
+// publishing channel, declares the topology of every subscription again, every one even if the broker
+// refuses one of them (a queue swapped from outside), and only then lets a Publish through, so it finds its
+// queues bound; then it logs messaging.connection.restored with downFor, how long the broker was down. The consumers come back
 // on their own, each subscription's keeper opening its consumer, so a subscription may still be
 // restoring when the line is written. The supervisor goes on through Close while
 // handlers are running, so a handler's follow-up Publish can still get through, and ends with Close.
@@ -185,7 +190,10 @@
 //     with the same attempt (a redelivery is not an attempt). A handler that returns after that
 //     does nothing with its delivery, neither a move nor an acknowledgement, and the driver logs
 //     messaging.message.ackFailed; a delivery already read from the old channel and not started is skipped
-//     the same way. So a failed handler is never moved while the broker's requeued original is alive.
+//     the same way. So a failed handler is never moved while the broker's requeued original is alive,
+//     except in one window: if the channel closes after that check and before the move, the broker's
+//     requeued original (attempt 1) and the copy in the delay queue (attempt 2) are both live. The
+//     handler may then see the message twice, which deduplicating on the ID absorbs.
 //   - The workers wait for the new consumer, and the mover's channel is opened again on the new
 //     connection when a move needs it.
 //
@@ -202,7 +210,14 @@
 //   - The mover's channel is opened again the next time a move needs it.
 //
 // A restoration the broker refuses (a user without the right to declare) is tried again at the backoff's
-// pace; the subscription is not consuming meanwhile.
+// pace; the subscription is not consuming meanwhile, and from the slowest pace on each failed attempt logs
+// messaging.subscription.retrying (warn: queue, attempt, error). A subscription the broker refuses never
+// holds back another, or a Publish: the topology of the others is declared, and the publishing channel
+// reopened, all the same.
+//
+// A limit: a process that only consumes is not rebound after an exchange is deleted from outside, because
+// its consumers are not canceled and nothing tells it. The bindings come back when it publishes (the 404
+// path), when its connection is lost and redialed, or when it restarts.
 //
 // # Close
 //

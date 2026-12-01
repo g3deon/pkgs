@@ -33,8 +33,14 @@ the task named in brackets.
 4. **Reconnection.** Default: **the driver's own loop, with amqp091-go's built-in `Config.Recovery`
    left off.** v1.17.0 marks `Recovery` "Experimental", and it reopens consumers on its own, so delivery
    tags change under the driver's acks. The loop:
-   - redials with backoff from 100 ms, doubling up to 15 s, with ±20% jitter, until `Close`;
-   - redeclares the exchange and every subscription's topology, then restarts the consumers;
+   - redials with backoff from 100 ms, doubling up to 15 s, with ±20% jitter, until `Close`; the backoff
+     starts over only after a connection lived 15 s, so a broker that accepts and drops at once is not
+     redialed every 100 ms;
+   - redeclares the exchange and every subscription's topology, then restarts the consumers. Every
+     subscription is declared even if the broker refuses one (a queue swapped from outside): a refusal
+     affects only that subscription, its keeper mends it or it stays refused, and the connection is
+     installed, or the publishing channel reopened, after all of them were tried. Only a lost connection
+     fails the step;
    - makes a `Publish` called while disconnected wait for the next connection until its context ends;
    - republishes a `Publish` whose confirm was lost with the connection on the next connection, with the
      same ID, so it may arrive twice;
@@ -45,7 +51,10 @@ the task named in brackets.
    - keeps running while `Close` waits for handlers, so a handler's follow-up `Publish` can still get
      through; `Close` ends it. `connection.restored` is logged when the connection and the publishing
      channel are back; the subscriptions restore on their own right after (each keeper), so one may still
-     be restoring when the line is written.
+     be restoring when the line is written;
+   - limit: a process that only consumes is not rebound after an exchange is deleted from outside, since
+     its consumers are not canceled and nothing tells it. The bindings come back when it publishes (the
+     404 path), reconnects or restarts.
 
    [Task 7]
 5. **Concurrency and prefetch.** Default: **`Concurrency` 8 handlers per subscription, with prefetch
@@ -103,6 +112,11 @@ the task named in brackets.
     which the broker drops a message with no DLX on `q.dlq`. Probed on 4.3.4 (2026-12-01): a quorum
     queue accepts `-1`, and a message rejected with requeue 30 times stays. The cost is that a poison
     message an operator keeps requeueing is never dropped by the broker. [Task 6]
+16. **A refusal that lasts is logged at the backoff cap.** Default: **a failed redial (a changed password,
+    a closed port) logs `messaging.connection.retrying`, and a restoration the broker keeps refusing logs
+    `messaging.subscription.retrying`, each only once the backoff has reached its 15 s cap**, so at most
+    about four lines a minute per cause and an outage is not a flood. The alternative is silence until the
+    connection returns, which hides a broker that never will. [Task 7]
 
 ## Intent
 
@@ -582,7 +596,9 @@ when their channel closes). That is the duplicate idempotency covers.
 
 So when the handler returns and the consumer channel its delivery came from is closed, the worker does
 nothing with it: no move, no ack. It logs `messaging.message.ackFailed`. Moving it would leave two live
-copies, the move and the broker's requeued original.
+copies, the move and the broker's requeued original. One window stays: if the channel closes after that
+check and before the move, the broker's requeued original (attempt 1) and the copy in the delay queue
+(attempt 2) are both live. The handler may see the message twice, which deduplicating on the ID absorbs.
 **Reconnection** is question 4. While disconnected, `Subscribe` waits, like `Publish`, until its context
 ends (`ErrTimeout`/`ErrCanceled` with pair `reason` "waiting for the broker").
 
@@ -613,6 +629,8 @@ header value:
 | `messaging.message.ackFailed` | warn | `queue`, `messageID`, `error` |
 | `messaging.connection.lost` | warn | `host`, `error` (RabbitMQ) |
 | `messaging.connection.restored` | info | `host`, `downFor` (RabbitMQ) |
+| `messaging.connection.retrying` | warn | `host`, `attempt`, `error` (RabbitMQ): a failed redial at the backoff's 15 s cap, so about four a minute at most |
+| `messaging.subscription.retrying` | warn | `queue`, `attempt`, `error` (RabbitMQ): a restoration the broker refused, at the same cap |
 | `messaging.broker.opened` / `messaging.broker.closed` | info | `host`, `exchange` (RabbitMQ) |
 
 `attempt` is the attempt that just ran: a retry is scheduled after attempt n, and a dead letter says how many were made. `delay` is a duration, which `logger` writes as text.

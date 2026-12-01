@@ -23,6 +23,10 @@ type proxy struct {
 	// silent drops the broker's bytes from now on (Stall): the connection stays up and nothing arrives.
 	silent atomic.Bool
 	trip   atomic.Pointer[tripwire]
+	// hangUp closes each connection as it is accepted, without a byte: a broker that is up and refuses
+	// everyone. accepts counts every connection that reached the proxy, whatever became of it.
+	hangUp  atomic.Bool
+	accepts atomic.Int64
 
 	mu     sync.Mutex
 	closed bool // no new connection is accepted or kept
@@ -71,6 +75,13 @@ func (p *proxy) DropOn(marker string, forward bool) {
 	p.trip.Store(&tripwire{marker: []byte(marker), forward: forward})
 }
 
+// HangUp makes the proxy close every connection the moment it is accepted, so a client's TCP connect works and
+// its handshake fails. Accepts counts them.
+func (p *proxy) HangUp() { p.hangUp.Store(true) }
+
+// Accepts is how many connections reached the proxy so far.
+func (p *proxy) Accepts() int64 { return p.accepts.Load() }
+
 // Unstall ends Stall for what is forwarded from now on.
 func (p *proxy) Unstall() { p.silent.Store(false) }
 
@@ -102,6 +113,11 @@ func (p *proxy) accept(target string) {
 		client, err := p.ln.Accept()
 		if err != nil {
 			return // the listener was closed
+		}
+		p.accepts.Add(1)
+		if p.hangUp.Load() {
+			client.Close()
+			continue
 		}
 		server, err := net.DialTimeout("tcp", target, 5*time.Second)
 		if err != nil {

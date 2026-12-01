@@ -327,7 +327,8 @@ func (s *subscription) keep() {
 
 // restore replaces a lost consumer: it waits for a connection (the one it was on is lost, or it is not),
 // declares the topology again, since the queue may be the thing that is gone, and consumes. A refusal by
-// the broker is tried again at the backoff's pace. It reports false when Close began.
+// the broker is tried again at the backoff's pace, and logged from the slowest pace on. It reports false
+// when Close began.
 func (s *subscription) restore(lost consumer, sess *session) bool {
 	b := s.b
 	_ = lost.ch.Close() // after a cancel the channel is open and would leak; a lost one returns at once
@@ -335,7 +336,7 @@ func (s *subscription) restore(lost consumer, sess *session) bool {
 	if sess.conn.IsClosed() {
 		failed = sess
 	}
-	for attempt := 0; ; attempt++ {
+	for refusals := 0; ; {
 		next, err := b.session(b.closingCtx, failed)
 		if err != nil {
 			return false
@@ -353,10 +354,21 @@ func (s *subscription) restore(lost consumer, sess *session) bool {
 			continue
 		}
 		failed = nil
-		if !sleep(b.closingCtx, backoff(attempt)) {
+		s.logRetrying(refusals, err)
+		if !sleep(b.closingCtx, backoff(refusals)) {
 			return false
 		}
+		refusals++
 	}
+}
+
+// logRetrying logs a restoration the broker refused that waited the slowest pace, unless Close began.
+func (s *subscription) logRetrying(refusals int, err error) {
+	if !atCap(refusals) || s.b.closingCtx.Err() != nil {
+		return
+	}
+	s.b.logger.LogAttrs(context.Background(), slog.LevelWarn, "messaging.subscription.retrying",
+		slog.String("queue", s.sub.Queue), slog.Int("attempt", refusals+1), slog.Any("error", retryCause(err)))
 }
 
 // reopen declares the topology and opens a consumer on sess's connection.
@@ -390,7 +402,9 @@ func (s *subscription) handle(d amqp.Delivery) {
 	out := messaging.Process(b.stop, b.cfg.Config, s.sub, msg)
 
 	// A delivery whose channel closed while the handler ran was already requeued by the broker: moving
-	// or acknowledging it now would leave two live copies.
+	// or acknowledging it now would leave two live copies. The check cannot close the window after it: a
+	// channel that closes between this line and the move leaves the requeued original and the copy, which
+	// is the duplicate a consumer that deduplicates on the ID absorbs.
 	if ch, ok := d.Acknowledger.(*amqp.Channel); ok && ch.IsClosed() {
 		s.ackFailed(msg, amqp.ErrClosed)
 		return

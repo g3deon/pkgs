@@ -18,18 +18,40 @@ const (
 	backoffJitter = 0.2
 )
 
-// backoff is the wait before attempt n (0 is the first): 100 ms, doubling up to 15 s, each ±20%.
-func backoff(attempt int) time.Duration {
+// backoffBase is the wait before attempt n (0 is the first) without its jitter: 100 ms, doubling up to 15 s.
+func backoffBase(attempt int) time.Duration {
 	d := backoffMin
 	for range attempt {
 		d *= 2
 		if d >= backoffMax {
-			d = backoffMax
-			break
+			return backoffMax
 		}
 	}
-	return time.Duration(float64(d) * (1 - backoffJitter + 2*backoffJitter*rand.Float64()))
+	return d
 }
+
+// backoff is the wait before attempt n: backoffBase, each ±20%.
+func backoff(attempt int) time.Duration {
+	return time.Duration(float64(backoffBase(attempt)) * (1 - backoffJitter + 2*backoffJitter*rand.Float64()))
+}
+
+// atCap reports whether attempt n waits the slowest pace. A refusal that lasts is logged only from there,
+// so it is a line every 15 s or so and never a flood.
+func atCap(attempt int) bool { return backoffBase(attempt) >= backoffMax }
+
+// retryCause is the error a retrying line carries: a close or refusal the broker sent is told by its code,
+// since its text may name the user; any other failure is told as it came (a network error names an
+// address, never the URL).
+func retryCause(err error) error {
+	var amqpErr *amqp.Error
+	if errors.As(err, &amqpErr) && amqpErr.Server {
+		return fmt.Errorf("closed by the broker (code %d)", amqpErr.Code)
+	}
+	return err
+}
+
+// errLostWhileDeclaring is the failed attempt of a connection that fell again before it was installed.
+var errLostWhileDeclaring = errors.New("connection lost while declaring the topology")
 
 // sleep waits d, and reports false when ctx ended first.
 func sleep(ctx context.Context, d time.Duration) bool {
@@ -47,23 +69,33 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // session, and when the connection is lost it marks the broker down (calls wait), logs the loss, redials
 // with the backoff until it succeeds, and installs the new session. It keeps going while Close waits for
 // handlers, so a handler's follow-up Publish can still get through; Close ends it.
+//
+// The backoff starts over only after a connection lived at least as long as its slowest wait: a broker
+// that accepts and drops at once would otherwise be redialed every 100 ms, with a lost and a restored line
+// each time.
 func (b *Broker) supervise(sess *session) {
 	defer b.loops.Done()
+	connectedAt := time.Now() // of the connection: reopening the publishing channel does not change it
+	attempt := 0
 	for {
 		cur, cause, ok := b.watch(sess)
 		if !ok {
 			return
 		}
 		lostAt := time.Now()
+		if lostAt.Sub(connectedAt) >= backoffMax {
+			attempt = 0
+		}
 		cur.pubWentAway(nil) // whoever waits to tell a refusal from a loss: it was a loss
 		b.down(cur)
 		b.logger.LogAttrs(context.Background(), slog.LevelWarn, "messaging.connection.lost",
 			slog.String("host", b.host), slog.Any("error", cause))
 
-		sess = b.reconnect()
+		sess, attempt = b.reconnect(attempt)
 		if sess == nil {
 			return
 		}
+		connectedAt = time.Now()
 		b.logger.LogAttrs(context.Background(), slog.LevelInfo, "messaging.connection.restored",
 			slog.String("host", b.host), slog.Duration("downFor", time.Since(lostAt)))
 	}
@@ -128,7 +160,10 @@ func (b *Broker) reopenPub(old *session) (*session, error) {
 	return next, nil
 }
 
-// redeclareSubscriptions declares again the topology of every subscription that is running.
+// redeclareSubscriptions declares again the topology of every subscription that is running. It declares
+// every one, never stopping at a subscription the broker refuses (a queue that was swapped from outside):
+// that one is only itself's problem, which its keeper mends or leaves refused, and the others must be bound
+// before a publish is let through. It fails only when the connection itself is lost.
 func (b *Broker) redeclareSubscriptions(conn *amqp.Connection) error {
 	b.mu.Lock()
 	subs := make([]*subscription, 0, len(b.subs))
@@ -139,40 +174,57 @@ func (b *Broker) redeclareSubscriptions(conn *amqp.Connection) error {
 	}
 	b.mu.Unlock()
 	for _, s := range subs {
-		if err := b.declareTopology(conn, s.sub.Queue, s.sub.Topics); err != nil {
+		if err := b.declareTopology(conn, s.sub.Queue, s.sub.Topics); err != nil && conn.IsClosed() {
 			return err
 		}
 	}
 	return nil
 }
 
-// reconnect redials until it has a session installed or Close ended it (nil). The wait before each attempt
-// is the backoff, so a broker that is restarting is not hammered, and a refusal that lasts (a changed
-// password) is retried at the slowest pace and is not a line in the log, which the table does not list.
-func (b *Broker) reconnect() *session {
-	for attempt := 0; ; attempt++ {
+// reconnect redials until it has a session installed or Close ended it (nil). attempt is where the backoff
+// stands, and the one it reached is returned. The wait before each attempt is the backoff, so a broker that
+// is restarting is not hammered; a refusal that lasts (a changed password) is retried at the slowest pace
+// and logged once per attempt from there (messaging.connection.retrying).
+func (b *Broker) reconnect(attempt int) (*session, int) {
+	for ; ; attempt++ {
 		if !sleep(b.supCtx, backoff(attempt)) {
-			return nil
+			return nil, attempt
 		}
 		ctx, cancel := context.WithCancel(b.supCtx)
 		sess, err := b.connect(ctx)
 		cancel() // connect released the socket from ctx: the connection it returned outlives this
 		if err != nil {
+			b.logRetrying(attempt, err)
 			continue
 		}
-		// The queues' topology before the first Publish: a broker that lost its state would accept a message
-		// no queue is bound to, and drop it. A connection that fell again is a failed attempt; a refusal by
-		// the broker is left to the keepers, which retry it, so the publishers are not held for it.
-		if err := b.redeclareSubscriptions(sess.conn); err != nil && sess.conn.IsClosed() {
+		// Close ends a connection that is dialed and not yet installed, however long it takes to declare.
+		stop := context.AfterFunc(b.supCtx, func() { _ = sess.conn.Close() })
+		// Every queue's topology before the first Publish: a broker that lost its state would accept a message
+		// no queue is bound to, and drop it. A refusal by the broker is left to the keepers, which retry it, so
+		// the publishers are not held for it; a connection that fell again is a failed attempt.
+		if err := b.redeclareSubscriptions(sess.conn); err != nil {
+			stop()
 			_ = sess.conn.Close()
+			b.logRetrying(attempt, errLostWhileDeclaring)
 			continue
 		}
-		if !b.install(sess) {
+		installed := b.install(sess)
+		stop()
+		if !installed {
 			_ = sess.conn.Close()
-			return nil
+			return nil, attempt
 		}
-		return sess
+		return sess, attempt + 1
 	}
+}
+
+// logRetrying logs a failed redial that waited the slowest pace, unless Close ended the supervisor.
+func (b *Broker) logRetrying(attempt int, err error) {
+	if !atCap(attempt) || b.supCtx.Err() != nil {
+		return
+	}
+	b.logger.LogAttrs(context.Background(), slog.LevelWarn, "messaging.connection.retrying",
+		slog.String("host", b.host), slog.Int("attempt", attempt+1), slog.Any("error", retryCause(err)))
 }
 
 // lostCause is the error the lost line carries: a close the broker sent is told by its code, since the

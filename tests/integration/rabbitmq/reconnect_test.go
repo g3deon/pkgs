@@ -25,6 +25,8 @@ import (
 const (
 	eventLost     = "messaging.connection.lost"
 	eventRestored = "messaging.connection.restored"
+	eventRetrying = "messaging.connection.retrying"
+	eventSubRetry = "messaging.subscription.retrying"
 	eventAckFail  = "messaging.message.ackFailed"
 	eventRetried  = "messaging.message.retried"
 )
@@ -45,6 +47,17 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.String()
+}
+
+// count is how many events are named msg.
+func (l *lockedBuffer) count(msg string) int {
+	n := 0
+	for _, event := range l.events() {
+		if event["msg"] == msg {
+			n++
+		}
+	}
+	return n
 }
 
 // events are the JSON lines written so far, in order.
@@ -225,7 +238,9 @@ func inFlightDrop(t *testing.T, queue string, firstResult error, settle time.Dur
 	receive(t, entered, "the first call")
 
 	p.DropAll()
-	// The channel is marked closed before the loss is logged, so what the first call does next is decided.
+	// amqp091 sends the connection's close notification before it marks its channels closed, so the loss
+	// line can come first: the wait for the redelivery below is what ends up deciding what the first call
+	// does next, and the first call is held on the gate until then.
 	waitFor(t, "the loss to be logged", func() bool { return logs.has(eventLost) })
 	waitFor(t, "the redelivery", func() bool { return len(got.all()) >= 2 })
 	release()
@@ -468,7 +483,8 @@ func TestReconnect_MovesDuringDrops(t *testing.T) {
 func TestReconnect_ExchangeDeletedFromOutside(t *testing.T) {
 	const queue = "rc.exchange"
 	deleteQueues(t, queue)
-	b := open(t, nil, nil)
+	logger, logs := recordingLogger()
+	b := open(t, nil, logger)
 	var got seen
 	subscribeWith(t, b, queue, []string{"rc.created"}, func(_ context.Context, msg messaging.Message) error {
 		got.add(msg)
@@ -500,6 +516,9 @@ func TestReconnect_ExchangeDeletedFromOutside(t *testing.T) {
 	if n := got.ids()["id-2"]; n != 0 {
 		t.Errorf("the refused message was delivered %d times", n)
 	}
+	if logs.has(eventLost) {
+		t.Error("the connection was lost: a deleted exchange must be mended on the live connection, without a redial")
+	}
 }
 
 // The queue is deleted from outside: the broker cancels the consumer and the channel stays open. The
@@ -526,6 +545,145 @@ func TestReconnect_QueueDeletedFromOutside(t *testing.T) {
 
 	publishOK(t, b, "id-1", "rc.created")
 	waitFor(t, "the message published after the queue came back", func() bool { return got.ids()["id-1"] >= 1 })
+	// Not asserted: no "connection lost" line. RabbitMQ 4.3.4 closes the connection with INTERNAL_ERROR in
+	// about one run in ten when a quorum queue is declared again the instant it was deleted (seen with the
+	// declaration 0 ms after the cancel, never with 300 ms), so the keeper's redeclaration may cost a redial.
+	// The supervisor mends that too, which is all this test is about.
+}
+
+// refusedSubscription sets the scene of a subscription the broker refuses to declare again: two queues
+// are subscribed, then "rc.bad.dlq" is swapped from outside for a classic queue (a quorum declaration of
+// it is now a conflict) and the exchange is deleted, which takes every binding with it. It returns the
+// broker, its proxy and what the healthy queue's handler saw. Deleting the dead-letter queue, and not the
+// queue, leaves the consumer alone, so the refusal is met only by the declarations under test.
+func refusedSubscription(t *testing.T) (testBroker, *proxy, *seen) {
+	t.Helper()
+	const bad, good = "rc.bad", "rc.good"
+	deleteQueues(t, bad)
+	deleteQueues(t, good)
+	b, p := openProxied(t, nil, nil)
+	subscribeOK(t, b, bad, "rc.bad")
+	var got seen
+	subscribeWith(t, b, good, []string{"rc.good"}, func(_ context.Context, msg messaging.Message) error {
+		got.add(msg)
+		return nil
+	})
+
+	ch := adminChannel(t)
+	if _, err := ch.QueueDelete(bad+".dlq", false, false, false); err != nil {
+		t.Fatalf("delete %s.dlq: %v", bad, err)
+	}
+	if _, err := ch.QueueDeclare(bad+".dlq", true, false, false, false, nil); err != nil {
+		t.Fatalf("declare %s.dlq as a classic queue: %v", bad, err)
+	}
+	if err := adminChannel(t).ExchangeDelete(b.exchange, false, false); err != nil {
+		t.Fatalf("delete the exchange: %v", err)
+	}
+	return b, p, &got
+}
+
+// publishesReachGood publishes five messages to the healthy queue's topic, each bounded by publishOK's 15 s,
+// and waits for the handler to have every one.
+func publishesReachGood(t *testing.T, b testBroker, got *seen) {
+	t.Helper()
+	ids := []string{"g-1", "g-2", "g-3", "g-4", "g-5"}
+	for _, id := range ids {
+		publishOK(t, b, id, "rc.good")
+	}
+	waitFor(t, "every message of the healthy queue to be handled", func() bool {
+		handled := got.ids()
+		for _, id := range ids {
+			if handled[id] < 1 {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// One subscription the broker refuses must not block the others: the publish that meets the deleted
+// exchange fails, the publishing channel is reopened although "rc.bad" cannot be declared, and the healthy
+// queue is bound again and receives every later publish. It was an ErrTimeout "waiting for the broker" for
+// every Publish, for good.
+func TestReconnect_RefusedSubscriptionDoesNotBlockPublish(t *testing.T) {
+	b, _, got := refusedSubscription(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := b.Publish(ctx, messaging.Message{ID: "id-0", Topic: "rc.good"})
+	if !fault.Is(err, messaging.ErrTopology) {
+		t.Fatalf("Publish() on a deleted exchange error = %v, want ErrTopology", err)
+	}
+	publishesReachGood(t, b, got)
+	if n := got.ids()["id-0"]; n != 0 {
+		t.Errorf("the refused message was delivered %d times", n)
+	}
+}
+
+// The same scene with the connection lost before the next publish: the redial declares every subscription,
+// the refused one included, before the session is installed, so no publish the broker confirms is dropped
+// for want of a binding. The queue that was declared second used to be left unbound when the refused one
+// came first, which depended on the map's order.
+func TestReconnect_RefusedSubscriptionAfterDrop(t *testing.T) {
+	b, p, got := refusedSubscription(t)
+	p.DropAll()
+	publishesReachGood(t, b, got)
+}
+
+// A broker that accepts every connection and hangs up at once is redialed at the backoff's pace, not
+// in a loop, and says so once: the loss is one line, and the "retrying" lines wait for the backoff's cap
+// (15 s), which a test cannot reach without a hook the package does not export, so only the pace and the
+// silence before the cap are tested.
+func TestReconnect_RefusalThatLastsKeepsItsPace(t *testing.T) {
+	logger, logs := recordingLogger()
+	b, p := openProxied(t, logger, nil)
+	p.HangUp()
+	before := p.Accepts()
+	p.DropAll()
+	waitFor(t, "the loss to be logged", func() bool { return logs.has(eventLost) })
+	time.Sleep(2 * time.Second)
+
+	if n := p.Accepts() - before; n < 1 || n > 5 {
+		t.Errorf("the broker was dialed %d times in about 2 s, want between 1 and 5: 100 ms doubling", n)
+	}
+	if n := logs.count(eventLost); n != 1 {
+		t.Errorf("%d lost lines, want 1", n)
+	}
+	for _, event := range []string{eventRestored, eventRetrying, eventSubRetry} {
+		if logs.has(event) {
+			t.Errorf("%s logged before the backoff reached its cap", event)
+		}
+	}
+	if n := len(logs.events()); n > 3 {
+		t.Errorf("%d log lines in an outage of 2 s, want the opened and the lost lines only", n)
+	}
+	if text := logs.String(); strings.Contains(text, "test:test") || strings.Contains(text, "amqp://") {
+		t.Errorf("logs hold the URL or the credentials: %q", text)
+	}
+	closeNow(t, b)
+	waitDriverGoroutinesGone(t)
+}
+
+// A connection that is dropped as soon as it is restored does not start the backoff over: each redial
+// waits twice as long (100 ms, 200, 400, 800), so the fourth outage lasts at least 640 ms, not another
+// 100 ms.
+func TestReconnect_BackoffKeptWhileFlapping(t *testing.T) {
+	logger, logs := recordingLogger()
+	b, p := openProxied(t, logger, nil)
+	const drops = 4
+	for i := 1; i <= drops; i++ {
+		p.DropAll()
+		waitFor(t, fmt.Sprintf("restoration %d", i), func() bool { return logs.count(eventRestored) >= i })
+	}
+	var last float64
+	for _, event := range logs.events() {
+		if event["msg"] == eventRestored {
+			last, _ = event["downFor"].(float64) // nanoseconds
+		}
+	}
+	if got := time.Duration(last); got < 500*time.Millisecond {
+		t.Errorf("fourth outage lasted %v, want at least 500ms: the backoff must not start over after a connection that lived a moment", got)
+	}
+	closeNow(t, b)
 }
 
 // A broker that is up but not answering holds the declarations, not Subscribe: the call ends with its
