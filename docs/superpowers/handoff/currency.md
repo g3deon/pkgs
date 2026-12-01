@@ -176,4 +176,28 @@ The design's five questions; the build uses each default.
 
 ## Blind round and final review
 
-To be completed by the orchestrator.
+**Reviews.** An Opus reviewer read every task and a fresh one read the whole branch; a Sonnet agent
+fixed each finding. No blocker was found at any stage.
+
+| Stage | Findings | Resolved in |
+|---|---|---|
+| Task 1 (generator, table) | 1 important: the guard's numeric-code loop was untested. 5 minor: a control character in an ISO name could inject code into `table.go`; two refusals untested; a raw U+00A0 byte; `main` logic untested; test field names | `29b1002` |
+| Task 2 (`Parse`, `FromNumeric`, accessors) | 1 important: `Parse`'s boundary bytes (`@`, `[`, `` ` ``, `z`) were untested, so three mutants that panic on client input survived. 2 minor: the no-leak test missed `Not assigned`; accessors copied the 40-byte row | `ca3c86f` (cases, `FuzzParse`, `FuzzFromNumeric`, mutants killed) |
+| Task 3 (benchmark) | 3 minor: miss inputs not checked against the lists; go-money's `NumericHit` includes its 21 misses; wording | `7c9e126` |
+| Task 4 (text, JSON, SQL) | 2 minor: the generic `parse`'s comment gave the wrong reason; the JSON `null` test started from zero | `6034ff3` |
+| Final (whole branch) | 3 minor, all in documents: the design's file list; this handoff's State line and the README sentence | `c4f68d2` |
+
+The final reviewer recomputed the table from the XML with an independent script (257 rows, 257
+`byAlpha` entries), regenerated `table.go` byte for byte, confirmed 0 allocations on every hit path
+under `-race`, and found the package's `init` does only the three `fault.Define`.
+
+**Blind round.** An Opus tester that saw only `go doc -all` of `currency` and `fault`,
+`docs/ERRORS.md` and `docs/CONVENTIONS.md` wrote `tests/units/currency/blind_test.go`: 23
+`TestBlind*` and 3 `FuzzBlind*` functions, 426 cases with subtests and seeds. All passed on the
+first run, so no fixer was needed. One gap it named: the documentation says which codes are funds
+only through `IsFund`, so the blind tests cannot check that a valid non-fund code answers `false`
+(the unit tests do, from the XML).
+
+**Test counts** (2026-12-01, all passing under `-race`): `tests/units/currency` 52 top-level
+tests and fuzz targets, 816 with subtests (426 of them blind); `tests/units/tools`'
+`currencytable_test.go` 10 top-level, 67 with subtests.
