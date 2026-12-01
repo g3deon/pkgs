@@ -649,8 +649,9 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
   `TLSHandshakeTimeout`): `net/http` runs them on a context cut loose from the request, so without
   the bound a stalled handshake would keep a goroutine and a socket after `ErrTimeout`. The send's
   context starts first, so it still ends first: when the caller's context ends before `Timeout`,
-  `SendTemplate` returns at once, and the handshake's socket is closed by the end of `Timeout` at the
-  latest;
+  `SendTemplate` returns at once, and the transport's own timers close the socket later: the dial
+  within `Timeout`, the handshake within `Timeout` of its start, so at worst twice `Timeout` after the
+  send began;
 - what a no-answer fault wraps is a closed list (the context's errors, a dial `*net.OpError`, the
   `*net.OpError` of a server's alert, a `tls.RecordHeaderError`, `syscall.Errno`, the end of a stream,
   `http.ErrSchemeMismatch`); never a certificate

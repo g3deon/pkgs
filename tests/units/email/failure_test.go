@@ -71,6 +71,52 @@ func TestSendEmail_RefusedEHLO_NoHELO(t *testing.T) {
 	}
 }
 
+func TestSendEmail_RefusedEHLOOverTLS(t *testing.T) {
+	t.Parallel()
+
+	// The EHLO after STARTTLS goes another way through net/smtp than the first one, and the EHLO of
+	// implicit TLS is the first one on a *tls.Conn: each refusal still stops the send at stage ehlo.
+	tests := []struct {
+		name       string
+		giveMode   string
+		giveOpts   fakeOptions
+		want       fault.Code
+		wantStatus int
+	}{
+		{name: "421 after STARTTLS", giveMode: "starttls",
+			giveOpts: fakeOptions{startTLS: true, reply: map[string]int{stageEHLOTLS: 421}}, want: notify.ErrUnavailable, wantStatus: 421},
+		{name: "550 after STARTTLS", giveMode: "starttls",
+			giveOpts: fakeOptions{startTLS: true, reply: map[string]int{stageEHLOTLS: 550}}, want: notify.ErrRejected, wantStatus: 550},
+		{name: "421 on implicit TLS", giveMode: "tls",
+			giveOpts: fakeOptions{implicitTLS: true, reply: map[string]int{stageEHLO: 421}}, want: notify.ErrUnavailable, wantStatus: 421},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeSMTP(t, tt.giveOpts)
+			cfg := testConfig(f)
+			cfg.Security = tt.giveMode
+			sender := newTestSender(t, cfg, trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if !fault.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			_, group := logged(t, err)
+			if group["stage"] != "ehlo" || group["status"] != float64(tt.wantStatus) {
+				t.Errorf("pairs = %v, want stage ehlo, status %d", group, tt.wantStatus)
+			}
+			f.waitIdle(t)
+			for _, c := range f.commandsSeen() {
+				if strings.HasPrefix(c, "HELO") || strings.HasPrefix(c, "MAIL") {
+					t.Errorf("command %q after a refused EHLO", c)
+				}
+			}
+		})
+	}
+}
+
 func TestSendEmail_NoStartTLS_NothingAfterEHLO(t *testing.T) {
 	t.Parallel()
 
