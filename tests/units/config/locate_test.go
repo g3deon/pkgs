@@ -98,17 +98,22 @@ func TestLoad_ConfigDir_OverridesAndSkipsDotenv(t *testing.T) {
 	}
 }
 
-// Not parallel: it changes the process's working directory, and removes it so that nothing can
-// resolve it.
+// Not parallel: it changes the process's working directory and makes it unresolvable.
+// Two ways together, since neither works everywhere: removing the directory fails getcwd on Linux
+// even for root, but macOS still names a removed directory; taking every permission away fails
+// os.Getwd's stat of "." on both, but not for root.
 func TestLoad_WorkingDir_ResolvedOnlyWhenNeeded(t *testing.T) {
 	root := tree(t, map[string]string{"etc/atta/dev.yml": "http:\n  port: 2\n"})
 	gone := t.TempDir()
 	t.Chdir(gone)
+	if err := os.Chmod(gone, 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Getwd(); err == nil {
-		t.Skip("this platform still resolves a removed working directory")
+	if wd, err := os.Getwd(); err == nil {
+		t.Fatalf("os.Getwd() = %q after its directory lost every permission and was removed, want an error", wd)
 	}
 	tests := []struct {
 		name         string
