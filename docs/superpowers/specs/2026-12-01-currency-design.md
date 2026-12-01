@@ -458,6 +458,157 @@ an `int64` into a `driver.Value`, and `MarshalText` because it returns a new sli
 `Value` is measured with USD (840): the runtime boxes an integer below 256 without allocating, so
 DOP (214) would show 0 allocations and hide the cost of the other numeric codes.
 
+#### More candidates (2026-12-01, at the founder's request)
+
+Two candidates were added to `tests/bench/currency`, and our candidate is now labelled by its import
+path, `go.g3deon.com/pkgs/currency`, in the gate lines. Its directory stays `pkgs/` (the convention
+of `tests/bench/snowflake` and `sqlite`), and `tools/benchtable` labels its tables from the
+directory, so the README's table reads `currency/pkgs`, `currency/gomoney`, `currency/xtext` and
+`currency/cgo`. The rule above is unchanged and applies to each candidate in turn: a gate failure
+disqualifies, and the standard library wins against a gate-passing candidate when the median of
+pkgs ÷ candidate over three runs is at most 1.10.
+
+**Candidates.** Same machine and Go as above (Apple M5, darwin/arm64, Go 1.26.0), `-count 5`, three
+runs one after another (`just bench currency`), the whole of each run saved in
+`.superpowers/currency/bench-candidates-run-{1,2,3}.txt` (git ignores it). The machine was not
+verified idle: other sessions were working on it (one `go test -race` was running just before run 2
+started), and no run was set aside.
+
+- `go.g3deon.com/pkgs/currency`: this package.
+- `github.com/Rhymond/go-money` v1.0.15, as above.
+- `golang.org/x/text/currency` v0.44.0, the latest (`go list -m -versions` ends there). The adapter
+  answers `ByAlpha` with `currency.ParseISO` and `0, true` when it finds a currency, because x/text
+  holds no numeric codes, and `ByNumeric` never finds anything, because it has no lookup by number.
+  No numeric path was invented for it. It fails the numeric gate by construction, and its
+  `NumericHit` measures a miss: a closure that returns at once.
+- `cgo` (directory `cgo/`), the best case for C: the same dense arrays as this package (`infos` by
+  numeric code, a table by packed alphabetic code), held in C `static` arrays, one Go to C call per
+  lookup. Its tables are filled once at start, outside any timer, from list one as `benchkit` reads
+  it, so it holds no currency fact of its own, and it leaves withdrawn codes out (the gates allow
+  that). Strings are passed with `unsafe.StringData` and the code returned points into the C table,
+  so a lookup allocates nothing. It is a bound for what C could do, not a third-party library: its
+  gates pass because its data is the test's. It builds only with cgo (`//go:build cgo`), and its
+  tests skip without it, so `just check` passes with `CGO_ENABLED=0` too.
+
+**Gates** (run 1; each line is `gate <candidate> <name>`):
+
+```text
+gate go.g3deon.com/pkgs/currency iso_list_one: pass
+gate go.g3deon.com/pkgs/currency numeric_deterministic: pass
+finding go.g3deon.com/pkgs/currency list_one_answered: 178 of 178 by numeric code, 178 of 178 by alphabetic code
+gate gomoney iso_list_one: FAIL 42 lookups find nothing (BOV by alpha, BOV by numeric, CHE by alpha, CHE by numeric, CHW by alpha, CHW by numeric, COU by alpha, COU by numeric, MXV by alpha, MXV by numeric); 3 answers disagree (XAG minor units 0, want none, XAU minor units 0, want none, XDR minor units 0, want none); 3 answers for a code in neither list (alpha GGP, alpha IMP, alpha JEP)
+gate gomoney numeric_deterministic: FAIL 1 numeric codes vary: 532
+finding gomoney list_one_answered: 157 of 178 by numeric code, 157 of 178 by alphabetic code
+gate golang.org/x/text/currency iso_list_one: FAIL 186 lookups find nothing (AED by numeric, AFN by numeric, ALL by numeric, AMD by numeric, AOA by numeric, ARS by numeric, AUD by numeric, AWG by numeric, AZN by numeric, BAM by numeric); 170 answers disagree (AED numeric 0, want 784, AFN numeric 0, want 971, ALL numeric 0, want 8, AMD numeric 0, want 51, AOA numeric 0, want 973, ARS numeric 0, want 32, AUD numeric 0, want 36, AWG numeric 0, want 533, AZN numeric 0, want 944, BAM numeric 0, want 977); 19 answers for a code in neither list (alpha ARL, alpha ARM, alpha BAN, alpha BGM, alpha BGO, alpha BOL, alpha BRZ, alpha CLE, alpha CNH, alpha CNX)
+gate golang.org/x/text/currency numeric_deterministic: pass
+finding golang.org/x/text/currency list_one_answered: 0 of 178 by numeric code, 170 of 178 by alphabetic code
+gate cgo iso_list_one: pass
+gate cgo numeric_deterministic: pass
+finding cgo list_one_answered: 178 of 178 by numeric code, 178 of 178 by alphabetic code
+```
+
+- Runs 2 and 3 print the same lines, except that go-money's `iso_list_one` in run 2 also names
+  "532 is ANG, want XCG" (its map's order, as in the first Results).
+- x/text's `numeric_deterministic` passes only because nothing answers by number. Its 186 lookups are
+  178 numeric ones and 8 alphabetic ones: it holds 170 of list one's 178 codes, and 19 codes that are
+  in neither list.
+
+**Medians of run 1** (`-count 5`; every row `ns/op`, `B/op`, `allocs/op`):
+
+| Benchmark | `go.g3deon.com/pkgs/currency` | go-money | `golang.org/x/text/currency` | cgo |
+|---|---|---|---|---|
+| `NumericHit` (scored) | 3.15, 0 B, 0 | 783.7, 0 B, 0 | 1.87, 0 B, 0 (misses) | 16.44, 0 B, 0 |
+| `AlphaHit` (scored) | 3.04, 0 B, 0 | 16.68, 0 B, 0 | 20.87, 0 B, 0 | 17.84, 0 B, 0 |
+| `NumericMiss` | 94.95, 240 B, 4 | 1063, 0 B, 0 | 1.66, 0 B, 0 | 16.28, 0 B, 0 |
+| `AlphaMiss` | 39.66, 112 B, 2 | 7.18, 0 B, 0 | 14.37, 0 B, 0 | 18.66, 0 B, 0 |
+
+go-money's `NumericHitSprintf` was 657.9 ns, 13 B, 1 alloc in this run. A miss in this package builds a
+fault, which allocates (exempt, as above). The other candidates return a bool, so their misses cost
+nothing; in `AlphaHit`, x/text's rotation includes its 8 misses.
+
+**Scored medians, three runs** (`ns/op`; every scored benchmark made 0 B and 0 allocs in every run):
+
+| Run | pkgs `NumericHit` / `AlphaHit` | go-money | x/text | cgo |
+|---|---|---|---|---|
+| 1 | 3.15 / 3.04 | 783.7 / 16.68 | 1.87 / 20.87 | 16.44 / 17.84 |
+| 2 | 2.87 / 2.52 | 716.8 / 12.99 | 1.86 / 20.90 | 15.30 / 20.41 |
+| 3 | 2.75 / 2.47 | 557.8 / 11.47 | 1.90 / 20.92 | 15.20 / 16.11 |
+
+**Scores** (geometric mean of the two medians) and the ratio pkgs ÷ candidate:
+
+| Run | pkgs | go-money | pkgs ÷ go-money | x/text | pkgs ÷ x/text | cgo | pkgs ÷ cgo |
+|---|---|---|---|---|---|---|---|
+| 1 | 3.094 | 114.3 | 0.0271 | 6.254 | 0.4947 | 17.13 | 0.1806 |
+| 2 | 2.693 | 96.50 | 0.0279 | 6.238 | 0.4317 | 17.67 | 0.1524 |
+| 3 | 2.606 | 79.99 | 0.0326 | 6.300 | 0.4136 | 15.65 | 0.1665 |
+| **median ratio** | | | **0.0279** | | **0.4317** | | **0.1665** |
+
+These ratios differ from the first Results (0.0430 for go-money) because this is a separate set of
+three runs; the machine's noise moves go-money's numeric hit between 558 and 784 ns.
+x/text's score is not a comparison: it is disqualified, and its `NumericHit` is a miss.
+
+**Verdict.** go-money and x/text fail the gates and are disqualified, as the design expected for
+go-money and as the adapter makes certain for x/text. The two candidates that pass the gates are this
+package and cgo, and this package is faster, with a median ratio of 0.1665 against a limit of 1.10:
+a lookup through a Go to C call costs about 15 ns here, five times a lookup that stays in Go. The standard library wins. Against
+x/text the ratio is 0.4317 even without the gate, because its alphabetic parse is 20.9 ns.
+
+**Memory** (findings; Apple M5, Go 1.26.0, measured once after the timing runs, no timing running).
+
+*Heap at start.* `TestMemory` runs `runtime.GC()` twice, reads `runtime.MemStats` (`HeapAlloc`,
+`HeapObjects`), does one lookup by numeric code and one by alphabetic code, and reads it again. Each
+candidate is its own test binary, so the numbers include its package initialization; `baseline/` is
+the same binary with no currency library, so the difference is what a library costs. Three runs
+(`.superpowers/currency/memory-runs.txt`), median. The difference from the baseline moved by about
+5 KiB between runs of the same candidate, so differences of that size are noise:
+
+| Candidate | `HeapAlloc` at start | `HeapObjects` | after one lookup of each | difference from baseline at start |
+|---|---|---|---|---|
+| baseline (no library) | 263,176 | 347 | 263,192 | 0 |
+| `go.g3deon.com/pkgs/currency` | 258,432 | 349 | 258,448 | about 0 (noise: -4.7 KiB) |
+| go-money | 302,400 | 1,324 | 302,432 | +39,224 bytes, +977 objects |
+| `golang.org/x/text/currency` | 265,736 | 356 | 265,912 | about 0 (+2.5 KiB) |
+| cgo | 273,016 | 380 | 273,144 | +9,840 bytes (not the C arrays, which are not on this heap) |
+
+- go-money builds its `currencies` map, about a thousand objects, at package initialization, so its
+  cost is on the heap in every program that imports it.
+- This package's two arrays are initialized data in the binary, not heap, and no lookup builds
+  anything: nothing is lazy. The same holds for x/text's tables.
+- cgo's arrays are C `static` memory (zero-filled `bss`), outside Go's heap, so `MemStats` does not
+  see them. They are `infos` 1000 × 4 B, `has_info` 1000 × 4 B and the alphabetic table 17,576 × 2 B:
+  **43,152 bytes** (`sizeof`, printed by `TestMemory`).
+- `Sys` (what the runtime has asked the system for) was 8.8 to 14.0 MB in every candidate and varied
+  between runs of the same candidate more than between candidates, so it is not a finding.
+
+*Static size.* `tests/bench/currency/probe/<candidate>/main.go` makes one lookup by numeric code and one
+by alphabetic code (x/text only the second) and prints the result with `println`. `baseline` prints
+the argument count and nothing else. Built with `go build -trimpath -ldflags="-s -w"`, cgo on:
+
+| Binary | Bytes | Delta from baseline |
+|---|---|---|
+| baseline | 1,454,626 | 0 |
+| `go.g3deon.com/pkgs/currency` | 1,863,090 | +408,464 |
+| go-money | 1,539,762 | +85,136 |
+| `golang.org/x/text/currency` | 1,876,338 | +421,712 |
+| cgo | 1,462,578 | +7,952 |
+
+- **Most of this package's delta is not its tables.** A probe that only imports `fault` (a throwaway,
+  not committed) is 1,710,162 bytes, +255,536 over the baseline, and `fault` is what any G3deon
+  program already links. The package itself adds 152,928 bytes over that: its tables, the 257 names
+  and the lookups.
+- Its tables, as `go tool nm -size -sort size` reports them in the unstripped probe:
+  `currency.infos` **40,000 bytes** (1000 entries of 40 bytes) and `currency.byAlpha` **35,152 bytes**
+  (17,576 entries of 2 bytes), 75,152 bytes together, both in initialized data (`D`). They are the
+  "about 40 KiB and 34 KiB" the design estimated.
+- cgo's file delta is small because its probe fills one currency, and its arrays are `bss`, which a
+  file does not hold: the same 43,152 bytes exist in memory (in `nm`: `_infos` 4,000, `_has_info`
+  4,000, `_by_alpha_table` 35,152). A C library with the data compiled in would carry about the
+  size of this package's tables.
+- x/text is the largest of the four. This was not investigated further.
+
+*Per call.* `B/op` and `allocs/op` are in the run-1 table above: a hit allocates nothing in any
+candidate; this package's misses allocate (a fault), the others' do not.
+
 ## Files
 
 ```text

@@ -167,6 +167,26 @@ written before any number and not changed.
   before its numbers were read); run 3 3.623 / 84.36 = 0.0430. The median ratio is **0.0430**, far
   below the limit of 1.10 (the rule of `snowflake`).
 - **Verdict:** the standard library wins, by the gates and by the timings.
+- **More candidates** (2026-12-01, at the founder's request; three more runs, one after another; the
+  README's table labels them `currency/pkgs`, `currency/gomoney`, `currency/xtext` and
+  `currency/cgo`, from the directories; the design's Results has the lines and tables):
+  - `golang.org/x/text/currency` v0.44.0 fails `iso_list_one` by construction (it holds no numeric
+    codes, so 186 lookups find nothing, 170 answers disagree, and 19 codes it answers are in neither
+    list); its `NumericHit` measures a miss.
+  - `cgo` (the same dense arrays held in C, one Go to C call per lookup, filled from the committed
+    list) passes both gates, but is five to six times slower than `go.g3deon.com/pkgs/currency`:
+    median ratio **0.1665** (runs 0.1806, 0.1524, 0.1665; scores 3.094 / 2.693 / 2.606 against
+    17.13 / 17.67 / 15.65). It also needs a C compiler.
+  - go-money again, in this set of runs: median ratio **0.0279**.
+  - Against `golang.org/x/text/currency`, ratio 0.4317, although it is disqualified.
+  - **Memory:** heap at start, against a baseline binary with no library: this package and x/text
+    about 0 (within a noise of about 5 KiB), cgo +9.8 KiB (its 43,152 bytes of C arrays are outside
+    Go's heap), go-money **+39,224 bytes and 977 objects** (its map is built at initialization).
+    Binary size, `-s -w`, one lookup of each kind, against 1,454,626 bytes for a program with none:
+    `go.g3deon.com/pkgs/currency` +408,464 (of which 255,536 is `fault`, linked by every G3deon
+    program; its tables are `infos` 40,000 and `byAlpha` 35,152 bytes), go-money +85,136, x/text
+    +421,712, cgo +7,952 (its arrays are `bss`). Hits allocate nothing in any of them.
+  - Verdict by the same rule: the standard library wins.
 - **The encodings** (findings, once, `-count 5`, idle machine not checked): `Scan(int64)` 2.30 ns,
   `UnmarshalText` 2.20 ns, both 0 allocs; `Value` 6.25 ns, 1 alloc (boxing an `int64`, exempt);
   `MarshalText` 9.67 ns, 1 alloc (a new slice, exempt); a JSON round trip of one field 235.0 ns,
