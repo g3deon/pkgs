@@ -23,7 +23,7 @@ const (
 	defaultHandshakeTimeout = 30 * time.Second
 	// closeTimeout bounds Close when its context has no deadline.
 	closeTimeout = 5 * time.Second
-	// expiredCloseTimeout bounds Close when its context's deadline has already passed: the caller said
+	// expiredCloseTimeout bounds Close when its context has already ended: the caller said
 	// it has no time left, so the connection's goodbye gets a moment, not closeTimeout.
 	expiredCloseTimeout = 100 * time.Millisecond
 )
@@ -235,7 +235,7 @@ func (b *Broker) connect(ctx context.Context) (*session, error) {
 //     made after the first returned, returns nil.
 //
 // Releasing the connection ends by ctx's deadline. Without a deadline in ctx it takes at most 5 s, and
-// when the deadline has already passed, at most 100 ms.
+// when ctx has already ended (canceled, or past its deadline), at most 100 ms.
 func (b *Broker) Close(ctx context.Context) error {
 	b.mu.Lock()
 	switch b.state {
@@ -298,9 +298,13 @@ func (b *Broker) Close(ctx context.Context) error {
 }
 
 // closeDeadline is when releasing the connection must be over: ctx's deadline; a moment from now when
-// that has passed; closeTimeout from now when ctx has none.
+// ctx has ended (canceled, or its deadline passed); closeTimeout from now when ctx has neither.
 func closeDeadline(ctx context.Context) time.Time {
 	now := time.Now()
+	if ctx.Err() != nil {
+		// A canceled context without a deadline (a signal's) has no time left either.
+		return now.Add(expiredCloseTimeout)
+	}
 	d, ok := ctx.Deadline()
 	switch {
 	case !ok:

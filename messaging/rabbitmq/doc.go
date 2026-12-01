@@ -257,7 +257,7 @@
 // also for a call whose own ctx has not ended); the connection is released, and the closing line
 // logged, once. A Close that does not overlap one in progress, made after the first returned, returns
 // nil at once. Releasing the connection ends by ctx's deadline: without a deadline in ctx it takes at
-// most 5 s, and when the deadline has already passed at most 100 ms. A failure of the connection's own
+// most 5 s, and when ctx has already ended (canceled, or past its deadline) at most 100 ms. A failure of the connection's own
 // goodbye is not Close's.
 //
 // # Usage

@@ -56,7 +56,7 @@ the task named in brackets.
      told nothing, while whoever declares the exchange again first (another process, an operator, a
      `Subscribe`) leaves it bare, so a `Publish` succeeds and the message is dropped. Each subscription's
      keeper therefore binds its queue again every minute (`QueueBind` per topic, idempotent, one round trip
-     each, on a channel of its own, silent on success, idle while the connection is down). If the exchange is
+     each plus opening and closing a channel of its own, silent on success, idle while the connection is down). If the exchange is
      gone the bind meets 404, which closes only that channel, and the keeper declares the exchange and the
      topology again. A queue is bound again within about a minute after an outside deletion, whether the
      process publishes or only consumes (a publisher's 404 path mends it at once); a message published to
@@ -139,7 +139,7 @@ the task named in brackets.
     costs no traffic but leaves a consume-only process unbound after an outside deletion (an exchange
     recreated bare by another process, an operator or a restart of a service that declares it) until it
     restarts or loses its connection, silently: its `Publish` callers elsewhere succeed and the messages are
-    dropped. The cost of the default is one round trip per topic per queue per minute. [Task 7]
+    dropped. The cost of the default is one round trip per topic, plus opening and closing a channel, per queue per minute. [Task 7]
 18. **The minimum broker version.** Default: **RabbitMQ 4.3 or later** (tested on 4.3.4). From 4.3 a
     `nack` with requeue no longer counts toward a queue's delivery limit, which `Close` relies on to give
     back the deliveries it prefetched, and the ones a shutdown interrupted, without moving them toward
@@ -528,7 +528,7 @@ never reaches an error.
   logged, once.
 
   Releasing the connection ends by the ctx's deadline. With no deadline in ctx the driver allows 5 s, and
-  when the deadline has already passed it allows 100 ms: the caller said it has no time left. A failure of
+  when ctx has already ended (canceled, or past its deadline) it allows 100 ms: the caller said it has no time left. A failure of
   the connection's own goodbye is not `Close`'s.
 
   Memory drops what is still queued or waiting for a retry. It is a process's memory, and a test calls

@@ -5,6 +5,7 @@ package rabbitmq_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ type harness struct {
 
 	mu      sync.Mutex
 	queues  []string                       // every queue name Subscribe was called with, to delete them
+	delays  []time.Duration                // every subscription's own RetryDelays, whose delay queues go too
 	letters map[string][]messaging.Message // by work queue
 }
 
@@ -33,6 +35,7 @@ type harness struct {
 func (h *harness) Subscribe(ctx context.Context, sub messaging.Subscription) error {
 	h.mu.Lock()
 	h.queues = append(h.queues, sub.Queue)
+	h.delays = append(h.delays, sub.RetryDelays...)
 	h.mu.Unlock()
 	if err := h.testBroker.Subscribe(ctx, sub); err != nil {
 		return err
@@ -133,7 +136,7 @@ func (h *harness) deleteQueues(delays []time.Duration) {
 			continue // a subscription refused for its empty queue declared nothing
 		}
 		names := []string{queue, queue + ".dlq"}
-		for _, d := range delays {
+		for _, d := range append(slices.Clone(delays), h.delays...) {
 			names = append(names, retryQueueName(queue, d))
 		}
 		for _, name := range names {

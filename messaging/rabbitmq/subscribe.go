@@ -39,9 +39,9 @@ type consumer struct {
 }
 
 // Subscribe declares the queue, its dead-letter queue, a delay queue per distinct delay of the
-// subscription's RetryDelays (the broker's when it has none) and a binding per topic, as the package documentation's topology table says, and starts
-// Concurrency workers that run until Close. ctx bounds the declaration: ending it afterwards changes
-// nothing.
+// subscription's RetryDelays (the broker's when it has none) and a binding per topic, as the package
+// documentation's topology table says, and starts Concurrency workers that run until Close. ctx bounds
+// the declaration: ending it afterwards changes nothing.
 //
 // The checks run in this order: the subscription as Subscription.Validate says
 // (ErrInvalidSubscription), the broker's state (ErrClosed, pair "op" "subscribe"), a queue already
@@ -346,9 +346,9 @@ func (s *subscription) keep() {
 	}
 }
 
-// rebind binds the queue to the exchange again for each topic: idempotent, one round trip each, on a
-// channel of its own that is thrown away, since a refusal closes it. It logs nothing, and does nothing
-// while the connection is down (the reconnection declares everything again). A refusal by the broker on
+// rebind binds the queue to the exchange again for each topic: idempotent, one round trip each plus
+// opening and closing a channel of its own that is thrown away, since a refusal closes it. It logs
+// nothing, and does nothing while the connection is down (the reconnection declares everything again). A refusal by the broker on
 // a connection that lives (the exchange is gone: 404) is answered by declaring the whole topology, which
 // makes the exchange, the queues and the bindings again; a refusal of that is left to the next tick.
 func (s *subscription) rebind() {
