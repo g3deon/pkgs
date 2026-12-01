@@ -96,10 +96,36 @@ func listBreak(t *testing.T, store objectstore.Store) {
 	if yielded != 1 {
 		t.Errorf("yielded %d before the break, want 1", yielded)
 	}
-	if _, err := store.Stat(bg, "b/0"); err != nil {
-		t.Errorf("Stat after breaking out of a List: %v", err)
+
+	// A listing that kept a lock, a connection or a goroutine after the break would block a write, so
+	// the write runs apart and a deadlock fails here instead of hanging until the test binary's timeout.
+	written := make(chan error, 1)
+	go func() {
+		if _, err := store.Put(bg, "b/5", bytes.NewReader(content(5, 5)), objectstore.PutOptions{}); err != nil {
+			written <- fmt.Errorf("Put after breaking out of a List: %w", err)
+			return
+		}
+		if err := store.Delete(bg, "b/0"); err != nil {
+			written <- fmt.Errorf("Delete after breaking out of a List: %w", err)
+			return
+		}
+		written <- nil
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(breakDeadline):
+		t.Fatalf("a write blocked for %v after breaking out of List: the listing kept what it held", breakDeadline)
+	}
+	if got, want := listKeys(t, store, "b/"), []string{"b/1", "b/2", "b/3", "b/4", "b/5"}; !slices.Equal(got, want) {
+		t.Errorf("after the break, a Put of b/5 and a Delete of b/0, List = %q, want %q", got, want)
 	}
 }
+
+// breakDeadline is how long a write after List/Break may take: far more than any store needs.
+const breakDeadline = 10 * time.Second
 
 // The keys sit under d/x/ so that, in a store of directories, they empty as the loop deletes.
 func listDeleteWhileListing(t *testing.T, store objectstore.Store) {

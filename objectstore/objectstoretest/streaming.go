@@ -36,6 +36,12 @@ func (s *suite) largeObject() int64 {
 // streaming checks that neither Put nor Get holds the object whole. Its subtests are not parallel and
 // run before any other group, so nothing else moves the heap while it is measured.
 func (s *suite) streaming(t *testing.T) {
+	// A store that held the whole object would add LargeObject bytes; if that is no more than the
+	// allowance, the check could not tell a buffer from a stream.
+	if s.largeObject() <= s.maxBuffered() {
+		t.Fatalf("Options.LargeObject (%d) must be larger than MaxBuffered (%d): the streaming check cannot see a buffer of the whole object otherwise",
+			s.largeObject(), s.maxBuffered())
+	}
 	store := s.newStore(t)
 	const key = "streaming/large"
 	var wantSum []byte // what the Put subtest stored; empty when it did not run
@@ -91,7 +97,7 @@ func (s *suite) streaming(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reading %d bytes: %v", size, err)
 		}
-		out.at(out.n)
+		out.sample() // the last look, with the reader still open (deferred Close) and the object read
 		if n != size {
 			t.Errorf("read %d bytes, want %d", n, size)
 		}
@@ -114,14 +120,27 @@ func heapLive() uint64 {
 }
 
 // heapWatch keeps the largest live heap seen, sampled each time the bytes passed cross a multiple of
-// sampleEvery. A store that buffers shows at least the bytes passed so far.
+// sampleEvery, and once at the end. A store that buffers shows at least the bytes passed so far.
 type heapWatch struct {
 	baseline, peak uint64
 	next           int64
+	ended          bool
 }
 
 func newHeapWatch() heapWatch {
+	// Two collections: a sync.Pool buffer survives the first in its victim cache, and a baseline that
+	// counted it would hide that much growth when a later sample no longer sees it.
+	runtime.GC()
 	return heapWatch{baseline: heapLive(), next: sampleEvery}
+}
+
+// end takes the last sample, once, whatever the size: an object smaller than sampleEvery would
+// otherwise never be looked at.
+func (w *heapWatch) end() {
+	if !w.ended {
+		w.ended = true
+		w.sample()
+	}
 }
 
 // at is called with how many bytes have passed.
@@ -163,6 +182,7 @@ func newGenerator(size int64) *generator {
 func (g *generator) Read(p []byte) (int, error) {
 	g.at(g.produced)
 	if g.produced >= g.size {
+		g.end() // the Put still holds whatever it buffered: this is the Read that returns io.EOF
 		return 0, io.EOF
 	}
 	p = p[:min(int64(len(p)), g.size-g.produced)]
@@ -207,6 +227,9 @@ func newSink() *sink {
 }
 
 func (w *sink) Write(p []byte) (int, error) {
+	if w.n == 0 {
+		w.sample() // after the first Read: a reader that buffers everything on it shows here
+	}
 	w.at(w.n)
 	w.hash.Write(p)
 	w.n += int64(len(p))

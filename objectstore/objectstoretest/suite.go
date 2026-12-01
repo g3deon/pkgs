@@ -28,7 +28,10 @@ type Options struct {
 	BuffersPuts bool
 	// MaxBuffered is the most a Put or a Get may add to the live heap while streaming; 0 means 8 MiB.
 	MaxBuffered int64
-	// LargeObject is the size of the streaming object; 0 means 64 MiB.
+	// LargeObject is the size of the streaming object; 0 means 64 MiB. It must be larger than
+	// MaxBuffered (Run stops otherwise): a store that held the whole object would add LargeObject
+	// bytes to the heap, and the heap is looked at every 8 MiB and once at the end, so a smaller
+	// object than MaxBuffered could never show a buffer.
 	LargeObject int64
 	// ManyObjects is how many objects List/Many stores to cross a listing's page (s3: 1005, past a
 	// 1000-key page); 0 skips that test.
@@ -37,6 +40,23 @@ type Options struct {
 
 // Run runs every conformance test; each subtest gets a new, empty store from newStore. Run must not
 // be called from a parallel test: the streaming check measures the heap and runs first, alone.
+//
+// What a driver author needs to know to pass:
+//
+//   - newStore is called from parallel subtests at the same time, so it must be safe for concurrent
+//     use (an s3 driver: a bucket of its own each time), and it registers its own cleanup with
+//     t.Cleanup on the t it is given: the suite closes nothing.
+//   - An error is checked by its text up to the first ": ", which must be the fault's code followed
+//     by exactly the pairs the design documents, in that order, with none added: ErrNotFound is
+//     "... key=<key>", never with "code" or "status" besides, and "op" comes before "key". The text
+//     after ": " is the driver's cause and is not looked at.
+//   - A call validates its arguments first (the key or the prefix, then the content type) and only
+//     then looks at the context: an invalid key with a canceled context is ErrInvalidKey
+//     (Stress/ValidationBeforeContext).
+//   - Modified must be set, in UTC and within ten minutes of this machine's clock: S3 keeps seconds
+//     and a Docker VM's clock drifts after the host sleeps, but a zone's offset is never that small.
+//   - Streaming needs LargeObject bytes of RAM when the driver keeps its objects in memory (64 MiB
+//     by default), and LargeObject larger than MaxBuffered.
 //
 // The subtests, by group:
 //
@@ -51,12 +71,15 @@ type Options struct {
 //	Keys/CaseAndNormalizationAreDistinct A and a, NFC and NFD é are four keys
 //	Keys/Refused                         every refused key and prefix: ErrInvalidKey, its reason, never the key
 //	Keys/Conflict                        parent and child keys (only with Options.KeyConflicts)
-//	List/Order, List/Prefix, List/Break, List/DeleteWhileListing
+//	List/Order, List/Prefix, List/DeleteWhileListing
+//	List/Break                           breaking out of the loop stops it, and a write right after does not block
 //	List/Many                            Options.ManyObjects objects listed once, in order
 //
 //	Streaming/Put                        a LargeObject body of unknown length adds at most MaxBuffered to the
 //	                                     live heap (skipped with Options.BuffersPuts)
 //	Streaming/Get                        the same object read back hashes alike and adds at most MaxBuffered
+//	Stress/ValidationBeforeContext       an invalid key, prefix or content type with a canceled or expired
+//	                                     context is ErrInvalidKey or ErrInvalidContentType, not a context fault
 //	Stress/ContextBefore                 a canceled or expired context: ErrCanceled or ErrTimeout from every
 //	                                     call, nothing stored or deleted
 //	Stress/ContextDuringPut              a context canceled mid-body: ErrCanceled, the old object stays
@@ -65,7 +88,8 @@ type Options struct {
 //	Stress/ContextDuringRead             a context canceled during a Read: ErrCanceled, not io.EOF
 //	Stress/FailedPutKeepsOldObject       a Put whose body fails leaves the old object whole
 //	Stress/ReadersSeeWholeVersions       readers racing replacing Puts only ever read one whole version
-//	Stress/DistinctKeys                  concurrent Put, Get and Delete on distinct keys while listing
+//	Stress/DistinctKeys                  concurrent Put, Get and Delete on distinct keys while listing: every
+//	                                     key that stays is listed once, in order, on every pass
 func Run(t *testing.T, newStore func(t *testing.T) objectstore.Store, opts Options) {
 	t.Helper()
 	s := &suite{newStore: newStore, opts: opts}
@@ -100,8 +124,11 @@ var errBoom = errors.New("boom")
 const secretMark = "SECRETMARK"
 
 // clockSlack is how far Modified may be from this machine's clock: S3 keeps seconds, and a Docker
-// VM's clock can drift after the host sleeps. The check is that it is set, UTC and plausible.
-const clockSlack = time.Minute
+// VM's clock can drift by minutes after the host sleeps, until its time sync catches up. It stays
+// under S3's 15 minutes of tolerated skew (past it no request works anyway) and under the 30
+// minutes of the smallest non-zero UTC offset, so a local time labelled UTC is still caught. The
+// check is that Modified is set, UTC and plausible.
+const clockSlack = 10 * time.Minute
 
 var bg = context.Background()
 

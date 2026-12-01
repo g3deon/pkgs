@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/objectstore"
 )
 
@@ -221,8 +222,8 @@ func keysConflict(t *testing.T, store objectstore.Store) {
 
 			_, err := store.Put(bg, next, strings.NewReader("next"), objectstore.PutOptions{})
 			wantFault(t, err, objectstore.ErrKeyConflict, " key="+next)
-			if _, err := store.Stat(bg, next); err == nil {
-				t.Errorf("the refused key %q was stored", next)
+			if _, err := store.Stat(bg, next); !fault.Is(err, objectstore.ErrNotFound) {
+				t.Errorf("Stat of the refused key %q = %v, want ErrNotFound (it was not stored)", next, err)
 			}
 			if got, _ := get(t, store, first); string(got) != "first" {
 				t.Errorf("the first key holds %q after the refusal, want first", got)

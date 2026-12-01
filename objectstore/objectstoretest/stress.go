@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,7 @@ import (
 )
 
 func (s *suite) stress(t *testing.T) {
+	s.run(t, "ValidationBeforeContext", validationBeforeContext)
 	s.run(t, "ContextBefore", contextBefore)
 	s.run(t, "ContextDuringPut", contextDuringPut)
 	s.run(t, "ContextWinsOverBodyError", contextWinsOverBodyError)
@@ -36,23 +39,74 @@ func wantContextFault(t *testing.T, err error, code fault.Code, ctxErr error, pa
 	}
 }
 
-func contextBefore(t *testing.T, store objectstore.Store) {
-	tests := []struct {
-		name     string
-		giveCtx  func() (context.Context, context.CancelFunc)
-		wantCode fault.Code
-		wantErr  error
-	}{
-		{"canceled", func() (context.Context, context.CancelFunc) {
-			ctx, cancel := context.WithCancel(bg)
-			cancel()
-			return ctx, cancel
-		}, objectstore.ErrCanceled, context.Canceled},
-		{"deadline passed", func() (context.Context, context.CancelFunc) {
-			return context.WithDeadline(bg, time.Now().Add(-time.Second))
-		}, objectstore.ErrTimeout, context.DeadlineExceeded},
+// endedContexts are the two ways a context is over before a call starts, and the fault each one is.
+var endedContexts = []struct {
+	name     string
+	giveCtx  func() (context.Context, context.CancelFunc)
+	wantCode fault.Code
+	wantErr  error
+}{
+	{"canceled", func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(bg)
+		cancel()
+		return ctx, cancel
+	}, objectstore.ErrCanceled, context.Canceled},
+	{"deadline passed", func() (context.Context, context.CancelFunc) {
+		return context.WithDeadline(bg, time.Now().Add(-time.Second))
+	}, objectstore.ErrTimeout, context.DeadlineExceeded},
+}
+
+// validationBeforeContext checks the order of checks the design fixes for every driver: arguments
+// (the key or the prefix, then the content type), then the context. A library that looks at the
+// context first would answer these with ErrCanceled or ErrTimeout.
+func validationBeforeContext(t *testing.T, store objectstore.Store) {
+	const (
+		badKey    = "/a"
+		goodKey   = "ctx/valid/order"
+		keyPairs  = " argument=key reason=" + reasonLeadingSlash
+		typePairs = " reason=Not a media type"
+	)
+	for _, tt := range endedContexts {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := tt.giveCtx()
+			defer cancel()
+
+			_, err := store.Put(ctx, badKey, strings.NewReader("x"), objectstore.PutOptions{})
+			wantFault(t, err, objectstore.ErrInvalidKey, keyPairs)
+
+			// Both are wrong: the key is looked at first.
+			_, err = store.Put(ctx, badKey, strings.NewReader("x"), objectstore.PutOptions{ContentType: "text"})
+			wantFault(t, err, objectstore.ErrInvalidKey, keyPairs)
+
+			_, err = store.Put(ctx, goodKey, strings.NewReader("x"), objectstore.PutOptions{ContentType: "text"})
+			wantFault(t, err, objectstore.ErrInvalidContentType, typePairs)
+
+			rc, _, err := store.Get(ctx, badKey)
+			if rc != nil {
+				rc.Close()
+			}
+			wantFault(t, err, objectstore.ErrInvalidKey, keyPairs)
+
+			_, err = store.Stat(ctx, badKey)
+			wantFault(t, err, objectstore.ErrInvalidKey, keyPairs)
+
+			err = store.Delete(ctx, badKey)
+			wantFault(t, err, objectstore.ErrInvalidKey, keyPairs)
+
+			yields := 0
+			for _, err := range store.List(ctx, badKey) {
+				yields++
+				wantFault(t, err, objectstore.ErrInvalidKey, " argument=prefix reason="+reasonLeadingSlash)
+			}
+			if yields != 1 {
+				t.Errorf("List yielded %d times, want one error and nothing more", yields)
+			}
+		})
 	}
-	for _, tt := range tests {
+}
+
+func contextBefore(t *testing.T, store objectstore.Store) {
+	for _, tt := range endedContexts {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := tt.giveCtx()
 			defer cancel()
@@ -265,18 +319,50 @@ func distinctKeys(t *testing.T, store objectstore.Store) {
 		workers = 16
 		rounds  = 20
 		prefix  = "shared/"
+		stable  = 4
 	)
+	// Keys no goroutine touches, in the directory the workers' keys come and go in: a listing that
+	// skips or repeats a sibling while the entries around it vanish is caught by them. "shared/keep/"
+	// sorts after every worker key ("shared/0" to "shared/9" are digits, "k" comes after them).
+	var wantStable []string
+	for i := range stable {
+		key := fmt.Sprintf("%skeep/%d", prefix, i)
+		put(t, store, key, content(100+i, 64), "")
+		wantStable = append(wantStable, key)
+	}
+
 	var working, listing sync.WaitGroup
 	done := make(chan struct{})
 
-	// Lists while the keys, and the directory a file store keeps them in, appear and vanish.
+	// Lists while the keys appear and vanish; on every pass each key is yielded at most once, in byte
+	// order, every stable key is yielded, and nothing but the workers' keys comes besides.
 	listing.Go(func() {
-		for {
-			for _, err := range store.List(bg, prefix) {
+		for pass := 1; ; pass++ {
+			var yielded, seenStable []string
+			for info, err := range store.List(bg, prefix) {
 				if err != nil {
-					t.Errorf("List(%q): %v", prefix, err)
+					t.Errorf("List(%q), pass %d: %v", prefix, pass, err)
 					return
 				}
+				if n := len(yielded); n > 0 && info.Key <= yielded[n-1] {
+					t.Errorf("List(%q), pass %d yielded %q after %q: a key twice or out of order", prefix, pass, info.Key, yielded[n-1])
+					return
+				}
+				yielded = append(yielded, info.Key)
+				switch {
+				case strings.HasPrefix(info.Key, prefix+"keep/"):
+					seenStable = append(seenStable, info.Key)
+					if info.Size != 64 {
+						t.Errorf("List(%q), pass %d: %q has Size %d, want 64", prefix, pass, info.Key, info.Size)
+					}
+				case !isWorkerKey(info.Key, prefix, workers):
+					t.Errorf("List(%q), pass %d yielded %q, a key nobody stored", prefix, pass, info.Key)
+					return
+				}
+			}
+			if !slices.Equal(seenStable, wantStable) {
+				t.Errorf("List(%q), pass %d yielded the untouched keys %q, want %q", prefix, pass, seenStable, wantStable)
+				return
 			}
 			select {
 			case <-done:
@@ -316,9 +402,16 @@ func distinctKeys(t *testing.T, store objectstore.Store) {
 	close(done)
 	listing.Wait()
 
-	if keys := listKeys(t, store, ""); len(keys) != 0 {
-		t.Errorf("the store holds %q after every worker deleted its key, want nothing", keys)
+	if keys := listKeys(t, store, ""); !slices.Equal(keys, wantStable) {
+		t.Errorf("the store holds %q after every worker deleted its key, want only the untouched %q", keys, wantStable)
 	}
+}
+
+// isWorkerKey says whether key is prefix followed by a worker's number, 0 up to workers-1.
+func isWorkerKey(key, prefix string, workers int) bool {
+	rest, ok := strings.CutPrefix(key, prefix)
+	n, err := strconv.Atoi(rest)
+	return ok && err == nil && n >= 0 && n < workers && strconv.Itoa(n) == rest
 }
 
 // scriptedBody gives size bytes and then io.EOF. When it has given after bytes it runs then, once;

@@ -449,7 +449,7 @@ type Options struct {
 	KeyConflicts bool  // the store refuses parent/child keys (memory, local); false skips that test
 	BuffersPuts  bool  // Put holds the whole object (memory); the Put streaming check is skipped
 	MaxBuffered  int64 // the most a Put or Get may add to the live heap while streaming; 0 means 8 MiB
-	LargeObject  int64 // size of the streaming object; 0 means 64 MiB
+	LargeObject  int64 // size of the streaming object; 0 means 64 MiB; must be larger than MaxBuffered (Run stops otherwise)
 	ManyObjects  int   // objects for the paging test (s3: 1005, past a 1000-key page); 0 skips it
 }
 
@@ -468,7 +468,17 @@ deterministic pseudo-random bytes, hashed as produced) feeds `Put`. Every 8 MiB 
 a collection. The largest sample minus the baseline (taken after a GC before `Put`) must be at most
 `MaxBuffered`: a driver that buffers shows at least the bytes produced so far (56 MiB at the
 56 MiB sample of a 64 MiB object). `Get` is checked the same way with a counting writer, and the
-bytes read back must hash to the bytes written.
+bytes read back must hash to the bytes written. The heap is also sampled once at the end (and, for
+`Get`, after the first `Read`), so an object smaller than 8 MiB is still looked at; `LargeObject` must
+be larger than `MaxBuffered`, or a buffer of the whole object could not be told from a stream, and `Run`
+stops with a message when it is not.
+
+`Modified` is checked to be set, UTC and within ten minutes of the test machine's clock: S3 keeps
+seconds, a Docker VM's clock can drift by minutes after the host sleeps, ten minutes is under S3's
+15 of tolerated skew and under any non-zero UTC offset (a local time labelled UTC is still caught).
+The suite also checks the order of checks above (`Stress/ValidationBeforeContext`), that breaking out
+of `List` leaves the store writable, and that a listing under concurrent writes yields every key that
+stays exactly once and in order.
 
 ## Benchmark: choosing the S3 library
 

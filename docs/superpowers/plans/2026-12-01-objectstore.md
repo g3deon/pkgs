@@ -127,7 +127,7 @@ func ValidateContentType(contentType string) error
 The suite is the test; its own failures use `t.Errorf`/`t.Fatalf`. Its doc comment lists every subtest and what `Options` changes, so a driver author knows what passing means.
 
 - [ ] **Step 1: Write the subtests** (they fail against nothing until `Run` exists; write `Run` as a stub first that runs no subtest, see the test module build, then fill them in and see `memory` pass or fail per case):
-  - `Basic/RoundTrip` (sizes 0, 1, 1025): bytes back equal; Put's Info: Key, Size, ContentType `application/octet-stream`, ETag non-empty without `"`, Modified zero; Stat's and Get's: same Key/Size/ContentType/ETag as Put's, Modified UTC within [before − 1 min, after + 1 min] (S3 keeps seconds, and Docker's VM clock can drift after the host sleeps: the check is that it is set, UTC and plausible).
+  - `Basic/RoundTrip` (sizes 0, 1, 1025): bytes back equal; Put's Info: Key, Size, ContentType `application/octet-stream`, ETag non-empty without `"`, Modified zero; Stat's and Get's: same Key/Size/ContentType/ETag as Put's, Modified UTC within [before − 10 min, after + 10 min] (S3 keeps seconds, and Docker's VM clock can drift by minutes after the host sleeps; 10 minutes is under S3's 15 of tolerated skew and under any non-zero UTC offset: the check is that it is set, UTC and plausible).
   - `Basic/ContentType`: `text/plain; charset=utf-8` returned verbatim by Put, Stat, Get.
   - `Basic/Replace`: second Put replaces bytes and content type; ETag differs.
   - `Basic/StatMissing`, `Basic/GetMissing`: `ErrNotFound`, `fault.Is(err, fault.NotFound)`, pair `key=<key>`; Get returns a nil reader.
@@ -140,7 +140,7 @@ The suite is the test; its own failures use `t.Errorf`/`t.Fatalf`. Its doc comme
   - `Keys/Conflict` (skipped with a message unless `KeyConflicts`): the four conflict cases of Task 2, and Put `c` works after Delete `c/d`.
   - `List/Order`: keys `b`, `a-b`, `a.b`, `a/b`, `c d`, `B`, `~`, `é` (no parent/child pairs) → byte order; Info Key, Size, Modified set, ContentType and ETag empty.
   - `List/Prefix`: keys `p/a`, `p/b/c`, `pa`, `q` → prefix `p/` gives `p/a`, `p/b/c`; prefix `p` gives `p/a`, `p/b/c`, `pa`; prefix `p/b/` gives `p/b/c`; prefix `x/` gives nothing and no error; `""` gives all.
-  - `List/Break`: 5 keys; break after the first; the store still answers a Stat.
+  - `List/Break`: 5 keys; break after the first; then a Put of `b/5` and a Delete of `b/0` must return within 10 s (a deadlock fails the subtest, it does not hang), and List shows `b/1`…`b/5`.
   - `List/DeleteWhileListing`: as Task 2's, with the keys under `d/x/` so the directories empty as the loop deletes.
   - `List/Many` (skipped unless `ManyObjects > 0`): that many 1-byte objects `m/00000`…; all listed once, in order.
 - [ ] **Step 2: Run** `go test -race -count=1 -run TestMemory_Conformance -v ./...` → `memory` passes every subtest (fix `memory`, never the suite, when a subtest shows a real bug).
@@ -155,16 +155,18 @@ The suite is the test; its own failures use `t.Errorf`/`t.Fatalf`. Its doc comme
 
 - [ ] **Step 1: Write the subtests.**
   - The generating reader (unexported): `size int64`, xorshift64 fill, a `sha256` of what it produced, implements only `Read`. A `heapLive()` helper: `runtime.GC(); runtime.ReadMemStats(&m); return m.HeapAlloc`. The reader samples `heapLive()` each time it crosses an 8 MiB boundary and keeps the maximum.
+  - `Run` stops (`t.Fatalf`) when `LargeObject ≤ MaxBuffered`: the check could not tell a buffer of the whole object from a stream. The heap is sampled every 8 MiB and once at the end (the `Read` that returns `io.EOF`; for `Get`, after the copy, and after the first `Read`), so an object under 8 MiB is still looked at.
   - `Streaming/Put` (skipped when `BuffersPuts`, saying why): baseline `heapLive()`; `Put` of `LargeObject` (default 64 MiB) bytes; `max − baseline ≤ MaxBuffered` (default 8 MiB), else fail naming both numbers.
   - `Streaming/Get`: Get the same object; copy into a writer that hashes and samples `heapLive()` every 8 MiB; the hash equals the reader's; growth ≤ `MaxBuffered` (memory too: its reader does not copy). Info.Size equals `LargeObject`.
   - Both run sequentially (no `t.Parallel`) and first, before any parallel subtest starts; `Run`'s doc says it must not be called from a parallel test.
+  - `Stress/ValidationBeforeContext`: with a canceled and with an expired context, an invalid key (`/a`) on `Put`, `Get`, `Stat`, `Delete` → `ErrInvalidKey`; invalid key and invalid content type together on `Put` → `ErrInvalidKey`; valid key with content type `text` → `ErrInvalidContentType`; invalid prefix on `List` → one `ErrInvalidKey` (the design's order of checks).
   - `Stress/ContextBefore`: canceled context → Put/Get/Stat/Delete `ErrCanceled` (`errors.Is(err, context.Canceled)`), List yields one `ErrCanceled`; expired deadline → `ErrTimeout`; nothing stored.
   - `Stress/ContextDuringPut`: a reader that cancels the context after 1 MiB and keeps producing (4 MiB total) → `ErrCanceled`; a previously stored v1 is still what Get returns.
   - `Stress/ContextWinsOverBodyError`: a body that, after 1 KiB, cancels the context and returns `ctx.Err()` → `fault.Is(err, ErrCanceled)` and `errors.Is(err, context.Canceled)`, not `ErrBodyRead`; a previously stored v1 is still what Get returns. A second case with a deadline: a body that blocks on nothing but keeps producing under a 50 ms timeout → `ErrTimeout` promptly (within 2 s).
   - `Stress/ContextDuringRead`: Put 1 MiB; Get with a cancelable context; read 1 byte; cancel; read to the end → an error that `fault.Is(err, objectstore.ErrCanceled)` (not `io.EOF`, unless the driver had already delivered every byte: use 1 MiB so it cannot have).
   - `Stress/FailedPutKeepsOldObject`: Put v1; Put failing with `errBoom` after 64 KiB → `ErrBodyRead`; Get returns v1 whole.
   - `Stress/ReadersSeeWholeVersions`: 8 writers × 10 Puts of distinct 64 KiB contents on one key while 4 readers Get in a loop until writers finish; every read's SHA-256 is one of the written versions' (or the initial one).
-  - `Stress/DistinctKeys`: 16 goroutines each Put/Get/Delete its own key `shared/<n>` 20 times while one goroutine Lists `shared/` in a loop; no error from any call (so `local`'s directory `shared` appearing and vanishing under it is exercised); store empty after.
+  - `Stress/DistinctKeys`: 16 goroutines each Put/Get/Delete its own key `shared/<n>` 20 times while one goroutine Lists `shared/` in a loop; no error from any call; four untouched keys `shared/keep/0`…`3` are stored first, and every pass of the listing yields every key once, in byte order, the untouched ones included and nothing nobody stored (a walk that skips or repeats a sibling while the entries around it vanish fails); only the untouched keys are left after.
 - [ ] **Step 2: Run** `TestMemory_Conformance` with `-race -count=1` → PASS; `go test -race -count=3 -run 'TestMemory_Conformance/Stress' ./...` → PASS.
 - [ ] **Step 3: Per-task commands** → PASS.
 - [ ] **Step 4: Commit** `test(objectstore): streaming, context and concurrency in the conformance suite`.
