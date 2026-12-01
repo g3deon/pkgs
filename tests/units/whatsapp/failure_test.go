@@ -3,16 +3,22 @@ package whatsapp_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -556,15 +562,213 @@ func TestSendTemplate_UntrustedCertificate(t *testing.T) {
 	}
 
 	_, err = s.SendTemplate(context.Background(), validTemplate())
-	wantFault(t, err, notify.ErrTLS, "stage=request", "reason=certificate")
-	var unknown x509.UnknownAuthorityError
-	if !errors.As(err, &unknown) {
-		t.Errorf("err = %v, want it to wrap the x509 error", err)
-	}
+	wantFault(t, err, notify.ErrTLS, "stage=request", "reason=unknown authority")
+	assertNoCertificateError(t, err)
 	if n := g.Count(); n != 0 {
 		t.Errorf("the fake saw %d requests: the token went to a host that was not trusted", n)
 	}
 	assertNoLeak(t, err)
+}
+
+// Markers in the certificate's own text: whoever presents a certificate (an on-path attacker, a
+// corporate proxy) chooses its names, newlines included, and x509's errors quote them.
+const (
+	leakSAN  = "leak-san.example"
+	leakLine = "leak-line-two"
+	leakCN   = "leak-ca-name"
+)
+
+// assertNoCertificateError checks that nothing a certificate wrote is reachable from err: no x509
+// error, no *tls.CertificateVerificationError, and no *url.Error or *net.OpError around either.
+func assertNoCertificateError(t *testing.T, err error) {
+	t.Helper()
+	var (
+		verify  *tls.CertificateVerificationError
+		unknown x509.UnknownAuthorityError
+		invalid x509.CertificateInvalidError
+		host    x509.HostnameError
+		urlErr  *url.Error
+		opErr   *net.OpError
+	)
+	for name, found := range map[string]bool{
+		"*tls.CertificateVerificationError": errors.As(err, &verify),
+		"x509.UnknownAuthorityError":        errors.As(err, &unknown),
+		"x509.CertificateInvalidError":      errors.As(err, &invalid),
+		"x509.HostnameError":                errors.As(err, &host),
+		"*url.Error":                        errors.As(err, &urlErr),
+		"*net.OpError":                      errors.As(err, &opErr),
+	} {
+		if found {
+			t.Errorf("err = %v, want it to wrap no %s", err, name)
+		}
+	}
+	if strings.ContainsAny(err.Error(), "\r\n") {
+		t.Errorf("err = %q, want one line", err)
+	}
+}
+
+// certAndKey makes a self-signed CA certificate that is also the server's leaf, for host names dns
+// and the subject's common name cn. ski is the subject key ID: two certificates with the same one
+// and subject but other keys make x509 quote the candidate's name as its hint.
+func certAndKey(t *testing.T, cn string, ski []byte, dns ...string) (tls.Certificate, *x509.Certificate) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		DNSNames:              dns,
+		SubjectKeyId:          ski,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("certificate: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, cert
+}
+
+// localhostURL is the base URL of srv with the name localhost: x509 names the certificate's DNS
+// names in a mismatch only when the host asked for is a name, not an address.
+func localhostURL(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "https://"))
+	if err != nil {
+		t.Fatalf("server URL %q: %v", srv.URL, err)
+	}
+	return "https://localhost:" + port
+}
+
+// TestSendTemplate_CertificateTextNeverReachesTheFault: x509's errors quote the certificate's DNS
+// names and its authority's name, text the server's side chooses. No such error is wrapped, and the
+// reason is one of three closed words.
+func TestSendTemplate_CertificateTextNeverReachesTheFault(t *testing.T) {
+	t.Parallel()
+
+	sanWithNewline := leakSAN + "\n" + leakLine
+	// x509 checks the host name before the chain, so a case about the chain must serve the right one.
+	names := []string{"localhost", sanWithNewline}
+	cnWithNewline := leakCN + "\n" + leakLine
+	ski := []byte{1, 2, 3, 4}
+
+	tests := []struct {
+		name       string
+		serverCert func(t *testing.T) tls.Certificate
+		roots      func(t *testing.T, served tls.Certificate) *x509.CertPool
+		wantReason string
+	}{
+		{
+			name: "name mismatch",
+			serverCert: func(t *testing.T) tls.Certificate {
+				c, _ := certAndKey(t, "server", ski, sanWithNewline)
+				return c
+			},
+			roots: func(t *testing.T, served tls.Certificate) *x509.CertPool {
+				pool := x509.NewCertPool()
+				leaf, err := x509.ParseCertificate(served.Certificate[0])
+				if err != nil {
+					t.Fatalf("parse: %v", err)
+				}
+				pool.AddCert(leaf)
+				return pool
+			},
+			wantReason: "certificate name mismatch",
+		},
+		{
+			name: "unknown authority",
+			serverCert: func(t *testing.T) tls.Certificate {
+				c, _ := certAndKey(t, "server", ski, names...)
+				return c
+			},
+			roots:      func(*testing.T, tls.Certificate) *x509.CertPool { return x509.NewCertPool() },
+			wantReason: "unknown authority",
+		},
+		{
+			// A trusted authority with the served certificate's name and key ID but another key: x509
+			// says "possibly because of ... while trying to verify candidate authority certificate",
+			// and quotes that certificate's common name.
+			name: "unknown authority with a hint naming the candidate",
+			serverCert: func(t *testing.T) tls.Certificate {
+				c, _ := certAndKey(t, cnWithNewline, ski, names...)
+				return c
+			},
+			roots: func(t *testing.T, _ tls.Certificate) *x509.CertPool {
+				_, impostor := certAndKey(t, cnWithNewline, ski, names...)
+				pool := x509.NewCertPool()
+				pool.AddCert(impostor)
+				return pool
+			},
+			wantReason: "unknown authority",
+		},
+		{
+			name: "expired",
+			serverCert: func(t *testing.T) tls.Certificate {
+				return expiredCert(t, cnWithNewline, sanWithNewline)
+			},
+			roots: func(t *testing.T, served tls.Certificate) *x509.CertPool {
+				pool := x509.NewCertPool()
+				leaf, err := x509.ParseCertificate(served.Certificate[0])
+				if err != nil {
+					t.Fatalf("parse: %v", err)
+				}
+				pool.AddCert(leaf)
+				return pool
+			},
+			wantReason: "certificate invalid",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			served := tt.serverCert(t)
+			srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+			srv.TLS = &tls.Config{Certificates: []tls.Certificate{served}}
+			startTLS(t, srv)
+			s := senderTrusting(t, localhostURL(t, srv), tt.roots(t, served), testConfig())
+
+			_, err := s.SendTemplate(context.Background(), validTemplate())
+			wantFault(t, err, notify.ErrTLS, "stage=request", "reason="+tt.wantReason)
+			assertNoCertificateError(t, err)
+			assertNoLeak(t, err, leakSAN, leakLine, leakCN, "valid for", "unknown authority (")
+		})
+	}
+}
+
+// expiredCert is a self-signed certificate that stopped being valid an hour ago.
+func expiredCert(t *testing.T, cn string, dns ...string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             time.Now().Add(-2 * time.Hour),
+		NotAfter:              time.Now().Add(-time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		DNSNames:              append([]string{"localhost"}, dns...),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("certificate: %v", err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 func TestSendTemplate_WrongProtocol(t *testing.T) {

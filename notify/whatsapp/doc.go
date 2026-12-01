@@ -71,18 +71,22 @@
 //
 //   - stage=request, before any byte of the request's headers was written (connecting, TLS):
 //     ErrCanceled or ErrTimeout when the context ended (they wrap its error), ErrTLS with reason
-//     "certificate" or "handshake", ErrTimeout for a timer of the connection's own, and ErrUnavailable
-//     with reason "connection failed" otherwise.
+//     "certificate name mismatch", "unknown authority", "certificate invalid" (the server's
+//     certificate was refused) or "handshake", ErrTimeout for a timer of the connection's own, and
+//     ErrUnavailable with reason "connection failed" otherwise.
 //   - stage=response, once the headers were written: ErrMaybeSent, whatever stopped the wait (a
 //     timeout, a cancellation or a dropped connection). Meta may have the message, since under HTTP/2
 //     the body can reach it after the call returned, so it is never ErrTimeout, ErrCanceled or
 //     ErrUnavailable, and a caller retries it only when a second message is harmless. A 2xx whose
 //     body breaks off is the same: the message was accepted and its ID is lost.
 //
-// What a fault wraps is a closed list: the context's errors, a failed dial, a TLS alert, x509 and TLS
-// errors, a system error number and the end of a stream. Anything else net/http reports (its text can
-// quote what the server wrote) is dropped, and the fault says reason "connection broken" or
-// "connection failed" instead. The dial and the TLS handshake are bounded by Timeout too, so a
+// What a fault wraps is a closed list: the context's errors, a failed dial, a TLS alert, a TLS record
+// header error, a system error number and the end of a stream. Anything else net/http reports (its
+// text can quote what the server wrote) is dropped, and the fault says reason "connection broken" or
+// "connection failed" instead. A certificate error is never wrapped, nor is an error around one: an
+// x509 error quotes the certificate's DNS names and its authority's name, text, newlines included,
+// that whoever presents the certificate (an on-path attacker, a corporate proxy) chooses, so the
+// fault holds only the closed reason. The dial and the TLS handshake are bounded by Timeout too, so a
 // stalled handshake leaves no goroutine or socket behind after ErrTimeout.
 //
 // A context that had ended before the call gives ErrCanceled or ErrTimeout with no stage, and

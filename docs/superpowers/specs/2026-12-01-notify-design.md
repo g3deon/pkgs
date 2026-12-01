@@ -369,12 +369,18 @@ The value is never in the fault.
 **What a fault may wrap.** A wrapped cause's text becomes part of the fault's text, so:
 
 - Wrapped: the context's error; `net` dial errors (which name the configured host and port, a
-  setting and not a secret); TLS and x509 errors (which name hosts).
+  setting and not a secret); a TLS alert and a `tls.RecordHeaderError` (fixed text).
 - Wrapped as the inner error only: the `*url.Error` of `net/http`, because its URL holds the phone
   number ID.
-- Never wrapped: `*textproto.Error` (an SMTP reply quotes addresses and usernames), `net/mail`
-  errors (they quote their input), `encoding/json` errors, and any remote body. These become
-  numbers (`status`, `enhanced`, `metaCode`) and the closed `reason` words.
+- Never wrapped: any certificate error: an `x509` error (`HostnameError` and `UnknownAuthorityError`
+  quote the certificate's DNS names and its authority's name, arbitrary text with newlines chosen by
+  whoever presents the certificate: an on-path attacker, a corporate proxy), a
+  `*tls.CertificateVerificationError`, and a `*url.Error` or `*net.OpError` that holds one. A
+  certificate failure becomes `ErrTLS` with a closed `reason`: `certificate name mismatch`,
+  `unknown authority` or `certificate invalid`, and nothing is wrapped. Also never wrapped:
+  `*textproto.Error` (an SMTP reply quotes addresses and usernames), `net/mail` errors (they quote
+  their input), `encoding/json` errors, and any remote body. These become numbers (`status`,
+  `enhanced`, `metaCode`) and the closed `reason` words.
 
 ### Email driver
 
@@ -549,7 +555,9 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
   the bound a stalled handshake would keep a goroutine and a socket after `ErrTimeout`. The send's
   context starts first, so it still ends first;
 - what a no-answer fault wraps is a closed list (the context's errors, a dial `*net.OpError`, a TLS
-  alert, TLS and x509 errors, `syscall.Errno`, the end of a stream). Anything else from `net/http`
+  alert, a `tls.RecordHeaderError`, `syscall.Errno`, the end of a stream); never a certificate
+  error, whose text quotes the certificate's names (reason `certificate name mismatch`,
+  `unknown authority` or `certificate invalid`, nothing wrapped). Anything else from `net/http`
   can quote what the server wrote, so it is dropped: reason `connection broken` (`ErrMaybeSent`) or
   `connection failed` (`ErrUnavailable`).
 
@@ -712,6 +720,10 @@ Tests:
 - `Receipt.ID` from the response;
 - every row of the error table, the status fallbacks, a `3xx` not followed, a 10 MiB body bounded,
   2xx bodies that do not parse;
+- a certificate whose DNS names, and whose authority's name, hold leak markers and a newline (a
+  host name mismatch, an unknown authority with x509's hint, an expired certificate): `ErrTLS` with
+  one of the three closed reasons, no x509 or `*tls.CertificateVerificationError` reachable with
+  `errors.As`, and no marker in the text or the JSON log line;
 - a server echoing the token, phone and parameters in `message`/`details` that never reach the
   fault;
 - a server that reads the whole request and then stalls, giving `ErrMaybeSent` at `response`;

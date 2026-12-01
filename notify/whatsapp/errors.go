@@ -131,6 +131,7 @@ func transportFault(ctx context.Context, err error, sent bool) error {
 		return ended(cerr, "stage", "request")
 	}
 	if reason, cause, ok := tlsReason(err); ok {
+		// cause is never a certificate error: tlsReason maps those to a closed reason and keeps none.
 		return wrapOrNew(cause, notify.ErrTLS, "stage", "request", "reason", reason)
 	}
 	var netErr net.Error
@@ -178,8 +179,9 @@ func wrapOrNew(cause error, code fault.Code, args ...any) error {
 
 // knownCause is the part of err that is safe to keep, or nil. It is a closed list, because
 // net/http's errors quote what the server sent: the context's errors, a failed dial (its text is
-// the local address and the system's reason), an alert the server sent, a TLS or x509 error, a
+// the local address and the system's reason), an alert the server sent, a record header error, a
 // system error number and the end of a stream. Each is returned itself, never the error around it.
+// A certificate error is never on the list, nor an error around one: see certificateReason.
 func knownCause(err error) error {
 	var (
 		op    *net.OpError
@@ -190,10 +192,12 @@ func knownCause(err error) error {
 		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):
 		return context.DeadlineExceeded
+	case isCertificate(err):
+		// Checked before the *net.OpError below: it may hold a certificate error, and its text would
+		// carry the certificate's names.
+		return nil
 	case errors.As(err, &op) && (op.Op == "dial" || op.Op == remoteError):
 		return op
-	case certificateCause(err) != nil:
-		return certificateCause(err)
 	case recordCause(err) != nil:
 		return recordCause(err)
 	case errors.As(err, &errno):
@@ -209,25 +213,49 @@ func knownCause(err error) error {
 // remoteError is the Op of the *net.OpError crypto/tls returns for an alert the server sent.
 const remoteError = "remote error"
 
-// certificateCause is the x509 error in err about the server's certificate, or nil.
-func certificateCause(err error) error {
+// Reasons of ErrTLS for a certificate the server presented that was refused. They are closed
+// words because x509's errors quote the certificate's own text (its DNS names, its authority's
+// name), which whoever presents the certificate chooses, newlines included.
+const (
+	reasonNameMismatch     = "certificate name mismatch"
+	reasonUnknownAuthority = "unknown authority"
+	reasonInvalid          = "certificate invalid"
+)
+
+// certificateReason is the closed reason for err when it is, or holds, an error about the server's
+// certificate: an x509 error, a *tls.CertificateVerificationError, alone or inside a *url.Error or
+// *net.OpError. The error itself is never kept, only the reason.
+func certificateReason(err error) (reason string, ok bool) {
 	var (
-		verify  *tls.CertificateVerificationError
-		unknown x509.UnknownAuthorityError
-		invalid x509.CertificateInvalidError
-		host    x509.HostnameError
+		verify     *tls.CertificateVerificationError
+		unknown    x509.UnknownAuthorityError
+		host       x509.HostnameError
+		invalid    x509.CertificateInvalidError
+		constraint x509.ConstraintViolationError
+		insecure   x509.InsecureAlgorithmError
+		critical   x509.UnhandledCriticalExtension
+		roots      x509.SystemRootsError
 	)
 	switch {
-	case errors.As(err, &verify):
-		return verify
-	case errors.As(err, &unknown):
-		return unknown
-	case errors.As(err, &invalid):
-		return invalid
 	case errors.As(err, &host):
-		return host
+		return reasonNameMismatch, true
+	case errors.As(err, &unknown):
+		return reasonUnknownAuthority, true
+	case errors.As(err, &invalid), errors.As(err, &constraint), errors.As(err, &insecure),
+		errors.As(err, &critical), errors.As(err, &roots), errors.As(err, &verify):
+		return reasonInvalid, true
+	case strings.Contains(err.Error(), "x509: "):
+		// An x509 error of a type this list does not know (or one made from text): its text may hold
+		// the certificate's, so it is not kept either.
+		return reasonInvalid, true
 	}
-	return nil
+	return "", false
+}
+
+// isCertificate is whether err is, or holds, an error about the server's certificate.
+func isCertificate(err error) bool {
+	_, ok := certificateReason(err)
+	return ok
 }
 
 // recordCause is the *tls.RecordHeaderError in err, which says the server did not speak TLS, or nil.
@@ -239,12 +267,13 @@ func recordCause(err error) error {
 	return nil
 }
 
-// tlsReason says whether err is the TLS layer refusing the connection: the server's certificate
-// ("certificate") or the handshake itself ("handshake"), which includes a server that does not speak
-// TLS at all, and the error to keep, if any.
+// tlsReason says whether err is the TLS layer refusing the connection: the server's certificate (a
+// closed reason, see certificateReason) or the handshake itself ("handshake"), which includes a
+// server that does not speak TLS at all, and the error to keep, if any. A certificate's error is
+// never the one to keep.
 func tlsReason(err error) (reason string, cause error, ok bool) {
-	if c := certificateCause(err); c != nil {
-		return "certificate", c, true
+	if reason, ok := certificateReason(err); ok {
+		return reason, nil, true
 	}
 	if c := recordCause(err); c != nil {
 		return "handshake", c, true
