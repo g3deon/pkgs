@@ -1,0 +1,95 @@
+// Package redis is the kvstore.Store driver for Redis and Valkey. It targets the protocol (RESP), not
+// a vendor: it is tested against Redis 8.12.0 and Valkey 9.2.1, and needs Redis 7.0 or later (or the
+// Valkey that matches it), because the counter's script uses PEXPIRE with NX. It talks to one server
+// through github.com/valkey-io/valkey-go v1.0.80, which a benchmark chose over rueidis and go-redis
+// (docs/superpowers/specs/2026-12-01-kvstore-design.md, "Results"). Cluster and Sentinel are not
+// supported. Importing kvstore alone never pulls the client in.
+//
+// It follows every rule in the kvstore package documentation and passes kvstoretest.Run on both
+// servers. Open returns a *Store, which implements kvstore.Store, is safe for concurrent use and
+// keeps one pipelined connection set, so a program opens one and shares it.
+//
+// # Settings
+//
+// Config has one field, URL, read from the environment variable REDIS_URL and required. It is a secret
+// (it may hold a password), so it comes from the environment only and has no yaml tag. The forms are
+//
+//	redis://[user:password@]host[:port][/db]
+//	rediss://[user:password@]host[:port][/db]
+//
+// where rediss is TLS, the port defaults to 6379 and db to 0. There are no timeouts or retries in
+// Config: the context of each call is the timeout, and the client retries nothing but what it does by
+// itself (a read after a lost connection). There is no key prefix: services that share a server use
+// different database numbers or ACL users.
+//
+// # Open
+//
+// Open panics, naming the logger, when logger is nil. It checks the URL with net/url and then with the
+// client's parser, connects and sends PING with ctx, and returns *Store after logging one line,
+// "kvstore.opened" at info level, with the attributes host (the URL's host and port) and database (the
+// database number). Nothing else is logged: no call logs, because the edge logs a failure once. When
+// ctx ends before the connection is made, Open returns at once, and the connection that arrives later
+// is closed.
+//
+// # Commands
+//
+//	Get          GET
+//	Set          SET key value PX ms
+//	SetIfAbsent  SET key value PX ms NX
+//	Increment    the script below, by EVALSHA (EVAL when the server answers NOSCRIPT)
+//	Delete       DEL
+//
+// A TTL is rounded up to whole milliseconds, as in memory. The script is one step on the server, so a
+// crash or a lost connection cannot leave a counter without an expiry; it gives a TTL to a counter
+// that has none (one another tool wrote) and never extends one that has it:
+//
+//	local n = redis.call('INCR', KEYS[1])
+//	redis.call('PEXPIRE', KEYS[1], ARGV[1], 'NX')
+//	return n
+//
+// A flushed script cache (SCRIPT FLUSH) costs one EVAL, not an error. A value sent to the server is
+// copied first, so a caller may reuse its buffer as soon as a call returns, even one that failed.
+//
+// # Faults
+//
+// Every failure is a fault of module 910, defined in package kvstore. None holds a key, a value, the
+// URL, a user name or a password, and a server's error text is never kept as a cause: only its first
+// word, as the pair reply. A failure is classified in this order:
+//
+//  1. The context has ended: 91004 ErrCanceled (wraps context.Canceled) or 91005 ErrTimeout (wraps
+//     context.DeadlineExceeded), pair op.
+//  2. The store is closed: 91003 ErrClosed, pair op.
+//  3. The server refused an Increment because the value is not an integer or would overflow:
+//     91002 ErrNotCounter, pairs op ("increment") and reason ("Not an integer" or "Overflow"). The
+//     value and its expiry are unchanged.
+//  4. The server's reply is one of OOM, LOADING, BUSY, MASTERDOWN, READONLY, TRYAGAIN, CLUSTERDOWN,
+//     NOAUTH or WRONGPASS: 91006 ErrUnavailable, pairs op and reply. A network or connection error
+//     (including end of file) is also 91006, pair op, with the network error as the cause: its text
+//     names the address and never the password.
+//  5. Any other server reply (WRONGTYPE, NOPERM, ERR...): 91007 ErrCommand, pairs op and reply (the
+//     reply's first word); no cause.
+//  6. Anything else from the client (a reply it cannot parse, a timeout of its own): 91006
+//     ErrUnavailable with op only and no cause, because its text is the client's and is not known to
+//     be free of arguments.
+//
+// Before anything is sent, the arguments, the closed store and the context are checked, in that
+// order, as in memory; those refusals are 91001 ErrInvalidArgument (pairs op and reason: "Empty key",
+// "Key too long", "Value too large" or "TTL not positive"), 91003 and 91004 or 91005, and nothing
+// reaches the server.
+//
+// Open adds two more. A URL that is empty, does not parse, has a scheme other than redis or rediss, or
+// that the client refuses is 91008 ErrInvalidConfig, pairs setting ("URL") and reason ("Empty" or
+// "Invalid URL"), no cause; its text is
+// "91008 Invalid key-value store setting setting=URL reason=Invalid URL". A connection or PING that
+// fails is classified as above with the extra pair host (the URL's host and port) after op, so an
+// unreachable server is, for example, "91006 The key-value store is unavailable op=open host=127.0.0.1:6379"
+// followed by the network error, and a wrong password is 91006 with reply=WRONGPASS. A failed Open
+// closes the client and returns a nil store.
+//
+// # When the server is down
+//
+// Whether a program lets a request through or refuses it when it gets 91006 is its own choice, and
+// a revocation check should treat ErrUnavailable as "revoked": fail closed. The call returns by the
+// context's deadline, and the store works again once the server is back, with no action from the
+// program.
+package redis
