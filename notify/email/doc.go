@@ -62,6 +62,42 @@
 // 76 characters at most, and needs neither 8BITMIME nor SMTPUTF8. A name or subject that is not ASCII
 // goes as RFC 2047 encoded words, and a header folds at 78 columns where it has a space to fold at.
 //
+// # Failures
+//
+// A failure is a notify fault that holds numbers and closed words, never what the server said: an
+// SMTP reply quotes addresses and usernames, so a reply is read for its code and discarded. The pairs
+// are "stage" (dial, greeting, ehlo, starttls, auth, mail, rcpt, data or dataEnd), "status" (the reply
+// code), "enhanced" (the RFC 3463 code at the start of the reply, such as 5.1.1, when there is one),
+// and for a refused recipient "index" (0-based over To and then Cc). A cause is wrapped only when it
+// is the context's error, a network error (which names the configured host and port), or a TLS or
+// certificate error.
+//
+//   - 454 at starttls: notify.ErrTLS, reason "STARTTLS refused".
+//   - 421 and any other 4xx: notify.ErrUnavailable.
+//   - 530, 534, 535 and 538, at any stage: notify.ErrUnauthorized.
+//   - Any other 5xx at rcpt: notify.ErrRecipientRefused. It is the first refused recipient, and the
+//     driver sends RSET and QUIT, briefly, before it returns.
+//   - Any other 5xx: notify.ErrRejected.
+//   - A reply that cannot be read, or a code that fits nowhere (a 2xx where another was expected):
+//     notify.ErrProtocol, reason "unparsable reply" or "unexpected reply code". Also ErrProtocol: "no
+//     supported AUTH mechanism", "unexpected AUTH challenge" and "unexpected failure".
+//   - A refused dial, a server that hangs up, or a network error: notify.ErrUnavailable, wrapping it.
+//   - A failed handshake or a certificate that does not verify: notify.ErrTLS, reason "handshake
+//     failed" and wrapping the TLS or x509 error; "STARTTLS not offered" and "auth needs TLS" are its
+//     other reasons.
+//
+// A reply always wins over the context, because it is an answer. Without one, a context that has
+// ended wins over the I/O error that stopped the connection: notify.ErrTimeout (wrapping
+// context.DeadlineExceeded) when either deadline passed, and notify.ErrCanceled (wrapping
+// context.Canceled) when the caller canceled, both with the stage.
+//
+// From the final dot of DATA until the server answers, the outcome is unknown: a stall, a
+// cancellation, a hang-up or an unreadable answer is notify.ErrMaybeSent with stage "dataEnd", never
+// ErrTimeout, ErrCanceled or ErrUnavailable. Do not retry it unless sending twice is harmless (a
+// second sign-in code, say). A 250 is a success, and a 4xx or 5xx there is a definite failure. The
+// body is flushed before the terminator, so a server that stops reading while the body is written
+// ends at stage "data" with ErrTimeout: nothing was handed over.
+//
 // # Usage
 //
 // A program makes one Sender at startup and hands it to its infrastructure as a notify.EmailSender.

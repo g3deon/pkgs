@@ -138,7 +138,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	p := progress{stage: stageDial}
 	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
 	if err != nil {
-		return s.fail(ctx, p, err)
+		return fail(ctx, p, err)
 	}
 	// The raw connection is the one closed, under a TLS layer too: tls.Conn.Close first writes a
 	// close_notify with a deadline of its own (5 s), which would hold a send whose peer stopped
@@ -158,7 +158,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		p.stage = stageStartTLS
 		secured := tls.Client(raw, s.tlsConfig())
 		if err := secured.HandshakeContext(ctx); err != nil {
-			return s.fail(ctx, p, err)
+			return fail(ctx, p, err)
 		}
 		conn = secured
 	}
@@ -166,12 +166,12 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	p.stage = stageGreeting
 	c, err := smtp.NewClient(conn, s.cfg.Host)
 	if err != nil {
-		return s.fail(ctx, p, err)
+		return fail(ctx, p, err)
 	}
 
 	p.stage = stageEHLO
 	if err := c.Hello(s.cfg.HeloName); err != nil {
-		return s.fail(ctx, p, err)
+		return fail(ctx, p, err)
 	}
 
 	if s.cfg.Security == securityStartTLS {
@@ -181,7 +181,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		}
 		p.stage = stageStartTLS
 		if err := c.StartTLS(s.tlsConfig()); err != nil {
-			return s.fail(ctx, p, err)
+			return fail(ctx, p, err)
 		}
 	}
 
@@ -192,13 +192,13 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 			return err
 		}
 		if err := c.Auth(auth); err != nil {
-			return s.fail(ctx, p, err)
+			return fail(ctx, p, err)
 		}
 	}
 
 	p.stage = stageMail
 	if err := c.Mail(from); err != nil {
-		return s.fail(ctx, p, err)
+		return fail(ctx, p, err)
 	}
 	p.stage = stageRcpt
 	for i, addr := range to {
@@ -206,7 +206,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		if err := c.Rcpt(addr); err != nil {
 			// The fault is built from the refusal and the context as they are now, before the
 			// cleanup spends any time: a courtesy must not change what the send reports.
-			refusal := s.fail(ctx, p, err)
+			refusal := fail(ctx, p, err)
 			if isReply(err) {
 				s.abandon(ctx, c, raw, deadline)
 			}
@@ -217,15 +217,21 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	p.stage = stageData
 	w, err := c.Data()
 	if err != nil {
-		return s.fail(ctx, p, err)
+		return fail(ctx, p, err)
 	}
 	if _, err := w.Write(data); err != nil {
-		return s.fail(ctx, p, err)
+		return fail(ctx, p, err)
+	}
+	// The body is flushed before the terminator, so a write that stalls on a server that stopped
+	// reading is still stage "data" (a timeout, nothing handed over). Only the terminator's stall is
+	// "dataEnd", the one outcome that is unknown.
+	if err := c.Text.W.Flush(); err != nil {
+		return fail(ctx, p, err)
 	}
 	// From the final dot on, the outcome is unknown until the server answers.
 	p.stage = stageDataEnd
 	if err := w.Close(); err != nil {
-		return s.fail(ctx, p, err)
+		return fail(ctx, p, err)
 	}
 	// The message was accepted: a failure of QUIT changes nothing, and a server that is slow to
 	// answer it must not hold the success either.
@@ -285,32 +291,4 @@ func (s *Sender) abandon(ctx context.Context, c *smtp.Client, raw net.Conn, dead
 
 func (s *Sender) tlsConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, ServerName: s.cfg.Host, RootCAs: s.roots}
-}
-
-// fail turns a failure at a stage into a fault. Provisional: Task 5 maps the failures (a reply by
-// its code, a deadline, a cancellation, an outcome unknown). Until then every failure is a protocol
-// fault with the stage, which holds nothing of the error: a *textproto.Error quotes addresses and
-// usernames, so no cause is wrapped.
-func (s *Sender) fail(_ context.Context, p progress, err error) error {
-	// A fault the driver built itself (AUTH over cleartext, an AUTH challenge it cannot answer)
-	// comes back through net/smtp as it was made and says more than the stage does.
-	if fault.Is(err, notify.ErrTLS) || fault.Is(err, notify.ErrProtocol) {
-		return err
-	}
-	if p.stage == stageRcpt {
-		return fault.New(notify.ErrProtocol, "stage", p.stage, "index", p.index, "reason", "unclassified")
-	}
-	return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", "unclassified")
-}
-
-// contextFault is the fault of a context that has ended: the cancellation, or the deadline.
-func contextFault(err error, stage string) error {
-	code := notify.ErrCanceled
-	if err == context.DeadlineExceeded {
-		code = notify.ErrTimeout
-	}
-	if stage == "" {
-		return fault.Wrap(err, code)
-	}
-	return fault.Wrap(err, code, "stage", stage)
 }

@@ -1,0 +1,363 @@
+package email_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/notify"
+	"go.g3deon.com/pkgs/notify/email"
+)
+
+// logged is the fault as a JSON slog line holds it: the group of its number, message and pairs.
+func logged(t *testing.T, err error) (line string, group map[string]any) {
+	t.Helper()
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Error("send failed", "err", err)
+	var out struct {
+		Err map[string]any `json:"err"`
+	}
+	if jsonErr := json.Unmarshal(buf.Bytes(), &out); jsonErr != nil || out.Err == nil {
+		t.Fatalf("the log line is not a group: %v\n%s", jsonErr, buf.String())
+	}
+	return buf.String(), out.Err
+}
+
+// assertNoEcho fails when the fault's text or its log line holds what a server's reply echoed, or
+// the message's own content: a fault carries numbers and closed words, never a reply.
+func assertNoEcho(t *testing.T, err error, line string) {
+	t.Helper()
+	for _, secret := range []string{
+		leakRcpt, leakUser, leakPass, "from@example.com", "ana@example.com", "luis@example.com",
+		"Your code", "482913", "refused by the fake", "hello",
+	} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("the fault's text holds %q: %v", secret, err)
+		}
+		if strings.Contains(line, secret) {
+			t.Errorf("the log line holds %q: %s", secret, line)
+		}
+	}
+}
+
+func TestSendEmail_NoStartTLS_NothingAfterEHLO(t *testing.T) {
+	t.Parallel()
+
+	// The fake offers AUTH in clear and no STARTTLS: the password must never be written.
+	f := newFakeSMTP(t, fakeOptions{authMechs: []string{"PLAIN", "LOGIN"}})
+	sender := newTestSender(t, testConfig(f), trusting())
+
+	_, err := sender.SendEmail(context.Background(), textEmail())
+	if !fault.Is(err, notify.ErrTLS) {
+		t.Fatalf("err = %v, want ErrTLS", err)
+	}
+	if !strings.Contains(err.Error(), "reason=STARTTLS not offered") {
+		t.Errorf("err = %v, want the reason STARTTLS not offered", err)
+	}
+	f.waitIdle(t)
+	for _, c := range f.commandsSeen() {
+		if strings.HasPrefix(c, "AUTH") || strings.HasPrefix(c, "MAIL") || strings.HasPrefix(c, "RCPT") {
+			t.Errorf("command %q after EHLO without STARTTLS", c)
+		}
+	}
+	if lines := f.authLinesSeen(); len(lines) != 0 {
+		t.Errorf("AUTH lines = %q, want none", lines)
+	}
+	raw := f.rawBytes()
+	if bytes.Contains(raw, []byte(leakPass)) || bytes.Contains(raw, []byte(b64("\x00"+leakUser+"\x00"+leakPass))) {
+		t.Error("the password reached the wire")
+	}
+}
+
+func TestSendEmail_UntrustedCertificate(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeSMTP(t, fakeOptions{startTLS: true, authMechs: []string{"PLAIN"}})
+	// No WithRootCAs: the fake's certificate is not in the system's roots.
+	sender := newTestSender(t, testConfig(f))
+
+	_, err := sender.SendEmail(context.Background(), textEmail())
+	if !fault.Is(err, notify.ErrTLS) {
+		t.Fatalf("err = %v, want ErrTLS", err)
+	}
+	var verify *tls.CertificateVerificationError
+	if !errors.As(err, &verify) {
+		t.Errorf("err = %v, want it to wrap the certificate verification error", err)
+	}
+	_, group := logged(t, err)
+	if group["stage"] != "starttls" {
+		t.Errorf("stage = %v, want starttls", group["stage"])
+	}
+	f.waitIdle(t)
+	if lines := f.authLinesSeen(); len(lines) != 0 {
+		t.Errorf("the credentials were sent to a server that did not verify: %q", lines)
+	}
+}
+
+func TestSendEmail_UntrustedCertificate_ImplicitTLS(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeSMTP(t, fakeOptions{implicitTLS: true, authMechs: []string{"PLAIN"}})
+	cfg := testConfig(f)
+	cfg.Security = "tls"
+	sender := newTestSender(t, cfg)
+
+	_, err := sender.SendEmail(context.Background(), textEmail())
+	if !fault.Is(err, notify.ErrTLS) {
+		t.Fatalf("err = %v, want ErrTLS", err)
+	}
+	var verify *tls.CertificateVerificationError
+	if !errors.As(err, &verify) {
+		t.Errorf("err = %v, want it to wrap the certificate verification error", err)
+	}
+}
+
+func TestSendEmail_ReplyMapping(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		givenStage   string
+		givenCode    int
+		want         fault.Code
+		wantEnhanced string // "" when the pair must be absent
+		wantIndex    any    // nil when the pair must be absent
+	}{
+		{name: "454 at starttls", givenStage: stageStartTLS, givenCode: 454, want: notify.ErrTLS, wantEnhanced: "4.1.1"},
+		{name: "421 at greeting", givenStage: stageGreeting, givenCode: 421, want: notify.ErrUnavailable, wantEnhanced: "4.1.1"},
+		{name: "421 at ehlo", givenStage: stageEHLO, givenCode: 421, want: notify.ErrUnavailable, wantEnhanced: "4.1.1"},
+		{name: "451 at mail", givenStage: stageMail, givenCode: 451, want: notify.ErrUnavailable, wantEnhanced: "4.1.1"},
+		{name: "452 at rcpt", givenStage: stageRcpt, givenCode: 452, want: notify.ErrUnavailable, wantEnhanced: "4.1.1"},
+		{name: "451 at dataEnd", givenStage: stageDataEnd, givenCode: 451, want: notify.ErrUnavailable, wantEnhanced: "4.1.1"},
+		{name: "535 at auth", givenStage: stageAuth, givenCode: 535, want: notify.ErrUnauthorized, wantEnhanced: "5.1.1"},
+		{name: "534 at auth", givenStage: stageAuth, givenCode: 534, want: notify.ErrUnauthorized, wantEnhanced: "5.1.1"},
+		{name: "530 at mail", givenStage: stageMail, givenCode: 530, want: notify.ErrUnauthorized, wantEnhanced: "5.1.1"},
+		{name: "550 at rcpt", givenStage: stageRcpt, givenCode: 550, want: notify.ErrRecipientRefused, wantEnhanced: "5.1.1", wantIndex: float64(0)},
+		{name: "554 at mail", givenStage: stageMail, givenCode: 554, want: notify.ErrRejected, wantEnhanced: "5.1.1"},
+		{name: "554 at data", givenStage: stageData, givenCode: 554, want: notify.ErrRejected, wantEnhanced: "5.1.1"},
+		{name: "552 at dataEnd", givenStage: stageDataEnd, givenCode: 552, want: notify.ErrRejected, wantEnhanced: "5.1.1"},
+		{name: "a success code that is not the expected one", givenStage: stageMail, givenCode: 251, want: notify.ErrProtocol, wantEnhanced: "2.1.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeSMTP(t, fakeOptions{
+				startTLS: true, authMechs: []string{"PLAIN"}, reply: map[string]int{tt.givenStage: tt.givenCode},
+			})
+			sender := newTestSender(t, testConfig(f), trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if !fault.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			line, group := logged(t, err)
+			if group["stage"] != tt.givenStage {
+				t.Errorf("stage = %v, want %v", group["stage"], tt.givenStage)
+			}
+			if group["status"] != float64(tt.givenCode) {
+				t.Errorf("status = %v, want %d", group["status"], tt.givenCode)
+			}
+			if group["enhanced"] != tt.wantEnhanced {
+				t.Errorf("enhanced = %v, want %q", group["enhanced"], tt.wantEnhanced)
+			}
+			if group["index"] != tt.wantIndex {
+				t.Errorf("index = %v, want %v", group["index"], tt.wantIndex)
+			}
+			if group["cause"] != nil {
+				t.Errorf("a reply was wrapped: %v", group["cause"])
+			}
+			assertNoEcho(t, err, line)
+			f.waitIdle(t)
+			if tt.givenStage != stageDataEnd && len(f.messagesSeen()) != 0 {
+				t.Error("a message was delivered after a refusal")
+			}
+		})
+	}
+}
+
+func TestSendEmail_ProtocolFailures(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		give       fakeOptions
+		wantStage  string
+		wantReason string
+	}{
+		{
+			name:       "a greeting that is not a reply",
+			give:       fakeOptions{startTLS: true, authMechs: []string{"PLAIN"}, line: map[string]string{stageGreeting: "hello " + leakUser + " " + leakRcpt}},
+			wantStage:  stageGreeting,
+			wantReason: "unparsable reply",
+		},
+		{
+			name:       "an EHLO answer that is not a reply",
+			give:       fakeOptions{startTLS: true, authMechs: []string{"PLAIN"}, line: map[string]string{stageEHLO: "what " + leakPass}},
+			wantStage:  stageEHLO,
+			wantReason: "unparsable reply",
+		},
+		{
+			name:       "AUTH offered with neither PLAIN nor LOGIN",
+			give:       fakeOptions{startTLS: true, authMechs: []string{"CRAM-MD5", "XOAUTH2"}},
+			wantStage:  stageAuth,
+			wantReason: "no supported AUTH mechanism",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeSMTP(t, tt.give)
+			sender := newTestSender(t, testConfig(f), trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if !fault.Is(err, notify.ErrProtocol) {
+				t.Fatalf("err = %v, want ErrProtocol", err)
+			}
+			line, group := logged(t, err)
+			if group["stage"] != tt.wantStage || group["reason"] != tt.wantReason {
+				t.Errorf("stage, reason = %v, %v; want %s, %s", group["stage"], group["reason"], tt.wantStage, tt.wantReason)
+			}
+			if group["cause"] != nil {
+				t.Errorf("a server's line was wrapped: %v", group["cause"])
+			}
+			assertNoEcho(t, err, line)
+			f.waitIdle(t)
+			for _, c := range f.commandsSeen() {
+				if strings.HasPrefix(c, "MAIL") || strings.HasPrefix(c, "DATA") {
+					t.Errorf("command %q after a protocol failure", c)
+				}
+			}
+		})
+	}
+}
+
+func TestSendEmail_DroppedConnection(t *testing.T) {
+	t.Parallel()
+
+	// A server that hangs up before the final dot has not taken the message.
+	for _, stage := range []string{stageGreeting, stageEHLO, stageMail, stageRcpt, stageData} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{startTLS: true, authMechs: []string{"PLAIN"}, dropAt: stage})
+			sender := newTestSender(t, testConfig(f), trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if !fault.Is(err, notify.ErrUnavailable) {
+				t.Fatalf("err = %v, want ErrUnavailable", err)
+			}
+			if fault.Is(err, notify.ErrMaybeSent) {
+				t.Error("a drop before the final dot is not an unknown outcome")
+			}
+			line, group := logged(t, err)
+			if group["stage"] != stage {
+				t.Errorf("stage = %v, want %s", group["stage"], stage)
+			}
+			assertNoEcho(t, err, line)
+		})
+	}
+}
+
+func TestSendEmail_SecondRecipientRefused(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeSMTP(t, fakeOptions{
+		startTLS: true, authMechs: []string{"PLAIN"}, reply: map[string]int{stageRcpt: 550}, rcptRefuseIndex: 2,
+	})
+	sender := newTestSender(t, testConfig(f), trusting())
+
+	_, err := sender.SendEmail(context.Background(), textEmail())
+	if !fault.Is(err, notify.ErrRecipientRefused) {
+		t.Fatalf("err = %v, want ErrRecipientRefused", err)
+	}
+	line, group := logged(t, err)
+	if group["index"] != float64(1) || group["status"] != float64(550) || group["enhanced"] != "5.1.1" {
+		t.Errorf("index, status, enhanced = %v, %v, %v; want 1, 550, 5.1.1", group["index"], group["status"], group["enhanced"])
+	}
+	assertNoEcho(t, err, line)
+
+	f.waitIdle(t)
+	var sawCleanup bool
+	for _, c := range f.commandsSeen() {
+		sawCleanup = sawCleanup || c == "RSET" || c == "QUIT"
+		if c == "DATA" {
+			t.Error("DATA after a refused recipient")
+		}
+	}
+	if !sawCleanup {
+		t.Errorf("commands = %q, want RSET or QUIT after the refusal", f.commandsSeen())
+	}
+	if n := len(f.messagesSeen()); n != 0 {
+		t.Errorf("messages = %d, want none", n)
+	}
+}
+
+func TestSendEmail_DialRefused(t *testing.T) {
+	t.Parallel()
+
+	f, err := startFakeSMTP(fakeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, port := f.host(), f.port()
+	f.close() // the port is closed now: nothing listens
+
+	sender := newTestSender(t, email.Config{Host: host, Port: port, Security: "none", From: "from@example.com"})
+	_, err = sender.SendEmail(context.Background(), textEmail())
+	if !fault.Is(err, notify.ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	line, group := logged(t, err)
+	if group["stage"] != "dial" {
+		t.Errorf("stage = %v, want dial", group["stage"])
+	}
+	// What a dial error names is the configured host and port, a setting; never the message.
+	assertNoEcho(t, err, line)
+}
+
+func TestSendEmail_InjectionNeverDials(t *testing.T) {
+	t.Parallel()
+
+	injections := []string{
+		"a@b.com>\r\nBcc: x@y.com", "Ana\r\nBcc: x@y.com", "a@b.com, c@d.com", "<a@b.com>",
+		"a@[127.0.0.1]", "\"a b\"@c.com", "a@b.com\x00",
+	}
+	tests := []struct {
+		field string
+		put   func(msg *notify.Email, v string)
+	}{
+		{"To[0].Email", func(m *notify.Email, v string) { m.To[0].Email = v }},
+		{"Cc[0].Name", func(m *notify.Email, v string) { m.Cc[0].Name = v }},
+		{"From.Email", func(m *notify.Email, v string) { m.From = notify.Address{Email: v} }},
+		{"ReplyTo.Name", func(m *notify.Email, v string) { m.ReplyTo = notify.Address{Name: v, Email: "r@example.com"} }},
+		{"Subject", func(m *notify.Email, v string) { m.Subject = v }},
+	}
+	f := newFakeSMTP(t, fakeOptions{})
+	sender := newTestSender(t, email.Config{Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com"})
+	for _, tt := range tests {
+		for _, bad := range injections {
+			// Only the injections that put a line end, a NUL or a second address where the field is
+			// text are wrong in a name or a subject; an address field refuses every one.
+			isName := tt.field == "Cc[0].Name" || tt.field == "ReplyTo.Name" || tt.field == "Subject"
+			if isName && !strings.ContainsAny(bad, "\r\n\x00") {
+				continue
+			}
+			msg := textEmail()
+			msg.Cc = []notify.Address{{Email: "copy@example.com"}}
+			tt.put(&msg, bad)
+			if _, err := sender.SendEmail(context.Background(), msg); !fault.Is(err, notify.ErrInvalidMessage) {
+				t.Errorf("%s = %q: err = %v, want ErrInvalidMessage", tt.field, bad, err)
+			}
+		}
+	}
+	if n := f.connections(); n != 0 {
+		t.Errorf("connections = %d, want none: a refused message is never dialed", n)
+	}
+}

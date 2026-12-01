@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
 	"go.g3deon.com/pkgs/notify/email"
 )
@@ -203,29 +202,6 @@ func TestSendEmail_NonePlainOnLoopback(t *testing.T) {
 	}
 	if n := len(f.messagesSeen()); n != 1 {
 		t.Errorf("messages = %d, want 1", n)
-	}
-}
-
-func TestSendEmail_StartTLSNotOffered_NoAuthLine(t *testing.T) {
-	t.Parallel()
-
-	// The fake offers AUTH in clear and no STARTTLS: the password must never be written.
-	f := newFakeSMTP(t, fakeOptions{authMechs: []string{"PLAIN", "LOGIN"}})
-	sender := newTestSender(t, testConfig(f), trusting())
-
-	_, err := sender.SendEmail(context.Background(), textEmail())
-	if !fault.Is(err, notify.ErrTLS) {
-		t.Fatalf("err = %v, want ErrTLS", err)
-	}
-	f.waitIdle(t)
-	for _, c := range f.commandsSeen() {
-		if strings.HasPrefix(c, "AUTH") || strings.HasPrefix(c, "MAIL") || strings.HasPrefix(c, "RCPT") {
-			t.Errorf("command %q after EHLO without STARTTLS", c)
-		}
-	}
-	raw := f.rawBytes()
-	if bytes.Contains(raw, []byte(leakPass)) || bytes.Contains(raw, []byte(b64("\x00"+leakUser+"\x00"+leakPass))) {
-		t.Error("the password reached the wire")
 	}
 }
 
