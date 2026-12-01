@@ -49,6 +49,7 @@ type fakeOptions struct {
 	cert        certificate // the server's certificate; the one valid for 127.0.0.1 when nil
 	flood       string      // a stage at which it answers with bytes and no line end, without limit, until the client hangs up
 	starStalls  bool        // never answers the "*" that cancels an AUTH (and ends the session when it comes)
+	extensions  []string    // other EHLO extensions it advertises, such as 8BITMIME or SMTPUTF8
 	authMechs   []string    // advertised in EHLO whether or not the connection is TLS, so a driver that writes AUTH in clear would be caught
 
 	// reply forces a reply code at a stage, in place of the success one. Its text starts with an
@@ -414,6 +415,7 @@ func (s *session) ehlo() bool {
 	if f.opts.startTLS && !s.isTLS() {
 		ext = append(ext, "STARTTLS")
 	}
+	ext = append(ext, f.opts.extensions...)
 	if len(f.opts.authMechs) > 0 {
 		ext = append(ext, "AUTH "+strings.Join(f.opts.authMechs, " "))
 	}

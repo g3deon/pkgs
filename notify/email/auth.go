@@ -24,13 +24,14 @@ import (
 // API, where the outer layers (New's refusals and the STARTTLS requirement) stop a cleartext AUTH
 // first, and those layers are what the tests check. The guard stays for the day one of them changes.
 
-// The mechanisms, and the one reply code that ends an AUTH exchange well.
+// The mechanisms, and the reply codes the driver tells apart by number.
 const (
 	mechPlain = "PLAIN"
 	mechLogin = "LOGIN"
 
 	codeAuthenticated = 235
 	codeChallenge     = 334
+	codeMailOK        = 250
 )
 
 // authenticate runs one AUTH exchange. usable is true when the server answered and the connection can
@@ -83,4 +84,22 @@ func command(c *smtp.Client, format string, args ...any) (int, string, error) {
 	c.Text.StartResponse(id)
 	defer c.Text.EndResponse(id)
 	return c.Text.ReadResponse(0)
+}
+
+// mailFrom sends "MAIL FROM:<from>" with no parameter. net/smtp's Client.Mail adds BODY=8BITMIME and
+// SMTPUTF8 whenever the server offers them, but the message is 7-bit ASCII (see mime.go), so neither
+// is wanted, and SMTPUTF8 in particular asks the server to accept non-ASCII addresses the driver
+// never sends. A reply that is not 250 comes back as the *textproto.Error that net/smtp's own
+// commands return, so errors.go reads it the same way. from has passed notify.Address.Validate (a
+// dot-atom local part and a host name), which holds no CR, LF or angle bracket, so the line is one
+// command; net/smtp's own check of its commands is not repeated.
+func mailFrom(c *smtp.Client, from string) error {
+	code, text, err := command(c, "MAIL FROM:<%s>", from)
+	switch {
+	case err != nil:
+		return err
+	case code != codeMailOK:
+		return &textproto.Error{Code: code, Msg: text}
+	}
+	return nil
 }

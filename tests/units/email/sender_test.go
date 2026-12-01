@@ -206,6 +206,28 @@ func TestSendEmail_NonePlainOnLoopback(t *testing.T) {
 	}
 }
 
+func TestSendEmail_MailFromHasNoParameters(t *testing.T) {
+	t.Parallel()
+
+	// net/smtp's Client.Mail adds BODY=8BITMIME or SMTPUTF8 when the server offers them. The message
+	// is 7-bit ASCII, so the command is the bare one whatever the server advertises.
+	f := newFakeSMTP(t, fakeOptions{extensions: []string{"8BITMIME", "SMTPUTF8"}})
+	sender := newTestSender(t, email.Config{Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com"})
+
+	if _, err := sender.SendEmail(context.Background(), textEmail()); err != nil {
+		t.Fatalf("SendEmail: %v", err)
+	}
+	var got []string
+	for _, c := range f.commandsSeen() {
+		if strings.HasPrefix(strings.ToUpper(c), "MAIL") {
+			got = append(got, c)
+		}
+	}
+	if want := []string{"MAIL FROM:<from@example.com>"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("MAIL commands = %q, want %q", got, want)
+	}
+}
+
 func TestSendEmail_FromOverride(t *testing.T) {
 	t.Parallel()
 

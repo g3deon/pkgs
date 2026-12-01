@@ -49,8 +49,10 @@
 // stops it before anything is dialed, notify.Email.Validate runs next, and the send is bounded by the
 // earlier of the context's deadline and Timeout. There is no retry and no logger.
 //
-// MAIL FROM carries the message's From, or the configured one. RCPT TO is sent for To and then Cc;
-// there is no Bcc. The Receipt's ID is the Message-ID the driver wrote, without its angle brackets.
+// MAIL FROM carries the message's From, or the configured one, as a bare "MAIL FROM:<address>": the
+// driver never adds BODY=8BITMIME or SMTPUTF8, which net/smtp would when the server offers them, since
+// the message is 7-bit ASCII. RCPT TO is sent for To and then Cc; there is no Bcc. The Receipt's ID is
+// the Message-ID the driver wrote, without its angle brackets.
 //
 // The message is built by the driver with the standard library. An ASCII display name or subject
 // that holds "=?" is encoded and never written as it is, so a mail client cannot decode it into an
