@@ -2,8 +2,10 @@ package local
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -31,7 +33,6 @@ func withFD(d *os.File, fn func(fd int) error) error {
 // on the holder's descriptor with O_DIRECTORY|O_NOFOLLOW, so a link there is never followed (it is
 // ELOOP, on Linux and macOS alike) and a FIFO or a file is ENOTDIR at once rather than waited on.
 func (s *Store) openDir(rel string) (*os.File, error) {
-	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	if rel == "." {
 		return s.root.OpenFile(".", os.O_RDONLY|unix.O_DIRECTORY, 0)
 	}
@@ -41,24 +42,62 @@ func (s *Store) openDir(rel string) (*os.File, error) {
 	}
 	defer holder.Close() // read only: nothing to lose
 	var f *os.File
-	err = withFD(holder, func(fd int) error {
-		name := path.Base(rel)
-		nfd, err := unix.Openat(fd, name, flags, 0)
-		if errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EMLINK) {
-			// Linux says ENOTDIR for a link and macOS ELOOP: tell a link (ELOOP, refused) from a
-			// file or a FIFO (ENOTDIR, nothing to descend into) on both.
-			var st unix.Stat_t
-			if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
-				err = unix.ELOOP
-			}
-		}
-		if err != nil {
-			return &os.PathError{Op: "openat", Path: rel, Err: err}
-		}
-		f = os.NewFile(uintptr(nfd), rel)
-		return nil
+	err = withFD(holder, func(fd int) (err error) {
+		f, err = openDirAt(fd, path.Base(rel), rel)
+		return err
 	})
 	return f, err
+}
+
+// openDirAt opens the directory name of the directory with descriptor fd, never following a link;
+// rel is the path an error reports.
+func openDirAt(fd int, name, rel string) (*os.File, error) {
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	nfd, err := unix.Openat(fd, name, flags, 0)
+	if errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EMLINK) {
+		// Linux says ENOTDIR for a link and macOS ELOOP: tell a link (ELOOP, refused) from a
+		// file or a FIFO (ENOTDIR, nothing to descend into) on both.
+		var st unix.Stat_t
+		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			err = unix.ELOOP
+		}
+	}
+	if err != nil {
+		return nil, &os.PathError{Op: "openat", Path: rel, Err: err}
+	}
+	return os.NewFile(uintptr(nfd), rel), nil
+}
+
+// makeDirs opens the directory at dir (the root for "."), making each missing one with mode 0700,
+// one name at a time from the root's descriptor: every name is opened with O_NOFOLLOW and every
+// mkdir acts on a descriptor, so no step resolves a link, wherever in dir it is (ELOOP; ENOTDIR for
+// a file). os.Root.MkdirAll follows a link that stays inside the root, so it cannot be used.
+func (s *Store) makeDirs(dir string) (*os.File, error) {
+	cur, err := s.root.OpenFile(".", os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil || dir == "." {
+		return cur, err
+	}
+	for name := range strings.SplitSeq(dir, "/") {
+		var next *os.File
+		err = withFD(cur, func(fd int) error {
+			var err error
+			next, err = openDirAt(fd, name, dir)
+			if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			if err := unix.Mkdirat(fd, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+				return &os.PathError{Op: "mkdirat", Path: dir, Err: err}
+			}
+			next, err = openDirAt(fd, name, dir)
+			return err
+		})
+		_ = cur.Close() // read only: nothing to lose
+		if err != nil {
+			return nil, err
+		}
+		cur = next
+	}
+	return cur, nil
 }
 
 // inParent runs fn with the descriptor of the directory that holds rel, and rel's last name.

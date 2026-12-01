@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/objectstore"
 )
@@ -72,11 +74,12 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts object
 	if err := tmp.Close(); err != nil {
 		return objectstore.Info{}, putFailure(ctx, key, err)
 	}
-	if err := s.publish(ctx, tmpName, rel, key); err != nil {
+	parent, err := s.publish(ctx, tmpName, rel, key)
+	if err != nil {
 		return objectstore.Info{}, err
 	}
 	published = true
-	s.syncDir(path.Dir(rel), key)
+	s.syncDir(parent, key)
 
 	return objectstore.Info{Key: key, Size: size, ContentType: contentType, ETag: etag}, nil
 }
@@ -159,47 +162,62 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 	return b.r.Read(p)
 }
 
-// publish moves the finished temporary file to rel, making the key's directories first. A file
-// where a directory must be, and a non-empty directory where the file must be, are ErrKeyConflict;
-// an empty directory where the file must be (left by a crash or a race) is removed. When a
-// concurrent Delete removes a directory between the two steps, both are tried again until the
-// context ends, or at most maxPublishTries times when it has no deadline.
-func (s *Store) publish(ctx context.Context, tmpName, rel, key string) error {
-	dir := path.Dir(rel)
+// publish moves the finished temporary file to rel, making the key's directories first, and returns
+// the directory it moved the file into (the caller closes it). No step follows a link: the
+// directories are made and opened one name at a time with O_NOFOLLOW (makeDirs) and the file is
+// renamed from .tmp's descriptor into the directory's, so a link anywhere in the key's directories,
+// even one that stays inside the root, is refused (ErrStorage, "Not an object file") and nothing is
+// written through it. A file where a directory must be, and a non-empty directory where the file must
+// be, are ErrKeyConflict; an empty directory where the file must be (left by a crash or a race) is
+// removed. When a concurrent Delete removes a directory between the two steps, both are tried again
+// until the context ends, or at most maxPublishTries times when it has no deadline.
+func (s *Store) publish(ctx context.Context, tmpName, rel, key string) (*os.File, error) {
+	tmp, err := s.openDir(tmpDir)
+	if err != nil {
+		return nil, putFailure(ctx, key, err)
+	}
+	defer tmp.Close() // read only: nothing to lose
+	dir, name := path.Dir(rel), path.Base(rel)
 	_, hasDeadline := ctx.Deadline()
 	for try := 1; ; try++ {
-		var err error
-		if dir != "." {
-			err = s.root.MkdirAll(dir, 0o700)
-		}
+		parent, err := s.makeDirs(dir)
 		if err == nil {
-			err = s.root.Rename(tmpName, rel)
-		}
-		if err == nil {
-			return nil
+			err = withFD(parent, func(parentFD int) error {
+				return withFD(tmp, func(tmpFD int) error {
+					if err := unix.Renameat(tmpFD, path.Base(tmpName), parentFD, name); err != nil {
+						return &os.LinkError{Op: "renameat", Old: tmpName, New: rel, Err: err}
+					}
+					return nil
+				})
+			})
+			if err == nil {
+				return parent, nil
+			}
+			_ = parent.Close() // read only: nothing to lose
 		}
 		if cerr := ctxFault(ctx, "Put", "key", key); cerr != nil {
-			return cerr
+			return nil, cerr
 		}
 
 		// capped is true for an error that may be a race but may also be permanent: it is retried
 		// at most maxPublishTries times even under a deadline.
 		capped := false
 		switch {
+		case errors.Is(err, syscall.ELOOP):
+			return nil, notAnObject("Put", key)
 		case s.isDirectory(rel):
 			if err := s.removeEmptyTarget(rel, key); err != nil {
-				return err
+				return nil, err
 			}
 		case errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.EISDIR):
-			// MkdirAll says ENOTDIR for a file in the middle of the path and EEXIST for one at its
-			// end, but also EEXIST when a concurrent Delete removed the directory it had just found,
-			// and Rename says EISDIR for a directory at the key that a Delete has removed since the
-			// Lstat above: only a file that is really there is a conflict.
+			// The walk says ENOTDIR for a file in the path and Renameat EISDIR for a directory at
+			// the key that a Delete has removed since the Lstat above, and EEXIST can be a
+			// concurrent Delete's doing too: only a file that is really there is a conflict.
 			switch s.blocker(dir) {
 			case blockedByFile:
-				return fault.New(objectstore.ErrKeyConflict, "key", key)
+				return nil, fault.New(objectstore.ErrKeyConflict, "key", key)
 			case blockedByLink:
-				return storageFault(err, "Put", "key", key)
+				return nil, notAnObject("Put", key)
 			}
 			capped = true
 		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EINVAL):
@@ -207,14 +225,14 @@ func (s *Store) publish(ctx context.Context, tmpName, rel, key string) error {
 			// directory that has just been removed, Linux ENOENT), unless it is the temporary file
 			// that is gone: then trying again can never work.
 			if _, lerr := s.root.Lstat(tmpName); lerr != nil {
-				return storageFault(err, "Put", "key", key)
+				return nil, storageFault(err, "Put", "key", key)
 			}
 			capped = errors.Is(err, syscall.EINVAL)
 		default:
-			return storageFault(err, "Put", "key", key)
+			return nil, storageFault(err, "Put", "key", key)
 		}
 		if (capped || !hasDeadline) && try >= maxPublishTries {
-			return storageFault(err, "Put", "key", key)
+			return nil, storageFault(err, "Put", "key", key)
 		}
 		// The wait ends with the context, which the next pass reports.
 		wait := time.NewTimer(time.Duration(min(try, 10)) * time.Millisecond)
@@ -274,15 +292,12 @@ func (s *Store) removeEmptyTarget(rel, key string) error {
 	}
 }
 
-// syncDir flushes the directory the object was renamed into, so the rename survives a crash. The
-// object is already in place, and an error here must not turn a stored Put into a failed one: it is
-// logged.
-func (s *Store) syncDir(dir, key string) {
-	d, err := s.openDir(dir)
-	if err == nil {
-		err = d.Sync()
-		_ = d.Close() // read only: nothing to lose
-	}
+// syncDir flushes the directory the object was renamed into, which it closes, so the rename
+// survives a crash. The object is already in place, and an error here must not turn a stored Put
+// into a failed one: it is logged.
+func (s *Store) syncDir(d *os.File, key string) {
+	err := d.Sync()
+	_ = d.Close() // read only: nothing to lose
 	if err != nil {
 		s.logger.Warn("objectstore.dirSync.failed", "op", "Put", "key", key, "error", err)
 	}

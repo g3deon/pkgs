@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -1045,6 +1046,48 @@ func TestLinkToDirectory_IsNotADirectory(t *testing.T) {
 				t.Errorf("List(%q) yielded (%q, %v), want only real/x", prefix, info.Key, err)
 			}
 		}
+	}
+}
+
+// TestPut_LinkInPath_Refused: a link anywhere in the directories of a key (the one that holds the
+// file, or one further up) is refused by Put, as Get, Stat and Delete refuse it: nothing is written
+// through it, not even a directory made on the other side, and no temporary file is left.
+func TestPut_LinkInPath_Refused(t *testing.T) {
+	t.Parallel()
+	s, root := open(t)
+	ctx := context.Background()
+	mustPut(t, s, "real/x", "content", "")
+	if err := os.Symlink("real", filepath.Join(root, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	mustPut(t, s, "deep/ok", "content", "")
+	if err := os.Symlink("../real", filepath.Join(root, "deep", "lnk2")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, key := range []string{
+		"lnk/new",     // the link holds the file
+		"lnk/x",       // ... over an object that is there
+		"lnk/sub/new", // the link is a middle component, the rest does not exist behind it
+		"lnk/a/b/c/d", // ... and a deeper path
+		"deep/lnk2/y", // the link is below a real directory
+		"deep/lnk2/s/y",
+	} {
+		_, err := s.Put(ctx, key, strings.NewReader("through the link"), objectstore.PutOptions{})
+		wantFault(t, err, objectstore.ErrStorage, "op=Put key="+key+" reason=Not an object file")
+	}
+
+	if got := names(t, filepath.Join(root, "real")); !slices.Equal(got, []string{"x"}) {
+		t.Errorf("real holds %q after the refused Puts, want only x", got)
+	}
+	if got := readAll(t, mustGet(t, s, "real/x")); got != "content" {
+		t.Errorf("real/x = %q after the refused Puts, want content", got)
+	}
+	if got := names(t, filepath.Join(root, "deep")); !slices.Equal(got, []string{"lnk2", "ok"}) {
+		t.Errorf("deep holds %q after the refused Puts, want lnk2 and ok", got)
+	}
+	if left := names(t, filepath.Join(root, ".tmp")); len(left) != 0 {
+		t.Errorf(".tmp after the refused Puts holds %v", left)
 	}
 }
 

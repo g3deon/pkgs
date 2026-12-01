@@ -58,9 +58,13 @@
 // ErrStorage for Delete; List skips it and Open's cleanup never enters it). Only the directories further up are checked by os.Root, which
 // follows a link there while it stays inside the root. The kind of the entry is taken from the file
 // that was opened, so a FIFO is never waited on, and a socket or a device is never opened: all are
-// "Not an object file". A Put over a key whose file is a link replaces the link and leaves its
-// target alone. Files are created 0600 and directories 0700 (the process's umask may narrow them
-// further).
+// "Not an object file". Put follows no link at all: it makes and opens the key's directories one
+// name at a time from the root's descriptor with O_NOFOLLOW, and renames the temporary file from
+// .tmp's descriptor into the last of them, so a link anywhere in a key's directories, one that stays
+// inside the root or one that leads out, is refused with ErrStorage (reason "Not an object file"),
+// nothing is written through it (not even a directory on its far side) and the temporary file is
+// removed. A Put over a key whose file is a link replaces the link and leaves its target alone.
+// Files are created 0600 and directories 0700 (the process's umask may narrow them further).
 //
 // # Names on disk
 //

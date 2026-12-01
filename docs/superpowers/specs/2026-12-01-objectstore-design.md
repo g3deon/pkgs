@@ -317,6 +317,12 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   descriptor with `O_NOFOLLOW`, so a swap during the call is refused too). A link further up the
   path is followed only while it stays in the root (`os.Root`'s rule); one that leads out fails with
   `ErrStorage` wrapping the `os` error.
+- `Put` follows no link: it makes and opens the key's directories one name at a time from the root's
+  descriptor (`mkdirat`, `openat(O_DIRECTORY|O_NOFOLLOW)`; `os.Root.MkdirAll` and `Rename` follow a
+  link that stays inside the root) and renames the temporary file with `renameat` from `.tmp`'s
+  descriptor into the last directory. A link anywhere in the key's directories, inside the root or
+  leading out, is `ErrStorage` (`reason` `Not an object file`): nothing is written through it, not
+  even a directory beyond it, and the temporary file is removed.
 - `Put` over a key whose file is a symlink replaces the link (a rename replaces a directory entry and
   never follows it); the target is untouched.
 - Files are created `0600` and directories `0700` (the service's user only; files are not servable
@@ -341,10 +347,10 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   does not parse, or a file under 512 bytes, is `ErrStorage` with `reason` `Corrupt object file`.
 - **Atomic `Put`:** a temporary file in `<root>/.tmp/` (random name, `O_EXCL`) gets a zero header,
   the body copied with a 32 KiB buffer (the context checked at each read), then the header written at
-  offset 0, `Sync`, close; then `MkdirAll` of the key's directory and `Rename` into place, and a
-  `Sync` of that directory. Any failure removes the temporary file. The body is never held in memory.
+  offset 0, `Sync`, close; then the key's directories are made and opened name by name (`mkdirat` +
+  `openat(O_NOFOLLOW)`) and the file is `renameat`ed into place, and a `Sync` of that directory. Any failure removes the temporary file. The body is never held in memory.
   A reader that opened the old file keeps reading it whole.
-- **Parent and child keys.** `MkdirAll` failing with `ENOTDIR` (a file is where a directory must be)
+- **Parent and child keys.** The walk failing with `ENOTDIR` (a file is where a directory must be)
   and `Rename` failing because the target is a non-empty directory are `ErrKeyConflict`. A target
   that is an empty directory (left by a crash or a race) is removed and the rename retried; a
   directory holding anything, even only empty directories, is a conflict. Directories are removed
@@ -353,7 +359,7 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   where the directory was could be lost); `EISDIR` from the rename (a directory a `Delete` removed
   meanwhile) is retried like `EEXIST`.
 - **Empty directories.** `Delete` removes the file, then each parent directory that became empty, up
-  to the root (stopping at the first that is not). `Put` retries `MkdirAll` + `Rename` when a
+  to the root (stopping at the first that is not). `Put` retries the walk + `renameat` when a
   concurrent `Delete` removed the directory in between (`ENOENT`), until the context ends (at most
   100 times without a deadline, then `ErrStorage`). `List` skips a directory that vanishes while it
   walks.
