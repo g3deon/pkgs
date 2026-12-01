@@ -94,7 +94,10 @@
 // when the caller's context ends first, SendTemplate returns at once with ErrCanceled or ErrTimeout,
 // and the socket of a stalled dial or handshake is closed later, by the transport's own timers:
 // net/http runs the dial apart from the request's context, the dial is bounded by Timeout and the
-// handshake by Timeout again from its start, so at worst twice Timeout after the send began.
+// handshake by Timeout again from its start, so at worst twice Timeout after the send began. That
+// holds with no proxy. A proxy from the environment adds its own: net/http gives an HTTP CONNECT
+// exchange up to a minute, and sets no limit on a SOCKS5 proxy's handshake, so a stalled SOCKS5
+// proxy keeps its socket until it hangs up (the send itself still returns at its deadline).
 //
 // A context that had ended before the call gives ErrCanceled or ErrTimeout with no stage, and
 // nothing is dialed.

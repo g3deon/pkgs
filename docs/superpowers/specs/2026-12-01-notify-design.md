@@ -651,7 +651,9 @@ Verified on 2026-12-01 against Meta's documentation; the sources are listed belo
   context starts first, so it still ends first: when the caller's context ends before `Timeout`,
   `SendTemplate` returns at once, and the transport's own timers close the socket later: the dial
   within `Timeout`, the handshake within `Timeout` of its start, so at worst twice `Timeout` after the
-  send began;
+  send began. That holds with no proxy: a proxy from the environment adds net/http's own bounds (up to
+  a minute for an HTTP CONNECT exchange, and none for a SOCKS5 proxy's handshake, whose stalled socket
+  stays until the proxy hangs up); the send itself still returns at its deadline;
 - what a no-answer fault wraps is a closed list (the context's errors, a dial `*net.OpError`, the
   `*net.OpError` of a server's alert, a `tls.RecordHeaderError`, `syscall.Errno`, the end of a stream,
   `http.ErrSchemeMismatch`); never a certificate
