@@ -30,7 +30,7 @@
 //	PermissionDenied              403
 //	FailedPrecondition            422
 //	ResourceExhausted             429
-//	Canceled                      499 (the client left: logged, nothing written)
+//	Canceled                      499 (but a context a shutdown cut, below, writes nothing)
 //	DeadlineExceeded              504
 //	Unavailable                   503
 //	Unimplemented                 501

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"hash"
 	"io"
 
 	"go.g3deon.com/pkgs/fault"
@@ -18,10 +19,12 @@ import (
 //
 // Make one with NewIndex; the zero value is not usable.
 //
-// The key sits behind a pointer so that fmt, which cannot call Format on a value it reaches through
-// an unexported field, prints an address there instead of the key.
+// The key lives only inside a closure. fmt cannot call Format on a value it reaches through an
+// unexported field, so it walks the struct itself; a pointer is not enough, since for a verb it
+// cannot apply to a pointer (%s, %q) fmt reprints what it points to. A func it prints as an address
+// for every verb.
 type Index struct {
-	key *[keySize]byte
+	newMAC func() hash.Hash
 }
 
 // NewIndex takes one key in standard base64. Unlike a Keyring entry it has no ID: an index cannot
@@ -32,9 +35,7 @@ func NewIndex(key string) (*Index, error) {
 	if reason != "" {
 		return nil, fault.New(ErrInvalidKey, "reason", reason)
 	}
-	x := &Index{key: new([keySize]byte)}
-	copy(x.key[:], raw)
-	return x, nil
+	return &Index{newMAC: func() hash.Hash { return hmac.New(sha256.New, raw) }}, nil
 }
 
 // Of returns the unpadded base64url index of value for a purpose (for example "users.phone"). The
@@ -44,7 +45,7 @@ func NewIndex(key string) (*Index, error) {
 // The result is fixed for a key and the layout, so it is stored, and changing either means
 // recomputing every stored index.
 func (x *Index) Of(value, purpose string) string {
-	m := hmac.New(sha256.New, x.key[:])
+	m := x.newMAC()
 	m.Write(binary.BigEndian.AppendUint32(nil, uint32(len(purpose))))
 	m.Write([]byte(purpose))
 	m.Write([]byte(value))

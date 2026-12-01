@@ -16,12 +16,14 @@ import (
 //
 // Make one with NewKeyring; the zero value is not usable.
 //
-// It keeps no raw key bytes: they live only inside the AEAD values (behind pointers), so fmt cannot
-// print them even when it walks a struct that holds a Keyring in an unexported field.
+// Its keys live only inside a closure, so fmt cannot print them even when it walks a struct that
+// holds a Keyring in an unexported field: a pointer is not enough, since for a verb it cannot apply
+// to a pointer (%s, %q) fmt reprints what it points to, while a func it prints as an address for
+// every verb.
 type Keyring struct {
 	active string
 	ids    []string // in entry order, for Format
-	aeads  map[string]cipher.AEAD
+	aead   func(id string) (cipher.AEAD, bool)
 }
 
 // NewKeyring parses "<id>:<base64 key>[,<id>:<base64 key>...]"; the first entry is the active key.
@@ -29,26 +31,27 @@ type Keyring struct {
 // a fixed reason, never its text.
 func NewKeyring(keys string) (*Keyring, error) {
 	entries := strings.Split(keys, ",")
-	ring := &Keyring{
-		ids:   make([]string, 0, len(entries)),
-		aeads: make(map[string]cipher.AEAD, len(entries)),
-	}
+	ids := make([]string, 0, len(entries))
+	aeads := make(map[string]cipher.AEAD, len(entries))
 	for i, entry := range entries {
 		n := i + 1
 		id, aead, reason := parseEntry(strings.TrimSpace(entry))
 		if reason == "" {
-			if _, seen := ring.aeads[id]; seen {
+			if _, seen := aeads[id]; seen {
 				reason = reasonRepeatedID
 			}
 		}
 		if reason != "" {
 			return nil, fault.New(ErrInvalidKey, "entry", n, "reason", reason)
 		}
-		ring.ids = append(ring.ids, id)
-		ring.aeads[id] = aead
+		ids = append(ids, id)
+		aeads[id] = aead
 	}
-	ring.active = ring.ids[0]
-	return ring, nil
+	lookup := func(id string) (cipher.AEAD, bool) {
+		aead, known := aeads[id]
+		return aead, known
+	}
+	return &Keyring{active: ids[0], ids: ids, aead: lookup}, nil
 }
 
 // parseEntry checks an entry in a fixed order so the same input always gets the same reason.
@@ -100,7 +103,8 @@ const (
 // Index instead.
 func (r *Keyring) Seal(plaintext, purpose string) string {
 	header := headerV1 + r.active + ":"
-	sealed := r.aeads[r.active].Seal(nil, nil, []byte(plaintext), []byte(header+purpose))
+	aead, _ := r.aead(r.active)
+	sealed := aead.Seal(nil, nil, []byte(plaintext), []byte(header+purpose))
 	return header + base64.RawURLEncoding.EncodeToString(sealed)
 }
 
@@ -130,7 +134,7 @@ func (r *Keyring) Open(sealed, purpose string) (string, error) {
 	if len(raw) < minPayloadLen {
 		return "", malformed(purpose, reasonTooShort)
 	}
-	aead, known := r.aeads[keyID]
+	aead, known := r.aead(keyID)
 	if !known {
 		return "", fault.New(ErrUnknownKey, "keyID", keyID, "purpose", purpose)
 	}
