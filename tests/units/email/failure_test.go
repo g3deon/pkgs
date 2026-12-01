@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
@@ -462,5 +463,132 @@ func TestSendEmail_InjectionNeverDials(t *testing.T) {
 	}
 	if n := f.connections(); n != 0 {
 		t.Errorf("connections = %d, want none: a refused message is never dialed", n)
+	}
+}
+
+func TestSendEmail_ReplyTooLong(t *testing.T) {
+	t.Parallel()
+
+	// A hostile server that never ends a line must not make the driver allocate without bound: the
+	// reads of a send are capped, under the TLS layer too, and the cap is a protocol failure.
+	tests := []struct {
+		name      string
+		mode      string
+		flood     string
+		want      fault.Code
+		wantStage string
+	}{
+		{name: "greeting", mode: "starttls", flood: stageGreeting, want: notify.ErrProtocol, wantStage: "greeting"},
+		{name: "ehlo", mode: "starttls", flood: stageEHLO, want: notify.ErrProtocol, wantStage: "ehlo"},
+		{name: "greeting over TLS", mode: "tls", flood: stageGreeting, want: notify.ErrProtocol, wantStage: "greeting"},
+		{name: "mail", mode: "starttls", flood: stageMail, want: notify.ErrProtocol, wantStage: "mail"},
+		{name: "after the final dot", mode: "starttls", flood: stageDataEnd, want: notify.ErrMaybeSent, wantStage: "dataEnd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{
+				startTLS: tt.mode == "starttls", implicitTLS: tt.mode == "tls", authMechs: []string{"PLAIN"}, flood: tt.flood,
+			})
+			cfg := testConfig(f)
+			cfg.Security = tt.mode
+			cfg.Timeout = 2 * time.Second
+			sender := newTestSender(t, cfg, trusting())
+
+			start := time.Now()
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Errorf("the send took %v: the reads were not capped", elapsed)
+			}
+			if !fault.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			line, group := logged(t, err)
+			if group["stage"] != tt.wantStage {
+				t.Errorf("stage = %v, want %s", group["stage"], tt.wantStage)
+			}
+			if tt.want == notify.ErrProtocol && group["reason"] != "reply too long" {
+				t.Errorf("reason = %v, want reply too long", group["reason"])
+			}
+			if group["cause"] != nil {
+				t.Errorf("a cause was wrapped: %v", group["cause"])
+			}
+			assertNoEcho(t, err, line)
+		})
+	}
+}
+
+func TestSendEmail_RefusedCredentials(t *testing.T) {
+	t.Parallel()
+
+	// A final reply ends the AUTH exchange: RFC 4954 allows "*" only in answer to a 334, and a server
+	// that leaves it unanswered must not hold the failure until the deadline.
+	for _, mech := range []string{"PLAIN", "LOGIN"} {
+		t.Run(mech, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{
+				startTLS: true, authMechs: []string{mech}, reply: map[string]int{stageAuth: 535}, starStalls: true,
+			})
+			cfg := testConfig(f)
+			cfg.Timeout = 3 * time.Second
+			sender := newTestSender(t, cfg, trusting())
+
+			start := time.Now()
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Errorf("the send took %v: it waited on a reply that never comes", elapsed)
+			}
+			if !fault.Is(err, notify.ErrUnauthorized) {
+				t.Fatalf("err = %v, want ErrUnauthorized", err)
+			}
+			line, group := logged(t, err)
+			if group["stage"] != "auth" || group["status"] != float64(535) {
+				t.Errorf("stage, status = %v, %v; want auth, 535", group["stage"], group["status"])
+			}
+			assertNoEcho(t, err, line)
+
+			f.waitIdle(t)
+			commands := f.commandsSeen()
+			for _, c := range commands {
+				if c == "*" {
+					t.Errorf("commands = %q: a * after a final reply", commands)
+				}
+				if strings.HasPrefix(c, "MAIL") {
+					t.Errorf("commands = %q: MAIL after a refused AUTH", commands)
+				}
+			}
+			if last := commands[len(commands)-1]; last != "QUIT" {
+				t.Errorf("commands = %q, want QUIT to end the session", commands)
+			}
+		})
+	}
+}
+
+func TestSendEmail_UnansweredChallenge(t *testing.T) {
+	t.Parallel()
+
+	// A 334 where the final reply was due is a challenge the driver has no answer for.
+	for _, mech := range []string{"PLAIN", "LOGIN"} {
+		t.Run(mech, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{startTLS: true, authMechs: []string{mech}, reply: map[string]int{stageAuth: 334}})
+			sender := newTestSender(t, testConfig(f), trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if !fault.Is(err, notify.ErrProtocol) {
+				t.Fatalf("err = %v, want ErrProtocol", err)
+			}
+			line, group := logged(t, err)
+			if group["stage"] != "auth" || group["reason"] != "unexpected AUTH challenge" {
+				t.Errorf("stage, reason = %v, %v; want auth, unexpected AUTH challenge", group["stage"], group["reason"])
+			}
+			assertNoEcho(t, err, line)
+			f.waitIdle(t)
+			for _, c := range f.commandsSeen() {
+				if strings.HasPrefix(c, "MAIL") {
+					t.Errorf("command %q after a challenge the driver cannot answer", c)
+				}
+			}
+		})
 	}
 }

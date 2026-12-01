@@ -33,9 +33,40 @@ const (
 
 // The reasons of ErrTLS and ErrProtocol that this file gives.
 const (
-	reasonSTARTTLSNotOffered = "STARTTLS not offered"
-	reasonNoAuthMechanism    = "no supported AUTH mechanism"
+	reasonSTARTTLSNotOffered  = "STARTTLS not offered"
+	reasonNoAuthMechanism     = "no supported AUTH mechanism"
+	reasonUnexpectedChallenge = "unexpected AUTH challenge"
+	reasonReplyTooLong        = "reply too long"
 )
+
+// maxReadPerSend caps what a send reads from the server: replies are a few lines, and the
+// certificate chain of a handshake a few KiB, so a MiB leaves room for any real server and stops a
+// hostile one that never ends a line from making the driver allocate without bound.
+const maxReadPerSend = 1 << 20
+
+// errReplyTooLong is what a capped connection's Read returns. It is the driver's own error, with no
+// text from the server.
+var errReplyTooLong = errors.New("email: server reply too long")
+
+// cappedConn fails its reads after maxReadPerSend bytes. It wraps the TCP connection and sits under
+// the TLS layer, which wraps it in turn: wrapping the *tls.Conn instead would hide it from net/smtp,
+// which checks for one to know the connection is TLS. A send reads from one goroutine at a time.
+type cappedConn struct {
+	net.Conn
+	read int
+}
+
+func (c *cappedConn) Read(p []byte) (int, error) {
+	if c.read >= maxReadPerSend {
+		return 0, errReplyTooLong
+	}
+	if room := maxReadPerSend - c.read; len(p) > room {
+		p = p[:room]
+	}
+	n, err := c.Conn.Read(p)
+	c.read += n
+	return n, err
+}
 
 // cleanupTime bounds the RSET and QUIT sent after a refused recipient: a courtesy that must not
 // hold a failed send for long.
@@ -137,10 +168,11 @@ type progress struct {
 // which wakes any read or write in progress.
 func (s *Sender) deliver(ctx context.Context, from string, to []string, data []byte) error {
 	p := progress{stage: stageDial}
-	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
+	dialed, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))
 	if err != nil {
 		return fail(ctx, p, err)
 	}
+	raw := net.Conn(&cappedConn{Conn: dialed})
 	// The raw connection is the one closed, under a TLS layer too: tls.Conn.Close first writes a
 	// close_notify with a deadline of its own (5 s), which would hold a send whose peer stopped
 	// reading past the context.
@@ -188,12 +220,17 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 
 	if s.cfg.Username != "" {
 		p.stage = stageAuth
-		auth, err := s.authFor(c)
+		mech, err := s.mechanism(c)
 		if err != nil {
 			return err
 		}
-		if err := c.Auth(auth); err != nil {
-			return fail(ctx, p, err)
+		if usable, err := s.authenticate(c, mech); err != nil {
+			// As after a refused recipient: the fault first, then a QUIT that is only a courtesy.
+			refusal := fail(ctx, p, err)
+			if usable {
+				s.quit(ctx, c, raw, deadline)
+			}
+			return refusal
 		}
 	}
 
@@ -236,9 +273,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	}
 	// The message was accepted: a failure of QUIT changes nothing, and a server that is slow to
 	// answer it must not hold the success either.
-	if s.shorten(ctx, raw, deadline) {
-		c.Quit()
-	}
+	s.quit(ctx, c, raw, deadline)
 	return nil
 }
 
@@ -258,21 +293,21 @@ func startTLSProgress(c *smtp.Client, p progress) progress {
 	return p
 }
 
-// authFor picks PLAIN when the server offers it and LOGIN otherwise; CRAM-MD5 is never used.
-func (s *Sender) authFor(c *smtp.Client) (smtp.Auth, error) {
+// mechanism picks PLAIN when the server offers it and LOGIN otherwise; CRAM-MD5 is never used.
+func (s *Sender) mechanism(c *smtp.Client) (string, error) {
 	_, offered := c.Extension("AUTH")
 	var plain, login bool
 	for _, mech := range strings.Fields(offered) {
-		plain = plain || strings.EqualFold(mech, "PLAIN")
-		login = login || strings.EqualFold(mech, "LOGIN")
+		plain = plain || strings.EqualFold(mech, mechPlain)
+		login = login || strings.EqualFold(mech, mechLogin)
 	}
 	switch {
 	case plain:
-		return plainAuth{username: s.cfg.Username, password: s.cfg.Password}, nil
+		return mechPlain, nil
 	case login:
-		return &loginAuth{username: s.cfg.Username, password: s.cfg.Password}, nil
+		return mechLogin, nil
 	}
-	return nil, fault.New(notify.ErrProtocol, "stage", stageAuth, "reason", reasonNoAuthMechanism)
+	return "", fault.New(notify.ErrProtocol, "stage", stageAuth, "reason", reasonNoAuthMechanism)
 }
 
 // isReply is true for a server's refusal, which leaves the connection usable: any other error
@@ -294,6 +329,13 @@ func (s *Sender) shorten(ctx context.Context, raw net.Conn, deadline time.Time) 
 	}
 	raw.SetDeadline(limit)
 	return ctx.Err() == nil
+}
+
+// quit sends QUIT, best effort and briefly: after a success, a failure of QUIT changes nothing.
+func (s *Sender) quit(ctx context.Context, c *smtp.Client, raw net.Conn, deadline time.Time) {
+	if s.shorten(ctx, raw, deadline) {
+		c.Quit()
+	}
 }
 
 // abandon sends RSET and QUIT after a refused recipient, best effort and briefly.

@@ -55,6 +55,14 @@ func fail(ctx context.Context, p progress, err error) error {
 	if errors.As(err, &reply) {
 		return replyFault(p, reply)
 	}
+	if errors.Is(err, errReplyTooLong) {
+		// The server went on past what any reply needs. After the final dot that is no answer, so the
+		// outcome stays unknown.
+		if p.stage == stageDataEnd {
+			return fault.New(notify.ErrMaybeSent, "stage", p.stage)
+		}
+		return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonReplyTooLong)
+	}
 
 	cause := ctx.Err()
 	if deadline, ok := ctx.Deadline(); cause == nil && ok && !time.Now().Before(deadline) && isTimeout(err) {
