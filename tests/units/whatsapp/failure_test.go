@@ -828,7 +828,30 @@ func TestSendTemplate_WrongProtocol(t *testing.T) {
 	s := senderAt(t, "https://"+strings.TrimPrefix(plain.URL, "http://"), testConfig())
 
 	_, err := s.SendTemplate(context.Background(), validTemplate())
-	wantFault(t, err, notify.ErrTLS, "stage=request")
+	wantFault(t, err, notify.ErrTLS, "stage=request", "reason=handshake failed")
+	assertNoLeak(t, err)
+}
+
+// TestSendTemplate_StatusOutsideHTTP: a status that is no HTTP answer (over 599) is ErrProtocol with
+// its number and the reason "unexpected status", never a guess from the number.
+func TestSendTemplate_StatusOutsideHTTP(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		buf.WriteString("HTTP/1.1 700 " + leakToken + "\r\nContent-Length: 0\r\n\r\n")
+		buf.Flush()
+	}))
+	url, pool := startTLS(t, srv) // HTTP/1.1 only: a hijack needs it
+	s := senderTrusting(t, url, pool, testConfig())
+
+	_, err := s.SendTemplate(context.Background(), validTemplate())
+	wantFault(t, err, notify.ErrProtocol, "status=700", "reason=unexpected status")
 	assertNoLeak(t, err)
 }
 
@@ -1064,7 +1087,7 @@ func TestSendTemplate_TLS11Server(t *testing.T) {
 	s := senderTrusting(t, url, pool, testConfig())
 
 	_, err := s.SendTemplate(context.Background(), validTemplate())
-	wantFault(t, err, notify.ErrTLS, "stage=request", "reason=handshake")
+	wantFault(t, err, notify.ErrTLS, "stage=request", "reason=handshake failed")
 	assertNoLeak(t, err)
 
 	// The server logs its side after the client has the alert, so wait for it.

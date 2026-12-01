@@ -65,14 +65,16 @@
 // status decides: 401 and 403 are ErrUnauthorized, 429 ErrRateLimited, 5xx ErrUnavailable and any
 // other 4xx ErrRejected. A 3xx is ErrProtocol with reason "redirect" and is never followed; a 2xx
 // whose body is over 64 KiB, is not JSON, or has no usable messages[0].id is ErrProtocol with status
-// and reason "response too large", "not JSON", "no message ID" or "bad message ID".
+// and reason "response too large", "not JSON", "no message ID" or "bad message ID". A status below
+// 200 or over 599 is ErrProtocol with its number and reason "unexpected status". The one other
+// ErrProtocol is stage=request with reason "encode", for a request body that cannot be written.
 //
 // No answer. The pair stage tells how far the request got:
 //
 //   - stage=request, before any byte of the request's headers was written (connecting, TLS):
 //     ErrCanceled or ErrTimeout when the context ended (they wrap its error), ErrTLS with reason
 //     "certificate name mismatch", "unknown authority", "certificate invalid" (the server's
-//     certificate was refused) or "handshake", ErrTimeout for a timer of the connection's own, and
+//     certificate was refused) or "handshake failed", ErrTimeout for a timer of the connection's own, and
 //     ErrUnavailable with reason "connection failed" otherwise.
 //   - stage=response, once the headers were written: ErrMaybeSent, whatever stopped the wait (a
 //     timeout, a cancellation or a dropped connection). Meta may have the message, since under HTTP/2

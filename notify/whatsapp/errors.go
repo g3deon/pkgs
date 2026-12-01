@@ -222,6 +222,10 @@ const (
 	reasonInvalid          = "certificate invalid"
 )
 
+// reasonHandshakeFailed is the reason of a handshake that failed for any other cause: the same word
+// as the email driver's, so one failure has one word in both.
+const reasonHandshakeFailed = "handshake failed"
+
 // certificateReason is the closed reason for err when it is, or holds, an error about the server's
 // certificate: an x509 error, a *tls.CertificateVerificationError, alone or inside a *url.Error or
 // *net.OpError. The error itself is never kept, only the reason.
@@ -268,7 +272,7 @@ func recordCause(err error) error {
 }
 
 // tlsReason says whether err is the TLS layer refusing the connection: the server's certificate (a
-// closed reason, see certificateReason) or the handshake itself ("handshake"), which includes a
+// closed reason, see certificateReason) or the handshake itself ("handshake failed"), which includes a
 // server that does not speak TLS at all, and the error to keep, if any. A certificate's error is
 // never the one to keep.
 func tlsReason(err error) (reason string, cause error, ok bool) {
@@ -276,22 +280,22 @@ func tlsReason(err error) (reason string, cause error, ok bool) {
 		return reason, nil, true
 	}
 	if c := recordCause(err); c != nil {
-		return "handshake", c, true
+		return reasonHandshakeFailed, c, true
 	}
 	var op *net.OpError
 	switch {
 	case errors.As(err, &op) && op.Op == remoteError:
 		// An alert from the server, as for a version or a cipher it does not accept.
-		return "handshake", op, true
+		return reasonHandshakeFailed, op, true
 	case errors.Is(err, http.ErrSchemeMismatch):
 		// A plain HTTP server where https was configured: the TLS layer sent a hello and got a clear
 		// answer.
-		return "handshake", http.ErrSchemeMismatch, true
+		return reasonHandshakeFailed, http.ErrSchemeMismatch, true
 	case strings.HasPrefix(err.Error(), "tls: "):
 		// Last resort: crypto/tls has handshake errors that are plain text ("tls: server selected
 		// unsupported protocol version"). Nothing is kept, as the text is not under this package's
 		// control.
-		return "handshake", nil, true
+		return reasonHandshakeFailed, nil, true
 	}
 	return "", nil, false
 }
