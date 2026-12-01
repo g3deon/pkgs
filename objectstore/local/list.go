@@ -2,10 +2,12 @@ package local
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"iter"
 	"slices"
 	"strings"
+	"syscall"
 
 	"go.g3deon.com/pkgs/objectstore"
 )
@@ -120,11 +122,12 @@ func (w *walker) walk(rel, keyPrefix, namePrefix string) {
 		w.fail(err)
 		return
 	}
-	// O_DIRECTORY: a FIFO, a file or a link swapped in since the ReadDir that named it is not opened
-	// (and never waited on) but skipped.
+	// openDir opens the last name with O_DIRECTORY|O_NOFOLLOW: a FIFO, a file or a link swapped in
+	// since the ReadDir that named it is ELOOP or ENOTDIR, so it is skipped, never followed or waited
+	// on.
 	dir, err := w.s.openDir(rel)
 	if err != nil {
-		if !isAbsent(err) {
+		if !isAbsent(err) && !errors.Is(err, syscall.ELOOP) {
 			w.fail(storageFault(err, "List", "prefix", w.prefix))
 		}
 		return

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1011,4 +1012,157 @@ func TestFIFO_NeverBlocks(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestLinkToDirectory_IsNotADirectory: a link inside the root to a directory inside the root is
+// refused where a directory is expected (the one that holds the key's file): the object behind it is
+// neither served nor removed through it, and a listing skips it.
+func TestLinkToDirectory_IsNotADirectory(t *testing.T) {
+	t.Parallel()
+	s, root := open(t)
+	ctx := context.Background()
+	mustPut(t, s, "real/x", "content", "")
+	if err := os.Symlink("real", filepath.Join(root, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+
+	rc, _, err := s.Get(ctx, "lnk/x")
+	if rc != nil {
+		_ = rc.Close()
+	}
+	wantFault(t, err, objectstore.ErrStorage, "op=Get key=lnk/x reason=Not an object file")
+	_, err = s.Stat(ctx, "lnk/x")
+	wantFault(t, err, objectstore.ErrStorage, "op=Stat key=lnk/x reason=Not an object file")
+	if err := s.Delete(ctx, "lnk/x"); !isCode(err, objectstore.ErrStorage) {
+		t.Errorf("Delete(lnk/x) = %v, want ErrStorage", err)
+	}
+	if !exists(t, onDisk(root, "real/x")) {
+		t.Error("Delete(lnk/x) removed real/x through the link")
+	}
+	for _, prefix := range []string{"", "lnk/", "lnk/x"} {
+		for info, err := range s.List(ctx, prefix) {
+			if err != nil || !strings.HasPrefix(info.Key, "real/") {
+				t.Errorf("List(%q) yielded (%q, %v), want only real/x", prefix, info.Key, err)
+			}
+		}
+	}
+}
+
+// TestDelete_RacesPutOfChild: Delete(a) while another Delete removes the file and a Put of a/b makes
+// a a directory. The key is absent whichever happens first, so Delete is nil, never an ErrStorage
+// for the directory that took the file's place.
+func TestDelete_RacesPutOfChild(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := context.Background()
+	const rounds = 400
+
+	for round := range rounds {
+		key := fmt.Sprintf("r%d/a", round)
+		mustPut(t, s, key, "x", "")
+
+		var wg sync.WaitGroup
+		errs := make(chan error, 8)
+		for range 2 {
+			wg.Go(func() {
+				if err := s.Delete(ctx, key); err != nil {
+					errs <- err
+				}
+			})
+		}
+		wg.Go(func() {
+			for {
+				_, err := s.Put(ctx, key+"/b", strings.NewReader("child"), objectstore.PutOptions{})
+				if err == nil {
+					return
+				}
+				if !isCode(err, objectstore.ErrKeyConflict) {
+					errs <- err
+					return
+				}
+				runtime.Gosched()
+			}
+		})
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: a Delete of an absent or replaced key failed: %v", round, err)
+		}
+	}
+}
+
+// TestUnixSocket_IsNotAnObject: a socket in the root cannot be opened, and a call that names it
+// says so in the documented way instead of a bare storage error.
+func TestUnixSocket_IsNotAnObject(t *testing.T) {
+	t.Parallel()
+	// A socket's path is limited to about a hundred bytes (104 on macOS): t.TempDir is too long.
+	root, err := os.MkdirTemp("/tmp", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	s := openAt(t, root, new(bytes.Buffer))
+	ln, err := net.Listen("unix", filepath.Join(root, "sock"))
+	if err != nil {
+		t.Skipf("no unix socket here: %v", err)
+	}
+	defer ln.Close()
+	ctx := context.Background()
+
+	rc, _, err := s.Get(ctx, "sock")
+	if rc != nil {
+		_ = rc.Close()
+	}
+	wantFault(t, err, objectstore.ErrStorage, "op=Get key=sock reason=Not an object file")
+	_, err = s.Stat(ctx, "sock")
+	wantFault(t, err, objectstore.ErrStorage, "op=Stat key=sock reason=Not an object file")
+	err = s.Delete(ctx, "sock")
+	wantFault(t, err, objectstore.ErrStorage, "op=Delete key=sock reason=Not an object file")
+	for info, err := range s.List(ctx, "") {
+		t.Errorf("List yielded (%q, %v), want nothing", info.Key, err)
+	}
+}
+
+// TestOpen_RemovesLeftoverProbes: a crash between the writability probe's rename and its removal
+// leaves .probe-<hex> in the root; Open removes the old ones, and only regular files: a recent one
+// (another process may be inside its Open), a link and what it leads to stay.
+func TestOpen_RemovesLeftoverProbes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	plant := func(name string, aged bool) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("probe"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if aged {
+			if err := os.Chtimes(p, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p
+	}
+	stale := plant(".probe-0123", true)
+	recent := plant(".probe-4567", false)
+	other := plant(".other", true) // not a probe: not ours to remove
+	victim := plant("victim", true)
+	link := filepath.Join(dir, ".probe-link")
+	if err := os.Symlink("victim", link); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := new(bytes.Buffer)
+	openAt(t, dir, logs)
+
+	if exists(t, stale) {
+		t.Error("an old .probe-* file is still there after Open")
+	}
+	for name, p := range map[string]string{"a recent probe": recent, "a file that is no probe": other, "the link's target": victim, "the link": link} {
+		if !exists(t, p) {
+			t.Errorf("Open removed %s", name)
+		}
+	}
+	if !strings.Contains(logs.String(), `"objectstore.tempFiles.removed"`) {
+		t.Errorf("no objectstore.tempFiles.removed line in\n%s", logs)
+	}
 }

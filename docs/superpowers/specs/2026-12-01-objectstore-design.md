@@ -309,9 +309,12 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   directory even if it is moved.
 - A symlink is never an object. `List` skips symlinks and anything that is not a regular file or a
   directory, and never follows a link. `Get`, `Stat` and `Delete` check the last component with
-  `Lstat` first: a link there is `ErrStorage` (`reason` `Not an object file`). A link in the middle
-  of a path is followed only while it stays in the root; one that leads out fails with `ErrStorage`
-  wrapping the `os` error.
+  `fstatat(AT_SYMLINK_NOFOLLOW)` first: anything but a regular file or a directory (a link, a FIFO, a
+  socket, a device) is `ErrStorage` (`reason` `Not an object file`) and is never opened. Neither the
+  last name nor the directory that holds it is ever followed (both are opened on their holder's
+  descriptor with `O_NOFOLLOW`, so a swap during the call is refused too). A link further up the
+  path is followed only while it stays in the root (`os.Root`'s rule); one that leads out fails with
+  `ErrStorage` wrapping the `os` error.
 - `Put` over a key whose file is a symlink replaces the link (a rename replaces a directory entry and
   never follows it); the target is untouched.
 - Files are created `0600` and directories `0700` (the service's user only; files are not servable
@@ -359,13 +362,18 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   names, a directory's as `name/`, which is byte order of the full keys (`a-b` < `a.b` < `a/b`
   because `-` < `.` < `/`). It descends only into the directories the prefix allows, and reads no
   header. It never goes through a link, not even among the prefix's directories (each is `Lstat`ed),
-  and opens directories with `O_DIRECTORY|O_NOFOLLOW`, so a FIFO is never waited on.
-- **Opening files.** `Get` and `Stat` open the object through its parent directory with `openat(
-  O_RDONLY|O_NOFOLLOW|O_NONBLOCK)` and decide by `fstat` on the opened file: a regular file, a
-  directory (`ErrNotFound`) or anything else (a link, a FIFO, a device: `Not an object file`).
+  and opens directories with `unix.Openat(holder, name, O_DIRECTORY|O_NOFOLLOW)` (`os.Root.OpenFile`
+  ignores `O_NOFOLLOW`), so a FIFO is never waited on and a link swapped in later is skipped.
+- **Opening files.** `Get` and `Stat` open the object through its parent directory: `fstatat(
+  AT_SYMLINK_NOFOLLOW)` first (a link, FIFO, socket or device is `Not an object file` and never
+  opened; a directory is `ErrNotFound`), then `openat(O_RDONLY|O_NOFOLLOW|O_NONBLOCK)` and `fstat` on
+  the opened file, which has the last word.
+- **`Delete` of the file** is `unlinkat(parent, name, 0)`: a directory that a concurrent `Put` of a
+  child put there (`EISDIR`, `EPERM` on macOS) means the key is absent, so `Delete` is nil.
 - **`.tmp`.** `Open` refuses a `.tmp` that is a file or a symlink (`ErrOpen`, `reason` `Temporary
   directory is not a directory`), and proves the root writable by renaming a probe file from `.tmp`
-  into the root and removing it. Stale cleanup removes only regular files directly in `.tmp`.
+  into the root and removing it. Stale cleanup removes only regular files directly in `.tmp`, and `.probe-*` regular files in the root
+  (a crash between the probe's rename and its removal), in both cases only when older than an hour.
 - **A dependency.** `local` requires `golang.org/x/sys` (`unix.Unlinkat`, `Openat`): `os.Root` has no
   rmdir-only removal and no open that refuses a link at the end. Linux and macOS only, as the doc
   already states.

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,6 +28,9 @@ const (
 	// staleTemp is the age after which a file in tmpDir is a crashed Put's leftover. Several
 	// processes may share a root, and an hour is far past any Put.
 	staleTemp = time.Hour
+	// probePrefix starts the name of the file Open renames into the root to prove it writable. A
+	// crash between the rename and the removal leaves it there; no key can be it (it starts with a dot).
+	probePrefix = ".probe-"
 )
 
 // Store is an objectstore.Store over a directory, safe for concurrent use. Open makes one.
@@ -98,7 +102,7 @@ func prepareTemp(root *os.Root) error {
 	}
 
 	name := newETag()
-	probeTmp, probe := tmpDir+"/"+name, ".probe-"+name
+	probeTmp, probe := tmpDir+"/"+name, probePrefix+name
 	f, err := root.OpenFile(probeTmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -129,40 +133,66 @@ func openFault(err error, root string) error {
 	}
 }
 
-// removeStaleTemp deletes what crashed Puts left in tmpDir: regular files directly in it, never
-// anything else, and never through a link. It is housekeeping: a failure is logged and never stops
-// Open.
+// removeStaleTemp deletes what crashed calls left: regular files directly in tmpDir (a Put's file),
+// and the probe files Open's writability test makes in the root, never anything else and never
+// through a link. A file is a leftover only when it is more than staleTemp old: a probe lives for
+// a moment, and another process sharing the root may be inside its own Open. It is housekeeping: a
+// failure is logged and never stops Open.
 func (s *Store) removeStaleTemp() {
-	dir, err := s.openDir(tmpDir)
-	if err != nil {
-		s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
-		return
+	removed := s.removeOld(tmpDir, func(string) bool { return true })
+	removed += s.removeOld(".", func(name string) bool { return strings.HasPrefix(name, probePrefix) })
+	if removed > 0 {
+		s.logger.Debug("objectstore.tempFiles.removed", "count", removed)
 	}
-	defer dir.Close() // read only: nothing to lose
-	entries, err := dir.ReadDir(-1)
+}
+
+// removeOld removes the regular files of the directory dir whose name match accepts and that are
+// more than staleTemp old, and reports how many it removed.
+func (s *Store) removeOld(dir string, match func(name string) bool) int {
+	d, err := s.openDir(dir)
 	if err != nil {
 		s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
-		return
+		return 0
+	}
+	defer d.Close() // read only: nothing to lose
+	entries, err := d.ReadDir(-1)
+	if err != nil {
+		s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
+		return 0
 	}
 	removed := 0
 	for _, e := range entries {
-		info, err := e.Info()
-		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) < staleTemp {
+		if !e.Type().IsRegular() || !match(e.Name()) {
 			continue
 		}
-		// Unlinkat without AT_REMOVEDIR removes a file and refuses a directory.
-		err = withFD(dir, func(fd int) error { return unix.Unlinkat(fd, e.Name(), 0) })
+		// The entry's own status, on the descriptor of the directory (DirEntry.Info of a file opened
+		// by descriptor looks the name up from the working directory), and the removal in the same call:
+		// unlinkat without AT_REMOVEDIR removes a file and refuses a directory.
+		gone := false
+		err := withFD(d, func(fd int) error {
+			var st unix.Stat_t
+			if err := unix.Fstatat(fd, e.Name(), &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				return err
+			}
+			mtime := time.Unix(st.Mtim.Unix())
+			if st.Mode&unix.S_IFMT != unix.S_IFREG || time.Since(mtime) < staleTemp {
+				return nil
+			}
+			gone = true
+			return unix.Unlinkat(fd, e.Name(), 0)
+		})
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) { // another process removed it first
 				s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
 			}
 			continue
 		}
+		if !gone {
+			continue
+		}
 		removed++
 	}
-	if removed > 0 {
-		s.logger.Debug("objectstore.tempFiles.removed", "count", removed)
-	}
+	return removed
 }
 
 // Close releases the directory. Calls after it fail with ErrStorage (reason "Closed"); a reader

@@ -59,8 +59,11 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	if err != nil || !isObject {
 		return err
 	}
-	if err := s.root.Remove(rel); err != nil {
-		if isAbsent(err) { // a concurrent Delete got there first
+	if err := s.unlinkFile(rel); err != nil {
+		// Absent: a concurrent Delete got there first. A directory (EISDIR on Linux, EPERM on macOS,
+		// told from a refused permission by looking): a Put of a child key filled the place, so the
+		// key is absent too.
+		if isAbsent(err) || errors.Is(err, syscall.EISDIR) || (errors.Is(err, syscall.EPERM) && s.isDirectory(rel)) {
 			return nil
 		}
 		return storageFault(err, "Delete", "key", key)
@@ -79,7 +82,7 @@ func (s *Store) removeEmptyParents(rel, key string) {
 		switch {
 		case err == nil || errors.Is(err, fs.ErrNotExist):
 			continue // gone, or a concurrent Delete removed it: its parents may be empty now
-		case errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.ENOTDIR):
+		case errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP):
 			return
 		default:
 			s.logger.Warn("objectstore.cleanup.failed", "op", "Delete", "key", key, "error", err)

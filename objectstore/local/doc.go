@@ -51,11 +51,16 @@
 // once, at Open. A symlink is never an object: Get, Stat and Delete of a key whose file is a link
 // fail with objectstore.ErrStorage (reason "Not an object file"), and List skips links. A link in
 // the middle of a path is followed only while it stays inside the root; one that leads out fails
-// with ErrStorage wrapping the os error. The decision is taken on the file that was opened (a link
-// at the end is refused by the open itself, a FIFO is never waited on), so a path swapped for a
-// link while a call runs cannot make it serve another key. A Put over a key whose file is a link replaces the link
-// and leaves its target alone. Files are created 0600 and directories 0700 (the process's umask may
-// narrow them further).
+// with ErrStorage wrapping the os error. A link is never followed at the end of a path, nor as the
+// directory that holds the last name: the store opens both on their holder's descriptor with
+// O_NOFOLLOW, so even a link swapped in while a call runs is refused there (a key's file that is a
+// link is "Not an object file", and so is a link as the directory that holds it for Get and Stat,
+// ErrStorage for Delete; List skips it and Open's cleanup never enters it). Only the directories further up are checked by os.Root, which
+// follows a link there while it stays inside the root. The kind of the entry is taken from the file
+// that was opened, so a FIFO is never waited on, and a socket or a device is never opened: all are
+// "Not an object file". A Put over a key whose file is a link replaces the link and leaves its
+// target alone. Files are created 0600 and directories 0700 (the process's umask may narrow them
+// further).
 //
 // # Names on disk
 //
@@ -86,7 +91,8 @@
 // into place, then flushes the directory. A reader sees the old object or the new one, never
 // part of either, and a reader that opened the old file keeps reading it whole. A failed Put removes
 // its temporary file and leaves the key as it was. Open removes files in .tmp more than an hour old
-// (a crashed Put's) and logs "objectstore.tempFiles.removed" at debug level with their count.
+// (a crashed Put's), and ".probe-*" files in the root more than an hour old (a crash during Open's
+// writability test), and logs "objectstore.tempFiles.removed" at debug level with their count.
 //
 // # Parent and child keys
 //
@@ -96,7 +102,9 @@
 // it; a directory holding anything, even only empty directories, is a conflict. Delete removes the
 // file and then every directory above it that became empty, up to the root, with rmdir only (it
 // never removes a file, and never follows a link); it never removes the root or .tmp, and Delete of
-// a directory name is not an error and removes nothing.
+// a directory name is not an error and removes nothing. The key's file itself is removed with unlink
+// only, so a Put that fills its place with a directory meanwhile does not make Delete fail: the key
+// is absent, and Delete is nil.
 //
 // # Errors and logs
 //
