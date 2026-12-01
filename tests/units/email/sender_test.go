@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/notify"
 	"go.g3deon.com/pkgs/notify/email"
 )
@@ -399,8 +400,10 @@ func TestSendEmail_RefusedRecipient_RsetStall_ReturnsPromptly(t *testing.T) {
 			start := time.Now()
 			_, err := sender.SendEmail(context.Background(), textEmail())
 			elapsed := time.Since(start)
-			if err == nil {
-				t.Fatal("a refused recipient was not an error")
+			// The refusal is what the send reports, built before the courtesy spends any time: a
+			// stall of the RSET or the QUIT never turns it into a timeout.
+			if !fault.Is(err, notify.ErrRecipientRefused) || fault.Is(err, notify.ErrTimeout) {
+				t.Fatalf("err = %v, want ErrRecipientRefused and no timeout", err)
 			}
 			if elapsed > 3*time.Second {
 				t.Errorf("the cleanup held the failure for %v, want about a second at most", elapsed)

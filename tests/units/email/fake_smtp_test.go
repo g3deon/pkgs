@@ -2,6 +2,7 @@ package email_test
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
@@ -238,16 +239,23 @@ func (f *fakeSMTP) waitIdle(t *testing.T) {
 	}
 }
 
-// waitStalled returns when a session has started to stall.
-func (f *fakeSMTP) waitStalled(t *testing.T) string {
+// cancelOnStall calls cancel when a session has started to stall, which is the moment a test wants
+// to cancel at instead of a sleep. It runs in a goroutine that the test waits for before it ends, and
+// that reports with t.Error, which unlike t.Fatal is allowed off the test's goroutine; a fake that
+// never stalls cancels anyway after a bound, so the send under test returns and the error is seen.
+func (f *fakeSMTP) cancelOnStall(t *testing.T, cancel context.CancelFunc) {
 	t.Helper()
-	select {
-	case stage := <-f.stalled:
-		return stage
-	case <-time.After(5 * time.Second):
-		t.Fatal("the fake never stalled")
-		return ""
-	}
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
+	go func() {
+		defer close(done)
+		select {
+		case <-f.stalled:
+		case <-time.After(5 * time.Second):
+			t.Error("the fake never stalled")
+		}
+		cancel()
+	}()
 }
 
 // session is one connection's state.
@@ -299,6 +307,11 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 		if f.opts.dropAt == stageHandshake {
 			return
 		}
+		if f.opts.stall == stageHandshake {
+			s.setLayer(conn)
+			s.stall(stageHandshake)
+			return
+		}
 		s.setLayer(tls.Server(conn, f.conf))
 	} else {
 		s.setLayer(conn)
@@ -346,6 +359,10 @@ func (s *session) command(verb, rest string) bool {
 			return false
 		case succeeded:
 			if f.opts.dropAt == stageHandshake {
+				return false
+			}
+			if f.opts.stall == stageHandshake {
+				s.stall(stageHandshake)
 				return false
 			}
 			s.setLayer(tls.Server(s.conn, f.conf))

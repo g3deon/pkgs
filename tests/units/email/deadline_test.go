@@ -76,10 +76,7 @@ func TestSendEmail_AfterFinalDot_MaybeSent(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tt.cancelAfter {
-				go func() {
-					f.waitStalled(t)
-					cancel()
-				}()
+				f.cancelOnStall(t, cancel)
 			}
 			start := time.Now()
 			_, err := sender.SendEmail(ctx, textEmail())
@@ -151,10 +148,7 @@ func TestSendEmail_CanceledMidSend(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() {
-		f.waitStalled(t)
-		cancel()
-	}()
+	f.cancelOnStall(t, cancel)
 	start := time.Now()
 	_, err := sender.SendEmail(ctx, textEmail())
 	if !fault.Is(err, notify.ErrCanceled) || !errors.Is(err, context.Canceled) {
@@ -168,22 +162,6 @@ func TestSendEmail_CanceledMidSend(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("the cancellation took %v to be seen", elapsed)
-	}
-}
-
-func TestSendEmail_RefusedRecipient_IsNotATimeout(t *testing.T) {
-	t.Parallel()
-
-	// The refusal is built before the cleanup: even when the context ends during RSET, the send
-	// reports what the server said.
-	f := newFakeSMTP(t, fakeOptions{reply: map[string]int{stageRcpt: 550}, stall: stageRset})
-	sender := newTestSender(t, email.Config{
-		Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com", Timeout: 300 * time.Millisecond,
-	})
-
-	_, err := sender.SendEmail(context.Background(), textEmail())
-	if !fault.Is(err, notify.ErrRecipientRefused) {
-		t.Fatalf("err = %v, want ErrRecipientRefused", err)
 	}
 }
 
@@ -212,24 +190,30 @@ func TestSendEmail_EndedContextNeverDials(t *testing.T) {
 // Not parallel: runtime.NumGoroutine counts the whole process, and a parallel test would add its own.
 func TestSendEmail_NoGoroutineLeft(t *testing.T) {
 	failures := []struct {
-		name   string
-		give   fakeOptions
-		cancel bool
+		name     string
+		give     fakeOptions
+		cancel   bool
+		security string // "none" when empty
 	}{
 		{name: "refused recipient", give: fakeOptions{reply: map[string]int{stageRcpt: 550}}},
 		{name: "deadline at rcpt", give: fakeOptions{stall: stageRcpt}},
 		{name: "cancel at mail", give: fakeOptions{stall: stageMail}, cancel: true},
 		{name: "drop at data", give: fakeOptions{dropAt: stageData}},
 		{name: "stall after the final dot", give: fakeOptions{stall: stageDataEnd}},
+		{name: "stall in the STARTTLS handshake", give: fakeOptions{startTLS: true, stall: stageHandshake}, security: "starttls"},
+		{name: "stall in the TLS handshake", give: fakeOptions{implicitTLS: true, stall: stageHandshake}, security: "tls"},
+		{name: "cancel in the TLS handshake", give: fakeOptions{implicitTLS: true, stall: stageHandshake}, security: "tls", cancel: true},
 	}
 	var fakes []*fakeSMTP
 	senders := make([]*email.Sender, len(failures))
 	for i, tt := range failures {
 		f := newFakeSMTP(t, tt.give)
 		fakes = append(fakes, f)
-		senders[i] = newTestSender(t, email.Config{
-			Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com", Timeout: 50 * time.Millisecond,
-		})
+		cfg := email.Config{Host: f.host(), Port: f.port(), Security: "none", From: "from@example.com", Timeout: 50 * time.Millisecond}
+		if tt.security != "" {
+			cfg.Security = tt.security
+		}
+		senders[i] = newTestSender(t, cfg, trusting())
 	}
 
 	baseline := runtime.NumGoroutine()
@@ -237,10 +221,7 @@ func TestSendEmail_NoGoroutineLeft(t *testing.T) {
 		for i, tt := range failures {
 			ctx, cancel := context.WithCancel(context.Background())
 			if tt.cancel {
-				go func() {
-					fakes[i].waitStalled(t)
-					cancel()
-				}()
+				fakes[i].cancelOnStall(t, cancel)
 			}
 			if _, err := senders[i].SendEmail(ctx, textEmail()); err == nil {
 				t.Errorf("%s: no error", tt.name)
