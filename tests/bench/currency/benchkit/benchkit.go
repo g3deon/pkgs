@@ -454,6 +454,9 @@ const (
 // fails the test. Memory outside Go's heap (C arrays) is not in these numbers.
 func RunMemory(t *testing.T, c Candidate) {
 	t.Helper()
+	// TestGates may have run first in this binary and left the lists loaded: they are the test's, not
+	// the library's.
+	Unload()
 	printMemory(t, c.Name, "start")
 	if c.ByNumeric != nil {
 		sinkAlpha, sinkMinor, sinkHasMinor, sinkOK = c.ByNumeric(memoryNumeric)

@@ -550,7 +550,7 @@ x/text's score is not a comparison: it is disqualified, and its `NumericHit` is 
 **Verdict.** go-money and x/text fail the gates and are disqualified, as the design expected for
 go-money and as the adapter makes certain for x/text. The two candidates that pass the gates are this
 package and cgo, and this package is faster, with a median ratio of 0.1665 against a limit of 1.10:
-a lookup through a Go to C call costs about 15 ns here, five times a lookup that stays in Go. The standard library wins. Against
+a lookup through a Go to C call costs about 15 ns here, six times a lookup that stays in Go. The standard library wins. Against
 x/text the ratio is 0.4317 even without the gate, because its alphabetic parse is 20.9 ns.
 
 **Memory** (findings; Apple M5, Go 1.26.0, measured once after the timing runs, no timing running).
@@ -559,13 +559,17 @@ x/text the ratio is 0.4317 even without the gate, because its alphabetic parse i
 `HeapObjects`), does one lookup by numeric code and one by alphabetic code, and reads it again. Each
 candidate is its own test binary, so the numbers include its package initialization; `baseline/` is
 the same binary with no currency library, so the difference is what a library costs. Three runs
-(`.superpowers/currency/memory-runs.txt`), median. The difference from the baseline moved by about
+(`.superpowers/currency/memory-runs.txt`), median, from this command in `tests/bench/currency`:
+`for i in 1 2 3; do go test -count=1 -v -run TestMemory ./... 2>&1 | grep memory; done`. `RunMemory`
+also forgets the XML lists before it measures, so the numbers do not change when `TestGates` runs
+first in the same binary (checked: the starts of `-run 'TestGates|TestMemory'` are within about
+7 KiB of a `TestMemory`-only run). The difference from the baseline moved by about
 5 KiB between runs of the same candidate, so differences of that size are noise:
 
 | Candidate | `HeapAlloc` at start | `HeapObjects` | after one lookup of each | difference from baseline at start |
 |---|---|---|---|---|
 | baseline (no library) | 263,176 | 347 | 263,192 | 0 |
-| `go.g3deon.com/pkgs/currency` | 258,432 | 349 | 258,448 | about 0 (noise: -4.7 KiB) |
+| `go.g3deon.com/pkgs/currency` | 258,432 | 349 | 258,448 | about 0 (noise: -4.6 KiB) |
 | go-money | 302,400 | 1,324 | 302,432 | +39,224 bytes, +977 objects |
 | `golang.org/x/text/currency` | 265,736 | 356 | 265,912 | about 0 (+2.5 KiB) |
 | cgo | 273,016 | 380 | 273,144 | +9,840 bytes (not the C arrays, which are not on this heap) |
@@ -592,10 +596,11 @@ the argument count and nothing else. Built with `go build -trimpath -ldflags="-s
 | `golang.org/x/text/currency` | 1,876,338 | +421,712 |
 | cgo | 1,462,578 | +7,952 |
 
-- **Most of this package's delta is not its tables.** A probe that only imports `fault` (a throwaway,
-  not committed) is 1,710,162 bytes, +255,536 over the baseline, and `fault` is what any G3deon
-  program already links. The package itself adds 152,928 bytes over that: its tables, the 257 names
-  and the lookups.
+- **Most of this package's delta is not its tables.** `probe/fault` defines one fault code and makes
+  one fault with `fault.New`, as this package's miss path does, which pulls in `fmt`, `reflect` and
+  `log/slog`. It is 1,761,298 bytes, +306,672 over the baseline, and `fault` is what any G3deon
+  program already links. The package itself adds 101,792 bytes over that: its two tables, 75,152
+  bytes, and 26,640 bytes of code, the 257 names and linker metadata, which were not split further.
 - Its tables, as `go tool nm -size -sort size` reports them in the unstripped probe:
   `currency.infos` **40,000 bytes** (1000 entries of 40 bytes) and `currency.byAlpha` **35,152 bytes**
   (17,576 entries of 2 bytes), 75,152 bytes together, both in initialized data (`D`). They are the
