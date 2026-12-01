@@ -131,14 +131,14 @@
 // reflect.Type.String gives for T: the package's name, not its path, and the type's name, such as
 // "messaging_test.blindPayment", "[]order.Line" or "map[string]int") and "reason": "Wrong type" (a value
 // the Go type cannot hold) with "field", the path from the body to the value in the type's own JSON
-// names, joined by dots ("line.unitPrice"): each name is the one in the json tag, or the Go field's name
-// when there is none, never the spelling the payload used (JSON matches keys without regard to case, so
-// a payload's "ORDERID" is reported as "orderID"). It is left out when the wrong type is the body itself,
-// and it never holds a map key or a slice index, which are payload. The other reason is "Malformed
-// JSON", which covers every other decode error: a syntax error, truncated input or an empty body. The decoder's own error is not wrapped, because it can
-// quote a byte of the payload. A Permanent inside another fault, such as
-// fault.Wrap(messaging.Permanent(err), code), still dead-letters as permanent, and the dead letter's
-// HeaderError is the outer fault's number.
+// names, joined by dots ("line.unitPrice"): each name is the one in the json tag, or the Go field's
+// name when there is none, never the spelling the payload used (JSON matches keys without regard to
+// case, so a payload's "ORDERID" is reported as "orderID"). It is left out when the wrong type is the
+// body itself, and it never holds a map key or a slice index, which are payload. The other reason is
+// "Malformed JSON", which covers every other decode error: a syntax error, truncated input or an empty
+// body. The decoder's own error is not wrapped, because it can quote a byte of the payload. A Permanent
+// inside another fault, such as fault.Wrap(messaging.Permanent(err), code), still dead-letters as
+// permanent, and the dead letter's HeaderError is the outer fault's number.
 //
 // # Names and limits
 //

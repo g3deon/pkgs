@@ -348,9 +348,10 @@ func (s *subscription) keep() {
 
 // rebind binds the queue to the exchange again for each topic: idempotent, one round trip each plus
 // opening and closing a channel of its own that is thrown away, since a refusal closes it. It logs
-// nothing, and does nothing while the connection is down (the reconnection declares everything again). A refusal by the broker on
-// a connection that lives (the exchange is gone: 404) is answered by declaring the whole topology, which
-// makes the exchange, the queues and the bindings again; a refusal of that is left to the next tick.
+// nothing, and does nothing while the connection is down (the reconnection declares everything again).
+// A refusal by the broker on a connection that lives (the exchange is gone: 404) is answered by
+// declaring the whole topology, which makes the exchange, the queues and the bindings again; a refusal
+// of that is left to the next tick.
 func (s *subscription) rebind() {
 	b := s.b
 	conn, err := b.liveConn()
