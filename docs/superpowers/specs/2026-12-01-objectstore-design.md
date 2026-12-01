@@ -478,7 +478,8 @@ seconds, a Docker VM's clock can drift by minutes after the host sleeps, ten min
 15 of tolerated skew and under any non-zero UTC offset (a local time labelled UTC is still caught).
 The suite also checks the order of checks above (`Stress/ValidationBeforeContext`), that breaking out
 of `List` leaves the store writable, and that a listing under concurrent writes yields every key that
-stays exactly once and in order.
+stays exactly once and in order (untouched keys `r/*` and `t/*` on both sides of the directory where
+other keys come and go).
 
 ## Benchmark: choosing the S3 library
 

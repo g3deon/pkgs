@@ -316,52 +316,57 @@ func readersSeeWholeVersions(t *testing.T, store objectstore.Store) {
 
 func distinctKeys(t *testing.T, store objectstore.Store) {
 	const (
-		workers = 16
-		rounds  = 20
-		prefix  = "shared/"
-		stable  = 4
+		workers    = 16
+		rounds     = 20
+		prefix     = "shared/"
+		stable     = 4 // untouched keys on each side of prefix
+		stableSize = 64
 	)
-	// Keys no goroutine touches, in the directory the workers' keys come and go in: a listing that
-	// skips or repeats a sibling while the entries around it vanish is caught by them. "shared/keep/"
-	// sorts after every worker key ("shared/0" to "shared/9" are digits, "k" comes after them).
+	// Keys no goroutine touches, on both sides of the directory the workers' keys come and go in
+	// ("r/" sorts before "shared/", "t/" after): a walk that skips or repeats a sibling while
+	// "shared" appears and vanishes between them is caught by these.
 	var wantStable []string
-	for i := range stable {
-		key := fmt.Sprintf("%skeep/%d", prefix, i)
-		put(t, store, key, content(100+i, 64), "")
-		wantStable = append(wantStable, key)
+	for _, dir := range []string{"r/", "t/"} {
+		for i := range stable {
+			key := fmt.Sprintf("%s%d", dir, i)
+			put(t, store, key, content(100+i, stableSize), "")
+			wantStable = append(wantStable, key)
+		}
 	}
 
 	var working, listing sync.WaitGroup
 	done := make(chan struct{})
 
-	// Lists while the keys appear and vanish; on every pass each key is yielded at most once, in byte
-	// order, every stable key is yielded, and nothing but the workers' keys comes besides.
+	// Lists everything while the keys appear and vanish. On every pass the keys come strictly
+	// increasing (so none twice), every untouched key comes exactly once with its size, and nothing
+	// comes but the workers' keys.
 	listing.Go(func() {
 		for pass := 1; ; pass++ {
-			var yielded, seenStable []string
-			for info, err := range store.List(bg, prefix) {
+			var last string
+			var seenStable []string
+			for info, err := range store.List(bg, "") {
 				if err != nil {
-					t.Errorf("List(%q), pass %d: %v", prefix, pass, err)
+					t.Errorf("List(\"\"), pass %d: %v", pass, err)
 					return
 				}
-				if n := len(yielded); n > 0 && info.Key <= yielded[n-1] {
-					t.Errorf("List(%q), pass %d yielded %q after %q: a key twice or out of order", prefix, pass, info.Key, yielded[n-1])
+				if last != "" && info.Key <= last {
+					t.Errorf("List(\"\"), pass %d yielded %q after %q: a key twice or out of order", pass, info.Key, last)
 					return
 				}
-				yielded = append(yielded, info.Key)
+				last = info.Key
 				switch {
-				case strings.HasPrefix(info.Key, prefix+"keep/"):
+				case slices.Contains(wantStable, info.Key):
 					seenStable = append(seenStable, info.Key)
-					if info.Size != 64 {
-						t.Errorf("List(%q), pass %d: %q has Size %d, want 64", prefix, pass, info.Key, info.Size)
+					if info.Size != stableSize {
+						t.Errorf("List(\"\"), pass %d: %q has Size %d, want %d", pass, info.Key, info.Size, stableSize)
 					}
 				case !isWorkerKey(info.Key, prefix, workers):
-					t.Errorf("List(%q), pass %d yielded %q, a key nobody stored", prefix, pass, info.Key)
+					t.Errorf("List(\"\"), pass %d yielded %q, a key nobody stored", pass, info.Key)
 					return
 				}
 			}
 			if !slices.Equal(seenStable, wantStable) {
-				t.Errorf("List(%q), pass %d yielded the untouched keys %q, want %q", prefix, pass, seenStable, wantStable)
+				t.Errorf("List(\"\"), pass %d yielded the untouched keys %q, want %q", pass, seenStable, wantStable)
 				return
 			}
 			select {
