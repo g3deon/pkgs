@@ -75,24 +75,47 @@ func TestSendEmail_NoStartTLS_NothingAfterEHLO(t *testing.T) {
 	}
 }
 
-func TestSendEmail_UntrustedCertificate(t *testing.T) {
-	t.Parallel()
-
-	f := newFakeSMTP(t, fakeOptions{startTLS: true, authMechs: []string{"PLAIN"}})
-	// No WithRootCAs: the fake's certificate is not in the system's roots.
-	sender := newTestSender(t, testConfig(f))
+// certificateFailure runs a send against a fake whose certificate fails verification and checks what
+// the fault says: ErrTLS with a closed reason and the stage starttls, no cause (a certificate error
+// quotes the names inside the certificate, which the server chose) and no echo of them.
+func certificateFailure(t *testing.T, mode, host string, cert certificate, trust bool, wantReason string) {
+	t.Helper()
+	f := newFakeSMTP(t, fakeOptions{startTLS: mode == "starttls", implicitTLS: mode == "tls", cert: cert, authMechs: []string{"PLAIN"}})
+	cfg := testConfig(f)
+	cfg.Security = mode
+	if host != "" {
+		cfg.Host = host
+	}
+	var opts []email.Option
+	if trust {
+		_, pool := cert()
+		opts = append(opts, email.WithRootCAs(pool))
+	}
+	sender := newTestSender(t, cfg, opts...)
 
 	_, err := sender.SendEmail(context.Background(), textEmail())
 	if !fault.Is(err, notify.ErrTLS) {
 		t.Fatalf("err = %v, want ErrTLS", err)
 	}
-	var verify *tls.CertificateVerificationError
-	if !errors.As(err, &verify) {
-		t.Errorf("err = %v, want it to wrap the certificate verification error", err)
+	line, group := logged(t, err)
+	if group["stage"] != "starttls" || group["reason"] != wantReason {
+		t.Errorf("stage, reason = %v, %v; want starttls, %s", group["stage"], group["reason"], wantReason)
 	}
-	_, group := logged(t, err)
-	if group["stage"] != "starttls" {
-		t.Errorf("stage = %v, want starttls", group["stage"])
+	if group["cause"] != nil {
+		t.Errorf("a certificate error was wrapped: %v", group["cause"])
+	}
+	var verify *tls.CertificateVerificationError
+	if errors.As(err, &verify) {
+		t.Errorf("err wraps the certificate verification error: %v", err)
+	}
+	assertNoEcho(t, err, line)
+	for _, marker := range []string{"leak", "refused"} {
+		if strings.Contains(err.Error(), marker) || strings.Contains(line, marker) {
+			t.Errorf("the certificate's text reached the fault (%q): %v", marker, err)
+		}
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("a line end reached the fault's text: %q", err.Error())
 	}
 	f.waitIdle(t)
 	if lines := f.authLinesSeen(); len(lines) != 0 {
@@ -100,21 +123,29 @@ func TestSendEmail_UntrustedCertificate(t *testing.T) {
 	}
 }
 
-func TestSendEmail_UntrustedCertificate_ImplicitTLS(t *testing.T) {
+func TestSendEmail_CertificateFailures(t *testing.T) {
 	t.Parallel()
 
-	f := newFakeSMTP(t, fakeOptions{implicitTLS: true, authMechs: []string{"PLAIN"}})
-	cfg := testConfig(f)
-	cfg.Security = "tls"
-	sender := newTestSender(t, cfg)
-
-	_, err := sender.SendEmail(context.Background(), textEmail())
-	if !fault.Is(err, notify.ErrTLS) {
-		t.Fatalf("err = %v, want ErrTLS", err)
+	tests := []struct {
+		name       string
+		host       string // "" for the fake's address; a name makes x509 quote the certificate's names
+		cert       certificate
+		trust      bool // the sender trusts the certificate's own pool, so only the host or the dates fail
+		wantReason string
+	}{
+		{name: "unknown authority", cert: testCert, wantReason: "unknown authority"},
+		{name: "unknown authority with names in the certificate", host: "localhost", cert: leakyCert, wantReason: "unknown authority"},
+		{name: "name mismatch with an address", cert: leakyCert, trust: true, wantReason: "certificate name mismatch"},
+		{name: "name mismatch with leaking names", host: "localhost", cert: leakyCert, trust: true, wantReason: "certificate name mismatch"},
+		{name: "expired", cert: expiredCert, trust: true, wantReason: "certificate invalid"},
 	}
-	var verify *tls.CertificateVerificationError
-	if !errors.As(err, &verify) {
-		t.Errorf("err = %v, want it to wrap the certificate verification error", err)
+	for _, tt := range tests {
+		for _, mode := range []string{"starttls", "tls"} {
+			t.Run(tt.name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				certificateFailure(t, mode, tt.host, tt.cert, tt.trust, tt.wantReason)
+			})
+		}
 	}
 }
 
@@ -132,13 +163,53 @@ func TestSendEmail_HandshakeRefusedByTheServer(t *testing.T) {
 			sender := newTestSender(t, cfg, trusting())
 
 			_, err := sender.SendEmail(context.Background(), textEmail())
-			t.Logf("%T: %v", errors.Unwrap(err), err)
 			if !fault.Is(err, notify.ErrTLS) {
 				t.Fatalf("err = %v, want ErrTLS", err)
 			}
 			if _, group := logged(t, err); group["stage"] != "starttls" {
 				t.Errorf("stage = %v, want starttls", group["stage"])
 			}
+		})
+	}
+}
+
+func TestSendEmail_DropAroundTheHandshake(t *testing.T) {
+	t.Parallel()
+
+	// What a hang-up is depends on where it falls: before the handshake or after it, the server is
+	// unavailable (a caller may retry); during it, the handshake failed.
+	tests := []struct {
+		name       string
+		mode       string
+		dropAt     string
+		want       fault.Code
+		wantStage  string
+		wantReason any
+	}{
+		{name: "instead of answering STARTTLS", mode: "starttls", dropAt: stageStartTLS, want: notify.ErrUnavailable, wantStage: "starttls"},
+		{name: "after the 220, before the handshake", mode: "starttls", dropAt: stageHandshake, want: notify.ErrTLS, wantStage: "starttls", wantReason: "handshake failed"},
+		{name: "on connecting in tls mode", mode: "tls", dropAt: stageHandshake, want: notify.ErrTLS, wantStage: "starttls", wantReason: "handshake failed"},
+		{name: "after the handshake, at the EHLO", mode: "starttls", dropAt: stageEHLOTLS, want: notify.ErrUnavailable, wantStage: "ehlo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeSMTP(t, fakeOptions{
+				startTLS: tt.mode == "starttls", implicitTLS: tt.mode == "tls", authMechs: []string{"PLAIN"}, dropAt: tt.dropAt,
+			})
+			cfg := testConfig(f)
+			cfg.Security = tt.mode
+			sender := newTestSender(t, cfg, trusting())
+
+			_, err := sender.SendEmail(context.Background(), textEmail())
+			if !fault.Is(err, tt.want) {
+				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			line, group := logged(t, err)
+			if group["stage"] != tt.wantStage || group["reason"] != tt.wantReason {
+				t.Errorf("stage, reason = %v, %v; want %s, %v", group["stage"], group["reason"], tt.wantStage, tt.wantReason)
+			}
+			assertNoEcho(t, err, line)
 		})
 	}
 }
@@ -163,10 +234,13 @@ func TestSendEmail_ReplyMapping(t *testing.T) {
 		{name: "535 at auth", givenStage: stageAuth, givenCode: 535, want: notify.ErrUnauthorized, wantEnhanced: "5.1.1"},
 		{name: "534 at auth", givenStage: stageAuth, givenCode: 534, want: notify.ErrUnauthorized, wantEnhanced: "5.1.1"},
 		{name: "530 at mail", givenStage: stageMail, givenCode: 530, want: notify.ErrUnauthorized, wantEnhanced: "5.1.1"},
+		{name: "530 at rcpt", givenStage: stageRcpt, givenCode: 530, want: notify.ErrUnauthorized, wantEnhanced: "5.1.1"},
 		{name: "550 at rcpt", givenStage: stageRcpt, givenCode: 550, want: notify.ErrRecipientRefused, wantEnhanced: "5.1.1", wantIndex: float64(0)},
 		{name: "554 at mail", givenStage: stageMail, givenCode: 554, want: notify.ErrRejected, wantEnhanced: "5.1.1"},
 		{name: "554 at data", givenStage: stageData, givenCode: 554, want: notify.ErrRejected, wantEnhanced: "5.1.1"},
 		{name: "552 at dataEnd", givenStage: stageDataEnd, givenCode: 552, want: notify.ErrRejected, wantEnhanced: "5.1.1"},
+		{name: "251 at dataEnd", givenStage: stageDataEnd, givenCode: 251, want: notify.ErrMaybeSent, wantEnhanced: "2.1.1"},
+		{name: "354 at dataEnd", givenStage: stageDataEnd, givenCode: 354, want: notify.ErrMaybeSent},
 		{name: "a success code that is not the expected one", givenStage: stageMail, givenCode: 251, want: notify.ErrProtocol, wantEnhanced: "2.1.1"},
 	}
 	for _, tt := range tests {
@@ -189,8 +263,12 @@ func TestSendEmail_ReplyMapping(t *testing.T) {
 			if group["status"] != float64(tt.givenCode) {
 				t.Errorf("status = %v, want %d", group["status"], tt.givenCode)
 			}
-			if group["enhanced"] != tt.wantEnhanced {
-				t.Errorf("enhanced = %v, want %q", group["enhanced"], tt.wantEnhanced)
+			var wantEnhanced any
+			if tt.wantEnhanced != "" {
+				wantEnhanced = tt.wantEnhanced
+			}
+			if group["enhanced"] != wantEnhanced {
+				t.Errorf("enhanced = %v, want %v", group["enhanced"], wantEnhanced)
 			}
 			if group["index"] != tt.wantIndex {
 				t.Errorf("index = %v, want %v", group["index"], tt.wantIndex)

@@ -16,16 +16,18 @@ import (
 // The stages a fakeSMTP can be scripted at, in the order a session reaches them (rset and quit are
 // the courtesy that ends a session).
 const (
-	stageGreeting = "greeting"
-	stageEHLO     = "ehlo"
-	stageStartTLS = "starttls"
-	stageAuth     = "auth"
-	stageMail     = "mail"
-	stageRcpt     = "rcpt"
-	stageData     = "data"
-	stageDataEnd  = "dataEnd"
-	stageRset     = "rset"
-	stageQuit     = "quit"
+	stageGreeting  = "greeting"
+	stageEHLO      = "ehlo"
+	stageStartTLS  = "starttls"
+	stageHandshake = "handshake" // after the 220 to STARTTLS, or on connecting in tls mode, before the server speaks TLS
+	stageEHLOTLS   = "ehloTLS"   // the EHLO a client sends after STARTTLS upgraded the connection
+	stageAuth      = "auth"
+	stageMail      = "mail"
+	stageRcpt      = "rcpt"
+	stageData      = "data"
+	stageDataEnd   = "dataEnd"
+	stageRset      = "rset"
+	stageQuit      = "quit"
 )
 
 // The values the refusal texts echo in the tests that look for leaks: a fault, a pair or a log line
@@ -40,10 +42,13 @@ const (
 // fakeOptions scripts a fakeSMTP. The zero value is a plain server on loopback that offers nothing
 // and accepts everything.
 type fakeOptions struct {
-	startTLS    bool     // offers STARTTLS (and upgrades when the client asks)
-	implicitTLS bool     // the connection is TLS from the first byte
-	oldTLSOnly  bool     // the TLS layer speaks TLS 1.0 and 1.1 only, which the client refuses
-	authMechs   []string // advertised in EHLO whether or not the connection is TLS, so a driver that writes AUTH in clear would be caught
+	startTLS    bool        // offers STARTTLS (and upgrades when the client asks)
+	implicitTLS bool        // the connection is TLS from the first byte
+	oldTLSOnly  bool        // the TLS layer speaks TLS 1.0 and 1.1 only, which the client refuses
+	cert        certificate // the server's certificate; the one valid for 127.0.0.1 when nil
+	flood       string      // a stage at which it answers with bytes and no line end, without limit, until the client hangs up
+	starStalls  bool        // never answers the "*" that cancels an AUTH (and ends the session when it comes)
+	authMechs   []string    // advertised in EHLO whether or not the connection is TLS, so a driver that writes AUTH in clear would be caught
 
 	// reply forces a reply code at a stage, in place of the success one. Its text starts with an
 	// enhanced status code (5.1.1 for a 5xx, 4.1.1 for a 4xx) and echoes the envelope address and
@@ -103,7 +108,11 @@ func startFakeSMTP(opts fakeOptions) (*fakeSMTP, error) {
 		open:    map[net.Conn]struct{}{},
 	}
 	if opts.startTLS || opts.implicitTLS {
-		cert, _ := testCert()
+		serverCert := opts.cert
+		if serverCert == nil {
+			serverCert = testCert
+		}
+		cert, _ := serverCert()
 		f.conf = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		if opts.oldTLSOnly {
 			f.conf.MinVersion, f.conf.MaxVersion = tls.VersionTLS10, tls.VersionTLS11
@@ -250,6 +259,7 @@ type session struct {
 	rcpts    int
 	user     string
 	password string
+	upgraded bool // STARTTLS has run
 }
 
 // recordingReader records what the application layer read, before and after TLS.
@@ -286,6 +296,9 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 
 	s := &session{f: f, env: -1}
 	if f.opts.implicitTLS {
+		if f.opts.dropAt == stageHandshake {
+			return
+		}
 		s.setLayer(tls.Server(conn, f.conf))
 	} else {
 		s.setLayer(conn)
@@ -332,7 +345,11 @@ func (s *session) command(verb, rest string) bool {
 		case ended:
 			return false
 		case succeeded:
+			if f.opts.dropAt == stageHandshake {
+				return false
+			}
 			s.setLayer(tls.Server(s.conn, f.conf))
+			s.upgraded = true
 		}
 		return true
 	case "AUTH":
@@ -357,6 +374,12 @@ func (s *session) command(verb, rest string) bool {
 			stage = stageRcpt
 		}
 		return s.reply(stage, 250, "2.1.5 Recipient ok") != ended
+	case "*":
+		if f.opts.starStalls {
+			s.stall("*")
+			return false
+		}
+		return s.write("501 5.0.0 Authentication canceled")
 	case "DATA":
 		return s.data()
 	case "RSET":
@@ -378,7 +401,11 @@ func (s *session) ehlo() bool {
 		ext = append(ext, "AUTH "+strings.Join(f.opts.authMechs, " "))
 	}
 	// A forced, raw, stalled or dropped EHLO goes through reply; the success text is multi-line.
-	out := s.reply(stageEHLO, 0, "")
+	stage := stageEHLO
+	if s.upgraded {
+		stage = stageEHLOTLS
+	}
+	out := s.reply(stage, 0, "")
 	switch out {
 	case ended:
 		return false
@@ -517,13 +544,11 @@ func (s *session) reply(stage string, code int, text string) outcome {
 			return ended
 		}
 		if f.opts.stall == stage {
-			select {
-			case f.stalled <- stage:
-			default:
-			}
-			// Keep reading and discarding: the session ends when the client closes its side,
-			// which is how a leaked goroutine would show up in the client.
-			io.Copy(io.Discard, s.br)
+			s.stall(stage)
+			return ended
+		}
+		if f.opts.flood == stage {
+			s.floodUntilClosed()
 			return ended
 		}
 		if l, ok := f.opts.line[stage]; ok {
@@ -539,6 +564,29 @@ func (s *session) reply(stage string, code int, text string) outcome {
 		s.write(fmt.Sprintf("%d %s", code, text))
 	}
 	return succeeded
+}
+
+// stall never answers: it keeps reading and discarding, so the session ends when the client closes
+// its side, which is how a leaked goroutine would show up in the client.
+func (s *session) stall(stage string) {
+	select {
+	case s.f.stalled <- stage:
+	default:
+	}
+	io.Copy(io.Discard, s.br)
+}
+
+// floodUntilClosed writes bytes with no line end until the client hangs up, as a hostile server
+// would to make a reader allocate without bound. It stops by itself at 64 MiB, so a client that
+// never limits its reads costs a test that much memory and not the machine; then it stalls.
+func (s *session) floodUntilClosed() {
+	chunk := []byte(strings.Repeat("x", 4096))
+	for sent := 0; sent < 64<<20; sent += len(chunk) {
+		if _, err := s.conn.Write(chunk); err != nil {
+			return
+		}
+	}
+	s.stall("flood")
 }
 
 // refusalText starts with an enhanced code and echoes what the session has seen: the envelope and

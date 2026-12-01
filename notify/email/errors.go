@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/textproto"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,11 +17,15 @@ import (
 	"go.g3deon.com/pkgs/notify"
 )
 
-// The reasons of ErrTLS and ErrProtocol that errors.go gives, with the two of sender.go and the one
-// of auth.go; doc.go lists them all.
+// The reasons of ErrTLS and ErrProtocol that errors.go gives, with those of sender.go and auth.go;
+// doc.go lists them all. The three certificate reasons are closed words: a certificate's own text
+// never reaches a fault.
 const (
 	reasonSTARTTLSRefused  = "STARTTLS refused"
 	reasonHandshakeFailed  = "handshake failed"
+	reasonCertName         = "certificate name mismatch"
+	reasonUnknownAuthority = "unknown authority"
+	reasonCertInvalid      = "certificate invalid"
 	reasonUnparsableReply  = "unparsable reply"
 	reasonUnexpectedCode   = "unexpected reply code"
 	reasonUnexpectedFailed = "unexpected failure"
@@ -37,7 +42,9 @@ var enhancedPattern = regexp.MustCompile(`^[245]\.[0-9]{1,3}\.[0-9]{1,3}$`)
 //     AfterFunc caused. A reply comes first because it is a real answer: net/smtp's own QUIT after a
 //     refused AUTH, for one, could otherwise turn a 535 into a timeout.
 //   - After the final dot there is no definite outcome without a reply, so any failure is ErrMaybeSent.
-//   - What is left is told by type, never by text: TLS and certificate errors, then the network.
+//   - What is left is told by type, never by text: a certificate error is a closed reason and no
+//     cause (it quotes the names inside the certificate, which the server chose), then the other TLS
+//     errors, whose text is fixed, then the network.
 func fail(ctx context.Context, p progress, err error) error {
 	// A fault the driver built itself (AUTH over cleartext, an AUTH challenge it cannot answer)
 	// comes back through net/smtp as it was made and says more than the stage does.
@@ -70,18 +77,21 @@ func fail(ctx context.Context, p progress, err error) error {
 
 	var protocol textproto.ProtocolError
 	switch {
+	case certificateReason(err) != "":
+		return fault.New(notify.ErrTLS, "stage", p.stage, "reason", certificateReason(err))
 	case isTLSError(err):
 		return fault.Wrap(err, notify.ErrTLS, "stage", p.stage, "reason", reasonHandshakeFailed)
 	case errors.As(err, &protocol):
 		return fault.New(notify.ErrProtocol, "stage", p.stage, "reason", reasonUnparsableReply)
 	case p.stage == stageDial:
 		return withCause(connectionCause(err), notify.ErrUnavailable, "stage", p.stage)
-	case p.stage == stageStartTLS:
+	case p.handshake:
 		// A server's alert (a version or a cipher it will not speak) arrives as a network error, and
-		// many other handshake errors are plain values with no type to tell them by. At this stage,
-		// with the reply, the context and the TLS types ruled out, what is left is the handshake: a
-		// failed handshake is ErrTLS, which a caller does not retry. The network error is the only
-		// cause kept.
+		// many other handshake errors are plain values with no type to tell them by. During the
+		// handshake, with the reply, the context and the TLS types ruled out, what is left is the
+		// handshake: a failed handshake is ErrTLS, which a caller does not retry. The network error
+		// is the only cause kept. A hang-up before the handshake began, or after it completed, is
+		// the server being unavailable, like any other.
 		return withCause(connectionCause(err), notify.ErrTLS, "stage", p.stage, "reason", reasonHandshakeFailed)
 	case isConnectionError(err):
 		return fault.Wrap(err, notify.ErrUnavailable, "stage", p.stage)
@@ -91,15 +101,12 @@ func fail(ctx context.Context, p progress, err error) error {
 
 // replyFault maps a server's reply to a fault by its code and the stage it came at.
 func replyFault(p progress, r *textproto.Error) error {
-	args := []any{"stage", p.stage}
-	rcptRefused := p.stage == stageRcpt && r.Code >= 500 && r.Code < 600
-	if rcptRefused {
-		args = append(args, "index", p.index)
-	}
-	args = append(args, "status", r.Code)
+	head := []any{"stage", p.stage}
+	tail := []any{"status", r.Code}
 	if enhanced := enhancedOf(r.Msg); enhanced != "" {
-		args = append(args, "enhanced", enhanced)
+		tail = append(tail, "enhanced", enhanced)
 	}
+	args := slices.Concat(head, tail)
 
 	switch {
 	case r.Code == 454 && p.stage == stageStartTLS:
@@ -109,10 +116,15 @@ func replyFault(p progress, r *textproto.Error) error {
 	case r.Code == 530 || r.Code == 534 || r.Code == 535 || r.Code == 538:
 		// The credentials' codes win at any stage: a relay that wants AUTH says 530 at MAIL or RCPT.
 		return fault.New(notify.ErrUnauthorized, args...)
-	case rcptRefused:
-		return fault.New(notify.ErrRecipientRefused, args...)
+	case r.Code >= 500 && r.Code < 600 && p.stage == stageRcpt:
+		// Only a refused recipient says which one it was.
+		return fault.New(notify.ErrRecipientRefused, slices.Concat(head, []any{"index", p.index}, tail)...)
 	case r.Code >= 500 && r.Code < 600:
 		return fault.New(notify.ErrRejected, args...)
+	case p.stage == stageDataEnd:
+		// A code that fits nowhere (a 2xx other than 250, a 3xx) answers the final dot: the server
+		// said something, but not whether it took the message.
+		return fault.New(notify.ErrMaybeSent, args...)
 	}
 	// A code the protocol has no use for here (a 2xx or 3xx where another was expected).
 	return fault.New(notify.ErrProtocol, append(args, "reason", reasonUnexpectedCode)...)
@@ -162,28 +174,45 @@ func isConnectionError(err error) bool {
 }
 
 // connectionCause is err when it is safe to wrap (the network's errors, which name only the
-// configured host and port, and a hang-up) and nil otherwise: any other error could quote the server.
+// configured host and port, a hang-up and the TLS errors of fixed text) and nil otherwise: any other
+// error could quote the server.
 func connectionCause(err error) error {
-	if isConnectionError(err) || isTLSError(err) {
+	if certificateReason(err) == "" && (isConnectionError(err) || isTLSError(err)) {
 		return err
 	}
 	return nil
 }
 
-// isTLSError is true for the errors of crypto/tls and crypto/x509, by type.
-func isTLSError(err error) bool {
+// certificateReason is the closed reason for an error about the server's certificate, and "" for any
+// other. x509's errors quote the certificate's names (any text, line ends included), and a server
+// that fails verification chose that text, so these errors are never wrapped.
+func certificateReason(err error) string {
 	var (
-		verify   *tls.CertificateVerificationError
-		alert    tls.AlertError
-		header   tls.RecordHeaderError
-		ech      *tls.ECHRejectionError
-		unknown  x509.UnknownAuthorityError
 		host     x509.HostnameError
+		unknown  x509.UnknownAuthorityError
+		verify   *tls.CertificateVerificationError
 		invalid  x509.CertificateInvalidError
 		insecure x509.InsecureAlgorithmError
 		roots    x509.SystemRootsError
 	)
-	return errors.As(err, &verify) || errors.As(err, &alert) || errors.As(err, &header) ||
-		errors.As(err, &ech) || errors.As(err, &unknown) || errors.As(err, &host) ||
-		errors.As(err, &invalid) || errors.As(err, &insecure) || errors.As(err, &roots)
+	switch {
+	case errors.As(err, &host):
+		return reasonCertName
+	case errors.As(err, &unknown):
+		return reasonUnknownAuthority
+	case errors.As(err, &verify) || errors.As(err, &invalid) || errors.As(err, &insecure) || errors.As(err, &roots):
+		return reasonCertInvalid
+	}
+	return ""
+}
+
+// isTLSError is true for the errors of crypto/tls that have a fixed text: a server's alert, a reply
+// that is not TLS, a rejected ECH. A certificate error is told apart by certificateReason first.
+func isTLSError(err error) bool {
+	var (
+		alert  tls.AlertError
+		header tls.RecordHeaderError
+		ech    *tls.ECHRejectionError
+	)
+	return errors.As(err, &alert) || errors.As(err, &header) || errors.As(err, &ech)
 }

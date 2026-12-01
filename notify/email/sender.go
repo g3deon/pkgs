@@ -127,8 +127,9 @@ func recipients(msg notify.Email) []string {
 
 // progress is where a send is, for the fault of a failure.
 type progress struct {
-	stage string
-	index int // of the recipient, at stageRcpt
+	stage     string
+	index     int  // of the recipient, at stageRcpt
+	handshake bool // a TLS handshake is under way, so a failure that has no type is the handshake's
 }
 
 // deliver runs one SMTP transaction on a connection of its own. net/smtp has no context, so the
@@ -155,12 +156,12 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 	if s.cfg.Security == securityTLS {
 		// The handshake is a step of its own, apart from the dial, so a failure is told by what it
 		// was: a refused connection is "unavailable" and a failed handshake is "TLS".
-		p.stage = stageStartTLS
+		p.stage, p.handshake = stageStartTLS, true
 		secured := tls.Client(raw, s.tlsConfig())
 		if err := secured.HandshakeContext(ctx); err != nil {
 			return fail(ctx, p, err)
 		}
-		conn = secured
+		conn, p.handshake = secured, false
 	}
 
 	p.stage = stageGreeting
@@ -181,7 +182,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		}
 		p.stage = stageStartTLS
 		if err := c.StartTLS(s.tlsConfig()); err != nil {
-			return fail(ctx, p, err)
+			return fail(ctx, startTLSProgress(c, p), err)
 		}
 	}
 
@@ -239,6 +240,22 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		c.Quit()
 	}
 	return nil
+}
+
+// startTLSProgress says where a failed STARTTLS stopped. net/smtp upgrades the connection once the
+// server has answered 220 and handshakes on the EHLO that follows, so the connection's type tells:
+// before the upgrade the server never answered the command (a hang-up is "unavailable"); after it
+// the handshake is under way; and a completed handshake means the EHLO over TLS is what failed.
+func startTLSProgress(c *smtp.Client, p progress) progress {
+	state, upgraded := c.TLSConnectionState()
+	switch {
+	case !upgraded:
+	case state.HandshakeComplete:
+		p.stage = stageEHLO
+	default:
+		p.handshake = true
+	}
+	return p
 }
 
 // authFor picks PLAIN when the server offers it and LOGIN otherwise; CRAM-MD5 is never used.
