@@ -3,7 +3,9 @@ package redis_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -76,6 +78,7 @@ func TestOpen_Refused(t *testing.T) {
 }
 
 func TestOpen_Unreachable(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	logger, buf := jsonLogger()
@@ -92,6 +95,11 @@ func TestOpen_Unreachable(t *testing.T) {
 	if got := err.Error(); !strings.HasPrefix(got, wantPrefix) {
 		t.Errorf("Open() error text = %q, want prefix %q", got, wantPrefix)
 	}
+	// Step 4 of the classification keeps the network error as the cause; step 6 would drop it.
+	var ne net.Error
+	if !errors.As(err, &ne) {
+		t.Errorf("Open() error = %v, want the network error as its cause", err)
+	}
 	if buf.Len() != 0 {
 		t.Errorf("Open() logged %q, want nothing", buf.String())
 	}
@@ -100,7 +108,50 @@ func TestOpen_Unreachable(t *testing.T) {
 	}
 }
 
+func TestOpen_ContextEnded(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	tests := []struct {
+		name      string
+		giveCtx   context.Context
+		wantCode  fault.Code
+		wantCause error
+		wantText  string
+	}{
+		{"canceled", canceled, kvstore.ErrCanceled, context.Canceled, "91004 The key-value store call was canceled op=open"},
+		{"past its deadline", expired, kvstore.ErrTimeout, context.DeadlineExceeded, "91005 The key-value store did not answer in time op=open"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			logger, buf := jsonLogger()
+
+			store, err := redis.Open(tt.giveCtx, redis.Config{URL: "redis://u:S3CRET@127.0.0.1:1/0"}, logger)
+
+			if !fault.Is(err, tt.wantCode) || !errors.Is(err, tt.wantCause) {
+				t.Fatalf("Open() error = %v, want %v wrapping %v", err, tt.wantCode, tt.wantCause)
+			}
+			if store != nil {
+				t.Errorf("Open() store = %v, want nil", store)
+			}
+			if got := err.Error(); !strings.HasPrefix(got, tt.wantText) {
+				t.Errorf("Open() error text = %q, want prefix %q", got, tt.wantText)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("Open() logged %q, want nothing", buf.String())
+			}
+			if line := logLine(err); strings.Contains(err.Error(), "S3CRET") || strings.Contains(line, "S3CRET") {
+				t.Errorf("the password reached the error text or its log line: %q", line)
+			}
+		})
+	}
+}
+
 func TestOpen_NilLogger_Panics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -125,6 +176,7 @@ func toString(v any) string {
 }
 
 func TestConfig_Tags(t *testing.T) {
+	t.Parallel()
 	f, ok := reflect.TypeFor[redis.Config]().FieldByName("URL")
 	if !ok {
 		t.Fatal("Config has no URL field")

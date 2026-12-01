@@ -83,8 +83,8 @@ func invalidURL(reason string) error {
 }
 
 // connect makes the client, which dials and authenticates but takes no context, so ctx is raced
-// against it. The goroutine ends when the client's own dial timeout does, and closes a client that
-// arrives after ctx has ended.
+// against it. The goroutine ends when NewClient returns (the client's dial timeout plus its
+// handshake at the latest), and closes a client that arrives after ctx has ended.
 func connect(ctx context.Context, opt valkey.ClientOption) (valkey.Client, error) {
 	type result struct {
 		client valkey.Client

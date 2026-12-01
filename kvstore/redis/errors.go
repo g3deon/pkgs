@@ -30,6 +30,11 @@ func classify(ctx context.Context, op string, closed bool, err error, extra ...a
 	if cerr := ctx.Err(); cerr != nil {
 		return ctxFault(cerr, op)
 	}
+	// The client turns its connection deadline into context.DeadlineExceeded itself, which can
+	// arrive an instant before the context's own timer has fired: the call still ran out of time.
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return ctxFault(err, op)
+	}
 	if closed {
 		return fault.New(kvstore.ErrClosed, pairs...)
 	}

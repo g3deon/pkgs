@@ -81,10 +81,12 @@
 // that the client refuses is 91008 ErrInvalidConfig, pairs setting ("URL") and reason ("Empty" or
 // "Invalid URL"), no cause; its text is
 // "91008 Invalid key-value store setting setting=URL reason=Invalid URL". A connection or PING that
-// fails is classified as above with the extra pair host (the URL's host and port) after op, so an
-// unreachable server is, for example, "91006 The key-value store is unavailable op=open host=127.0.0.1:6379"
-// followed by the network error, and a wrong password is 91006 with reply=WRONGPASS. A failed Open
-// closes the client and returns a nil store.
+// fails is classified as above, with the extra pair host (the URL's host and port) after op on
+// 91006 and 91007, so an unreachable server is, for example,
+// "91006 The key-value store is unavailable op=open host=127.0.0.1:6379: dial tcp 127.0.0.1:6379:
+// connect: connection refused" (the network error is the cause), and a wrong password is 91006 with
+// reply=WRONGPASS. A context that ends first gives 91004 or 91005 with the pair op ("open") only, and
+// no host. A failed Open closes the client and returns a nil store.
 //
 // # When the server is down
 //
