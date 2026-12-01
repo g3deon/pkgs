@@ -435,6 +435,23 @@ costs about 600 ns against about 3.5 ns for an array load, and its alphabetic hi
 (`strings.ToUpper` and a map lookup) against about 3 ns. The decision rule gave the result the
 design foresaw.
 
+**The encodings** (findings, this package only; go-money has nothing to compare with). Measured
+2026-12-01 on the same machine and Go version, once, `-count 5` of these five benchmarks alone (not
+the three-run protocol, which scores the lookups), with no check that the machine was idle. Medians:
+
+| Benchmark | ns/op | B/op | allocs/op |
+|---|---|---|---|
+| `Scan` (`int64(214)`) | 2.30 | 0 | 0 |
+| `UnmarshalText` (`[]byte("DOP")`) | 2.20 | 0 | 0 |
+| `Value` (USD) | 6.25 | 8 | 1 |
+| `MarshalText` | 9.67 | 8 | 1 |
+| `JSONRoundTrip` (one `Currency` field, `json.Marshal` then `json.Unmarshal`) | 235.0 | 248 | 6 |
+
+The hits the design promises to be allocation-free are. `Value` allocates once because it boxes
+an `int64` into a `driver.Value`, and `MarshalText` because it returns a new slice, both exempt.
+`Value` is measured with USD (840): the runtime boxes an integer below 256 without allocating, so
+DOP (214) would show 0 allocations and hide the cost of the other numeric codes.
+
 ## Files
 
 ```text
