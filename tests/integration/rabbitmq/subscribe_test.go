@@ -1,0 +1,419 @@
+//go:build integration
+
+package rabbitmq_test
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	amqp "github.com/rabbitmq/amqp091-go"
+
+	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/messaging"
+	"go.g3deon.com/pkgs/messaging/rabbitmq"
+)
+
+// waitFor polls cond every 10 ms and fails the test with what it waited for after 15 s.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("gave up waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// seen records the deliveries a handler got.
+type seen struct {
+	mu   sync.Mutex
+	msgs []messaging.Message
+}
+
+func (s *seen) add(msg messaging.Message) {
+	msg.Headers = maps.Clone(msg.Headers)
+	s.mu.Lock()
+	s.msgs = append(s.msgs, msg)
+	s.mu.Unlock()
+}
+
+func (s *seen) all() []messaging.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]messaging.Message(nil), s.msgs...)
+}
+
+func (s *seen) ids() map[string]int {
+	out := map[string]int{}
+	for _, m := range s.all() {
+		out[m.ID]++
+	}
+	return out
+}
+
+func subscribeWith(t *testing.T, b testBroker, queue string, topics []string, h messaging.Handler) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), callTimeout)
+	defer cancel()
+	if err := b.Subscribe(ctx, messaging.Subscription{Queue: queue, Topics: topics, Handler: h}); err != nil {
+		t.Fatalf("Subscribe(%s) error = %v", queue, err)
+	}
+}
+
+// getOne polls a raw Get on queue until a message is there (and removes it).
+func getOne(t *testing.T, ch *amqp.Channel, queue string) amqp.Delivery {
+	t.Helper()
+	var d amqp.Delivery
+	waitFor(t, "a message in "+queue, func() bool {
+		var ok bool
+		var err error
+		d, ok, err = ch.Get(queue, true)
+		if err != nil {
+			t.Fatalf("Get(%s) error = %v", queue, err)
+		}
+		return ok
+	})
+	return d
+}
+
+func TestDeadLetter_WireHeaders(t *testing.T) {
+	const queue = "sub.wire"
+	deleteQueues(t, queue)
+	b := open(t, nil, nil)
+	subscribeWith(t, b, queue, []string{"sub.failed"}, func(context.Context, messaging.Message) error {
+		return messaging.Permanent(fault.New(fault.NotFound, "secret", "s3cr3t"))
+	})
+	if err := b.Publish(t.Context(), messaging.Message{
+		ID: "id-1", Topic: "sub.failed", Body: []byte("payload"), Headers: map[string]string{"x-correlation-id": "c1"},
+	}); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+
+	d := getOne(t, adminChannel(t), queue+".dlq")
+	if d.MessageId != "id-1" || string(d.Body) != "payload" || d.DeliveryMode != amqp.Persistent {
+		t.Errorf("dead letter = id %q, body %q, delivery mode %d, want id-1, payload, %d", d.MessageId, d.Body, d.DeliveryMode, amqp.Persistent)
+	}
+	want := map[string]string{
+		"x-correlation-id":      "c1",
+		messaging.HeaderTopic:   "sub.failed",
+		messaging.HeaderAttempt: "1",
+		messaging.HeaderReason:  "permanent",
+		messaging.HeaderError:   "1",
+		messaging.HeaderQueue:   queue,
+	}
+	for key, wantValue := range want {
+		got, isString := d.Headers[key].(string)
+		if !isString || got != wantValue {
+			t.Errorf("header %s = %#v, want the string %q", key, d.Headers[key], wantValue)
+		}
+	}
+	for key, value := range d.Headers {
+		if s, ok := value.(string); ok && strings.Contains(s, "s3cr3t") {
+			t.Errorf("header %s holds the error's context: %q", key, s)
+		}
+	}
+}
+
+func TestDelivery_ForeignProducer(t *testing.T) {
+	const queue = "sub.foreign"
+	deleteQueues(t, queue)
+	b := open(t, nil, nil)
+	var got seen
+	subscribeWith(t, b, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		got.add(msg)
+		return nil
+	})
+
+	// A producer that knows nothing of the package: no headers at all, and a header that is not text.
+	err := adminChannel(t).PublishWithContext(t.Context(), b.exchange, "sub.created", false, false, amqp.Publishing{
+		MessageId: "f-1",
+		Body:      []byte("foreign"),
+		Headers:   amqp.Table{"x-number": int32(7), "x-text": "kept"},
+	})
+	if err != nil {
+		t.Fatalf("raw publish: %v", err)
+	}
+	waitFor(t, "the foreign message", func() bool { return len(got.all()) >= 1 })
+
+	msg := got.all()[0]
+	if msg.Topic != "sub.created" || msg.Attempt != 1 || msg.ID != "f-1" || string(msg.Body) != "foreign" {
+		t.Errorf("handler saw %+v, want topic sub.created, attempt 1, ID f-1, body foreign", msg)
+	}
+	if want := map[string]string{"x-text": "kept"}; !maps.Equal(msg.Headers, want) {
+		t.Errorf("handler saw headers %v, want %v: a header that is not text is dropped", msg.Headers, want)
+	}
+}
+
+func TestDelivery_PackageHeadersNeverReachAHandler(t *testing.T) {
+	const queue = "sub.package"
+	deleteQueues(t, queue)
+	b := open(t, nil, nil)
+	var got seen
+	subscribeWith(t, b, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		got.add(msg)
+		return nil
+	})
+
+	// What a dead letter replayed by an operator's move looks like: it carries the dead-letter headers.
+	err := adminChannel(t).PublishWithContext(t.Context(), b.exchange, "sub.created", false, false, amqp.Publishing{
+		MessageId: "r-1",
+		Headers: amqp.Table{
+			messaging.HeaderTopic:   "sub.created",
+			messaging.HeaderAttempt: "4",
+			messaging.HeaderReason:  "exhausted",
+			messaging.HeaderError:   "1",
+			messaging.HeaderQueue:   queue,
+			"x-death":               []any{amqp.Table{"count": int64(1)}},
+			"x-first-death-queue":   queue,
+			"x-last-death-reason":   "rejected",
+			"X-Messaging-Topic":     "other.topic", // the package's names in any case are the package's
+			"x-Messaging-Reason":    "exhausted",
+			"X-DEATH":               "broker",
+			"X-First-Death-Reason":  "rejected",
+			"X-LAST-DEATH-QUEUE":    queue,
+			"x-correlation-id":      "c1",
+		},
+	})
+	if err != nil {
+		t.Fatalf("raw publish: %v", err)
+	}
+	waitFor(t, "the replayed message", func() bool { return len(got.all()) >= 1 })
+
+	msg := got.all()[0]
+	if msg.Attempt != 4 || msg.Topic != "sub.created" {
+		t.Errorf("Attempt = %d, Topic = %q, want 4 and sub.created from the exact keys", msg.Attempt, msg.Topic)
+	}
+	if want := map[string]string{"x-correlation-id": "c1"}; !maps.Equal(msg.Headers, want) {
+		t.Errorf("handler saw headers %v, want exactly %v", msg.Headers, want)
+	}
+}
+
+func TestRetry_DeletedDelayQueue(t *testing.T) {
+	const queue = "sub.deleted"
+	deleteQueues(t, queue)
+	b := open(t, nil, nil)
+	var got seen
+	subscribeWith(t, b, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		got.add(msg)
+		if len(got.all()) == 1 {
+			return fault.New(fault.NotFound)
+		}
+		return nil
+	})
+	// Subscribe declared the delay queue; with it gone, the move is confirmed but returned unrouted.
+	if _, err := adminChannel(t).QueueDelete(queue+".retry.100ms", false, false, false); err != nil {
+		t.Fatalf("delete the delay queue: %v", err)
+	}
+
+	if err := b.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.created"}); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	waitFor(t, "the second attempt", func() bool { return len(got.all()) >= 2 })
+
+	msgs := got.all()
+	if msgs[1].ID != "id-1" || msgs[1].Attempt != 2 {
+		t.Errorf("second delivery = ID %q attempt %d, want id-1 attempt 2: the retry was lost or came back as a redelivery", msgs[1].ID, msgs[1].Attempt)
+	}
+	if _, err := adminChannel(t).QueueDeclarePassive(queue+".retry.100ms", true, false, false, false, nil); err != nil {
+		t.Errorf("the delay queue was not declared again: %v", err)
+	}
+}
+
+func TestDeadLetter_DeletedDeadLetterQueue(t *testing.T) {
+	const queue = "sub.deleteddlq"
+	deleteQueues(t, queue)
+	b := open(t, nil, nil)
+	subscribeWith(t, b, queue, []string{"sub.failed"}, func(context.Context, messaging.Message) error {
+		return messaging.Permanent(fault.New(fault.NotFound))
+	})
+	if _, err := adminChannel(t).QueueDelete(queue+".dlq", false, false, false); err != nil {
+		t.Fatalf("delete the dead-letter queue: %v", err)
+	}
+
+	if err := b.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.failed"}); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	// The queue is declared again by the move; a passive declare of a missing queue closes its channel,
+	// so each probe has its own.
+	waitFor(t, "the dead-letter queue to be declared again", func() bool {
+		ch, err := admin.Channel()
+		if err != nil {
+			t.Fatalf("admin channel: %v", err)
+		}
+		defer ch.Close()
+		_, err = ch.QueueDeclarePassive(queue+".dlq", true, false, false, false, nil)
+		return err == nil
+	})
+	d := getOne(t, adminChannel(t), queue+".dlq")
+	if d.MessageId != "id-1" {
+		t.Errorf("dead letter ID = %q, want id-1: the dead letter was lost", d.MessageId)
+	}
+}
+
+func TestSubscribe_QueueTwice(t *testing.T) {
+	const queue = "sub.twice"
+	deleteQueues(t, queue)
+	b := open(t, nil, nil)
+	subscribeOK(t, b, queue, "sub.created")
+
+	err := b.Subscribe(t.Context(), messaging.Subscription{Queue: queue, Topics: []string{"sub.other"}, Handler: nothing})
+	if !fault.Is(err, messaging.ErrInvalidSubscription) || !strings.Contains(err.Error(), "reason=already subscribed") {
+		t.Errorf("Subscribe(same queue) error = %v, want ErrInvalidSubscription with reason=already subscribed", err)
+	}
+}
+
+func TestClose_DeadlineRedelivers(t *testing.T) {
+	const queue = "sub.deadline"
+	deleteQueues(t, queue)
+	a := open(t, nil, nil)
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	subscribeWith(t, a, queue, []string{"sub.created"}, func(context.Context, messaging.Message) error {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release // ignores its context, as a handler may
+		return nil
+	})
+	if err := a.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.created"}); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	<-started
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := a.Close(ctx); !fault.Is(err, messaging.ErrShutdownTimeout) {
+		t.Fatalf("Close() error = %v, want ErrShutdownTimeout", err)
+	}
+
+	// A new broker on the same queue gets the message A never acknowledged.
+	b := open(t, nil, nil)
+	var got seen
+	subscribeWith(t, b, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		got.add(msg)
+		return nil
+	})
+	waitFor(t, "the redelivery to the other broker", func() bool { return got.ids()["id-1"] >= 1 })
+	if m := got.all()[0]; m.Attempt != 1 {
+		t.Errorf("redelivered Attempt = %d, want 1: a redelivery is not an attempt", m.Attempt)
+	}
+}
+
+// waitClosing returns once b's Close has begun, which shows as Subscribe giving ErrClosed.
+func waitClosing(t *testing.T, b testBroker, queue string) {
+	t.Helper()
+	probes := 0
+	waitFor(t, "Subscribe to give ErrClosed", func() bool {
+		probes++
+		name := fmt.Sprintf("%s.probe%d", queue, probes)
+		deleteQueues(t, name)
+		err := b.Subscribe(t.Context(), messaging.Subscription{Queue: name, Topics: []string{"sub.probe"}, Handler: nothing})
+		switch {
+		case err == nil:
+			return false
+		case fault.Is(err, messaging.ErrClosed):
+			return true
+		}
+		t.Fatalf("Subscribe while waiting for Close: error = %v", err)
+		return false
+	})
+}
+
+func TestClose_PrefetchedGoBack(t *testing.T) {
+	const queue = "sub.prefetch"
+	deleteQueues(t, queue)
+	a := open(t, func(c *rabbitmq.Config) { c.Concurrency = 1; c.HandlerTimeout = 30 * time.Second }, nil)
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	var handled seen
+	subscribeWith(t, a, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		handled.add(msg)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil
+	})
+	for i := 1; i <= 3; i++ {
+		if err := a.Publish(t.Context(), messaging.Message{ID: fmt.Sprintf("id-%d", i), Topic: "sub.created"}); err != nil {
+			t.Fatalf("Publish() error = %v", err)
+		}
+	}
+	<-started
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	closed := make(chan error, 1)
+	go func() { closed <- a.Close(ctx) }()
+	waitClosing(t, a, queue)
+	once.Do(func() { close(release) })
+	if err := <-closed; err != nil {
+		t.Fatalf("Close() error = %v, want nil", err)
+	}
+	if n := len(handled.all()); n != 1 {
+		t.Errorf("A's handler ran %d times, want once: Close takes no more deliveries", n)
+	}
+
+	b := open(t, nil, nil)
+	var got seen
+	subscribeWith(t, b, queue, []string{"sub.created"}, func(_ context.Context, msg messaging.Message) error {
+		got.add(msg)
+		return nil
+	})
+	waitFor(t, "the two other messages on broker B", func() bool { return len(got.ids()) >= 2 })
+	first := handled.all()[0].ID
+	for id, n := range got.ids() {
+		if id == first {
+			t.Errorf("B received %s, which A handled and acknowledged", id)
+		}
+		if n != 1 {
+			t.Errorf("B received %s %d times, want once", id, n)
+		}
+	}
+}
+
+func TestClose_ExpiredContext(t *testing.T) {
+	// Nothing in flight: an ended context is no failure.
+	idle := open(t, nil, nil)
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if err := idle.Close(expired); err != nil {
+		t.Errorf("Close(expired ctx, nothing running) error = %v, want nil", err)
+	}
+	if err := idle.Publish(t.Context(), messaging.Message{Topic: "sub.created"}); !fault.Is(err, messaging.ErrClosed) {
+		t.Errorf("Publish() after Close error = %v, want ErrClosed", err)
+	}
+
+	// A handler still running: the only error Close may give is ErrShutdownTimeout.
+	const queue = "sub.expired"
+	deleteQueues(t, queue)
+	busy := open(t, nil, nil)
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	subscribeWith(t, busy, queue, []string{"sub.created"}, func(context.Context, messaging.Message) error {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil
+	})
+	if err := busy.Publish(t.Context(), messaging.Message{ID: "id-1", Topic: "sub.created"}); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	<-started
+	if err := busy.Close(expired); !fault.Is(err, messaging.ErrShutdownTimeout) {
+		t.Errorf("Close(expired ctx, a handler running) error = %v, want ErrShutdownTimeout", err)
+	}
+}

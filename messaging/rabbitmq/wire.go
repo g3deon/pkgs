@@ -2,7 +2,6 @@ package rabbitmq
 
 import (
 	"strconv"
-	"strings"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -34,8 +33,9 @@ func toPublishing(msg messaging.Message) amqp.Publishing {
 //   - the topic is HeaderTopic, or the routing key when a foreign producer did not set it;
 //   - the attempt is HeaderAttempt, or 1;
 //   - every other header with a text value ([]byte too) is kept, as the handler's own map, which is never
-//     nil. The broker's bookkeeping (x-death, x-first-death-*, x-last-death-*) and values that are not
-//     text are dropped, so a retry never carries them back.
+//     nil. The broker's bookkeeping (x-death, x-first-death-*, x-last-death-*), any other key with the
+//     x-messaging- prefix, in any case (a dead letter moved back to its queue carries them) and values that are not text are dropped,
+//     so a retry never carries them back.
 //
 // So the headers are exactly what the publisher set: HeaderTopic and HeaderAttempt are consumed into
 // Topic and Attempt. Body is the delivery's, shared and read-only.
@@ -57,12 +57,18 @@ func fromDelivery(d amqp.Delivery) messaging.Message {
 			if n, err := strconv.Atoi(text); err == nil && n >= 1 {
 				msg.Attempt = n
 			}
+		case hasPrefixFold(key, packagePrefix):
+			// HeaderReason, HeaderError and HeaderQueue of a dead letter an operator moved back, or any other
+			// key of the package's: a handler never sees one.
 		default:
 			msg.Headers[key] = text
 		}
 	}
 	return msg
 }
+
+// packagePrefix starts every header the package sets.
+const packagePrefix = "x-messaging-"
 
 func headerText(v any) (string, bool) {
 	switch v := v.(type) {
@@ -74,7 +80,26 @@ func headerText(v any) (string, bool) {
 	return "", false
 }
 
-// brokerHeader reports whether RabbitMQ wrote the header itself while dead-lettering.
+// brokerHeader reports whether RabbitMQ wrote the header itself while dead-lettering, in any case.
 func brokerHeader(key string) bool {
-	return key == "x-death" || strings.HasPrefix(key, "x-first-death-") || strings.HasPrefix(key, "x-last-death-")
+	return len(key) == len("x-death") && hasPrefixFold(key, "x-death") ||
+		hasPrefixFold(key, "x-first-death-") || hasPrefixFold(key, "x-last-death-")
+}
+
+// hasPrefixFold is HasPrefix ignoring the case of ASCII letters; prefix must be lowercase. It is not
+// strings.EqualFold, which would also match letters like "ſ" that a broker treats as different.
+func hasPrefixFold(s, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := range len(prefix) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != prefix[i] {
+			return false
+		}
+	}
+	return true
 }

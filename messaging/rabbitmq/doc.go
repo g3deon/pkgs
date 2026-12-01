@@ -5,8 +5,6 @@
 // toward a queue's delivery limit, which a shutdown relies on. It works with any broker that speaks the
 // protocol and has quorum queues.
 //
-// Subscribe is not built yet and returns an Unimplemented fault.
-//
 // # Settings
 //
 // Config holds the driver's settings, and the embedded messaging.Config (Concurrency, HandlerTimeout,
@@ -87,5 +85,88 @@
 // A delivery is read like this: the topic is HeaderTopic, or else the routing key; the attempt is
 // HeaderAttempt, or else 1; the ID is MessageId; every other header with a text value is kept, and the
 // broker's own bookkeeping (x-death, x-first-death-*, x-last-death-*) and non-text values are dropped.
-// So a handler's Headers are exactly what the publisher set, and no "x-messaging-" key reaches it.
+// So a handler's Headers are exactly what the publisher set: no key with the "x-messaging-" prefix
+// reaches it, in any case (a dead letter an operator moved back to its queue still carries
+// HeaderReason, HeaderError and HeaderQueue, and loses them here), and "X-Death" and the like are
+// dropped in any case too.
+//
+// # Subscribe
+//
+// Subscribe checks the subscription as messaging.Subscription.Validate says
+// (messaging.ErrInvalidSubscription), then the broker's state (messaging.ErrClosed, pair "op"
+// "subscribe"), then a queue already subscribed on this broker (messaging.ErrInvalidSubscription, pairs
+// "field" "Queue" and "reason" "already subscribed"), then ctx (messaging.ErrCanceled or
+// messaging.ErrTimeout, pair "op" "subscribe"). It declares the topology above, in that order, and
+// starts Concurrency workers behind a consumer with a prefetch of Concurrency, so the broker never hands
+// the process more messages than it can run at once. A queue that exists with other arguments, or a
+// refusal of the exchange, is messaging.ErrTopology with the pair "queue" (or "exchange"), wrapping the
+// broker's PRECONDITION_FAILED. A Subscribe that fails after Close began is messaging.ErrClosed. ctx
+// bounds only the declaration: the workers run until Close. The driver adds bindings and never removes
+// them: dropping a topic from the code leaves its binding until an operator removes it, and changing
+// RetryDelays leaves the old delay queues, which empty themselves, until an operator deletes them.
+//
+// # Deliveries and acknowledgements
+//
+// A worker runs messaging.Process on each delivery and carries out its decision. The original delivery
+// is acknowledged only after what it needs is safe:
+//
+//   - Ack: the delivery is acknowledged.
+//   - Retry and DeadLetter: the message is moved, then the delivery is acknowledged. A move is a
+//     publish through the default exchange to the delay queue (q.retry.<delay>) or q.dlq, mandatory,
+//     persistent, in confirm mode on a channel of the subscription's own. It counts only when the
+//     broker confirmed it and did not return it as unroutable. Otherwise (the queue was deleted) the
+//     driver declares the subscription's topology again and tries once more; if that fails too, the
+//     delivery is rejected with requeue, which counts toward the queue's delivery limit of 20, so a
+//     queue that is gone for good ends with the message in q.dlq and not lost. The failure is logged
+//     as messaging.message.ackFailed.
+//   - Requeue (the shutdown cancelled the handler): nack with requeue, which RabbitMQ 4.3 does not count
+//     toward the delivery limit. This is why the driver needs 4.3 or later.
+//
+// A delivery whose consumer channel closed while its handler ran was already requeued by the broker, so
+// the worker does nothing with it and logs messaging.message.ackFailed (the redelivery counts, and the
+// handler may see the message twice: deduplicate on the ID). A redelivery after a lost connection or a
+// crash keeps its attempt number.
+//
+// The driver logs, with camelCase keys and never a body or a header value: messaging.message.retried
+// (warn: queue, topic, messageID, attempt, delay, error), messaging.message.deadLettered (error: queue,
+// topic, messageID, attempt, reason, error), messaging.message.requeued (debug: queue, topic,
+// messageID) and messaging.message.ackFailed (warn: queue, messageID, error).
+//
+// # Close
+//
+// Close moves the broker through two states. While closing, Subscribe returns messaging.ErrClosed and
+// Publish is still accepted (a running handler may publish a follow-up event); the consumers are
+// cancelled and the deliveries already prefetched but not started go back to their queues with nack and
+// requeue, uncounted. Close waits for the running handlers, whose handler contexts end only if Close's
+// ctx does first. When the handlers have returned, the broker is closed: Publish and Subscribe return
+// messaging.ErrClosed and the connection is released; Close returns nil. When ctx ends first, the
+// handlers' contexts are cancelled, the connection is released, and Close returns
+// messaging.ErrShutdownTimeout wrapping ctx's error with the pair "inFlight" (the handlers still
+// running); with none running, an ended ctx is no failure and Close returns nil. RabbitMQ redelivers
+// what was left unacknowledged, and the late acknowledgement of a handler that ignored its context is
+// lost and logged. A Close after the first returns nil at once. Without a deadline in ctx, releasing
+// the connection takes at most 5 s, and a failure of the connection's own goodbye is not Close's.
+//
+// # Usage
+//
+//	broker, err := rabbitmq.Open(ctx, rabbitmq.Config{URL: url, Exchange: "events"}, logger)
+//	if err != nil {
+//		return err
+//	}
+//	err = broker.Subscribe(ctx, messaging.Subscription{
+//		Queue:  "orders.markPaid",
+//		Topics: []string{"payment.captured"},
+//		Handler: messaging.JSON(func(_ context.Context, msg messaging.Message, v paid) error {
+//			// mark order v.OrderID paid; return nil to acknowledge
+//			return nil
+//		}),
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	err = broker.Publish(ctx, messaging.Message{ID: "evt-1", Topic: "payment.captured", Body: []byte(`{"orderID":"7"}`)})
+//	// ... and at shutdown, with what the platform allows:
+//	err = broker.Close(closeCtx)
+//
+// Runnable example: tests/integration/rabbitmq/example_test.go.
 package rabbitmq
