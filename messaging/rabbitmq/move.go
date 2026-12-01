@@ -24,16 +24,16 @@ var (
 // in confirm mode with a return notification, and moves one at a time: the return of a move is read
 // after its confirmation, so two moves at once could not tell whose return it was.
 type mover struct {
-	b     *Broker
-	queue string
+	b   *Broker
+	sub messaging.Subscription // what its topology is declared from again
 
 	mu      sync.Mutex // serializes moves, and guards the fields below
 	ch      *amqp.Channel
 	returns chan amqp.Return
 }
 
-func newMover(b *Broker, queue string, conn *amqp.Connection) (*mover, error) {
-	m := &mover{b: b, queue: queue}
+func newMover(b *Broker, sub messaging.Subscription, conn *amqp.Connection) (*mover, error) {
+	m := &mover{b: b, sub: sub}
 	if err := m.open(conn); err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (m *mover) close() {
 // routed it to a queue. When it was refused or not routed (its queue was deleted), it declares the
 // subscription's topology again and tries once more; when that fails too, the error says why and the
 // caller gives the delivery back to the work queue, which still holds it.
-func (m *mover) move(key string, msg messaging.Message, topics []string) error {
+func (m *mover) move(key string, msg messaging.Message) error {
 	ctx, cancel := context.WithTimeout(context.Background(), moveTimeout)
 	defer cancel()
 	m.mu.Lock()
@@ -92,7 +92,7 @@ func (m *mover) move(key string, msg messaging.Message, topics []string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.b.declareTopology(conn, m.queue, topics); err != nil {
+	if err := m.b.declareTopology(conn, m.sub); err != nil {
 		return err
 	}
 	return m.send(ctx, key, msg)

@@ -118,6 +118,8 @@ func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) erro
 	}
 	// The caller may reuse its slice. A topic listed twice routes once, or the queue would get two copies.
 	sub.Topics = slices.Compact(slices.Sorted(slices.Values(sub.Topics)))
+	// Process takes the broker's delays when the subscription has none. Cloned: the caller may reuse its slice.
+	sub.RetryDelays = slices.Clone(sub.RetryDelays)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()

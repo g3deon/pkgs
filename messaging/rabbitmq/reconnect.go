@@ -174,7 +174,7 @@ func (b *Broker) redeclareSubscriptions(conn *amqp.Connection) error {
 	}
 	b.mu.Unlock()
 	for _, s := range subs {
-		if err := b.declareTopology(conn, s.sub.Queue, s.sub.Topics); err != nil && conn.IsClosed() {
+		if err := b.declareTopology(conn, s.sub); err != nil && conn.IsClosed() {
 			return err
 		}
 	}

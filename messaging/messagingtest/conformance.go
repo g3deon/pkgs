@@ -79,6 +79,7 @@ var subtests = []subtest{
 	{name: "EachMessageOnceWithoutFailures", run: testEachMessageOnce},
 	{name: "RetryThenSuccess", run: testRetryThenSuccess},
 	{name: "RetryStaysInItsQueue", cfg: func(cfg *messaging.Config) { cfg.Concurrency = 1 }, run: testRetryStaysInItsQueue},
+	{name: "SubscriptionRetryDelays", run: testSubscriptionRetryDelays},
 	{name: "ExhaustedDeadLetter", run: testExhaustedDeadLetter},
 	{name: "PermanentDeadLetter", run: testPermanentDeadLetter},
 	{name: "InvalidArgumentDeadLetter", run: testInvalidArgumentDeadLetter},
@@ -314,6 +315,38 @@ func testRetryStaysInItsQueue(c *conf) {
 	}
 	if got := a.countID("id-1"); got != 2 {
 		c.t.Errorf("queue a handled id-1 %d times, want twice", got)
+	}
+}
+
+// testSubscriptionRetryDelays: a subscription's own RetryDelays replace the broker's, so this queue
+// makes 2 attempts where the base settings give 3, after its own delay.
+func testSubscriptionRetryDelays(c *conf) {
+	queue, topic := c.n.queue("ownbackoff"), c.n.topic("fail")
+	// Not one of the base delays, so a broker that declares a delay queue per delay needs its own.
+	own := 150 * time.Millisecond
+	var p probe
+	c.subscribeSub(messaging.Subscription{
+		Queue:       queue,
+		Topics:      []string{topic},
+		Handler:     p.handler(func(context.Context, int, messaging.Message) error { return failing() }),
+		RetryDelays: []time.Duration{own},
+	})
+
+	c.publish(messaging.Message{ID: "id-1", Topic: topic})
+	got := c.waitDeadLetters(queue, 1)
+	c.settled(queue, &p, 2, 1)
+
+	if attempts := p.attempts(); !equalInts(attempts, []int{1, 2}) {
+		c.t.Errorf("attempts = %v, want [1 2]", attempts)
+	}
+	if dl := got[0]; dl.Attempt != 2 || dl.Headers[messaging.HeaderReason] != "exhausted" {
+		c.t.Errorf("dead letter attempt = %d, reason = %q, want attempt 2, reason exhausted", dl.Attempt, dl.Headers[messaging.HeaderReason])
+	}
+	calls := p.snapshot()
+	if len(calls) == 2 {
+		if gap, least := calls[1].start.Sub(calls[0].end), own*8/10; gap < least {
+			c.t.Errorf("gap before attempt 2 = %s, want at least %s (80%% of %s)", gap, least, own)
+		}
 	}
 }
 

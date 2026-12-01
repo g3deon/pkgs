@@ -71,6 +71,16 @@ the task named in brackets.
    those itself, and the work queue's delivery limit of 20 sends a message that keeps crashing the
    process to the dead-letter queue. Retries cannot be turned off; a handler that wants no retry returns
    `Permanent`. [Task 2]
+7a. **Retries per queue.** **Ruled by the founder, 2026-12-01: retries are configured per queue.**
+   `Subscription.RetryDelays` is that queue's own backoff, so its own number of attempts (`len+1`);
+   empty takes `Config.RetryDelays` (the service-wide default, `MESSAGING_RETRY_DELAYS`). It has the
+   bounds of the setting: 1 to 10 items, each 1 ms to 24 h and a whole number of milliseconds
+   (`Subscription.Validate` refuses it with `ErrInvalidSubscription`, `field` `RetryDelays` and the
+   reasons the setting has). Queues are still created only by `Subscribe`; there is no separate
+   `Declare`. `Concurrency` and `HandlerTimeout` stay the broker's: only retries are per queue. In
+   RabbitMQ a queue declares one delay queue per distinct delay of its own list, and changing a queue's
+   delays between deployments only adds delay queues (topology is never removed); a message already
+   waiting in an old one still flows back to the work queue. [Tasks 2, 5, 6]
 8. **Errors that skip the retries.** Default: **`messaging.Permanent(err)`, and any error whose
    outermost fault has kind `InvalidArgument`, go straight to the dead-letter queue.** This is already
    written in `g3deon-architecture` (errors.md, events.md). Every other kind is retried, including
@@ -149,7 +159,8 @@ claim and not a hope.
 - Streams.
 - Replaying the dead-letter queue: an operator's shovel or move in the RabbitMQ management UI does it,
   and a later request may add it.
-- Per-subscription settings.
+- Per-subscription settings other than the retry delays (the founder, 2026-12-01, made only those per
+  queue): `Concurrency` and `HandlerTimeout` are the broker's.
 
 **Anti-goals:**
 - An ack before the handler's result is known.
@@ -196,6 +207,10 @@ type Subscription struct {
 	Queue   string   // <service>.<purpose> ("orders.markPaid"); every replica of a service shares it
 	Topics  []string // the topics the queue receives
 	Handler Handler
+
+	// RetryDelays is this queue's own backoff, so it is tried len(RetryDelays)+1 times. Empty takes the
+	// broker's Config.RetryDelays. Same bounds as that setting (founder, 2026-12-01).
+	RetryDelays []time.Duration
 }
 
 type Publisher interface {
@@ -364,7 +379,9 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
   - `PrepareMessage` sets `Attempt` to 0: `Publish` ignores a caller's `Attempt`, and the broker numbers
     the attempts.
 - **Subscriptions.** A subscription has 1 to 64 topics, each valid; a topic listed twice counts once.
-  It needs a non-nil handler. On one broker, a queue may be subscribed only once.
+  It needs a non-nil handler. On one broker, a queue may be subscribed only once. `RetryDelays`, when
+  set, is the queue's own backoff and is checked last, with the bounds and the reasons of the setting
+  below.
 - **Settings.**
   - `Concurrency` is 1 to 256.
   - `HandlerTimeout` is 1 ms to 15 min, below RabbitMQ's 30-minute delivery acknowledgement timeout
@@ -382,7 +399,8 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
 `Process(ctx, cfg, sub, msg)` makes one decision per delivery, in this order:
 
 1. **Attempt.** A message whose `Attempt` is below 1 (a foreign producer, a missing header) is taken
-   as attempt 1. `max = len(cfg.RetryDelays) + 1`.
+   as attempt 1. `delays` is `sub.RetryDelays`, or `cfg.RetryDelays` when the subscription has none (the
+   queue's own backoff, founder 2026-12-01), and `max = len(delays) + 1`.
 2. **The handler call.** The handler runs with `context.WithTimeout(ctx, cfg.HandlerTimeout)` and a
    deferred `recover`.
    - A panic becomes `fault.New(ErrPanic, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))`.
@@ -401,7 +419,7 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
      and a late panic still reports 90810, where the wrap would turn them into a retried timeout.
    - The error is permanent, meaning `errors.As` finds a `Permanent` wrapper, or `fault.CodeOf(err).Kind()`
      is `fault.InvalidArgument`: **DeadLetter**, reason `permanent`.
-   - `Attempt < max`: **Retry** with `Delay = cfg.RetryDelays[Attempt-1]`, and `Message` is a copy
+   - `Attempt < max`: **Retry** with `Delay = delays[Attempt-1]`, and `Message` is a copy
      with `Attempt+1` and without `HeaderReason`, `HeaderError` and `HeaderQueue`, which may have
      arrived with the delivery: a message that is retried is not dead.
    - Otherwise: **DeadLetter**, reason `exhausted`.
@@ -521,11 +539,16 @@ at-least-once dead-lettering.
 | Name | Arguments | Why |
 |---|---|---|
 | `q.dlq` | `x-queue-type=quorum`, `x-delivery-limit=-1` | Parked messages; no TTL, an operator empties it. No delivery limit (probed on 4.3.4, 2026-12-01: a quorum queue accepts -1, and a message rejected with requeue 30 times stays; with 20 it is gone), so an operator who reads dead letters with get and reject-requeue never has one dropped at the 21st |
-| `q.retry.<delay>` (one per distinct delay, `<delay>` as `<n>s` when a whole number of seconds, else `<n>ms`: `q.retry.1s`, `q.retry.600s`, `q.retry.100ms`) | `x-queue-type=quorum`, `x-message-ttl=<ms>`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish` | Expiry sends the message back to `q` alone, through the default exchange. At-least-once dead-lettering needs `reject-publish`, or it falls back to at-most-once (RabbitMQ's quorum-queue guide) |
+| `q.retry.<delay>` (one per distinct delay of the subscription's effective delays, its own `RetryDelays` or else the broker's; `<delay>` as `<n>s` when a whole number of seconds, else `<n>ms`: `q.retry.1s`, `q.retry.600s`, `q.retry.100ms`) | `x-queue-type=quorum`, `x-message-ttl=<ms>`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish` | Expiry sends the message back to `q` alone, through the default exchange. At-least-once dead-lettering needs `reject-publish`, or it falls back to at-most-once (RabbitMQ's quorum-queue guide) |
 | `q` | `x-queue-type=quorum`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q.dlq`, `x-delivery-limit=20` | A message redelivered 20 times without an ack (crash loops) goes to `q.dlq` with the broker's `x-death`, not dropped. 20 is RabbitMQ 4's default, set explicitly so the behavior does not depend on the server's |
 
-The bindings are `q` to `Exchange`, with each topic as the routing key. Changing `RetryDelays` makes
-new delay queues; the old ones empty themselves and stay until an operator deletes them. A queue
+The bindings are `q` to `Exchange`, with each topic as the routing key. Changing a queue's delays (its
+own `RetryDelays`, or the broker's when it has none) only adds delay queues: topology is never removed,
+so the old ones stay until an operator deletes them, and a message already waiting in one still flows
+back to `q` when its TTL expires, since its dead-letter route is `q` and not the subscription's current
+list. Two queues on one broker with different delays each get their own delay queues. The effective
+delays are resolved once at `Subscribe`, so every redeclaration (a move that found its queue gone, the
+keeper's, the reconnection's) declares the same ones. A queue
 redeclared with other arguments fails with `ErrTopology`, naming the queue and wrapping the fixed reason
 "topology conflict" (the broker's `PRECONDITION_FAILED`). The driver never wraps a broker refusal's own
 text, which may name the user: the reasons are "topology conflict", "access refused", "not found" and
@@ -643,7 +666,7 @@ A success logs nothing: the use case logs its own `completed` (config-and-loggin
 |---|---|---|---|---|
 | `90801` | `ErrInvalidConfig` | `InvalidArgument` | Invalid messaging setting | `setting` (`Concurrency`, `HandlerTimeout`, `RetryDelays`, `URL`, `Exchange`), `reason` |
 | `90802` | `ErrInvalidMessage` | `InvalidArgument` | The message is invalid | `field` (`ID`, `Topic`, `Body`, `Headers`), `reason` |
-| `90803` | `ErrInvalidSubscription` | `InvalidArgument` | The subscription is invalid | `field` (`Queue`, `Topics`, `Handler`), `reason` |
+| `90803` | `ErrInvalidSubscription` | `InvalidArgument` | The subscription is invalid | `field` (`Queue`, `Topics`, `Handler`, `RetryDelays`), `reason` |
 | `90804` | `ErrClosed` | `FailedPrecondition` | The broker is closed | `op` (`publish`, `subscribe`) |
 | `90805` | `ErrCanceled` | `Canceled` | The messaging call was canceled | `op`, `reason` when waiting for the broker; wraps the context's error |
 | `90806` | `ErrTimeout` | `DeadlineExceeded` | The messaging call timed out | `op`, `reason` when waiting for the broker; wraps the context's error |
@@ -726,7 +749,8 @@ the header names and the queue names.
   `HandlerTimeout` up to 15 min; 1 to 10 retry delays from 1 ms to 24 h.
 - The defaults: 8 handlers; 30 s per handler; delays of 1 s, 10 s, 1 min and 10 min (5 attempts); a
   delivery limit of 20; reconnection backoff from 100 ms to 15 s.
-- One `Config` for every subscription of a broker, with no per-subscription override in v1.
+- One `Config` for every subscription of a broker, with one per-subscription override: the retry delays
+  (the founder's ruling, 2026-12-01, question 7a). `Concurrency` and `HandlerTimeout` have none in v1.
 - `Process`, `Outcome`, `PrepareMessage`, `Resolve` and `Validate` are exported for drivers, so the
   rules live once. An `internal` package could not be shared safely across separately versioned modules.
 - Quorum queues everywhere, which gives replication, at-least-once dead-lettering and a delivery limit.

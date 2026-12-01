@@ -178,11 +178,16 @@ func callCtx() (context.Context, context.CancelFunc) {
 
 func (c *conf) subscribe(queue string, topics []string, h messaging.Handler) {
 	c.t.Helper()
+	c.subscribeSub(messaging.Subscription{Queue: queue, Topics: topics, Handler: h})
+}
+
+// subscribeSub is subscribe for a subscription with more than the usual fields.
+func (c *conf) subscribeSub(sub messaging.Subscription) {
+	c.t.Helper()
 	ctx, cancel := callCtx()
 	defer cancel()
-	err := c.h.Broker.Subscribe(ctx, messaging.Subscription{Queue: queue, Topics: topics, Handler: h})
-	if err != nil {
-		c.t.Fatalf("Subscribe(%s) error = %v", queue, err)
+	if err := c.h.Broker.Subscribe(ctx, sub); err != nil {
+		c.t.Fatalf("Subscribe(%s) error = %v", sub.Queue, err)
 	}
 }
 

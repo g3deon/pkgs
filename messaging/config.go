@@ -84,20 +84,31 @@ func (c Config) validate() error {
 		return invalidConfig(settingHandlerTimeout, reasonBelowMinimum)
 	case c.HandlerTimeout > maxHandlerTimeout:
 		return invalidConfig(settingHandlerTimeout, reasonAboveMaximum)
-	case len(c.RetryDelays) > maxRetryDelays:
-		return invalidConfig(settingRetryDelays, reasonTooMany)
 	}
-	for _, d := range c.RetryDelays {
-		switch {
-		case d < minRetryDelay:
-			return invalidConfig(settingRetryDelays, reasonBelowMinimum)
-		case d > maxRetryDelay:
-			return invalidConfig(settingRetryDelays, reasonAboveMaximum)
-		case d%time.Millisecond != 0:
-			return invalidConfig(settingRetryDelays, reasonNotWholeMillis)
-		}
+	if reason := retryDelaysReason(c.RetryDelays); reason != "" {
+		return invalidConfig(settingRetryDelays, reason)
 	}
 	return nil
+}
+
+// retryDelaysReason is "" for a list of delays a Config or a Subscription may have, else the reason it
+// is refused: the count first, then each delay for below the minimum, above the maximum and not whole
+// milliseconds. An empty list is valid here; the caller decides what it means.
+func retryDelaysReason(delays []time.Duration) string {
+	if len(delays) > maxRetryDelays {
+		return reasonTooMany
+	}
+	for _, d := range delays {
+		switch {
+		case d < minRetryDelay:
+			return reasonBelowMinimum
+		case d > maxRetryDelay:
+			return reasonAboveMaximum
+		case d%time.Millisecond != 0:
+			return reasonNotWholeMillis
+		}
+	}
+	return ""
 }
 
 // invalidConfig keeps its reasons to fixed words without digits: a setting's value could be a secret

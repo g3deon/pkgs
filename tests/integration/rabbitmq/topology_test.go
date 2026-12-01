@@ -78,6 +78,87 @@ func TestTopology_NamesAndArguments(t *testing.T) {
 	}
 }
 
+// delayQueueArgs are the arguments of a delay queue of queue with a TTL of ms.
+func delayQueueArgs(ms int32, queue string) amqp.Table {
+	return amqp.Table{
+		"x-message-ttl":             ms,
+		"x-dead-letter-exchange":    "",
+		"x-dead-letter-routing-key": queue,
+		"x-dead-letter-strategy":    "at-least-once",
+		"x-overflow":                "reject-publish",
+	}
+}
+
+// queueExists is a passive declare on a channel of its own, which the broker closes when it answers
+// that the queue does not exist.
+func queueExists(t *testing.T, name string) bool {
+	t.Helper()
+	_, err := adminChannel(t).QueueDeclarePassive(name, true, false, false, false, nil)
+	return err == nil
+}
+
+// A subscription's own RetryDelays decide its delay queues: it declares those and not the broker's
+// default ones, and two subscriptions on one broker each get their own.
+func TestTopology_SubscriptionRetryDelays(t *testing.T) {
+	const (
+		own      = "topo.owndelays"
+		other    = "topo.otherdelays"
+		fallback = "topo.defaultdelays"
+	)
+	deleteQueues(t, own, own+".retry.500ms", own+".retry.2s")
+	deleteQueues(t, other, other+".retry.3s")
+	deleteQueues(t, fallback)
+	// The broker's default is 100ms and 200ms (testConfig).
+	b := open(t, nil, nil)
+
+	subscribe := func(queue string, delays []time.Duration) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), callTimeout)
+		defer cancel()
+		err := b.Subscribe(ctx, messaging.Subscription{
+			Queue: queue, Topics: []string{"topo.created"}, Handler: nothing, RetryDelays: delays,
+		})
+		if err != nil {
+			t.Fatalf("Subscribe(%s) error = %v", queue, err)
+		}
+	}
+	subscribe(own, []time.Duration{500 * time.Millisecond, 2 * time.Second, 2 * time.Second})
+	subscribe(other, []time.Duration{3 * time.Second})
+	subscribe(fallback, nil)
+
+	// A declare of an existing queue succeeds only when every argument matches, so a success proves
+	// the TTL.
+	declared := []struct {
+		name string
+		ms   int32
+		to   string
+	}{
+		{own + ".retry.500ms", 500, own},
+		{own + ".retry.2s", 2000, own}, // listed twice, declared once
+		{other + ".retry.3s", 3000, other},
+		{fallback + ".retry.100ms", 100, fallback},
+		{fallback + ".retry.200ms", 200, fallback},
+	}
+	for _, tt := range declared {
+		if err := quorumDeclare(adminChannel(t), tt.name, delayQueueArgs(tt.ms, tt.to)); err != nil {
+			t.Errorf("redeclaring %s with the spec's arguments: %v", tt.name, err)
+		}
+	}
+
+	// Nothing the subscription did not ask for: neither the broker's default under a queue that has its
+	// own, nor another queue's delays.
+	absent := []string{
+		own + ".retry.100ms", own + ".retry.200ms", own + ".retry.3s",
+		other + ".retry.100ms", other + ".retry.200ms", other + ".retry.500ms", other + ".retry.2s",
+		fallback + ".retry.3s",
+	}
+	for _, name := range absent {
+		if queueExists(t, name) {
+			t.Errorf("queue %s exists, want it undeclared", name)
+		}
+	}
+}
+
 func TestTopology_Conflict(t *testing.T) {
 	const queue = "topo.conflict"
 	deleteQueues(t, queue)

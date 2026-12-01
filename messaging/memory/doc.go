@@ -11,7 +11,8 @@
 //   - A subscription has Concurrency workers, so no more than that many of its handlers run at once. A
 //     queue is subscribed once per broker: a second Subscribe to it is ErrInvalidSubscription ("already
 //     subscribed").
-//   - A failed handler is retried in its own queue after the step's delay, with Attempt+1, and then
+//   - A failed handler is retried in its own queue after the step's delay (the subscription's own
+//     RetryDelays, or the broker's when it has none), with Attempt+1, and then
 //     dead-lettered as messaging's documentation says. DeadLetters gives a queue's dead letters, as
 //     copies.
 //   - Close stops delivering, waits for the deliveries in flight (taken by a worker and not yet settled:

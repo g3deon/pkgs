@@ -37,8 +37,8 @@ type consumer struct {
 	canceled chan string
 }
 
-// Subscribe declares the queue, its dead-letter queue, a delay queue per distinct delay of
-// RetryDelays and a binding per topic, as the package documentation's topology table says, and starts
+// Subscribe declares the queue, its dead-letter queue, a delay queue per distinct delay of the
+// subscription's RetryDelays (the broker's when it has none) and a binding per topic, as the package documentation's topology table says, and starts
 // Concurrency workers that run until Close. ctx bounds the declaration: ending it afterwards changes
 // nothing.
 //
@@ -60,6 +60,12 @@ func (b *Broker) Subscribe(ctx context.Context, sub messaging.Subscription) erro
 	}
 	// The caller may reuse its slice, and a topic listed twice binds once.
 	sub.Topics = slices.Compact(slices.Sorted(slices.Values(sub.Topics)))
+	// The effective delays, resolved once: every declaration, on connect and on reconnect, and every
+	// move uses the subscription's own, or the broker's when it has none. Cloned for the same reason.
+	if len(sub.RetryDelays) == 0 {
+		sub.RetryDelays = b.cfg.RetryDelays
+	}
+	sub.RetryDelays = slices.Clone(sub.RetryDelays)
 
 	// The queue is reserved first, so two Subscribes of one queue cannot both declare it.
 	b.mu.Lock()
@@ -172,12 +178,12 @@ func (b *Broker) startBounded(ctx context.Context, sess *session, sub messaging.
 
 // openSubscription declares the topology on sess's connection and opens the mover's channel and the consumer.
 func (b *Broker) openSubscription(sess *session, sub messaging.Subscription) (*subscription, error) {
-	if err := b.declareTopology(sess.conn, sub.Queue, sub.Topics); err != nil {
+	if err := b.declareTopology(sess.conn, sub); err != nil {
 		return nil, err
 	}
 	s := &subscription{b: b, sub: sub, tag: "messaging." + sub.Queue, changed: make(chan struct{})}
 	var err error
-	if s.mover, err = newMover(b, sub.Queue, sess.conn); err != nil {
+	if s.mover, err = newMover(b, sub, sess.conn); err != nil {
 		return nil, err
 	}
 	c, err := s.consume(sess.conn)
@@ -373,7 +379,7 @@ func (s *subscription) logRetrying(refusals int, err error) {
 
 // reopen declares the topology and opens a consumer on sess's connection.
 func (s *subscription) reopen(sess *session) (consumer, error) {
-	if err := s.b.declareTopology(sess.conn, s.sub.Queue, s.sub.Topics); err != nil {
+	if err := s.b.declareTopology(sess.conn, s.sub); err != nil {
 		return consumer{}, err
 	}
 	return s.consume(sess.conn)
@@ -437,7 +443,7 @@ func (s *subscription) handle(d amqp.Delivery) {
 // which counts toward the delivery limit, so a queue deleted for good ends with the message in the
 // dead-letter queue and not lost. It reports whether the move succeeded.
 func (s *subscription) moved(d amqp.Delivery, msg messaging.Message, key string, out messaging.Outcome) bool {
-	if err := s.mover.move(key, out.Message, s.sub.Topics); err != nil {
+	if err := s.mover.move(key, out.Message); err != nil {
 		s.ackFailed(msg, err)
 		_ = d.Reject(true)
 		return false

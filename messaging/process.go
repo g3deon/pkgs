@@ -70,8 +70,8 @@ type Outcome struct {
 //     Permanent still dead-letters and a late panic still reports 90810.
 //   - The error is permanent (see Permanent) or an InvalidArgument fault: DeadLetter, reason
 //     "permanent".
-//   - Attempt is below the number of attempts, len(cfg.RetryDelays)+1: Retry after
-//     cfg.RetryDelays[Attempt-1], with Attempt+1.
+//   - Attempt is below the number of attempts, len(delays)+1: Retry after delays[Attempt-1], with
+//     Attempt+1. The delays are sub.RetryDelays, or cfg.RetryDelays when the subscription has none.
 //   - Otherwise DeadLetter, reason "exhausted".
 //
 // A message whose Attempt is below 1 (a foreign producer) is taken as attempt 1. A panic is
@@ -87,6 +87,10 @@ func Process(ctx context.Context, cfg Config, sub Subscription, msg Message) Out
 	}
 	attempt := max(msg.Attempt, 1)
 	msg.Attempt = attempt
+	delays := cfg.RetryDelays
+	if len(sub.RetryDelays) > 0 {
+		delays = sub.RetryDelays
+	}
 
 	// The handler gets its own Headers, so what it edits never reaches the retry or the dead letter.
 	// Body is shared, not copied, to save up to 1 MiB per delivery: a handler must not write to it.
@@ -106,14 +110,14 @@ func Process(ctx context.Context, cfg Config, sub Subscription, msg Message) Out
 	switch {
 	case isPermanent(err):
 		return deadLetter(sub, msg, reasonPermanent, err)
-	case attempt <= len(cfg.RetryDelays):
+	case attempt <= len(delays):
 		next := copyMessage(msg)
 		next.Attempt = attempt + 1
 		// Dead-letter headers that came with the delivery are not this message's: it is not dead.
 		delete(next.Headers, HeaderReason)
 		delete(next.Headers, HeaderError)
 		delete(next.Headers, HeaderQueue)
-		return Outcome{Action: Retry, Delay: cfg.RetryDelays[attempt-1], Message: next, Err: err}
+		return Outcome{Action: Retry, Delay: delays[attempt-1], Message: next, Err: err}
 	}
 	return deadLetter(sub, msg, reasonExhausted, err)
 }

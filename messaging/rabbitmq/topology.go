@@ -24,7 +24,7 @@ const unlimitedDeliveries = -1
 func deadLetterQueue(queue string) string { return queue + ".dlq" }
 
 // retryQueue is the name of queue's delay queue for d: "<queue>.retry.<n>s" when d is a whole number
-// of seconds, "<queue>.retry.<n>ms" otherwise. messaging.Config.Resolve guarantees whole milliseconds.
+// of seconds, "<queue>.retry.<n>ms" otherwise. messaging.Config.Resolve and Subscription.Validate guarantee whole milliseconds.
 func retryQueue(queue string, d time.Duration) string {
 	if d%time.Second == 0 {
 		return fmt.Sprintf("%s.retry.%ds", queue, d/time.Second)
@@ -47,13 +47,16 @@ func distinctDelays(delays []time.Duration) []time.Duration {
 	return out
 }
 
-// declareTopology declares, idempotently and in the spec's order, the exchange, queue's dead-letter
-// queue, its delay queues, the queue itself and a binding per topic. It uses a channel of its own:
+// declareTopology declares, idempotently and in the spec's order, the exchange, the subscription's
+// dead-letter queue, a delay queue per distinct delay of its RetryDelays (which Subscribe has already
+// resolved to the effective ones, its own or the broker's), the queue itself and a binding per topic.
+// It uses a channel of its own:
 // the broker closes a channel on a refused declaration, so one that failed is thrown away and never
 // the publishing or consuming channel. A refusal by the broker (a queue that exists with other
 // arguments) is ErrTopology naming the queue, or the exchange, with a fixed reason; anything else is
 // the connection.
-func (b *Broker) declareTopology(conn *amqp.Connection, queue string, topics []string) error {
+func (b *Broker) declareTopology(conn *amqp.Connection, sub messaging.Subscription) error {
+	queue := sub.Queue
 	ch, err := conn.Channel()
 	if err != nil {
 		return b.unavailable(err)
@@ -77,7 +80,7 @@ func (b *Broker) declareTopology(conn *amqp.Connection, queue string, topics []s
 	if err := declare(deadLetterQueue(queue), amqp.Table{"x-delivery-limit": int32(unlimitedDeliveries)}); err != nil {
 		return err
 	}
-	for _, d := range distinctDelays(b.cfg.RetryDelays) {
+	for _, d := range distinctDelays(sub.RetryDelays) {
 		err := declare(retryQueue(queue, d), amqp.Table{
 			"x-message-ttl":             int32(d.Milliseconds()),
 			"x-dead-letter-exchange":    "",
@@ -98,7 +101,7 @@ func (b *Broker) declareTopology(conn *amqp.Connection, queue string, topics []s
 	if err != nil {
 		return err
 	}
-	for _, topic := range topics {
+	for _, topic := range sub.Topics {
 		if err := ch.QueueBind(queue, topic, b.cfg.Exchange, false, nil); err != nil {
 			return b.topologyError(err, "queue", queue)
 		}

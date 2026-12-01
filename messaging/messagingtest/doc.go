@@ -70,6 +70,10 @@
 //     the published headers every time, after the delays, and nothing is dead-lettered.
 //   - RetryStaysInItsQueue: a retry goes back to the failing queue only, not to every queue bound to
 //     the topic (checked with Concurrency 1 and a marker message published after the retry).
+//   - SubscriptionRetryDelays: a subscription with its own RetryDelays (one delay, not one of the base
+//     ones) on a broker whose default has more steps always fails: the handler runs exactly twice, the
+//     second attempt starts after that delay (as a lower bound), and the dead letter has Attempt 2 and
+//     HeaderReason "exhausted".
 //   - ExhaustedDeadLetter: three failures give one dead letter with Attempt 3, HeaderReason
 //     "exhausted", HeaderError the number of the last error's code, HeaderQueue the queue, and the
 //     original body and headers.

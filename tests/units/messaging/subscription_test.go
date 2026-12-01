@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.g3deon.com/pkgs/messaging"
 )
@@ -15,6 +16,14 @@ func topics(n int) []string {
 	out := make([]string, n)
 	for i := range out {
 		out[i] = fmt.Sprintf("order.event%dd", i)
+	}
+	return out
+}
+
+func delays(n int, d time.Duration) []time.Duration {
+	out := make([]time.Duration, n)
+	for i := range out {
+		out[i] = d
 	}
 	return out
 }
@@ -46,6 +55,13 @@ func TestSubscriptionValidate(t *testing.T) {
 		{"a topic malformed", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{"a b"}, Handler: noop}, "Topics", "malformed"},
 		{"a topic with a wildcard", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{"order.*"}, Handler: noop}, "Topics", "malformed"},
 		{"a topic too long", messaging.Subscription{Queue: "orders.markPaid", Topics: []string{strings.Repeat("a", 201)}, Handler: noop}, "Topics", "too long"},
+		{"11 retry delays", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: delays(11, time.Second)}, "RetryDelays", "too many"},
+		{"a retry delay of 0", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: []time.Duration{time.Second, 0}}, "RetryDelays", "below the minimum"},
+		{"a retry delay of -1s", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: []time.Duration{-time.Second}}, "RetryDelays", "below the minimum"},
+		{"a retry delay of 24h+1ms", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: []time.Duration{24*time.Hour + time.Millisecond}}, "RetryDelays", "above the maximum"},
+		{"a retry delay of 1500us", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: []time.Duration{1500 * time.Microsecond}}, "RetryDelays", "not whole milliseconds"},
+		{"queue is checked before retry delays", messaging.Subscription{Queue: "", Topics: ok, Handler: noop, RetryDelays: delays(11, time.Second)}, "Queue", "empty"},
+		{"topics are checked before retry delays", messaging.Subscription{Queue: "orders.markPaid", Handler: noop, RetryDelays: delays(11, time.Second)}, "Topics", "missing"},
 		{"handler nil", messaging.Subscription{Queue: "orders.markPaid", Topics: ok}, "Handler", "missing"},
 		{"handler nil comes first", messaging.Subscription{}, "Handler", "missing"},
 	}
@@ -68,6 +84,12 @@ func TestSubscriptionValidate(t *testing.T) {
 		{"queue of 200 bytes", messaging.Subscription{Queue: strings.Repeat("a", 200), Topics: ok, Handler: noop}},
 		{"queue with dlq inside", messaging.Subscription{Queue: "dlq.orders", Topics: ok, Handler: noop}},
 		{"queue like retry", messaging.Subscription{Queue: "orders.retries", Topics: ok, Handler: noop}},
+		{"no retry delays", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop}},
+		{"empty retry delays", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: []time.Duration{}}},
+		{"1 retry delay", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: delays(1, time.Second)}},
+		{"10 retry delays", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: delays(10, time.Second)}},
+		{"a retry delay of 1ms", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: []time.Duration{time.Millisecond}}},
+		{"a retry delay of 24h", messaging.Subscription{Queue: "orders.markPaid", Topics: ok, Handler: noop, RetryDelays: []time.Duration{24 * time.Hour}}},
 	}
 	for _, tt := range accepted {
 		t.Run("accepted/"+tt.name, func(t *testing.T) {
@@ -100,5 +122,20 @@ func TestSubscriptionValidate_NeverQuotesValues(t *testing.T) {
 				t.Errorf("error text = %q, must not hold the value", err.Error())
 			}
 		})
+	}
+}
+
+func TestSubscriptionValidate_RetryDelaysNeverQuoteTheValue(t *testing.T) {
+	t.Parallel()
+	sub := messaging.Subscription{
+		Queue: "q", Topics: []string{"a"}, Handler: noop,
+		RetryDelays: []time.Duration{31337 * time.Microsecond},
+	}
+	err := sub.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil, want a refusal")
+	}
+	if strings.Contains(err.Error(), "31337") {
+		t.Errorf("error text = %q, must not hold the value", err.Error())
 	}
 }

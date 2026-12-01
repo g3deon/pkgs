@@ -61,7 +61,12 @@
 //
 // A failed handler is tried again after RetryDelays[i], on attempt i+2, in its own queue only (never
 // fanned out again to other queues bound to the topic). With the default delays a message is tried 5
-// times. After the last attempt, or after one permanent failure, the message goes to the queue's
+// times. Retries are set per queue: Subscription.RetryDelays is that queue's own backoff (and so its own
+// number of attempts, len+1), and a subscription that leaves it empty takes the broker's
+// Config.RetryDelays, the service-wide default. Only the retries are per queue: Concurrency and
+// HandlerTimeout stay the broker's. Queues are made only by Subscribe; changing a queue's delays between
+// deployments applies from the next Subscribe, and a message already waiting for a retry still comes
+// back to its queue. After the last attempt, or after one permanent failure, the message goes to the queue's
 // dead-letter queue with its attempt count and the number of the last error's fault code in the
 // headers below. Every subscription whose topics include the message's topic gets its own copy; the
 // replicas of a service share one queue and compete for it. A topic with no subscription accepts the
@@ -93,7 +98,8 @@
 //	a failure on attempt n of len(RetryDelays)       Retry       after RetryDelays[n-1], attempt n+1
 //	any other failure on the last attempt            DeadLetter  reason "exhausted"
 //
-// Attempt 1 is the first delivery, so with the default delays a message is tried 5 times. A message
+// RetryDelays there is the subscription's, or the broker's when the subscription has none. Attempt 1 is
+// the first delivery, so with the default delays a message is tried 5 times. A message
 // whose Attempt is below 1, from a producer that does not set it, is attempt 1. A redelivery after a
 // lost connection or a crash is not an attempt, because the handler did not fail. Only the outermost
 // fault's kind counts: a use case that wraps a validation error in a retryable code of its own asked
@@ -140,7 +146,9 @@
 //     characters from crypto/rand. A body is at most 1048576 bytes. A header key is 1 to 255 bytes
 //     (AMQP's short string) and not reserved (see the headers above), and the keys and values of the
 //     headers together are at most 65536 bytes.
-//   - A subscription has 1 to 64 topics, and a topic listed twice counts once. It needs a handler.
+//   - A subscription has 1 to 64 topics, and a topic listed twice counts once. It needs a handler. Its
+//     RetryDelays, when set, have the bounds of the setting below: 1 to 10 items, each 1ms to 24h and a
+//     whole number of milliseconds.
 //   - Concurrency is 1 to 256 handlers per subscription (default 8). HandlerTimeout is 1ms to 15m
 //     (default 30s). RetryDelays has 1 to 10 items, each 1ms to 24h and a whole number of
 //     milliseconds (default 1s, 10s, 1m, 10m). A zero field, including an explicit 0 or an empty list
@@ -154,7 +162,8 @@
 // empty, too long, wildcard, then malformed. PrepareMessage checks Topic, ID, Body, then Headers: each
 // key for empty, reserved, then too long, and afterwards the total size. When several keys fail, which
 // key is named, and so which reason, is unspecified (the map is not sorted); Subscription.Validate
-// checks Handler, Queue, then Topics; Config.Resolve checks Concurrency, HandlerTimeout, then RetryDelays (the count, then each delay for
+// checks Handler, Queue, Topics, then RetryDelays (as Config.Resolve checks its own, with the same
+// reasons); Config.Resolve checks Concurrency, HandlerTimeout, then RetryDelays (the count, then each delay for
 // below the minimum, above the maximum and not whole milliseconds).
 //
 // Every failure is a fault of module 908 (ErrInvalidConfig 90801 to ErrShutdownTimeout 90813), and none
@@ -166,10 +175,11 @@
 //     "Headers") and the pair "reason": "empty", "too long", "malformed" or "wildcard" for a topic;
 //     "too long" or "not printable ASCII" for an ID; "too large" for a body; "empty", "reserved
 //     prefix" or "too long" for a header key, or "too large" for the headers' total size.
-//   - Subscription.Validate returns ErrInvalidSubscription with "field" ("Handler", "Queue" or
-//     "Topics") and "reason": "missing" for a nil handler or no topics; "empty", "too long",
+//   - Subscription.Validate returns ErrInvalidSubscription with "field" ("Handler", "Queue", "Topics"
+//     or "RetryDelays") and "reason": "missing" for a nil handler or no topics; "empty", "too long",
 //     "malformed" or "reserved name" for a queue; "empty", "too long", "malformed" or "too many" for a
-//     topic or the topic list. A wildcard in a queue or a topic is "malformed" here.
+//     topic or the topic list; "too many", "below the minimum", "above the maximum" or "not whole
+//     milliseconds" for RetryDelays. A wildcard in a queue or a topic is "malformed" here.
 //   - JSON returns Permanent(ErrDecode) with "topic", "type" and "reason" ("Malformed JSON" or "Wrong
 //     type"), and "field" for the latter when the wrong value is inside the body.
 //   - Config.Resolve returns ErrInvalidConfig with "setting" ("Concurrency", "HandlerTimeout" or

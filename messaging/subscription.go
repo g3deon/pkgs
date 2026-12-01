@@ -3,6 +3,7 @@ package messaging
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"go.g3deon.com/pkgs/fault"
 )
@@ -20,6 +21,12 @@ type Subscription struct {
 	Queue   string   // <service>.<purpose> ("orders.markPaid"); every replica of a service shares it
 	Topics  []string // the topics the queue receives
 	Handler Handler
+
+	// RetryDelays is this queue's own backoff, one step per retry, so it is tried len(RetryDelays)+1
+	// times. Empty takes the broker's Config.RetryDelays. It has the bounds of Config.RetryDelays: 1 to
+	// 10 items, each 1ms to 24h and a whole number of milliseconds. Only retries are per queue:
+	// Concurrency and HandlerTimeout stay the broker's.
+	RetryDelays []time.Duration
 }
 
 // Validate checks a subscription (ErrInvalidSubscription), the handler first. The fault names the
@@ -27,6 +34,8 @@ type Subscription struct {
 // end in the segment "dlq" nor have a segment "retry", which would collide with another queue's
 // dead-letter or delay queue. There are 1 to 64 topics, each a valid name; a topic listed twice counts
 // once. A wildcard in a queue or a topic is "malformed" here: only a message's topic says "wildcard".
+// RetryDelays, when set, is checked last as Config.Resolve checks its own (the count, then each delay
+// for below the minimum, above the maximum and not whole milliseconds), with the same reasons.
 func (s Subscription) Validate() error {
 	if s.Handler == nil {
 		return invalidSubscription("Handler", reasonMissing)
@@ -49,6 +58,9 @@ func (s Subscription) Validate() error {
 		if len(distinct) > maxTopics {
 			return invalidSubscription("Topics", reasonTooMany)
 		}
+	}
+	if reason := retryDelaysReason(s.RetryDelays); reason != "" {
+		return invalidSubscription(settingRetryDelays, reason)
 	}
 	return nil
 }

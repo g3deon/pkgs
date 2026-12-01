@@ -627,3 +627,48 @@ func TestPermanent_KeepsStructuredLogs(t *testing.T) {
 		t.Errorf("log line = %s, want %s", got, want)
 	}
 }
+
+// A subscription's own RetryDelays decide its backoff and its number of attempts, whatever the broker's
+// default is.
+func TestProcess_SubscriptionRetryDelays(t *testing.T) {
+	t.Parallel()
+	cfg := processConfig(t) // 10ms, 20ms: three attempts
+	tests := []struct {
+		name        string
+		giveDelays  []time.Duration
+		giveAttempt int
+		wantAction  messaging.Action
+		wantDelay   time.Duration
+		wantAttempt int
+	}{
+		{"first failure uses its own first delay", []time.Duration{time.Hour}, 1, messaging.Retry, time.Hour, 2},
+		{"its own list ends before the broker's", []time.Duration{time.Hour}, 2, messaging.DeadLetter, 0, 2},
+		{"a longer list than the broker's", []time.Duration{time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second}, 4, messaging.Retry, 4 * time.Second, 5},
+		{"its list is exhausted after len+1 attempts", []time.Duration{time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second}, 5, messaging.DeadLetter, 0, 5},
+		{"nil takes the broker's delays", nil, 2, messaging.Retry, 20 * time.Millisecond, 3},
+		{"empty takes the broker's attempts", []time.Duration{}, 3, messaging.DeadLetter, 0, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sub := messaging.Subscription{Queue: "orders.markPaid", Handler: failWith(failure), RetryDelays: tt.giveDelays}
+
+			out := messaging.Process(context.Background(), cfg, sub, deliveredMessage(tt.giveAttempt))
+
+			if out.Action != tt.wantAction {
+				t.Fatalf("Action = %v, want %v", out.Action, tt.wantAction)
+			}
+			if out.Delay != tt.wantDelay {
+				t.Errorf("Delay = %v, want %v", out.Delay, tt.wantDelay)
+			}
+			if out.Message.Attempt != tt.wantAttempt {
+				t.Errorf("Message.Attempt = %d, want %d", out.Message.Attempt, tt.wantAttempt)
+			}
+			if tt.wantAction == messaging.DeadLetter {
+				if got := out.Message.Headers[messaging.HeaderReason]; got != "exhausted" {
+					t.Errorf("%s = %q, want exhausted", messaging.HeaderReason, got)
+				}
+			}
+		})
+	}
+}

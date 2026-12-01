@@ -86,8 +86,16 @@
 // q.dlq has no delivery limit, so an operator who reads dead letters with a get and a reject with
 // requeue any number of times never has the broker drop a parked message.
 //
-// There is one delay queue per distinct delay of RetryDelays, named q.retry.<n>s for a whole number of
-// seconds and q.retry.<n>ms otherwise (q.retry.1s, q.retry.600s, q.retry.100ms).
+// There is one delay queue per distinct delay of the subscription's own RetryDelays, or of the
+// broker's when the subscription has none, named q.retry.<n>s for a whole number of seconds and
+// q.retry.<n>ms otherwise (q.retry.1s, q.retry.600s, q.retry.100ms). Retries are per queue, so two
+// subscriptions on one broker with different delays each declare their own delay queues, and a queue
+// that sets none declares the broker's. Subscribe resolves the effective delays once, so every
+// declaration of the topology (Subscribe's, a move that found its queue gone, the consumer keeper's and
+// the reconnection's) declares the same ones. Changing a queue's delays between deployments only adds
+// delay queues: the driver never removes topology, so the old ones stay until an operator deletes them,
+// and a message already waiting in an old one still flows back to q when its TTL expires, since the
+// delay queue's dead-letter route is q itself.
 //
 // # On the wire
 //
@@ -127,7 +135,7 @@
 // same answer). While the broker is disconnected Subscribe waits for the next connection, as Publish
 // does. The driver adds bindings and never removes
 // them: dropping a topic from the code leaves its binding until an operator removes it, and changing
-// RetryDelays leaves the old delay queues, which empty themselves, until an operator deletes them.
+// a queue's delays leaves the old delay queues, which empty themselves, until an operator deletes them.
 //
 // # Deliveries and acknowledgements
 //
