@@ -403,6 +403,67 @@ func TestMIME_Folding(t *testing.T) {
 	}
 }
 
+func TestMIME_FoldingEncodedWordsLimit(t *testing.T) {
+	t.Parallel()
+
+	// RFC 2047 section 2: a header line that holds an encoded word is at most 76 characters, which
+	// is less than the 78 of any other line. The subject's first word does not fit after "Subject:",
+	// so the fold comes right after the colon.
+	raw := sendNone(t, foldingMessage())
+	head, _ := splitMessage(t, raw)
+	var encodedLines int
+	for _, line := range strings.Split(head, "\r\n") {
+		if strings.Contains(line, "=?") {
+			encodedLines++
+			if len(line) > 76 {
+				t.Errorf("a line with an encoded word of %d characters: %q", len(line), line)
+			}
+		}
+	}
+	if encodedLines == 0 {
+		t.Fatal("no encoded word in the headers")
+	}
+	if !strings.Contains(head, "Subject:\r\n =?utf-8?q?") {
+		t.Errorf("the subject's first word was not folded to its own line:\n%s", head)
+	}
+	subject, err := new(mime.WordDecoder).DecodeHeader(parse(t, raw).Header.Get("Subject"))
+	if err != nil || subject != foldingMessage().Subject {
+		t.Errorf("Subject decodes to %q (%v)", subject, err)
+	}
+}
+
+func TestMIME_FoldingNeverInsideARunOfSpaces(t *testing.T) {
+	t.Parallel()
+
+	// Spaces in a name or a subject may come in runs ("Smith,  J."). A fold inside a run would leave
+	// a line ending in a space or starting with two, which a relay may strip, so the fold goes after
+	// the run. The length of the first word is swept so some message folds exactly there.
+	for n := 40; n < 90; n++ {
+		word := strings.Repeat("a", n)
+		name := "Q " + word + "  b c"
+		msg := textEmail()
+		msg.To = []notify.Address{{Name: name, Email: "ana@example.com"}}
+		msg.Cc = nil
+		msg.Subject = word + "  b c d e f g h i j k l m n o p q r s t u v w x y z"
+		raw := sendNone(t, msg)
+		head, _ := splitMessage(t, raw)
+
+		for _, line := range strings.Split(head, "\r\n") {
+			if strings.HasSuffix(line, " ") || strings.HasPrefix(line, "  ") {
+				t.Fatalf("n=%d: a fold inside a run of spaces: %q\n%s", n, line, head)
+			}
+		}
+		parsed := parse(t, raw)
+		to, err := parsed.Header.AddressList("To")
+		if err != nil || len(to) != 1 || to[0].Name != name {
+			t.Fatalf("n=%d: To = %v (%v), want the name %q", n, to, err, name)
+		}
+		if got := parsed.Header.Get("Subject"); got != msg.Subject {
+			t.Fatalf("n=%d: Subject = %q, want %q", n, got, msg.Subject)
+		}
+	}
+}
+
 func TestMIME_FoldingAlternativeContentType(t *testing.T) {
 	t.Parallel()
 

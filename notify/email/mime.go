@@ -62,21 +62,35 @@ func buildMessage(from notify.Address, msg notify.Email, now time.Time) (message
 	return message{data: b.Bytes(), id: id}, nil
 }
 
-// foldWidth is the column a header line is folded at when it can be (RFC 5322's 78). A line that
-// has no space to fold at stays long; the bounds of notify keep it far below the hard limit of 998.
-const foldWidth = 78
+// foldWidth is the column a header line is folded at when it can be (RFC 5322's 78), and
+// encodedFoldWidth the one of a header that holds an encoded word (RFC 2047 section 2: 76). A line
+// that has no space to fold at stays long; the bounds of notify keep it far below the hard limit of
+// 998.
+const (
+	foldWidth        = 78
+	encodedFoldWidth = 76
+)
 
 // writeHeader writes "name: value" folded at the spaces of the value, which are the commas between
-// addresses and the spaces between encoded words and before an angle address: every header this
-// file writes has a space only where a fold is allowed. A fold is a CRLF before the space (RFC 5322
-// section 2.2.3), so unfolding gives back the value as it was. A space is never the only content of
-// a line, and a fold is not made before the line holds a word.
+// addresses and the spaces between encoded words and before an angle address: a space of the value
+// is a place to fold, except inside a run of them, which the display name or the subject may hold.
+// A fold is a CRLF before the space (RFC 5322 section 2.2.3), so unfolding gives back the value as it
+// was. A fold is made only where a word follows a word, so no line holds nothing but a space and no
+// line ends in one, and the first word may fold right after the colon, which is how an encoded word
+// of 75 characters fits a line of 76.
 func writeHeader(b *bytes.Buffer, name, value string) {
+	width := foldWidth
+	if strings.Contains(value, "=?") {
+		width = encodedFoldWidth
+	}
 	b.WriteString(name + ":")
 	col := len(name) + 1
 	lineHasWord := false
-	for i, word := range strings.Split(value, " ") {
-		if i > 0 && word != "" && lineHasWord && col+1+len(word) > foldWidth {
+	words := strings.Split(value, " ")
+	for i, word := range words {
+		// A word that follows an empty one follows a space: the fold would fall inside the run.
+		canFold := word != "" && (i == 0 || (lineHasWord && words[i-1] != ""))
+		if canFold && col+1+len(word) > width {
 			b.WriteString("\r\n")
 			col = 0
 			lineHasWord = false
