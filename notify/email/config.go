@@ -189,8 +189,9 @@ func secret(s string) string {
 // username goes too: with SES it is an access key id. It has a value receiver, so the value and the
 // pointer are both covered.
 //
-// What it cannot cover: fmt never calls a method on an unexported field, so a Config (or a Sender)
-// held in one prints its fields as they are, and %p never reaches Format. A test pins both limits.
+// What it cannot cover: fmt never calls a method on an unexported field, so a Config held in one
+// prints its fields as they are, and %p never reaches Format. A test pins both limits. A Sender has
+// neither: it holds its credentials in a closure.
 func (c Config) Format(f fmt.State, verb rune) {
 	io.WriteString(f, "email.Config{Host: "+c.Host+
 		", Port: "+strconv.Itoa(c.Port)+

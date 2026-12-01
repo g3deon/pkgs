@@ -20,11 +20,14 @@
 // A Config prints its password, and its username, as [redacted] when they are set (and as nothing when
 // they are not) when it is printed directly or held in an exported field of a struct that is printed,
 // with every fmt verb but %p; and through slog and encoding/json, which use Config's LogValue and
-// MarshalJSON. A Sender prints keyed fields (host, port, security, username, password, from, heloName
-// and timeout) in the shape of the WhatsApp Sender's, with the username and the password always
-// [redacted], set or not, so its text does not tell whether it has credentials. Two things are not
-// covered, because fmt cannot call a method there: a Config or a Sender held in an unexported field, and
-// %p on a Config value. Do not print those.
+// MarshalJSON. Two things are not covered, because fmt cannot call a method there: a Config held in an
+// unexported field, and %p on a Config value. Do not print those.
+//
+// A Sender prints keyed fields (host, port, security, username, password, from, heloName and timeout)
+// in the shape of the WhatsApp Sender's, with the username and the password always [redacted], set or
+// not, so its text does not tell whether it has credentials. It has no gaps: it keeps the credentials
+// in a closure, as the WhatsApp Sender keeps its token, and the rest of its fields are not secret, so
+// a Sender prints no credential with any verb, %p included, or held in an unexported field.
 //
 // # TLS and AUTH
 //

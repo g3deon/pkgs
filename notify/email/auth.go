@@ -46,17 +46,18 @@ func (s *Sender) authenticate(c *smtp.Client, mech string) (usable bool, err err
 	if _, ok := c.TLSConnectionState(); !ok {
 		return false, fault.New(notify.ErrTLS, "stage", stageAuth, "reason", reasonAuthNeedsTLS)
 	}
+	username, password := s.credentials()
 	var (
 		code int
 		text string
 	)
 	switch mech {
 	case mechPlain:
-		initial := base64.StdEncoding.EncodeToString([]byte("\x00" + s.cfg.Username + "\x00" + s.cfg.Password))
+		initial := base64.StdEncoding.EncodeToString([]byte("\x00" + username + "\x00" + password))
 		code, text, err = command(c, "AUTH PLAIN %s", initial)
 	case mechLogin:
 		code, text, err = command(c, "AUTH LOGIN")
-		for _, answer := range []string{s.cfg.Username, s.cfg.Password} {
+		for _, answer := range []string{username, password} {
 			if err != nil || code != codeChallenge {
 				break
 			}

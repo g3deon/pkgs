@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -260,27 +261,22 @@ func TestRedaction_JSON(t *testing.T) {
 	}
 }
 
-// TestRedaction_Limits pins what the redaction does not cover, as doc.go says: fmt cannot call a
-// method on an unexported field, and %p never reaches Format. A change that closes a gap has to
-// change this test and the documentation together.
+// TestRedaction_Limits pins what the redaction of a Config does not cover, as doc.go says: fmt cannot
+// call a method on an unexported field, and %p never reaches Format. A change that closes a gap has
+// to change this test and the documentation together. A Sender has no such limits, see
+// TestRedaction_SenderInAnyPosition.
 func TestRedaction_Limits(t *testing.T) {
 	t.Parallel()
 
 	const secret = "s3cret-pw"
 	cfg := email.Config{Host: "smtp.example.com", Username: leakUser, Password: secret, From: "a@example.com"}
-	sender, err := email.New(cfg)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
 	type hidden struct{ cfg email.Config }
-	type hiddenSender struct{ sender email.Sender }
 
 	tests := []struct {
 		name string
 		got  string
 	}{
 		{"Config in an unexported field", fmt.Sprintf("%+v", hidden{cfg})},
-		{"Sender in an unexported field", fmt.Sprintf("%+v", hiddenSender{*sender})},
 		{"%p of a Config value", fmt.Sprintf("%p", cfg)},
 	}
 	for _, tt := range tests {
@@ -291,4 +287,57 @@ func TestRedaction_Limits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRedaction_SenderInAnyPosition pins that a Sender holds its credentials where fmt cannot print
+// them, as the WhatsApp Sender holds its token: whatever verb prints it, and wherever it is held,
+// including the positions where fmt never calls Format.
+func TestRedaction_SenderInAnyPosition(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cret-pw"
+	sender, err := email.New(email.Config{Host: "smtp.example.com", Username: leakUser, Password: secret, From: "a@example.com"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	type hiddenValue struct{ sender email.Sender }
+	type hiddenPointer struct{ sender *email.Sender }
+	type exported struct{ Sender email.Sender }
+
+	outputs := map[string]string{}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%q", "%d", "%p"} {
+		outputs["*Sender "+verb] = fmt.Sprintf(verb, sender)
+		outputs["Sender "+verb] = fmt.Sprintf(verb, *sender)
+		outputs["Sender in an unexported field "+verb] = fmt.Sprintf(verb, hiddenValue{*sender})
+		outputs["*Sender in an unexported field "+verb] = fmt.Sprintf(verb, hiddenPointer{sender})
+		outputs["Sender in an exported field "+verb] = fmt.Sprintf(verb, exported{*sender})
+	}
+	for name, got := range outputs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if strings.Contains(got, secret) {
+				t.Errorf("%q holds the password", got)
+			}
+			if strings.Contains(got, leakUser) {
+				t.Errorf("%q holds the username", got)
+			}
+		})
+	}
+
+	t.Run("an unexported Sender tells nothing of whether it has credentials", func(t *testing.T) {
+		t.Parallel()
+		bare, err := email.New(email.Config{Host: "smtp.example.com", From: "a@example.com"})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		// A func prints as its address, which differs between two values: only the shape is compared.
+		address := regexp.MustCompile(`0x[0-9a-f]+`)
+		for _, verb := range []string{"%v", "%+v", "%#v"} {
+			with := address.ReplaceAllString(fmt.Sprintf(verb, hiddenValue{*sender}), "0x")
+			without := address.ReplaceAllString(fmt.Sprintf(verb, hiddenValue{*bare}), "0x")
+			if with != without {
+				t.Errorf("%s: with credentials %q, without %q: a Sender must not tell whether they are set", verb, with, without)
+			}
+		}
+	})
 }

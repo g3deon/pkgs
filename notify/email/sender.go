@@ -85,11 +85,28 @@ func WithRootCAs(pool *x509.CertPool) Option {
 	return func(o *options) { o.roots = pool }
 }
 
+// settings is what a Sender keeps of its Config in plain fields: everything but the credentials.
+type settings struct {
+	Host     string
+	Port     int
+	Security string
+	From     string
+	FromName string
+	HeloName string
+	Timeout  time.Duration
+}
+
 // Sender sends email over SMTP submission. It is safe for concurrent use: it holds only settings,
 // and each send opens its own connection.
 type Sender struct {
-	cfg   Config // after the defaults
+	cfg   settings // after the defaults
 	roots *x509.CertPool
+
+	// credentials returns the username and the password. They live in a closure, not in string
+	// fields, as the WhatsApp Sender's token does: fmt walks an unexported field, and %p and a Sender
+	// held in one never reach Format, so a string would print. A func prints as an address. It is
+	// never nil, so a Sender with no credentials prints the same as one with them.
+	credentials func() (username, password string)
 }
 
 // A Sender is the port notify declares for email.
@@ -105,14 +122,23 @@ func New(cfg Config, opts ...Option) (*Sender, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return &Sender{cfg: cfg, roots: o.roots}, nil
+	username, password := cfg.Username, cfg.Password
+	return &Sender{
+		cfg: settings{
+			Host: cfg.Host, Port: cfg.Port, Security: cfg.Security, From: cfg.From, FromName: cfg.FromName,
+			HeloName: cfg.HeloName, Timeout: cfg.Timeout,
+		},
+		roots:       o.roots,
+		credentials: func() (string, string) { return username, password },
+	}, nil
 }
 
 // Format prints the settings after the defaults as keyed fields, the shape of the WhatsApp Sender's,
 // for every verb of a Sender printed directly or held in an exported field. The username and the
 // password are always shown as [redacted], set or not, so a log line does not tell whether the
-// program has credentials. It has a value receiver, so the value and the pointer are both covered; a
-// Sender in an unexported field is out of fmt's reach (see Config.Format).
+// program has credentials. It has a value receiver, so the value and the pointer are both covered.
+// Where fmt never calls it (%p, a Sender in an unexported field) nothing is printed that is secret:
+// the credentials are in a closure, see Sender.credentials.
 func (s Sender) Format(f fmt.State, _ rune) {
 	fmt.Fprintf(f, "email.Sender{host: %s, port: %d, security: %s, username: %s, password: %s, from: %s, heloName: %s, timeout: %s}",
 		s.cfg.Host, s.cfg.Port, s.cfg.Security, redacted, redacted, s.cfg.From, s.cfg.HeloName, s.cfg.Timeout)
@@ -219,7 +245,7 @@ func (s *Sender) deliver(ctx context.Context, from string, to []string, data []b
 		}
 	}
 
-	if s.cfg.Username != "" {
+	if username, _ := s.credentials(); username != "" {
 		p.stage = stageAuth
 		mech, err := s.mechanism(c)
 		if err != nil {
