@@ -192,8 +192,10 @@ func TestMemory_KeyConflict(t *testing.T) {
 			if !fault.Is(err, objectstore.ErrKeyConflict) {
 				t.Fatalf("Put(%q) = %v, want ErrKeyConflict", tt.giveNew, err)
 			}
-			if want := "key=" + tt.giveNew; !strings.Contains(err.Error(), want) {
-				t.Errorf("error %q lacks the pair %q", err, want)
+			// ErrKeyConflict has no cause, so its text ends with the pair: a suffix check tells the
+			// refused key from the stored one that "key=a" is a prefix of ("key=a/b").
+			if want := " key=" + tt.giveNew; !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("error %q does not end with the pair %q", err, want)
 			}
 			if _, err := s.Stat(context.Background(), tt.giveNew); !fault.Is(err, objectstore.ErrNotFound) {
 				t.Errorf("a refused Put stored %q: Stat = %v", tt.giveNew, err)
@@ -447,6 +449,14 @@ func TestMemory_CanceledContext(t *testing.T) {
 				if want := "op=" + c.name; !strings.Contains(err.Error(), want) {
 					t.Errorf("err = %q, want the pair %q", err, want)
 				}
+				// A refused call changes nothing: not even a Delete or a Put over a stored key.
+				rc, _, err := s.Get(context.Background(), "k")
+				if err != nil {
+					t.Fatalf("Get after the refused call: %v", err)
+				}
+				if got := readAll(t, rc); got != "stored" {
+					t.Errorf("key holds %q after the refused call, want stored", got)
+				}
 			})
 		}
 	}
@@ -481,6 +491,62 @@ func TestMemory_ContextEndsDuringPut(t *testing.T) {
 	_, err := s.Put(ctx, "k", body, objectstore.PutOptions{})
 	if !fault.Is(err, objectstore.ErrCanceled) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("Put err = %v, want ErrCanceled wrapping context.Canceled", err)
+	}
+	rc, _, err := s.Get(context.Background(), "k")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got := readAll(t, rc); got != "old" {
+		t.Errorf("key holds %q, want old", got)
+	}
+}
+
+// A body that never ends must not hold a Put past its deadline: the context is checked before each
+// Read of the body.
+func TestMemory_EndlessBodyHitsTheDeadline(t *testing.T) {
+	t.Parallel()
+	s := memory.New()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	endless := readerFunc(func(p []byte) (int, error) { return len(p), nil })
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Put(ctx, "k", endless, objectstore.PutOptions{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !fault.Is(err, objectstore.ErrTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Put err = %v, want ErrTimeout wrapping context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Put of an endless body was still running 2 s after its 50 ms deadline")
+	}
+	if _, err := s.Stat(context.Background(), "k"); !fault.Is(err, objectstore.ErrNotFound) {
+		t.Errorf("Stat after the timed out Put = %v, want ErrNotFound", err)
+	}
+}
+
+// The context wins over the body's error: a body bound to the request's context fails with
+// ctx.Err() when the client goes away, and that is a canceled call, not a broken upload.
+func TestMemory_ContextWinsOverBodyError(t *testing.T) {
+	t.Parallel()
+	s := memory.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mustPut(t, s, "k", "old")
+	body := io.MultiReader(strings.NewReader("new"), readerFunc(func([]byte) (int, error) {
+		cancel()
+		return 0, ctx.Err()
+	}))
+	_, err := s.Put(ctx, "k", body, objectstore.PutOptions{})
+	if !fault.Is(err, objectstore.ErrCanceled) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Put err = %v, want ErrCanceled wrapping context.Canceled", err)
+	}
+	if fault.Is(err, objectstore.ErrBodyRead) {
+		t.Errorf("Put err = %v, want it not to be ErrBodyRead", err)
 	}
 	rc, _, err := s.Get(context.Background(), "k")
 	if err != nil {
@@ -605,9 +671,14 @@ func TestMemory_InvalidArgumentsReachNoStorage(t *testing.T) {
 	if got := listKeys(t, s, ""); len(got) != 0 {
 		t.Errorf("a refused Put stored %q", got)
 	}
+	yields := 0
 	for _, err := range s.List(ctx, "a//") {
+		yields++
 		if !fault.Is(err, objectstore.ErrInvalidKey) {
 			t.Errorf("List err = %v, want ErrInvalidKey", err)
 		}
+	}
+	if yields != 1 {
+		t.Errorf("List with an invalid prefix yielded %d times, want exactly one error", yields)
 	}
 }

@@ -24,14 +24,19 @@ const (
 // then checks the context. So an invalid key with a canceled context is ErrInvalidKey, and a valid one
 // is ErrCanceled. A context that ends during a call returns ErrCanceled (wrapping context.Canceled) or
 // ErrTimeout (wrapping context.DeadlineExceeded), whatever the implementation's library said.
-// Failures carry the pair "op" (Put, Get, Stat, Delete, List or Read) and "key" or "prefix".
+// Pairs: ErrInvalidKey carries "argument" and "reason", and ErrInvalidContentType "reason", never the
+// value; ErrNotFound, ErrKeyConflict and ErrBodyRead carry the pair "key"; ErrCanceled, ErrTimeout and
+// the store's own failures carry "op" (Put, Get, Stat, Delete, List or Read) and "key" or "prefix".
 type Store interface {
 	// Put stores body under key, reading it to the end, and replaces what the key held. Readers see
 	// the old object or the new one, never part of either, and on failure the key holds what it held.
 	// An empty ContentType in opts stores DefaultContentType. The body may be of unknown length and is
-	// never held whole in memory (except by the memory store). When body itself fails, Put returns
-	// ErrBodyRead wrapping the reader's error, so errors.As finds an *http.MaxBytesError, and nothing
-	// is stored.
+	// never held whole in memory (except by the memory store). The context is checked before each
+	// Read of body, and once it has ended the result is ErrCanceled or ErrTimeout even if body itself
+	// failed too (a body bound to the context fails when it ends). Otherwise, when body itself fails,
+	// Put returns ErrBodyRead wrapping the reader's error, so errors.As finds an
+	// *http.MaxBytesError, and nothing is stored. The order is the context, then the body's error,
+	// then the store's.
 	//
 	// The Info returned has Key, Size (the bytes read), ContentType and ETag; Modified is zero.
 	Put(ctx context.Context, key string, body io.Reader, opts PutOptions) (Info, error)

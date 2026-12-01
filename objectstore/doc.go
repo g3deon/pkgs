@@ -113,8 +113,9 @@
 //
 // # Faults
 //
-// Every failure is a fault of module 914, with the pairs "op" (Put, Get, Stat, Delete, List or Read)
-// and "key" or "prefix" on calls. None carries a refused key, a refused content type, a setting's
+// Every failure is a fault of module 914. The pairs are those of each line below: the call faults
+// (91406 to 91410) carry "op" (Put, Get, Stat, Delete, List or Read) and "key" or "prefix", and the
+// others only what their line says. None carries a refused key, a refused content type, a setting's
 // value, a secret or object bytes.
 //
 //	91401 ErrInvalidKey         InvalidArgument     pairs argument, reason
@@ -122,11 +123,11 @@
 //	91403 ErrNotFound           NotFound            pair key
 //	91404 ErrKeyConflict        FailedPrecondition  pair key
 //	91405 ErrBodyRead           InvalidArgument     pair key; wraps the body's error
-//	91406 ErrCanceled           Canceled            wraps the context's error
-//	91407 ErrTimeout            DeadlineExceeded    wraps the context's error
-//	91408 ErrUnavailable        Unavailable         the store is down or refused to answer
-//	91409 ErrAccessDenied       Internal            the program's credentials were refused
-//	91410 ErrStorage            Internal            anything else the store failed at
+//	91406 ErrCanceled           Canceled            pairs op, key or prefix; wraps the context's error
+//	91407 ErrTimeout            DeadlineExceeded    pairs op, key or prefix; wraps the context's error
+//	91408 ErrUnavailable        Unavailable         pairs op, key or prefix, and code, status when the server answered
+//	91409 ErrAccessDenied       Internal            pairs op, key or prefix, code, status; the program's credentials were refused
+//	91410 ErrStorage            Internal            pairs op, key or prefix, and reason (local) or code, status (s3); anything else
 //	91411 ErrInvalidConfig      InvalidArgument     pairs setting, reason
 //	91412 ErrOpen               Internal            a driver could not open its store
 //

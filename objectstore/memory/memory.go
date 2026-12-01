@@ -70,13 +70,15 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, opts object
 		return objectstore.Info{}, err
 	}
 
-	data, err := io.ReadAll(body)
+	data, err := io.ReadAll(&bodyReader{ctx: ctx, key: key, r: body})
+	// The context wins over the body's error: a body bound to the caller's context fails with its
+	// error when the context ends, and that is a canceled call, not a broken upload. Nothing is
+	// stored either way, as in the drivers that stream.
+	if cerr := ctxFault(ctx, "Put", "key", key); cerr != nil {
+		return objectstore.Info{}, cerr
+	}
 	if err != nil {
 		return objectstore.Info{}, fault.Wrap(err, objectstore.ErrBodyRead, "key", key)
-	}
-	// A context that ended while the body was read stores nothing, as in the drivers that stream.
-	if err := ctxFault(ctx, "Put", "key", key); err != nil {
-		return objectstore.Info{}, err
 	}
 
 	contentType := opts.ContentType
@@ -224,6 +226,21 @@ func (s *Store) next(prefix, last string, started bool) (objectstore.Info, bool)
 	info := s.objects[key].info(key)
 	info.ContentType, info.ETag = "", ""
 	return info, true
+}
+
+// bodyReader is a Put's view of its body: it looks at the context before each Read, so a body that
+// never ends cannot hold the Put past its deadline. A Read that blocks is the body's own problem.
+type bodyReader struct {
+	ctx context.Context
+	key string
+	r   io.Reader
+}
+
+func (b *bodyReader) Read(p []byte) (int, error) {
+	if err := ctxFault(b.ctx, "Put", "key", b.key); err != nil {
+		return 0, err
+	}
+	return b.r.Read(p)
 }
 
 // reader is a Get's reader: it keeps the version the Get found and stays bound to its context.

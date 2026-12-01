@@ -179,8 +179,13 @@ context: a `Read` after it ends returns the same faults.
 **Errors while reading.** A `Get` reader returns `io.EOF` unchanged at the end; any other failure of
 `Read` is a 914 fault with `op` `Read`.
 
-**The body of a `Put`.** When `body` itself fails, `Put` returns `ErrBodyRead` wrapping the reader's
-error (so `errors.As` finds an `*http.MaxBytesError`), and nothing is stored.
+**The body of a `Put`.** Every driver reads the body through a reader that checks the context before
+each `Read`, so a body that never ends cannot hold a `Put` past its deadline. The order of results is
+the same in every driver: the context first, then the body's error, then the store's. Once the context
+has ended, `Put` returns `ErrCanceled` or `ErrTimeout` (wrapping the context's error) even if the body
+itself failed too, as a body bound to a request's context does when the client goes away. Otherwise,
+when `body` itself fails, `Put` returns `ErrBodyRead` wrapping the reader's error (so `errors.As` finds
+an `*http.MaxBytesError`), and nothing is stored.
 
 ### Key rules
 
@@ -417,7 +422,7 @@ connection failures, set explicitly in either library (the AWS SDK defaults to 3
 the caller's context bounds it anyway. `Open` logs `objectstore.opened` (info:
 `driver` `s3`, `bucket`, `host`); nothing per call.
 
-**Error mapping** (the context's error first, as above):
+**Error mapping** (the context's error first, then the body's error as `ErrBodyRead`, then the table; as above):
 
 | From the store | Fault |
 |---|---|
