@@ -155,7 +155,8 @@ every constructor returns the zero value with its error. `Set` is not a map or a
    `permission`, a value of the wrong JSON type (`null` included: a Rust `Option<Vec<_>>` with
    `#[serde(default)]` would accept `"resources": null`, so it must not be written that way). Keys
    are compared after unescaping (`"permission"` is `permission`, and a repeat spelled with an
-   escape is a repeat). One reason for all of them, so two JSON libraries never disagree on which
+   escape is a repeat; serde's derived structs also accept a JSON array in field order, which
+   must be refused). One reason for all of them, so two JSON libraries never disagree on which
    structural problem they saw first;
 3. more than 1,024 elements: `Too many grants`. The reader still scans the whole structure (so
    `Malformed JSON` outranks every cap) but keeps no more than cap + 1 elements of any list, so a
