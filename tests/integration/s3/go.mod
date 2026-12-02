@@ -5,8 +5,8 @@ go 1.26.0
 require (
 	github.com/minio/minio-go/v7 v7.4.1
 	go.g3deon.com/pkgs/fault v0.1.0
-	go.g3deon.com/pkgs/objectstore v0.0.0
-	go.g3deon.com/pkgs/objectstore/s3 v0.0.0
+	go.g3deon.com/pkgs/objectstore v0.1.0
+	go.g3deon.com/pkgs/objectstore/s3 v0.1.0
 )
 
 require (

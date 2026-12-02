@@ -7,9 +7,9 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/minio/minio-go/v7 v7.4.1
-	go.g3deon.com/pkgs/objectstore v0.0.0
-	go.g3deon.com/pkgs/objectstore/local v0.0.0
-	go.g3deon.com/pkgs/objectstore/s3 v0.0.0
+	go.g3deon.com/pkgs/objectstore v0.1.0
+	go.g3deon.com/pkgs/objectstore/local v0.1.0
+	go.g3deon.com/pkgs/objectstore/s3 v0.1.0
 )
 
 require (

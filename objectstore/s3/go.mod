@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/minio/minio-go/v7 v7.4.1
 	go.g3deon.com/pkgs/fault v0.1.0
-	go.g3deon.com/pkgs/objectstore v0.0.0
+	go.g3deon.com/pkgs/objectstore v0.1.0
 )
 
 require (
@@ -28,5 +28,3 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
 )
-
-replace go.g3deon.com/pkgs/objectstore => ..
