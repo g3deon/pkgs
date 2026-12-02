@@ -1,0 +1,87 @@
+{
+  "description": "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge; manifest body -> digest. Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line.",
+  "args": [
+    {
+      "args": "{\"b\":2,\"a\":1}",
+      "canonical": "{\"a\":1,\"b\":2}",
+      "argsHashHex": "243440adccb7837432c11a1d76a648a2ec766a64aebb4a60752745473b99f75b"
+    },
+    {
+      "args": "{\"contactId\":\"c_42\",\"patch\":{\"name\":\"Ana\",\"email\":\"ana@example.org\"}}",
+      "canonical": "{\"contactId\":\"c_42\",\"patch\":{\"email\":\"ana@example.org\",\"name\":\"Ana\"}}",
+      "argsHashHex": "5528a680c8492d2b26df1f482d66bcc7489760a56ac4725308612693d4a86b88"
+    },
+    {
+      "args": "{\"amountMinor\":12345,\"currency\":\"USD\"}",
+      "canonical": "{\"amountMinor\":12345,\"currency\":\"USD\"}",
+      "argsHashHex": "8e6eddc5d6e9c8413d0f495c90e3329de6467e1fb05220fb5e846ae86d83a7b8"
+    },
+    {
+      "args": "[\"z\",{\"y\":null,\"x\":true},-5,0,9007199254740991]",
+      "canonical": "[\"z\",{\"x\":true,\"y\":null},-5,0,9007199254740991]",
+      "argsHashHex": "1512ac881c0ae855aac0d1db9b4c63da8daa23f66ce041de3f9ccf8ffc434549"
+    },
+    {
+      "args": "{\"text\":\"\\u00e9\\ud83d\\ude00 line\\n tab\\t quote\\u0022 back\\u005c slash\\/ nul\\u0000 del\\u007f\"}",
+      "canonical": "{\"text\":\"é😀 line\\n tab\\t quote\\\" back\\\\ slash/ nul\\u0000 del\"}",
+      "argsHashHex": "dca1ee6303c247512ff5ecc8d4cb9e1378040d74af2c86e018ddeedc6bec35d3"
+    },
+    {
+      "args": "{\"\\u20ac\":\"Euro Sign\",\"\\r\":\"Carriage Return\",\"\\ufb33\":\"Hebrew\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Emoji\",\"\\u0080\":\"Control\",\"\\u00f6\":\"Latin\"}",
+      "canonical": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\":\"Control\",\"ö\":\"Latin\",\"€\":\"Euro Sign\",\"😀\":\"Emoji\",\"דּ\":\"Hebrew\"}",
+      "argsHashHex": "d9ee93638a30ae2d0505ca1151e1802a5d52df5ace7dcb849831eb0011bbd275"
+    },
+    {
+      "args": " { \"k\" : [ ] , \"e\" : { } , \"s\" : \"\" } ",
+      "canonical": "{\"e\":{},\"k\":[],\"s\":\"\"}",
+      "argsHashHex": "9fdefce1a90436076fee04a536c160a9cb7507ed1d34525f6c699de2b0466925"
+    }
+  ],
+  "evidence": [
+    {
+      "evidenceHex": "",
+      "evidenceHashHex": "b78e0205f0b01f86d12aba96671c170cd02cf574da826148c9a856163aca9e9f"
+    },
+    {
+      "evidenceHex": "68656c6c6f",
+      "evidenceHashHex": "9ca62af2653a7172d48fa78800f5a5580d70c5bd05fb96c356e25229d3c69acb"
+    },
+    {
+      "evidenceHex": "000102ff",
+      "evidenceHashHex": "9bfb3cbf5e5d724c9bd3a23db073bd1ca3566f65cf1c1d4de378de205c0e98ce"
+    }
+  ],
+  "statements": [
+    {
+      "suite": "webauthn-es256",
+      "deployment": "mejia-prod",
+      "host": "host_01",
+      "proposal": "p_123",
+      "capability": "crm.contacts.update",
+      "argsHash": "VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g",
+      "evidenceHash": "m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4",
+      "jobVersion": "7",
+      "nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+      "issuedAt": 1764699880,
+      "expiresAt": 1764700000,
+      "bytes": "{\"argsHash\":\"VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g\",\"capability\":\"crm.contacts.update\",\"deployment\":\"mejia-prod\",\"evidenceHash\":\"m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4\",\"expiresAt\":1764700000,\"host\":\"host_01\",\"issuedAt\":1764699880,\"jobVersion\":\"7\",\"nonce\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"proposal\":\"p_123\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "32fee27a10aa0db4d93e0194dfba02f79ff6d7e4931683e47c0e7b939fda88e2"
+    },
+    {
+      "suite": "webauthn-es256",
+      "deployment": "d",
+      "host": "h",
+      "proposal": "p",
+      "capability": "c",
+      "argsHash": "FRKsiBwK6FWqwNHbm0xj2o2qI_Zs4EHeP5zPj_xDRUk",
+      "evidenceHash": "t44CBfCwH4bRKrqWZxwXDNAs9XTagmFIyahWFjrKnp8",
+      "jobVersion": "1",
+      "nonce": "_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gA",
+      "issuedAt": 0,
+      "expiresAt": 9007199254740991,
+      "bytes": "{\"argsHash\":\"FRKsiBwK6FWqwNHbm0xj2o2qI_Zs4EHeP5zPj_xDRUk\",\"capability\":\"c\",\"deployment\":\"d\",\"evidenceHash\":\"t44CBfCwH4bRKrqWZxwXDNAs9XTagmFIyahWFjrKnp8\",\"expiresAt\":9007199254740991,\"host\":\"h\",\"issuedAt\":0,\"jobVersion\":\"1\",\"nonce\":\"_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gA\",\"proposal\":\"p\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "353d432ddc75e1b4a25ecf37b2cb6907c3b9632436f008447005313387e97b4b"
+    }
+  ],
+  "manifests": null
+}
