@@ -48,7 +48,8 @@ One cell per test, one box per package: green passes, grey is pending, red fails
 Every package has a benchmark module under [tests/bench](tests/bench); `just bench-readme` runs them
 all and redraws the tables below (the raw output is [docs/bench/raw.txt](docs/bench/raw.txt)). Where
 a package chose its library by benchmark, both candidates are shown (`sqlite/mattn`,
-`httpserver/fiber`...). PostgreSQL's and RabbitMQ's run against a local server in Docker.
+`httpserver/fiber`, `objectstore/miniogo`...). PostgreSQL's, RabbitMQ's and S3's run against a local
+server in Docker (S3's against MinIO).
 
 <!-- bench:start -->
 Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-02, median of 5 runs.
@@ -422,6 +423,80 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-02, median of 5 runs.
 
 </details>
 
+<details><summary><b>objectstore/awssdk</b> (11 benchmarks)</summary>
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
+|---|---:|---:|---:|
+| `S3/PutUnknown/1KiB` | 981 µs | 43.1 KiB | 536 |
+| `S3/PutKnown/1KiB` | 996 µs | 39.1 KiB | 508 |
+| `S3/Get/1KiB` | 200 µs | 32.2 KiB | 486 |
+| `S3/PutUnknown/1MiB` | 5.58 ms | 2.23 MiB | 571 |
+| `S3/PutKnown/1MiB` | 4.70 ms | 72.1 KiB | 509 |
+| `S3/Get/1MiB` | 713 µs | 32.3 KiB | 486 |
+| `S3/PutUnknown/32MiB` | 64.1 ms | 59.0 MiB | 3330 |
+| `S3/PutKnown/32MiB` | 81.9 ms | 73.5 KiB | 519 |
+| `S3/Get/32MiB` | 10.4 ms | 32.1 KiB | 485 |
+| `S3/Stat` | 188 µs | 34.8 KiB | 467 |
+| `S3/List100` | 1.29 ms | 250 KiB | 6040 |
+
+</details>
+
+<details><summary><b>objectstore/miniogo</b> (11 benchmarks)</summary>
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
+|---|---:|---:|---:|
+| `S3/PutUnknown/1KiB` | 1.07 ms | 96.5 KiB | 323 |
+| `S3/PutKnown/1KiB` | 915 µs | 92.8 KiB | 316 |
+| `S3/Get/1KiB` | 363 µs | 31.5 KiB | 406 |
+| `S3/PutUnknown/1MiB` | 4.47 ms | 4.45 MiB | 1074 |
+| `S3/PutKnown/1MiB` | 4.49 ms | 407 KiB | 1041 |
+| `S3/Get/1MiB` | 999 µs | 32.7 KiB | 407 |
+| `S3/PutUnknown/32MiB` | 64.0 ms | 52.0 MiB | 26293 |
+| `S3/PutKnown/32MiB` | 70.5 ms | 20.0 MiB | 26253 |
+| `S3/Get/32MiB` | 12.4 ms | 30.4 KiB | 404 |
+| `S3/Stat` | 169 µs | 13.6 KiB | 185 |
+| `S3/List100` | 1.92 ms | 491 KiB | 8602 |
+
+</details>
+
+<details><summary><b>objectstore/pkgs</b> (16 benchmarks)</summary>
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
+|---|---:|---:|---:|
+| `MemoryPut/1KiB` | 589 ns | 2.34 KiB | 9 |
+| `MemoryPut/1MiB` | 111 µs | 2.12 MiB | 29 |
+| `MemoryPut/32MiB` | 2.20 ms | 73.7 MiB | 38 |
+| `MemoryGet/1KiB` | 88.8 ns | 96 B | 2 |
+| `MemoryGet/1MiB` | 15.4 µs | 96 B | 2 |
+| `MemoryGet/32MiB` | 522 µs | 100 B | 2 |
+| `MemoryStat` | 32.3 ns | 0 B | 0 |
+| `MemoryList100` | 3.58 µs | 96 B | 3 |
+| `LocalPut/1KiB` | 7.08 ms | 33.1 KiB | 30 |
+| `LocalPut/1MiB` | 7.02 ms | 33.1 KiB | 30 |
+| `LocalPut/32MiB` | 38.9 ms | 33.1 KiB | 30 |
+| `LocalGet/1KiB` | 19.4 µs | 1.21 KiB | 18 |
+| `LocalGet/1MiB` | 87.2 µs | 1.21 KiB | 18 |
+| `LocalGet/32MiB` | 2.70 ms | 1.25 KiB | 18 |
+| `LocalStat` | 18.5 µs | 1.16 KiB | 17 |
+| `LocalList100` | 129 µs | 18.6 KiB | 529 |
+
+</details>
+
+<details><summary><b>objectstore/s3driver</b> (8 benchmarks)</summary>
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
+|---|---:|---:|---:|
+| `S3Driver/Put/1KiB` | 1.10 ms | 127 KiB | 320 |
+| `S3Driver/Put/1MiB` | 4.05 ms | 4.42 MiB | 1068 |
+| `S3Driver/Put/32MiB` | 65.6 ms | 36.0 MiB | 26284 |
+| `S3Driver/Get/1KiB` | 202 µs | 14.2 KiB | 195 |
+| `S3Driver/Get/1MiB` | 744 µs | 16.3 KiB | 325 |
+| `S3Driver/Get/32MiB` | 11.2 ms | 78.6 KiB | 4325 |
+| `S3Driver/Stat` | 172 µs | 13.7 KiB | 187 |
+| `S3Driver/List100` | 1.79 ms | 487 KiB | 8600 |
+
+</details>
+
 <details><summary><b>password</b> (10 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -624,7 +699,8 @@ id := snowflake.ID(gen.Next())
 | [Designs](docs/superpowers/) | A design and a plan for each package |
 | `just check` | Format, vet and test every module with `-race` |
 | `just progress` | Redraw the test picture above |
-| `just integration` | Integration tests (PostgreSQL's only with `POSTGRES_TEST_URL`) |
+| `just integration` | Integration tests (PostgreSQL's only with `POSTGRES_TEST_URL`, S3's only with `OBJECTSTORE_S3_TEST_URL`) |
+| `just integration-s3` | The S3 integration tests against a throwaway MinIO in Docker |
 | `just bench <package>` | One package's benchmarks, with its gates |
 | `just bench-readme` | Every benchmark, into the tables above |
 

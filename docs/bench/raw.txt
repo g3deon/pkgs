@@ -1207,6 +1207,261 @@ PASS
 ok  	go.g3deon.com/pkgs/tests/bench/notify	83.254s
 goos: darwin
 goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/objectstore/awssdk
+cpu: Apple M5
+BenchmarkS3/PutUnknown/1KiB-10         	     798	   1277909 ns/op	   0.80 MB/s	   44276 B/op	     536 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	     980	   1201953 ns/op	   0.85 MB/s	   44144 B/op	     536 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	    1224	    981249 ns/op	   1.04 MB/s	   44089 B/op	     536 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	    1338	    899580 ns/op	   1.14 MB/s	   44277 B/op	     536 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	    1422	    819383 ns/op	   1.25 MB/s	   43968 B/op	     536 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1264	   1015322 ns/op	   1.01 MB/s	   39953 B/op	     508 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1279	    995739 ns/op	   1.03 MB/s	   40160 B/op	     508 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1111	    999427 ns/op	   1.02 MB/s	   40018 B/op	     508 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1562	    857484 ns/op	   1.19 MB/s	   40155 B/op	     508 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1312	    945296 ns/op	   1.08 MB/s	   40021 B/op	     508 allocs/op
+BenchmarkS3/Get/1KiB-10                	    5828	    201447 ns/op	   5.08 MB/s	   32956 B/op	     486 allocs/op
+BenchmarkS3/Get/1KiB-10                	    6175	    194603 ns/op	   5.26 MB/s	   32953 B/op	     486 allocs/op
+BenchmarkS3/Get/1KiB-10                	    6201	    199835 ns/op	   5.12 MB/s	   32928 B/op	     486 allocs/op
+BenchmarkS3/Get/1KiB-10                	    6112	    199674 ns/op	   5.13 MB/s	   32942 B/op	     486 allocs/op
+BenchmarkS3/Get/1KiB-10                	    6018	    195368 ns/op	   5.24 MB/s	   32949 B/op	     486 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     249	   4985027 ns/op	 210.35 MB/s	 2332750 B/op	     571 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     235	   6058126 ns/op	 173.09 MB/s	 2326703 B/op	     569 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     168	   6238165 ns/op	 168.09 MB/s	 2333337 B/op	     571 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     208	   5582876 ns/op	 187.82 MB/s	 2334568 B/op	     572 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     230	   5186032 ns/op	 202.19 MB/s	 2333594 B/op	     571 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     235	   5463877 ns/op	 191.91 MB/s	   74379 B/op	     509 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     230	   5227731 ns/op	 200.58 MB/s	   73728 B/op	     509 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     284	   4181249 ns/op	 250.78 MB/s	   73668 B/op	     509 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     261	   4665764 ns/op	 224.74 MB/s	   73922 B/op	     509 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     260	   4695602 ns/op	 223.31 MB/s	   73794 B/op	     509 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1641	    731098 ns/op	1434.25 MB/s	   33087 B/op	     486 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1670	    702207 ns/op	1493.26 MB/s	   33117 B/op	     486 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1538	    713397 ns/op	1469.84 MB/s	   33039 B/op	     486 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1664	    713407 ns/op	1469.82 MB/s	   33083 B/op	     486 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1831	    701184 ns/op	1495.44 MB/s	   33084 B/op	     486 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      16	  65248823 ns/op	 514.25 MB/s	61862933 B/op	    3330 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      18	  61462544 ns/op	 545.93 MB/s	61869732 B/op	    3328 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      16	  71359747 ns/op	 470.22 MB/s	61865655 B/op	    3329 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      19	  64096384 ns/op	 523.50 MB/s	61871451 B/op	    3330 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      18	  63559356 ns/op	 527.92 MB/s	61861479 B/op	    3330 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      14	  82902351 ns/op	 404.75 MB/s	   75261 B/op	     519 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      15	  80865578 ns/op	 414.94 MB/s	   72885 B/op	     519 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      14	  81859824 ns/op	 409.90 MB/s	   77774 B/op	     521 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      13	  81134644 ns/op	 413.56 MB/s	   75534 B/op	     520 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      14	  82650310 ns/op	 405.98 MB/s	   72908 B/op	     519 allocs/op
+BenchmarkS3/Get/32MiB-10               	     100	  10253687 ns/op	3272.43 MB/s	   32910 B/op	     485 allocs/op
+BenchmarkS3/Get/32MiB-10               	     100	  10415457 ns/op	3221.60 MB/s	   32748 B/op	     485 allocs/op
+BenchmarkS3/Get/32MiB-10               	     100	  11686744 ns/op	2871.15 MB/s	   32760 B/op	     485 allocs/op
+BenchmarkS3/Get/32MiB-10               	     100	  11251028 ns/op	2982.34 MB/s	   32841 B/op	     485 allocs/op
+BenchmarkS3/Get/32MiB-10               	     112	  10348964 ns/op	3242.30 MB/s	   32823 B/op	     485 allocs/op
+BenchmarkS3/Stat-10                    	    6385	    187704 ns/op	   35661 B/op	     467 allocs/op
+BenchmarkS3/Stat-10                    	    6894	    189328 ns/op	   35661 B/op	     467 allocs/op
+BenchmarkS3/Stat-10                    	    5950	    181258 ns/op	   35662 B/op	     467 allocs/op
+BenchmarkS3/Stat-10                    	    5496	    191090 ns/op	   35662 B/op	     467 allocs/op
+BenchmarkS3/Stat-10                    	    6891	    175179 ns/op	   35661 B/op	     467 allocs/op
+BenchmarkS3/List100-10                 	    1008	   1279948 ns/op	  256160 B/op	    6040 allocs/op
+BenchmarkS3/List100-10                 	     890	   1288935 ns/op	  256109 B/op	    6040 allocs/op
+BenchmarkS3/List100-10                 	     915	   1291166 ns/op	  256044 B/op	    6040 allocs/op
+BenchmarkS3/List100-10                 	     898	   1307994 ns/op	  256215 B/op	    6040 allocs/op
+BenchmarkS3/List100-10                 	     938	   1291267 ns/op	  256201 B/op	    6040 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/objectstore/awssdk	66.096s
+?   	go.g3deon.com/pkgs/tests/bench/objectstore/benchkit	[no test files]
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/objectstore/miniogo
+cpu: Apple M5
+BenchmarkS3/PutUnknown/1KiB-10         	     979	   1090251 ns/op	   0.94 MB/s	   98230 B/op	     323 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	    1104	   1063011 ns/op	   0.96 MB/s	   98759 B/op	     323 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	    1084	   1162255 ns/op	   0.88 MB/s	   99245 B/op	     323 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	    1021	   1073454 ns/op	   0.95 MB/s	   98909 B/op	     323 allocs/op
+BenchmarkS3/PutUnknown/1KiB-10         	    1323	    910500 ns/op	   1.12 MB/s	   98854 B/op	     323 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1368	    890629 ns/op	   1.15 MB/s	   95209 B/op	     316 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1341	    907982 ns/op	   1.13 MB/s	   94305 B/op	     316 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1326	    914801 ns/op	   1.12 MB/s	   94991 B/op	     316 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1215	    940957 ns/op	   1.09 MB/s	   95219 B/op	     316 allocs/op
+BenchmarkS3/PutKnown/1KiB-10           	    1270	    938308 ns/op	   1.09 MB/s	   95017 B/op	     316 allocs/op
+BenchmarkS3/Get/1KiB-10                	    2811	    366209 ns/op	   2.80 MB/s	   32509 B/op	     406 allocs/op
+BenchmarkS3/Get/1KiB-10                	    3337	    358922 ns/op	   2.85 MB/s	   32072 B/op	     406 allocs/op
+BenchmarkS3/Get/1KiB-10                	    3402	    362193 ns/op	   2.83 MB/s	   31993 B/op	     406 allocs/op
+BenchmarkS3/Get/1KiB-10                	    3460	    362708 ns/op	   2.82 MB/s	   32332 B/op	     406 allocs/op
+BenchmarkS3/Get/1KiB-10                	    3336	    363566 ns/op	   2.82 MB/s	   32224 B/op	     406 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     289	   4126826 ns/op	 254.09 MB/s	 4664794 B/op	    1074 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     291	   4354867 ns/op	 240.78 MB/s	 4660144 B/op	    1074 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     273	   5022927 ns/op	 208.76 MB/s	 4662789 B/op	    1075 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     265	   4673192 ns/op	 224.38 MB/s	 4662243 B/op	    1074 allocs/op
+BenchmarkS3/PutUnknown/1MiB-10         	     276	   4470163 ns/op	 234.57 MB/s	 4660219 B/op	    1074 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     229	   4762999 ns/op	 220.15 MB/s	  416083 B/op	    1041 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     285	   4283929 ns/op	 244.77 MB/s	  417290 B/op	    1041 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     276	   4314212 ns/op	 243.05 MB/s	  416541 B/op	    1041 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     285	   4601975 ns/op	 227.85 MB/s	  417223 B/op	    1041 allocs/op
+BenchmarkS3/PutKnown/1MiB-10           	     273	   4491471 ns/op	 233.46 MB/s	  419343 B/op	    1041 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1147	   1050163 ns/op	 998.49 MB/s	   33808 B/op	     407 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1134	    998011 ns/op	1050.67 MB/s	   32666 B/op	     406 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1140	   1010923 ns/op	1037.25 MB/s	   33463 B/op	     407 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1165	    998787 ns/op	1049.85 MB/s	   33025 B/op	     406 allocs/op
+BenchmarkS3/Get/1MiB-10                	    1264	    995814 ns/op	1052.98 MB/s	   33435 B/op	     407 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      18	  64424345 ns/op	 520.83 MB/s	54563742 B/op	   26301 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      19	  63999050 ns/op	 524.30 MB/s	54564087 B/op	   26292 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      19	  62466682 ns/op	 537.16 MB/s	54578860 B/op	   26293 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      20	  63214469 ns/op	 530.80 MB/s	54570729 B/op	   26293 allocs/op
+BenchmarkS3/PutUnknown/32MiB-10        	      18	  66503095 ns/op	 504.55 MB/s	54553496 B/op	   26288 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      18	  63576655 ns/op	 527.78 MB/s	20939356 B/op	   26255 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      19	  62618213 ns/op	 535.86 MB/s	20924246 B/op	   26251 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      15	  70684086 ns/op	 474.71 MB/s	20940400 B/op	   26255 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      18	  70549493 ns/op	 475.62 MB/s	20943026 B/op	   26253 allocs/op
+BenchmarkS3/PutKnown/32MiB-10          	      15	  74636050 ns/op	 449.57 MB/s	20933308 B/op	   26253 allocs/op
+BenchmarkS3/Get/32MiB-10               	      91	  14536481 ns/op	2308.29 MB/s	   31951 B/op	     404 allocs/op
+BenchmarkS3/Get/32MiB-10               	      93	  12377642 ns/op	2710.89 MB/s	   31093 B/op	     404 allocs/op
+BenchmarkS3/Get/32MiB-10               	      96	  13594403 ns/op	2468.25 MB/s	   31871 B/op	     404 allocs/op
+BenchmarkS3/Get/32MiB-10               	      92	  12072596 ns/op	2779.39 MB/s	   31112 B/op	     404 allocs/op
+BenchmarkS3/Get/32MiB-10               	      98	  12403551 ns/op	2705.23 MB/s	   30913 B/op	     404 allocs/op
+BenchmarkS3/Stat-10                    	    7039	    166817 ns/op	   13930 B/op	     185 allocs/op
+BenchmarkS3/Stat-10                    	    7407	    194998 ns/op	   13901 B/op	     185 allocs/op
+BenchmarkS3/Stat-10                    	    7096	    173706 ns/op	   13920 B/op	     185 allocs/op
+BenchmarkS3/Stat-10                    	    7064	    168164 ns/op	   13902 B/op	     185 allocs/op
+BenchmarkS3/Stat-10                    	    6918	    169092 ns/op	   13876 B/op	     185 allocs/op
+BenchmarkS3/List100-10                 	     706	   1817957 ns/op	  502674 B/op	    8602 allocs/op
+BenchmarkS3/List100-10                 	     709	   2042256 ns/op	  502214 B/op	    8601 allocs/op
+BenchmarkS3/List100-10                 	     748	   1959744 ns/op	  502526 B/op	    8601 allocs/op
+BenchmarkS3/List100-10                 	     757	   1805554 ns/op	  502340 B/op	    8602 allocs/op
+BenchmarkS3/List100-10                 	     736	   1918300 ns/op	  503556 B/op	    8602 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/objectstore/miniogo	68.241s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/objectstore/pkgs
+cpu: Apple M5
+BenchmarkMemoryPut/1KiB-10   	 2039347	       585.6 ns/op	1748.60 MB/s	    2400 B/op	       9 allocs/op
+BenchmarkMemoryPut/1KiB-10   	 2068658	       589.0 ns/op	1738.61 MB/s	    2400 B/op	       9 allocs/op
+BenchmarkMemoryPut/1KiB-10   	 1999962	       594.8 ns/op	1721.50 MB/s	    2400 B/op	       9 allocs/op
+BenchmarkMemoryPut/1KiB-10   	 2015239	       588.1 ns/op	1741.28 MB/s	    2400 B/op	       9 allocs/op
+BenchmarkMemoryPut/1KiB-10   	 2026436	       593.1 ns/op	1726.39 MB/s	    2400 B/op	       9 allocs/op
+BenchmarkMemoryPut/1MiB-10   	   10000	    110166 ns/op	9518.12 MB/s	 2228210 B/op	      29 allocs/op
+BenchmarkMemoryPut/1MiB-10   	   10000	    113080 ns/op	9272.87 MB/s	 2228208 B/op	      29 allocs/op
+BenchmarkMemoryPut/1MiB-10   	   10000	    110687 ns/op	9473.39 MB/s	 2228208 B/op	      29 allocs/op
+BenchmarkMemoryPut/1MiB-10   	   10000	    111599 ns/op	9395.89 MB/s	 2228208 B/op	      29 allocs/op
+BenchmarkMemoryPut/1MiB-10   	   10000	    109617 ns/op	9565.85 MB/s	 2228209 B/op	      29 allocs/op
+BenchmarkMemoryPut/32MiB-10  	     525	   2095978 ns/op	16008.96 MB/s	77250555 B/op	      38 allocs/op
+BenchmarkMemoryPut/32MiB-10  	     513	   2165003 ns/op	15498.56 MB/s	77250570 B/op	      38 allocs/op
+BenchmarkMemoryPut/32MiB-10  	     555	   2266566 ns/op	14804.08 MB/s	77250552 B/op	      38 allocs/op
+BenchmarkMemoryPut/32MiB-10  	     559	   2265173 ns/op	14813.19 MB/s	77250553 B/op	      38 allocs/op
+BenchmarkMemoryPut/32MiB-10  	     518	   2202301 ns/op	15236.08 MB/s	77250553 B/op	      38 allocs/op
+BenchmarkMemoryGet/1KiB-10   	13346728	        88.40 ns/op	11584.32 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1KiB-10   	14220760	        88.78 ns/op	11533.71 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1KiB-10   	13146740	        88.23 ns/op	11605.51 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1KiB-10   	11411232	        92.64 ns/op	11053.21 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1KiB-10   	12410042	        90.06 ns/op	11369.61 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1MiB-10   	   71205	     17066 ns/op	61444.09 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1MiB-10   	   69682	     16461 ns/op	63700.13 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1MiB-10   	   73738	     15380 ns/op	68175.93 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1MiB-10   	   82210	     14533 ns/op	72151.28 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/1MiB-10   	   77719	     15413 ns/op	68031.12 MB/s	      96 B/op	       2 allocs/op
+BenchmarkMemoryGet/32MiB-10  	    2383	    520759 ns/op	64433.72 MB/s	     100 B/op	       2 allocs/op
+BenchmarkMemoryGet/32MiB-10  	    2359	    518674 ns/op	64692.66 MB/s	     100 B/op	       2 allocs/op
+BenchmarkMemoryGet/32MiB-10  	    2348	    521593 ns/op	64330.66 MB/s	     100 B/op	       2 allocs/op
+BenchmarkMemoryGet/32MiB-10  	    2356	    523032 ns/op	64153.66 MB/s	     100 B/op	       2 allocs/op
+BenchmarkMemoryGet/32MiB-10  	    2338	    524107 ns/op	64022.10 MB/s	     100 B/op	       2 allocs/op
+BenchmarkMemoryStat-10       	35682735	        33.57 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemoryStat-10       	32168886	        32.19 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemoryStat-10       	38939178	        32.29 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemoryStat-10       	35713000	        32.32 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemoryStat-10       	40781763	        30.61 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemoryList100-10    	  327103	      3791 ns/op	      96 B/op	       3 allocs/op
+BenchmarkMemoryList100-10    	  339675	      3608 ns/op	      96 B/op	       3 allocs/op
+BenchmarkMemoryList100-10    	  339717	      3585 ns/op	      96 B/op	       3 allocs/op
+BenchmarkMemoryList100-10    	  336897	      3578 ns/op	      96 B/op	       3 allocs/op
+BenchmarkMemoryList100-10    	  339632	      3549 ns/op	      96 B/op	       3 allocs/op
+BenchmarkLocalPut/1KiB-10    	     178	   6668023 ns/op	   0.15 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1KiB-10    	     180	   6833968 ns/op	   0.15 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1KiB-10    	     160	   7381697 ns/op	   0.14 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1KiB-10    	     164	   7275479 ns/op	   0.14 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1KiB-10    	     169	   7077701 ns/op	   0.14 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1MiB-10    	     169	   7022127 ns/op	 149.32 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1MiB-10    	     172	   6823586 ns/op	 153.67 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1MiB-10    	     169	   7068940 ns/op	 148.34 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1MiB-10    	     171	   6969236 ns/op	 150.46 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/1MiB-10    	     172	   7125708 ns/op	 147.15 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/32MiB-10   	      72	  16467909 ns/op	2037.56 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/32MiB-10   	      72	  31132289 ns/op	1077.80 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/32MiB-10   	      32	  38930379 ns/op	 861.91 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/32MiB-10   	      30	  42233710 ns/op	 794.49 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalPut/32MiB-10   	      28	  40020190 ns/op	 838.44 MB/s	   33896 B/op	      30 allocs/op
+BenchmarkLocalGet/1KiB-10    	   60464	     19415 ns/op	  52.74 MB/s	    1242 B/op	      18 allocs/op
+BenchmarkLocalGet/1KiB-10    	   62884	     20679 ns/op	  49.52 MB/s	    1244 B/op	      18 allocs/op
+BenchmarkLocalGet/1KiB-10    	   61606	     19381 ns/op	  52.83 MB/s	    1244 B/op	      18 allocs/op
+BenchmarkLocalGet/1KiB-10    	   62236	     19245 ns/op	  53.21 MB/s	    1243 B/op	      18 allocs/op
+BenchmarkLocalGet/1KiB-10    	   62346	     19185 ns/op	  53.37 MB/s	    1245 B/op	      18 allocs/op
+BenchmarkLocalGet/1MiB-10    	   13561	     88078 ns/op	11905.07 MB/s	    1241 B/op	      18 allocs/op
+BenchmarkLocalGet/1MiB-10    	   13827	     87196 ns/op	12025.51 MB/s	    1243 B/op	      18 allocs/op
+BenchmarkLocalGet/1MiB-10    	   13672	     87504 ns/op	11983.12 MB/s	    1242 B/op	      18 allocs/op
+BenchmarkLocalGet/1MiB-10    	   13861	     86594 ns/op	12109.05 MB/s	    1240 B/op	      18 allocs/op
+BenchmarkLocalGet/1MiB-10    	   13806	     86969 ns/op	12056.84 MB/s	    1243 B/op	      18 allocs/op
+BenchmarkLocalGet/32MiB-10   	     453	   2632962 ns/op	12743.99 MB/s	    1279 B/op	      18 allocs/op
+BenchmarkLocalGet/32MiB-10   	     453	   2650414 ns/op	12660.07 MB/s	    1280 B/op	      18 allocs/op
+BenchmarkLocalGet/32MiB-10   	     450	   2695087 ns/op	12450.22 MB/s	    1280 B/op	      18 allocs/op
+BenchmarkLocalGet/32MiB-10   	     444	   2771583 ns/op	12106.59 MB/s	    1280 B/op	      18 allocs/op
+BenchmarkLocalGet/32MiB-10   	     432	   2723687 ns/op	12319.49 MB/s	    1281 B/op	      18 allocs/op
+BenchmarkLocalStat-10        	   64152	     18727 ns/op	    1192 B/op	      17 allocs/op
+BenchmarkLocalStat-10        	   61836	     19285 ns/op	    1192 B/op	      17 allocs/op
+BenchmarkLocalStat-10        	   64850	     18505 ns/op	    1192 B/op	      17 allocs/op
+BenchmarkLocalStat-10        	   65132	     18111 ns/op	    1192 B/op	      17 allocs/op
+BenchmarkLocalStat-10        	   66358	     18161 ns/op	    1192 B/op	      17 allocs/op
+BenchmarkLocalList100-10     	    9667	    124302 ns/op	   19048 B/op	     529 allocs/op
+BenchmarkLocalList100-10     	    9958	    124523 ns/op	   19048 B/op	     529 allocs/op
+BenchmarkLocalList100-10     	    9992	    135606 ns/op	   19048 B/op	     529 allocs/op
+BenchmarkLocalList100-10     	    9878	    130214 ns/op	   19048 B/op	     529 allocs/op
+BenchmarkLocalList100-10     	    9769	    128688 ns/op	   19048 B/op	     529 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/objectstore/pkgs	101.595s
+goos: darwin
+goarch: arm64
+pkg: go.g3deon.com/pkgs/tests/bench/objectstore/s3driver
+cpu: Apple M5
+BenchmarkS3Driver/Put/1KiB-10    	     991	   1157454 ns/op	   0.88 MB/s	  129775 B/op	     320 allocs/op
+BenchmarkS3Driver/Put/1KiB-10    	    1047	   1109546 ns/op	   0.92 MB/s	  129902 B/op	     320 allocs/op
+BenchmarkS3Driver/Put/1KiB-10    	    1126	   1103231 ns/op	   0.93 MB/s	  129922 B/op	     320 allocs/op
+BenchmarkS3Driver/Put/1KiB-10    	    1003	   1074077 ns/op	   0.95 MB/s	  129349 B/op	     320 allocs/op
+BenchmarkS3Driver/Put/1KiB-10    	    1322	    915007 ns/op	   1.12 MB/s	  129560 B/op	     320 allocs/op
+BenchmarkS3Driver/Put/1MiB-10    	     264	   4333566 ns/op	 241.97 MB/s	 4632793 B/op	    1068 allocs/op
+BenchmarkS3Driver/Put/1MiB-10    	     300	   3996918 ns/op	 262.35 MB/s	 4629639 B/op	    1068 allocs/op
+BenchmarkS3Driver/Put/1MiB-10    	     288	   4095684 ns/op	 256.02 MB/s	 4630607 B/op	    1068 allocs/op
+BenchmarkS3Driver/Put/1MiB-10    	     292	   4052582 ns/op	 258.74 MB/s	 4630747 B/op	    1068 allocs/op
+BenchmarkS3Driver/Put/1MiB-10    	     292	   4049803 ns/op	 258.92 MB/s	 4632806 B/op	    1068 allocs/op
+BenchmarkS3Driver/Put/32MiB-10   	      19	  59828936 ns/op	 560.84 MB/s	37739455 B/op	   26290 allocs/op
+BenchmarkS3Driver/Put/32MiB-10   	      20	  94965598 ns/op	 353.33 MB/s	37700459 B/op	   26273 allocs/op
+BenchmarkS3Driver/Put/32MiB-10   	      18	  65637255 ns/op	 511.21 MB/s	37749548 B/op	   26283 allocs/op
+BenchmarkS3Driver/Put/32MiB-10   	      19	  66972320 ns/op	 501.02 MB/s	37752598 B/op	   26284 allocs/op
+BenchmarkS3Driver/Put/32MiB-10   	      18	  65209681 ns/op	 514.56 MB/s	37749052 B/op	   26284 allocs/op
+BenchmarkS3Driver/Get/1KiB-10    	    5010	    203101 ns/op	   5.04 MB/s	   14499 B/op	     195 allocs/op
+BenchmarkS3Driver/Get/1KiB-10    	    6475	    200064 ns/op	   5.12 MB/s	   14472 B/op	     195 allocs/op
+BenchmarkS3Driver/Get/1KiB-10    	    6003	    202256 ns/op	   5.06 MB/s	   14514 B/op	     195 allocs/op
+BenchmarkS3Driver/Get/1KiB-10    	    6237	    243454 ns/op	   4.21 MB/s	   14432 B/op	     195 allocs/op
+BenchmarkS3Driver/Get/1KiB-10    	    6308	    193757 ns/op	   5.28 MB/s	   14513 B/op	     195 allocs/op
+BenchmarkS3Driver/Get/1MiB-10    	    1459	    788585 ns/op	1329.69 MB/s	   16649 B/op	     324 allocs/op
+BenchmarkS3Driver/Get/1MiB-10    	    1740	    743807 ns/op	1409.74 MB/s	   16550 B/op	     325 allocs/op
+BenchmarkS3Driver/Get/1MiB-10    	    1593	    751763 ns/op	1394.82 MB/s	   16656 B/op	     325 allocs/op
+BenchmarkS3Driver/Get/1MiB-10    	    1480	    731449 ns/op	1433.56 MB/s	   16759 B/op	     325 allocs/op
+BenchmarkS3Driver/Get/1MiB-10    	    1591	    718199 ns/op	1460.01 MB/s	   16620 B/op	     325 allocs/op
+BenchmarkS3Driver/Get/32MiB-10   	     100	  10933922 ns/op	3068.84 MB/s	   80175 B/op	    4325 allocs/op
+BenchmarkS3Driver/Get/32MiB-10   	     100	  11164634 ns/op	3005.42 MB/s	   80922 B/op	    4325 allocs/op
+BenchmarkS3Driver/Get/32MiB-10   	     100	  11162245 ns/op	3006.06 MB/s	   80469 B/op	    4325 allocs/op
+BenchmarkS3Driver/Get/32MiB-10   	      93	  11074389 ns/op	3029.91 MB/s	   80590 B/op	    4325 allocs/op
+BenchmarkS3Driver/Get/32MiB-10   	     100	  11419222 ns/op	2938.42 MB/s	   80455 B/op	    4324 allocs/op
+BenchmarkS3Driver/Stat-10        	    7178	    178467 ns/op	   14015 B/op	     187 allocs/op
+BenchmarkS3Driver/Stat-10        	    6925	    175574 ns/op	   14003 B/op	     187 allocs/op
+BenchmarkS3Driver/Stat-10        	    7041	    171718 ns/op	   13903 B/op	     187 allocs/op
+BenchmarkS3Driver/Stat-10        	    7093	    169773 ns/op	   14045 B/op	     187 allocs/op
+BenchmarkS3Driver/Stat-10        	    6922	    171834 ns/op	   13984 B/op	     187 allocs/op
+BenchmarkS3Driver/List100-10     	     783	   1586174 ns/op	  497658 B/op	    8600 allocs/op
+BenchmarkS3Driver/List100-10     	     781	   1845748 ns/op	  499140 B/op	    8600 allocs/op
+BenchmarkS3Driver/List100-10     	     705	   1690476 ns/op	  498794 B/op	    8600 allocs/op
+BenchmarkS3Driver/List100-10     	     759	   1786464 ns/op	  498475 B/op	    8600 allocs/op
+BenchmarkS3Driver/List100-10     	     781	   1811158 ns/op	  499456 B/op	    8600 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/objectstore/s3driver	50.555s
+goos: darwin
+goarch: arm64
 pkg: go.g3deon.com/pkgs/tests/bench/password
 cpu: Apple M5
 BenchmarkHash-10                     	      74	  15827405 ns/op	19925641 B/op	      33 allocs/op
