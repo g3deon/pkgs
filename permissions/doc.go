@@ -1,4 +1,93 @@
-// Package permissions is the permission rule every G3deon service shares: a grammar for a
-// permission's text, a catalog per service, a set of grants per user read from JSON, and one pure
-// function, Allows, that denies by default.
+// Package permissions is the permission rule every G3deon service shares. Each service declares the
+// permissions it understands (a Catalog), Com assigns them to users (a Set of Grants, read from JSON)
+// and Host enforces them on every call with one pure function, Allows, that denies by default. The
+// same rule, pinned by the shared vectors in vectors.json, is what GodEye runs in Rust.
+//
+// # Permissions
+//
+// A permission is the text service:domain.action, with an optional scope as a third segment:
+//
+//	atta:jobs.retry             an action that is not about one resource
+//	atta:agents.edit.all        the action on every resource of the kind
+//	atta:agents.edit.selected   the action on the resources a grant lists
+//
+// A segment is [a-z][a-z0-9_]{0,30}: lowercase ASCII, digits and underscore, no hyphen, capital or
+// accent, and nothing is ever trimmed or case-folded, so no two implementations can disagree on a
+// normalization. The word all is reserved as a service, a domain or an action, and * is not a
+// character of the grammar at all, so nothing reads like a wildcard. As a scope, all is the one
+// scope with a meaning of its own: every resource of the permission. Any other scope name is a
+// limited scope, and a grant of it carries the IDs of the resources it covers.
+//
+// # Grants, sets and requirements
+//
+// A Grant is a permission and, for a limited scope, 1 to 1,024 resource IDs of 1 to 64 bytes of
+// A-Za-z0-9_- (compared as exact text: "7" and "007" are two resources). A Set is the grants of one
+// user. It only grants, never denies, so Allows is monotone: adding a grant never takes a permission
+// away. Roles are not here; Com expands them into a flat set before Host sees it.
+//
+// A Requirement is what a call needs: a permission and, for a limited scope, the one resource the
+// call acts on. It is built once, usually as a route's constant, and Allows then answers with two map
+// lookups and no allocation. A limited grant never satisfies all or a requirement without a scope,
+// all never satisfies a requirement without a scope, and a limited grant answers only under its own
+// scope name. Every scope of one permission selects the same kind of resource, the one its domain
+// names; a different kind of resource is a different permission (teams.edit.selected), never a
+// scope.
+//
+// Set.Can fits httpserver's Principal for a permission with no resource. For "list what I may see"
+// handlers, Set.Resources answers whether the set holds scope all and otherwise which IDs: false with
+// no IDs means nothing, never "no filter".
+//
+// # JSON
+//
+// A set is ["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12"]}]; a
+// catalog is {"service": "atta", "permissions": [{"name": "jobs.retry", "description": "..."}]}.
+// ParseSet and ParseCatalog are strict and check the structure of the whole document first, all as
+// Malformed JSON: invalid UTF-8, a byte order mark, a lone surrogate escape, trailing data, a key
+// other than the documented ones (case-sensitive, compared after unescaping), a repeated key, a
+// wrong type, null. encoding/json cannot do this (it folds the case of keys, keeps the last of two
+// equal keys and turns a lone surrogate into U+FFFD), so the documents are read by a small reader of
+// this package. A Set marshals to a canonical form, sorted and without whitespace.
+//
+// # Catalogs
+//
+// A Catalog names its permissions locally (agents.edit; the service is the catalog's), and says which
+// scopes each takes. Catalog.Check tells Com whether a grant may be assigned. Allows reads no
+// catalog, and scope all is the one grant that reaches past its own text, so Host must also call
+// Catalog.CheckSet when it loads a set: a token minted before a catalog dropped all would otherwise
+// keep every resource.
+//
+// # Faults
+//
+// Every failure is a fault of module 918 (see docs/ERRORS.md): ErrInvalidPermission, ErrInvalidGrant,
+// ErrInvalidSet, ErrInvalidRequirement, ErrInvalidCatalog and ErrNotInCatalog. All are the caller's
+// to fix. No fault carries a refused text or a resource ID. A denial is not a fault: Allows is a
+// bool, and the HTTP edge answers a false with httpserver's ErrPermissionDenied. The package has no
+// logger and no configuration; the caps (Max*) are constants.
+//
+// # Usage
+//
+// Host reads the user's set, then a route or a handler asks for what the call needs; the first rule
+// broken decides a fault.
+//
+//	granted, err := permissions.ParseSet([]byte(`["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]}]`))
+//	fmt.Println(granted.Len(), err)
+//
+//	fmt.Println(permissions.Allows(granted, permissions.MustRequire("atta:jobs.retry")))
+//
+//	edit := permissions.MustRequire("atta:agents.edit.selected")
+//	for _, id := range []string{"12", "8"} {
+//		onAgent, _ := edit.On(id) // an error only for an id that is not 1 to 64 of A-Za-z0-9_-
+//		fmt.Println(id, permissions.Allows(granted, onAgent))
+//	}
+//
+//	_, err = permissions.Parse("atta:jobs.*")
+//	fmt.Println(err)
+//	// Output:
+//	// 2 <nil>
+//	// true
+//	// 12 true
+//	// 8 false
+//	// 91801 Invalid permission reason=Invalid character
+//
+// Runnable examples: tests/units/permissions/example_test.go.
 package permissions
