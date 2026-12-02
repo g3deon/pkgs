@@ -113,6 +113,16 @@ func BenchmarkAmountAdd(b *testing.B) {
 	}
 }
 
+func BenchmarkAmountSub(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		sinkMoney, sinkErr = moneyA.Subtract(moneyB)
+	}
+	if sinkErr != nil {
+		b.Fatal(sinkErr)
+	}
+}
+
 func BenchmarkAmountCompare(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
