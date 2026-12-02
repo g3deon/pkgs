@@ -66,5 +66,105 @@
 // integer", "Invalid text", "Invalid base64url", "Wrong length", "Wrong type", "Time out of range",
 // "Lifetime not positive" and "Invalid key ID", or the strict reader's own for part json.
 // NewVerifier's ErrInvalidConfig has the pairs "setting" and "reason" ("Required", "Invalid", "Not a
-// lowercase DNS name", "Too many", "Invalid origin", "Negative" or "Above the maximum").
+// lowercase DNS name", "Too many", "Invalid origin", "Negative" or "Above the maximum").//
+// # Usage
+//
+// Host opens the manifest it pinned, Atta issues a statement and its challenge, the person's passkey
+// signs the challenge in the app, and Host verifies the receipt against what it is about to execute
+// and records the nonce before acting. installation stands for Host's settings and genesis manifest
+// and personApproves for the app's WebAuthn ceremony; both are in
+// tests/units/approvals/example_test.go, which holds this example as a test.
+//
+//	// Host starts with the settings of its deployment and opens the genesis manifest it pinned.
+//	cfg, genesis := installation()
+//	verifier, err := approvals.NewVerifier(cfg)
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	trust, err := verifier.OpenGenesis(genesis)
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//
+//	// Atta issues a statement for one exact action and its one-use challenge.
+//	args := []byte(`{"contactId":"c_42","patch":{"name":"Ana"}}`)
+//	evidence := []byte("the customer's request, as received")
+//	argsHash, err := approvals.ArgsHash(args)
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	issued := time.Unix(1764699880, 0)
+//	stmt := approvals.Statement{
+//		Suite:        approvals.SuiteWebAuthnES256,
+//		Deployment:   "mejia-prod",
+//		Host:         "host_01",
+//		Proposal:     "p_123",
+//		Capability:   "crm.contacts.update",
+//		ArgsHash:     argsHash,
+//		EvidenceHash: approvals.EvidenceHash(evidence),
+//		JobVersion:   "7",
+//		Nonce:        []byte("0123456789abcdef"), // 16 to 64 random bytes in practice
+//		IssuedAt:     issued,
+//		ExpiresAt:    issued.Add(2 * time.Minute),
+//	}
+//	challenge, err := stmt.Challenge()
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	fmt.Println("challenge bytes:", len(challenge))
+//
+//	// The person approves with a passkey: the app runs the ceremony over the challenge.
+//	receipt := personApproves(stmt, challenge)
+//
+//	// Host verifies the receipt against what it is about to execute, never against its own claims.
+//	approval, err := verifier.Verify(receipt, approvals.Expected{
+//		Host:         "host_01",
+//		Proposal:     "p_123",
+//		Capability:   "crm.contacts.update",
+//		Args:         args,
+//		EvidenceHash: approvals.EvidenceHash(evidence),
+//		JobVersion:   "7",
+//	}, trust, issued.Add(10*time.Second))
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	fmt.Println("approved by", approval.KeyID)
+//
+//	// Before acting, Host records the nonce and the counter, atomically with the decision to act (a
+//	// map stands for the database transaction), and refuses a nonce it has already seen.
+//	used := map[string]time.Time{}
+//	record := func(a approvals.Approval) error {
+//		if _, seen := used[string(a.Nonce)]; seen {
+//			return fault.New(approvals.ErrReplay)
+//		}
+//		if err := approvals.CheckCounter(0, false, a.SignCount); err != nil {
+//			return err
+//		}
+//		used[string(a.Nonce)] = a.NonceRetention
+//		return nil
+//	}
+//	fmt.Println("first use:", record(approval))
+//	fmt.Println("second use:", record(approval))
+//
+//	// A receipt for other arguments is refused.
+//	_, err = verifier.Verify(receipt, approvals.Expected{
+//		Host:         "host_01",
+//		Proposal:     "p_123",
+//		Capability:   "crm.contacts.update",
+//		Args:         []byte(`{"contactId":"c_42","patch":{"name":"Eve"}}`),
+//		EvidenceHash: approvals.EvidenceHash(evidence),
+//		JobVersion:   "7",
+//	}, trust, issued.Add(10*time.Second))
+//	fmt.Println(err)
+//	// Output:
+//	// challenge bytes: 32
+//	// approved by k_p1
+//	// first use: <nil>
+//	// second use: 91912 The approval was already used
+//	// 91903 The approval is for another action field=argsHash
 package approvals
