@@ -7,5 +7,3 @@ require (
 	go.g3deon.com/pkgs/fault v0.1.0
 	go.g3deon.com/pkgs/messaging v0.1.0
 )
-
-replace go.g3deon.com/pkgs/messaging => ../
