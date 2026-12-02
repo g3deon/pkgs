@@ -345,8 +345,27 @@ currency as `Currency` writes it.
   - An optional amount is `omitzero` (or a pointer). With `omitzero`, a DOP 0 field is written as
     `{"amountMinor":0,"currency":"DOP"}` and an `Amount{}` field is left out, although `Amount` has
     a `MarshalJSON` (probed).
-- **`UnmarshalJSON`** decodes with an inner `json.Decoder` with `DisallowUnknownFields`, into
-  `struct{ AmountMinor *int64 \`json:"amountMinor"\`; Currency *Currency \`json:"currency"\` }`.
+- **`UnmarshalJSON`** has two paths, and a body takes the first that fits.
+  - **The canonical fast path** reads the body by hand (`readCanonicalAmount`): an object whose only
+    members are `amountMinor` and `currency`, spelled so (case-sensitive) and each once, in either
+    order; the first an integer in `int64` (no fraction, no exponent, no leading zero); the second a
+    string of printable ASCII with no escape that `Parse` accepts (so `"dop"` is canonical); JSON
+    whitespace between the tokens and around the object. It does no `json.Valid` and builds no
+    `Decoder`: it is allocation-free. It never decides a refusal: anything else, a refused currency
+    included, is handed whole to the path below.
+  - **The fallback** decodes with an inner `json.Decoder` with `DisallowUnknownFields`, into
+    `struct{ AmountMinor *int64 \`json:"amountMinor"\`; Currency *Currency \`json:"currency"\` }`.
+    Every refusal comes from here, unchanged, so every error keeps `encoding/json`'s type, field
+    path and text. A body with a refused currency has been through `Parse` once on the fast path
+    before it falls back, so its failure builds the fault twice: 14 allocations for
+    `{"amountMinor":5,"currency":"XYZ"}` against 12 before the fast path (measured with
+    `testing.AllocsPerRun`), 2 more on a path that already allocates (accepted).
+  - **Why two paths.** The first version had only the decoder. A review measured it
+    (`json.Valid` 58 ns; the inner `Decoder` 347 ns, 992 B and 10 allocations; about 410 ns in all)
+    and the founder ranks performance first, so the canonical body, which is nearly every body, was
+    given the hand-written path (about 21 ns, 0 allocations, called directly). The decoder stays for
+    everything else because its errors are the contract (`httpserver` names the field from them).
+
   It sets `*a` only when both members are present and valid. Every row of this table was probed
   with Go 1.26.0 on 2026-12-01. The `Missing` rows were not: they are this package's own checks.
   Two probes were run. The first used a stand-in type, for `null`, the type errors and their
@@ -372,7 +391,10 @@ currency as `Currency` writes it.
   that wants a field-level message keeps `{amountMinor int64; currency string}` and builds the
   Amount in the domain, as prima's `parseAmount` does. Response DTOs and event payloads take
   `currency.Amount` directly, which replaces prima's five copies of `amountBody`.
-- **Allocation:** both JSON methods allocate, and both are exempt. A body decode allocates anyway.
+- **Allocation:** `MarshalJSON` allocates its slice and is exempt. `UnmarshalJSON` of a canonical body
+  is allocation-free (`allocs_test.go` asserts it, for the plain body and for the spaced one with the
+  members reversed and a lowercase code); off the fast path it allocates, and is exempt there, as is
+  every failure that builds a fault.
 
 ### database/sql
 
@@ -462,12 +484,14 @@ Its pair stays `numericCode`. `90301`'s `Not three uppercase letters` becomes `N
 
 - **Allocation-free on success** (tested with `testing.AllocsPerRun`, under `-race`, in the
   non-parallel allocation test): `NewAmount`, `Minor`, `Currency`, `Valid`, `Sign`,
-  `SameCurrency`, `Add`, `Sub`, `Compare`, `AppendMajor` into a buffer with room, and `ParseAmount`.
+  `SameCurrency`, `Add`, `Sub`, `Compare`, `AppendMajor` into a buffer with room, `ParseAmount`, and
+  `UnmarshalJSON` of a canonical body.
 - **Exempt:**
   - `Split`: one allocation, its slice.
   - `String`: a new string.
   - `MarshalJSON`: one new slice.
-  - `UnmarshalJSON`: the inner decoder.
+  - `UnmarshalJSON` off the canonical fast path: the inner decoder. A canonical body is not exempt:
+    it is on the allocation-free list.
   - Every failure, which builds a fault.
 - **Targets** (findings, not gates; a miss is reported, not failed):
   - `Add`, `Sub` and `Compare` at most about 2 ns;
@@ -486,6 +510,7 @@ lines them up. x/text and cgo have no amounts.
 |---|---|---|---|
 | `AmountNew` | `NewAmount(150025, DOP)` | `money.New(150025, money.DOP)` | yes; go-money allocates |
 | `AmountAdd` | `a.Add(b)` | `a.Add(b)` | yes |
+| `AmountSub` | `a.Sub(b)` | `a.Subtract(b)` | yes |
 | `AmountCompare` | `a.Compare(b)` | `a.Compare(b)` | yes |
 | `AmountSplit3` | `a.Split(3)` | `a.Split(3)` | yes |
 | `AmountFormat` | `AppendMajor(buf[:0])` | `Display()` | **no**: `Display` adds the symbol and grouping |
@@ -557,73 +582,98 @@ for pkgs, `[]*money.Money` made with `money.New` for go-money.
 
 ### The Amount benchmark
 
-Findings, measured, not scored.
+Findings, measured, not scored. This is the second run, made after the canonical fast path of
+`UnmarshalJSON` (`f4964a3`) and with `AmountSub` added. The first run (`c167839`) is described at the end
+only for what it got wrong.
 
 - **Date and machine.** 2026-12-01, Apple M5 (10 cores), macOS (Darwin 27.0.0), Go 1.26.0 darwin/arm64,
   go-money v1.0.15. One `just bench currency` run (`-count 5`), and three runs of `TestAmountMemory`.
-  Raw output is in `.superpowers/currency/` (ignored): `amount-bench.txt`, `amount-memory.txt` and
-  `amount-load.txt`.
-- **The machine was not idle.** It was the founder's Mac, with other sessions open. Load
-  average 4.01 (1 min) before the run and 3.30 after, and the five busiest processes before and after
-  were Discord's renderer (30 to 35% of a core), `coreaudiod`, WindowServer, `claude` and the `t3` app.
-  No other `go`, `just`, compiler or `*.test` process was running at either point; I did not watch
-  between the two. The numbers are as they came, with no pair or run set aside. The spread is in the
-  table: `AmountJSONRoundTrip` of go-money ranged from 993 to 2,281 ns, so its median is the least
-  reliable; every other row varies by under 5%, except go-money's `AmountAdd` (26.8 to 31.5) and
-  `AmountParse` (23.9 to 36.0), each with one outlier run.
+  Raw output is in `.superpowers/currency/` (ignored): `amount-bench2.txt`, `amount-memory2.txt` and
+  `amount-load2.txt`.
+- **The machine was not idle, but it was not loaded by builds.** It was the founder's Mac with other
+  sessions open. Before the run (23:55) the load average was 3.10 (1 minute), and after it (23:59) 3.12.
+  The six busiest processes, each time:
+  - before: Discord's renderer 32.7% of a core, `coreaudiod` 12.6%, `VTEncoderXPCService` 3.9%,
+    `VTDecoderXPCService` 3.4%, the Wi-Fi driver 3.2%, `cliproxyapi` 2.8%;
+  - after: Discord's renderer 29.3%, `coreaudiod` 12.2%, the Wi-Fi driver 3.3%, `VTEncoderXPCService`
+    3.1%, `VTDecoderXPCService` 2.9%, `cliproxyapi` 2.4%.
+
+  No `go`, `just`, compiler or `*.test` process was among them; I did not watch between the two. Nothing
+  was set aside. Most rows moved by under 5% between the five runs; the exceptions are pkgs's `AmountAdd`
+  (8.7%), `AmountSub` (7.6%) and `AmountFormat` (5.7%), and go-money's `AmountParse` (7.9%) and
+  `AlphaHit` (6.0%). The ranges are in the raw file.
 - **Medians of five runs** (`ns/op`, `B/op`, `allocs/op`). "pkgs" is
   `go.g3deon.com/pkgs/currency`.
 
 | Benchmark | pkgs | go-money | Like for like? |
 |---|---|---|---|
-| `AmountNew` | 1.64 ns, 0 B, 0 allocs | 15.80 ns, 16 B, 1 alloc | yes; go-money allocates |
-| `AmountAdd` | 1.87 ns, 0 B, 0 allocs | 27.36 ns, 32 B, 2 allocs | yes |
-| `AmountCompare` | 1.86 ns, 0 B, 0 allocs | 1.76 ns, 0 B, 0 allocs | yes |
-| `AmountSplit3` | 10.93 ns, 48 B, 1 alloc | 39.47 ns, 72 B, 4 allocs | yes |
-| `AmountFormat` | 8.83 ns, 0 B, 0 allocs | 93.62 ns, 56 B, 5 allocs | **no**: go-money's `Display` adds the symbol and grouping |
-| `AmountParse` | 6.06 ns, 0 B, 0 allocs | 23.92 ns, 16 B, 1 alloc | **no**: go-money has no text parser, and `NewFromFloat` goes through a float |
-| `AmountJSONRoundTrip` | 940.1 ns, 1,369 B, 18 allocs | 1,649 ns, 1,017 B, 25 allocs | shape differs (`amountMinor`/`amount`, read as `int64`/through `float64`) |
+| `AmountNew` | 1.64 ns, 0 B, 0 allocs | 16.13 ns, 16 B, 1 alloc | yes; go-money allocates |
+| `AmountAdd` | 2.03 ns, 0 B, 0 allocs | 26.72 ns, 32 B, 2 allocs | yes |
+| `AmountSub` | 1.94 ns, 0 B, 0 allocs | 26.82 ns, 32 B, 2 allocs | yes (`Subtract`) |
+| `AmountCompare` | 1.86 ns, 0 B, 0 allocs | 1.65 ns, 0 B, 0 allocs | yes |
+| `AmountSplit3` | 10.60 ns, 48 B, 1 alloc | 39.89 ns, 72 B, 4 allocs | yes |
+| `AmountFormat` | 8.92 ns, 0 B, 0 allocs | 91.40 ns, 56 B, 5 allocs | **no**: go-money's `Display` adds the symbol and grouping |
+| `AmountParse` | 6.01 ns, 0 B, 0 allocs | 23.80 ns, 16 B, 1 alloc | **no**: go-money has no text parser, and `NewFromFloat` goes through a float |
+| `AmountJSONRoundTrip` | 496.2 ns, 376 B, 8 allocs | 938.0 ns, 1,017 B, 25 allocs | shape differs (`amountMinor`/`amount`, read as `int64`/through `float64`) |
 
-  Compared to go-money: `AmountNew` 9.7 times faster, `AmountAdd` 14.6 times, `AmountSplit3` 3.6 times.
-  `AmountCompare` is the one place go-money is not slower: 1.76 against 1.86 ns, a difference of 0.10 ns
-  between two runs of a few instructions each, inside the noise of this machine. `AmountJSONRoundTrip`
-  allocates fewer times but 352 B more. `UnmarshalJSON` runs `json.Valid` and a second decoder
-  (`NewDecoder`) for the exact `int64` and the unknown-member check, which go-money's float path does not
-  do; that is the likely source of the bytes, and no profile was taken to confirm it. Nothing is built
-  to cut it: the round trip is a finding, and an API's body is not in a hot path.
+  Compared to go-money: `AmountNew` 9.9 times faster, `AmountAdd` 13.2 times, `AmountSub` 13.8 times,
+  `AmountSplit3` 3.8 times, `AmountJSONRoundTrip` 1.9 times (with 8 allocations against 25).
+  - **`AmountCompare`** is the one row where go-money is faster: 1.65 against 1.86 ns, so pkgs is 0.20 ns
+    slower (0.10 ns in the first run). The ranges do not touch (1.653 to 1.658 against 1.855 to 1.866),
+    so it is not noise. pkgs's `Compare` also checks that neither operand is the zero Amount, which
+    go-money's does not. Both are under the 2 ns target.
+  - **`AmountJSONRoundTrip`** is `json.Marshal` and `json.Unmarshal` of a struct with one field. The
+    fast path took pkgs from 940 ns, 1,369 B and 18 allocations (first run) to 496 ns, 376 B and 8. What
+    remains is `encoding/json`'s own work around the two methods (its own scan of the body and its
+    buffers); it was not profiled. Called directly, `UnmarshalJSON` of a canonical body costs about
+    21 ns and no allocation (`f4964a3`).
+  - **go-money's round trip** was 938 ns here with a spread of 4.1%. The first run's 1,649 ns was load: its
+    best of five was 993 ns and its worst 2,281 ns. So the speedup shown above (1.9 times) is the
+    fast path's alone: in the first run, pkgs's 940 ns and go-money's best 993 ns were a tie.
 
-- **Memory** (median of three runs of `TestAmountMemory`; the three runs differ by under 0.1%, and by
-  1 to 7 objects for go-money):
+- **Memory** (median of three runs of `TestAmountMemory`; unchanged by the fast path, and the same as the
+  first run's):
   - `memory go.g3deon.com/pkgs/currency amount_size 16 bytes`
-  - `memory go.g3deon.com/pkgs/currency amounts_1e6 heap 16007168 objects 1`
+  - `memory go.g3deon.com/pkgs/currency amounts_1e6 heap 16007184 objects 2` (the three runs: 1, 2 and 8
+    objects, the runtime's own)
   - `memory gomoney amount_size 16 bytes` (the `Money` behind the pointer; the slice also holds an
     8-byte pointer to each)
   - `memory gomoney amounts_1e6 heap 24024864 objects 1000025`
 
-  A million amounts cost 16.0 MB and one object in a `[]currency.Amount`, against 24.0 MB and a million
-  objects in a `[]*money.Money`: 1.5 times the heap, and a million things for the collector to trace.
+  A million amounts cost 16.0 MB and a few objects in a `[]currency.Amount`, against 24.0 MB and a
+  million objects in a `[]*money.Money`: 1.5 times the heap, and a million things for the collector to
+  trace.
 - **Targets** (findings, not gates):
-  - `Add` at most about 2 ns: **met**, 1.87 ns. `Compare`: **met**, 1.86 ns. `Sub` has no benchmark of its
-    own: it is `Add` with one more branch, and the plan names only `Add`'s.
-  - `ParseAmount` of `"1500.25"` at most about 20 ns: **met**, 6.06 ns. `AppendMajor` of the same
-    amount: **met**, 8.83 ns.
+  - `Add` at most about 2 ns: **met**, 2.03 ns (1.91 to 2.09 over five runs; the first run's median was
+    1.87). It is on the line, and "about" is what the target says.
+  - `Sub` at most about 2 ns: **met**, 1.94 ns (1.91 to 2.05). `Sub` has `Add`'s exact shape (the same
+    pair check, one checked operation, one new `Amount`), so the two should and do agree; the 0.09 ns
+    between them is inside the spread of either.
+  - `Compare` at most about 2 ns: **met**, 1.86 ns.
+  - `ParseAmount` of `"1500.25"` at most about 20 ns: **met**, 6.01 ns. `AppendMajor` of the same
+    amount: **met**, 8.92 ns.
 - **The lookups of `pkgs`, after Task 3's lowercase change** (finding, not a rule; the same run, medians
   of five):
 
 | Benchmark | Median ns/op | Range | Allocs/op | Compact table before the mask (Results above, new layout) |
 |---|---|---|---|---|
-| `NumericHit` | 3.25 | 2.93 to 3.52 | 0 | about 2.95 |
-| `AlphaHit` | 2.62 | 2.54 to 2.88 | 0 | about 2.43 |
-| `NumericMiss` | 78.44 | 78.31 to 80.69 | 4 (240 B) | not recorded here |
-| `AlphaMiss` | 39.62 | 39.04 to 39.70 | 2 (112 B) | not recorded here |
+| `NumericHit` | 2.92 | 2.92 to 2.98 | 0 | about 2.95 |
+| `AlphaHit` | 2.48 | 2.47 to 2.48 | 0 | about 2.43 |
+| `NumericMiss` | 77.41 | 77.17 to 77.88 | 4 (240 B) | not recorded there |
+| `AlphaMiss` | 39.09 | 38.85 to 39.18 | 2 (112 B) | not recorded there |
 
-  `AlphaHit` carries the one added byte mask and costs about 0.2 ns more than the earlier run (2.62 against
-  2.43 ns); `NumericHit` goes through `FromNumeric`, which the mask does not touch, so its 0.3 ns is not the
-  code's; this run's five values spread 2.93 to 3.52 (the ten new-layout runs of the first table spread
-  2.94 to 3.03), which points to the load. The two misses
-  build a fault, which is why they allocate; neither is in a hot path, and neither was compared with
-  go-money's before. These are two runs on different loads, not a pair, so they show that nothing moved
-  by a nanosecond, not by how much.
+  The mask costs about 0.05 ns on `AlphaHit` (2.48 against 2.43), and `NumericHit`, which does not read
+  `Parse`, is where it was. These are two runs in two sessions, not a pair, so they show that nothing
+  moved by more than a tenth of a nanosecond, not the size of the smaller move. The two misses build a
+  fault, which is why they allocate; neither is in a hot path.
+- **The first run** (`c167839`, before `f4964a3`, without `AmountSub`) is superseded, and several of its
+  statements were wrong. Its load was 4.01 before and 3.30 after, and its busiest processes were not the
+  same before and after: before, Discord's renderer 34.9%, `coreaudiod` 13.6%, `claude` 11.9%, Discord's
+  helper 11.3%, WindowServer 8.9% and `t3` 8.2%; after, Discord's renderer 30.7%, `coreaudiod` 11.8%,
+  Discord's helper 9.8%, WindowServer 6.7%, `eligibilityd` 5.3% and `cliproxyapi` 4.2%. It gave
+  `Compare` as noise (it is 0.10 to 0.20 ns), it gave go-money's JSON median (1,649 ns) as if it were
+  measured, and its lookups (`NumericHit` 3.25, `AlphaHit` 2.62) were higher than these, most likely from its
+  higher load. It also said every other row varied by under 5%, which go-money's `AmountCompare` (5.8%) did not.
 
 ## Files (round 2)
 
