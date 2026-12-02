@@ -1,0 +1,155 @@
+package permissions_test
+
+import (
+	"encoding/json"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"go.g3deon.com/pkgs/permissions"
+)
+
+func TestVectors_Catalog(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "catalog") {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			got, err := permissions.ParseCatalog(v.document(t))
+			if !v.Valid {
+				wantFault(t, err, codeNamed(t, v.Error), v.Reason, v.wantPairs())
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseCatalog error = %v", err)
+			}
+			if got.Service() == "" || len(got.Permissions()) == 0 {
+				t.Errorf("catalog = %q with %d permissions, want a service and permissions", got.Service(), len(got.Permissions()))
+			}
+		})
+	}
+}
+
+func TestVectors_Check(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "check") {
+		c, err := permissions.ParseCatalog(v.Catalog)
+		if err != nil {
+			t.Fatalf("vector %d: ParseCatalog error = %v", i, err)
+		}
+		if len(v.Cases) == 0 {
+			t.Fatalf("vector %d has no cases", i)
+		}
+		for j, tc := range v.Cases {
+			t.Run(strconv.Itoa(i)+"_"+strconv.Itoa(j), func(t *testing.T) {
+				t.Parallel()
+				set := setOfVector(t, append(append([]byte("["), tc.Grant...), ']'))
+				grants := set.Grants()
+				if len(grants) != 1 {
+					t.Fatalf("grant vector gave %d grants", len(grants))
+				}
+				err := c.Check(grants[0])
+				if tc.Valid {
+					if err != nil {
+						t.Errorf("Check(%s) error = %v", tc.Grant, err)
+					}
+					return
+				}
+				wantFault(t, err, codeNamed(t, tc.Error), tc.Reason, nil)
+			})
+		}
+	}
+}
+
+func TestVectors_CheckSet(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "check_set") {
+		c, err := permissions.ParseCatalog(v.Catalog)
+		if err != nil {
+			t.Fatalf("vector %d: ParseCatalog error = %v", i, err)
+		}
+		if len(v.Cases) == 0 {
+			t.Fatalf("vector %d has no cases", i)
+		}
+		for j, tc := range v.Cases {
+			t.Run(strconv.Itoa(i)+"_"+strconv.Itoa(j), func(t *testing.T) {
+				t.Parallel()
+				err := c.CheckSet(setOfVector(t, tc.Granted))
+				if tc.Valid {
+					if err != nil {
+						t.Errorf("CheckSet(%s) error = %v", tc.Granted, err)
+					}
+					return
+				}
+				wantFault(t, err, codeNamed(t, tc.Error), tc.Reason, map[string]string{"permission": tc.Permission})
+			})
+		}
+	}
+}
+
+func TestVectors_CapsCatalog(t *testing.T) {
+	t.Parallel()
+	ran := 0
+	for i, v := range vectorGroup(t, "caps") {
+		if v.Kind != "catalog_permissions" {
+			continue
+		}
+		ran++
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			var b strings.Builder
+			b.WriteString(`{"service":"atta","permissions":[`)
+			for n := 0; n < v.Count; n++ {
+				if n > 0 {
+					b.WriteByte(',')
+				}
+				b.WriteString(`{"name":"d.p` + strconv.Itoa(n) + `","description":"x"}`)
+			}
+			b.WriteString(`]}`)
+			_, err := permissions.ParseCatalog([]byte(b.String()))
+			if v.Valid {
+				if err != nil {
+					t.Fatalf("ParseCatalog error = %v", err)
+				}
+				return
+			}
+			wantFault(t, err, codeNamed(t, v.Error), v.Reason, v.wantPairs())
+		})
+	}
+	if ran == 0 {
+		t.Fatal("no catalog_permissions vector ran")
+	}
+}
+
+// TestVectors_EveryGroupHasARunner fails when vectors.json gains a group this suite does not run, so
+// a new group cannot be silently skipped.
+func TestVectors_EveryGroupHasARunner(t *testing.T) {
+	t.Parallel()
+	covered := map[string]bool{
+		"version": true, "notes": true,
+		"permission": true, "grant": true, "set": true, "requirement": true, "allows": true,
+		"resources": true, "catalog": true, "check": true, "check_set": true, "caps": true,
+	}
+	var missing []string
+	for name := range loadVectors(t) {
+		if !covered[name] {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Errorf("vectors.json groups with no runner: %v", missing)
+	}
+	// Every kind of caps vector has a generator.
+	kinds := map[string]bool{"grants": true, "resources": true, "merged_resources": true, "bytes": true, "catalog_permissions": true}
+	var caps []vector
+	var raw json.RawMessage = loadVectors(t)["caps"]
+	if err := json.Unmarshal(raw, &caps); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range caps {
+		if !kinds[v.Kind] {
+			t.Errorf("caps kind %q has no generator", v.Kind)
+		}
+	}
+}

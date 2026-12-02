@@ -1,0 +1,321 @@
+package permissions
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"go.g3deon.com/pkgs/fault"
+)
+
+// Definition is one permission a service declares: a local name (domain.action, the service is the
+// catalog's), what it is for, and the scopes a grant of it may carry. Without scopes the permission
+// has the shape with no scope; with scopes, a grant must name one of them. The scope all is declared
+// like any other, and means every resource of the permission (see Allows).
+//
+// Every scope of one permission selects the same kind of resource, the one its domain names
+// (agents.edit.all and agents.edit.selected both act on agents). A different kind of resource is a
+// different permission (teams.edit.selected), never a scope. A catalog cannot check this, so it is
+// the author's rule, and Allows relies on it when scope all covers every scope.
+type Definition struct {
+	Name        string
+	Description string
+	Scopes      []string
+}
+
+// Catalog is what one service says it understands: the permissions Com may assign. It is immutable
+// and its zero value declares nothing.
+type Catalog struct {
+	service     string
+	definitions []Definition
+	// index maps a name to its place in definitions.
+	index map[string]int
+}
+
+// NewCatalog checks the service and the definitions, in this order, and the first failure decides.
+// The fault is ErrInvalidCatalog with the pairs field (service, permissions, name, description or
+// scopes), index (the permission's, when there is one), reason, and name once the name is valid:
+//
+//   - the service is a lone segment: Empty segment, Invalid character, Segment too long, Segment must
+//     start with a letter, then Reserved word for all;
+//   - no definitions: No permissions; over MaxCatalogPermissions: Too many permissions;
+//   - then each definition from the left: its name, its description, its scopes left to right.
+//   - a name is domain.action: Empty, Too long (over 63 bytes), Invalid character (outside a-z 0-9 _
+//     .), Not domain.action (not exactly two pieces), each segment's own reason, Reserved word (all as
+//     the domain or the action), Repeated name (the later occurrence's index);
+//   - a description is 1 to 256 bytes with no control character (U+0000-U+001F, U+007F): Empty, Too
+//     long, Control character;
+//   - a scope is a lone segment, as the service is (all is allowed), and a repeat is Repeated scope.
+//
+// Absent and empty Scopes are the same. The catalog keeps its own copies of what it was given.
+func NewCatalog(service string, definitions ...Definition) (Catalog, error) {
+	if reason := checkSegment(service); reason != "" {
+		return Catalog{}, catalogFault("service", -1, reason, "")
+	}
+	if isReserved(service) {
+		return Catalog{}, catalogFault("service", -1, reasonReserved, "")
+	}
+	switch {
+	case len(definitions) == 0:
+		return Catalog{}, catalogFault("permissions", -1, reasonNoPermissions, "")
+	case len(definitions) > MaxCatalogPermissions:
+		return Catalog{}, catalogFault("permissions", -1, reasonTooManyPermissions, "")
+	}
+
+	owned := make([]Definition, len(definitions))
+	index := make(map[string]int, len(definitions))
+	for i, d := range definitions {
+		if reason := checkName(d.Name); reason != "" {
+			return Catalog{}, catalogFault("name", i, reason, "")
+		}
+		if _, repeated := index[d.Name]; repeated {
+			return Catalog{}, catalogFault("name", i, reasonRepeatedName, d.Name)
+		}
+		if reason := checkDescription(d.Description); reason != "" {
+			return Catalog{}, catalogFault("description", i, reason, d.Name)
+		}
+		seen := make(map[string]struct{}, len(d.Scopes))
+		for _, scope := range d.Scopes {
+			reason := checkSegment(scope)
+			if _, repeated := seen[scope]; reason == "" && repeated {
+				reason = reasonRepeatedScope
+			}
+			if reason != "" {
+				return Catalog{}, catalogFault("scopes", i, reason, d.Name)
+			}
+			seen[scope] = struct{}{}
+		}
+		index[d.Name] = i
+		owned[i] = Definition{Name: d.Name, Description: d.Description}
+		if len(d.Scopes) > 0 {
+			owned[i].Scopes = slices.Clone(d.Scopes)
+		}
+	}
+	return Catalog{service: service, definitions: owned, index: index}, nil
+}
+
+// ParseCatalog reads a catalog from JSON:
+//
+//	{"service": "atta", "permissions": [
+//	  {"name": "jobs.retry", "description": "Retry a failed job"},
+//	  {"name": "agents.edit", "description": "Edit an agent", "scopes": ["all", "selected"]}
+//	]}
+//
+// It reads like ParseSet: more than MaxDocumentBytes is Too large; then the structure of the whole
+// document, all as Malformed JSON with no field (the same strictness as sets: a key other than
+// service and permissions, or name, description and scopes, a repeated key, a missing service,
+// permissions, name or description, a wrong type, null, a lone surrogate, trailing data); and then
+// NewCatalog's rules, in its order.
+func ParseCatalog(data []byte) (Catalog, error) {
+	if len(data) > MaxDocumentBytes {
+		return Catalog{}, catalogFault("", -1, reasonTooLarge, "")
+	}
+	if !utf8.Valid(data) {
+		return Catalog{}, catalogFault("", -1, reasonMalformedJSON, "")
+	}
+	service, definitions, ok := scanCatalog(data)
+	if !ok {
+		return Catalog{}, catalogFault("", -1, reasonMalformedJSON, "")
+	}
+	return NewCatalog(service, definitions...)
+}
+
+// Service is the service the catalog declares permissions for.
+func (c Catalog) Service() string { return c.service }
+
+// Permissions returns the definitions in the order they were declared, as copies the caller may
+// change.
+func (c Catalog) Permissions() []Definition {
+	if len(c.definitions) == 0 {
+		return nil
+	}
+	out := make([]Definition, len(c.definitions))
+	for i, d := range c.definitions {
+		out[i] = d
+		out[i].Scopes = slices.Clone(d.Scopes)
+	}
+	return out
+}
+
+// Check says whether Com may assign the grant, or why not, as ErrNotInCatalog with the pairs
+// permission and reason. The first rule broken decides: Other service, Unknown permission (the name
+// is not declared), Scope not allowed (a scope on a permission declared without scopes), Scope
+// required (no scope on one declared with scopes), Scope not admitted (a scope the definition does not
+// list). A zero Grant is ErrInvalidGrant, Zero grant.
+//
+// The check is by permission and scope only: the resources of a limited grant are Com's own data and
+// are not looked up here.
+func (c Catalog) Check(g Grant) error {
+	p := g.permission
+	if p.text == "" {
+		return fault.New(ErrInvalidGrant, "reason", reasonZeroGrant)
+	}
+	refuse := func(reason string) error {
+		return fault.New(ErrNotInCatalog, "permission", p.text, "reason", reason)
+	}
+	if p.Service() != c.service {
+		return refuse(reasonOtherService)
+	}
+	i, ok := c.index[p.Name()]
+	if !ok {
+		return refuse(reasonUnknownPermission)
+	}
+	scopes, scope := c.definitions[i].Scopes, p.Scope()
+	switch {
+	case len(scopes) == 0 && scope != "":
+		return refuse(reasonScopeNotAllowed)
+	case len(scopes) > 0 && scope == "":
+		return refuse(reasonScopeRequired)
+	case scope != "" && !slices.Contains(scopes, scope):
+		return refuse(reasonScopeNotAdmitted)
+	}
+	return nil
+}
+
+// CheckSet checks the grants of the catalog's own service, in canonical order, and returns the first
+// failure as Check gives it (its pair permission names the grant). Grants of other services are not
+// its business.
+//
+// Host calls it when it loads a set, not only Com when it assigns one: scope all is the one grant that
+// reaches past its own text (it covers every limited scope of its permission, declared or not), so a
+// token minted before a catalog dropped all would otherwise keep every resource.
+func (c Catalog) CheckSet(s Set) error {
+	prefix := c.service + ":"
+	for _, text := range slices.Sorted(maps.Keys(s.grants)) {
+		if c.service == "" || !strings.HasPrefix(text, prefix) {
+			continue
+		}
+		p, _ := parsePermission(text)
+		if err := c.Check(Grant{permission: p, resources: s.grants[text]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkName is the rule of a definition's name, domain.action.
+func checkName(name string) string {
+	if name == "" {
+		return reasonEmpty
+	}
+	if len(name) > maxNameBytes {
+		return reasonTooLong
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.') {
+			return reasonInvalidCharacter
+		}
+	}
+	domain, action, ok := strings.Cut(name, ".")
+	if !ok || strings.Contains(action, ".") {
+		return reasonNotDomainAction
+	}
+	for _, segment := range [...]string{domain, action} {
+		if reason := checkSegment(segment); reason != "" {
+			return reason
+		}
+	}
+	if isReserved(domain) || isReserved(action) {
+		return reasonReserved
+	}
+	return ""
+}
+
+// checkDescription is 1 to 256 bytes with no control character. Every byte of a multi-byte rune is
+// 0x80 or more, so scanning bytes finds exactly U+0000-U+001F and U+007F.
+func checkDescription(d string) string {
+	if d == "" {
+		return reasonEmpty
+	}
+	if len(d) > MaxDescriptionBytes {
+		return reasonTooLong
+	}
+	for i := 0; i < len(d); i++ {
+		if c := d[i]; c < 0x20 || c == 0x7f {
+			return reasonControlCharacter
+		}
+	}
+	return ""
+}
+
+// catalogFault builds the fault of a refused catalog. field "" and index -1 are left out, as is name
+// "": a structural problem has no field, and a name is given only once it is valid.
+func catalogFault(field string, index int, reason, name string) error {
+	args := make([]any, 0, 8)
+	if field != "" {
+		args = append(args, "field", field)
+	}
+	if index >= 0 {
+		args = append(args, "index", index)
+	}
+	args = append(args, "reason", reason)
+	if name != "" {
+		args = append(args, "name", name)
+	}
+	return fault.New(ErrInvalidCatalog, args...)
+}
+
+// scanCatalog reads the structure of a catalog document, as scanSet does for a set.
+func scanCatalog(data []byte) (service string, definitions []Definition, ok bool) {
+	s := &scanner{data: data}
+	var seenService, seenPermissions bool
+	ok = s.object(func(key string) bool {
+		switch key {
+		case "service":
+			if seenService {
+				return false
+			}
+			seenService = true
+			var ok bool
+			service, ok = s.str()
+			return ok
+		case "permissions":
+			if seenPermissions {
+				return false
+			}
+			seenPermissions = true
+			return s.array(func() bool {
+				d, ok := s.definition()
+				definitions = append(definitions, d)
+				return ok
+			})
+		}
+		return false
+	})
+	return service, definitions, ok && seenService && seenPermissions && s.atEnd()
+}
+
+// definition reads one permission of a catalog: name and description are required, scopes is not.
+func (s *scanner) definition() (Definition, bool) {
+	var d Definition
+	var seenName, seenDescription, seenScopes bool
+	ok := s.object(func(key string) bool {
+		var ok bool
+		switch key {
+		case "name":
+			if seenName {
+				return false
+			}
+			seenName = true
+			d.Name, ok = s.str()
+		case "description":
+			if seenDescription {
+				return false
+			}
+			seenDescription = true
+			d.Description, ok = s.str()
+		case "scopes":
+			if seenScopes {
+				return false
+			}
+			seenScopes = true
+			d.Scopes, ok = s.strings()
+			if len(d.Scopes) == 0 {
+				d.Scopes = nil
+			}
+		}
+		return ok
+	})
+	return d, ok && seenName && seenDescription
+}
