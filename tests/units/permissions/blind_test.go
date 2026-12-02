@@ -1502,22 +1502,19 @@ func TestBlindCatalogCheck(t *testing.T) {
 	blindNoToken(t, err, blindToken)
 }
 
-// The zero Catalog: "Check refuses every grant as Other service (a zero Grant as Zero grant), and
-// CheckSet finds no grant of its own to check and returns nil."
+// The zero Catalog refuses everything. Edited after the blind round (2026-12-02): the design changed
+// so that a catalog whose load failed cannot silently pass every set; the original test pinned the
+// old documented behaviour (Other service, and CheckSet returning nil).
 func TestBlindZeroCatalog(t *testing.T) {
 	var c permissions.Catalog
 	if c.Service() != "" || len(c.Permissions()) != 0 {
 		t.Errorf("zero Catalog: %q %v", c.Service(), c.Permissions())
 	}
-	blindFault(t, c.Check(blindGrant(t, "atta:jobs.retry")), permissions.ErrNotInCatalog, "reason", "Other service", "permission", "atta:jobs.retry")
-	blindFault(t, c.Check(permissions.Grant{}), permissions.ErrInvalidGrant, "reason", "Zero grant")
+	blindFault(t, c.Check(blindGrant(t, "atta:jobs.retry")), permissions.ErrInvalidCatalog, "reason", "Zero catalog")
+	blindFault(t, c.Check(permissions.Grant{}), permissions.ErrInvalidCatalog, "reason", "Zero catalog")
 	s := blindSet(t, `["atta:jobs.retry","atta:a.b.all",{"permission":"z:a.b.c","resources":["1"]}]`)
-	if err := c.CheckSet(s); err != nil {
-		t.Errorf("CheckSet: %v", err)
-	}
-	if err := c.CheckSet(permissions.Set{}); err != nil {
-		t.Errorf("CheckSet of the zero Set: %v", err)
-	}
+	blindFault(t, c.CheckSet(s), permissions.ErrInvalidCatalog, "reason", "Zero catalog")
+	blindFault(t, c.CheckSet(permissions.Set{}), permissions.ErrInvalidCatalog, "reason", "Zero catalog")
 }
 
 // CheckSet "checks the grants of the catalog's own service, in canonical order, and returns the
