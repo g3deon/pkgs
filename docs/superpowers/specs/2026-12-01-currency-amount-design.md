@@ -1,0 +1,526 @@
+# currency, round 2: Amount, lowercase codes, compact tables
+
+Status: Proposed 2026-12-01, built on the defaults below, pending the founder's approval. It records
+the founder's rulings of 2026-12-01 on round 1's open items. Round 1 is
+`docs/superpowers/specs/2026-12-01-currency-design.md`, and this document changes it only where it
+says so. Plan: `docs/superpowers/plans/2026-12-01-currency-amount.md`.
+
+## The founder's rulings (2026-12-01)
+
+These settle round 1's "Open for the founder". Round 1's design now points here.
+
+1. **Amounts: an `Amount` type inside `currency`, now, before `v0.1.0` is tagged.** It holds minor
+   units as an `int64` plus a `Currency`. Its fault codes start at `90304`. (Round 1's item 1 is
+   settled as (b).)
+2. **Withdrawn codes:** in the table, marked `Withdrawn()`. This was the default; nothing changes.
+3. **Minor units of withdrawn codes:** none. This was the default; nothing changes.
+4. **`Parse` accepts lowercase.** `"usd"` reads as USD, and the text written is always uppercase.
+   The zero-allocation hit must stay. The founder left mixed case (`"Usd"`) to the design, which
+   accepts it: any three ASCII letters, folded to uppercase. See "Lowercase codes".
+5. **532 follows ISO (XCG).** This was the default; nothing changes.
+6. **Compact the tables to about 45 KB**, with no API change. The founder's sketch is a small
+   numeric index into a dense table of the 257 rows, "or the best layout you find for ~45 KB or
+   less". It is accepted only if the benchmark shows that a hit costs less than 1 ns more than
+   today's. If it fails that rule, today's layout stays and the reason is recorded. See "Compact
+   tables".
+
+## Open for the founder
+
+The build proceeds on each default. Changing one changes only what its item names.
+
+1. **JSON member names.** The brief proposed `{"minor":150025,"currency":"DOP"}`. Prima's code uses
+   another name. Its HTTP DTOs (`amountBody`, `moneyBody`, `moneyResponse` in quotes, policies,
+   payments, orders and integrations) and its event payloads (`broker_publisher.go`: `money{AmountMinor,
+   Currency}`) all write `amountMinor`. So does G3deon's architecture guide (`events.md`: "money as
+   `{"amountMinor": 150000, "currency": "USD"}`").
+   - (a) **`{"amountMinor":150025,"currency":"DOP"}`**: prima's clients and consumers need no change.
+   - (b) `{"minor":150025,"currency":"DOP"}`: shorter, but every prima contract and event changes.
+
+   **Default: (a).**
+2. **`amountMinor` above 2^53.** A JavaScript client reads a JSON number as a float64, so it is
+   exact only up to 2^53 − 1 = 9,007,199,254,740,991. That is 90,071,992,547,409.91 in a currency
+   with two digits and 900,719,925,474.0991 in one with four (CLF). Go reads and writes the whole
+   `int64` exactly.
+   - (a) **A JSON number, the whole `int64` range.** This is prima's contract today. An amount above
+     2^53 is out of any realistic range for these programs, and a JS client loses precision only
+     there. (go-money's own JSON is worse: it reads `amount` through a `float64` even in Go.)
+   - (b) A JSON string (`"amountMinor":"150025"`), as IDs travel (`http.md`: IDs leave as strings).
+     It is exact everywhere, but every client changes.
+   - (c) A number, with `Amount` refusing |minor| > 2^53 − 1 everywhere: in `NewAmount`, in
+     arithmetic, in JSON. This narrows the type below `int64`, unlike the brief's "overflow of
+     int64". A stored row written by another program above the limit would then fail to read.
+
+   **Default: (a).**
+3. **`IsZero`.** `encoding/json`'s `omitzero` calls a type's `IsZero() bool` when it has one, and
+   otherwise compares with the zero value. go-money's `IsZero` means "the amount is 0".
+   - (a) **No `IsZero` method.** `omitzero` then leaves out only the zero `Amount` (no currency), so
+     a DOP 0.00 tax is still written. "The amount is 0" is `a.Sign() == 0`. A go-money `IsZero` call
+     ported as it is fails to compile, so its meaning cannot change silently.
+   - (b) `IsZero` means `minor == 0`, as in go-money. Then `omitzero` drops a DOP 0.00 field from
+     every response.
+   - (c) `IsZero` means "no currency", as in `time.Time`. A ported go-money call then compiles with
+     the other meaning.
+
+   **Default: (a).** A test pins it (plan, Task 5).
+4. **Table layout.** Sizes are the arrays' bytes, as `go tool nm -size` reports them; names and
+   codes are string data in every layout.
+
+   | Layout | Arrays | Bytes |
+   |---|---|---|
+   | Today | `infos [1000]info` + `byAlpha [17576]uint16` | 40,000 + 35,152 = **75,152** |
+   | (a) **Built:** dense rows, two-level alphabetic index | `byNumeric [1000]uint16` + `infos [258]info` + `byPrefix [676]uint8` + `byAlpha [194][26]uint16` | 2,000 + 10,320 + 676 + 10,088 = **23,084** |
+   | (b) The founder's sketch: dense rows, flat alphabetic index | `byNumeric [1000]uint16` + `infos [258]info` + `byAlpha [17576]uint16` | 2,000 + 10,320 + 35,152 = **47,472** |
+   | (c) (a) with 6-byte rows, names and codes in one string each | `byNumeric` + `[258]` rows of 6 bytes + `byPrefix` + `byAlpha` | 2,000 + 1,548 + 676 + 10,088 = **14,312** |
+
+   - (b) is 46.4 KiB, above "about 45 KB" (the founder's estimate). `byAlpha` alone is 74% of it, so
+     getting below 45 KB means compacting `byAlpha` too. (a) does that. Today's codes use 193
+     distinct first two letters, so the second level needs 193 blocks of 26 entries plus an empty
+     block 0, and `Parse` makes one more dependent load.
+   - (c) saves another 8.8 KB. `Code` and `Name` would then slice a string, and the generator would
+     write offsets. Not built: 8.8 KB is not worth that code.
+
+   **Default: (a)**, if it passes the rule. If only `AlphaHit` fails the rule, the build falls back
+   to (b). If `NumericHit` fails, it keeps today's layout. Either way the result is recorded (see
+   "Compact tables").
+5. **Which operations.** Built: `Add`, `Sub`, `Compare`, `Sign`, `SameCurrency` and `Split`. Prima
+   calls none of the others (grepped, below).
+   - (a) **These six.** `Neg`, `Abs`, `Mul` by an integer and `Allocate` by ratios can each be added
+     later without breaking anything. Prima's tax and premium arithmetic uses `big.Rat` with its own
+     rounding (`integrations/domain/amount.go`), which belongs to the domain.
+   - (b) Also `Neg`, `Abs` and `Mul(n int64)`, all checked for overflow.
+
+   **Default: (a).**
+
+## What prima does with amounts
+
+Evidence for the API, read-only (`/Users/eliasrosario/Dev/prima/deployables/api/internal`, grepped
+2026-12-01, `_test.go` files excluded). The brief's counts are on the left. The design keeps
+`Split`, which the brief asks for, but prima does not call it today.
+
+| go-money call | Brief | Found | Where |
+|---|---|---|---|
+| `Amount()` | 19 | 18 | DTOs, events, repositories, `list_quotes.go`'s sort |
+| `IsZero` | 15 | 0 on money | every `IsZero` found is on `time.Time` or a domain struct |
+| `Add` | 11 | 1 | `quotes/domain/quote.go:148`: premium + tax must equal total |
+| `Split` | 4 | 0 | |
+| `Compare` | 3 | 0 on money | `list_quotes.go` compares `Amount()` with `cmp.Compare` |
+| `SameCurrency` | 2 | 2 | `quote.go:234`, `quote_sql_repository.go:303` |
+| `Equals` | 1 | 1 | `quote.go:149` (and 3 integration tests) |
+| `Allocate`, `Multiply`, `Subtract`, `Display`, `AsMajorUnits`, `NewFromFloat` | — | 0 | |
+
+- **Storage:** two columns. One is `<name>_minor INTEGER` and the other is `currency INTEGER`, the
+  numeric code. Several amounts of one row share one currency column: a quote's `total_minor`,
+  `premium_minor` and `tax_minor` (the last two nullable) use one `currency`, and the repository
+  refuses mixed currencies (`quoteCurrency`).
+- **Clients send** `{amountMinor, currency}` with the alphabetic code (`AmountInput`, `amountBody`).
+  The domain refuses an unknown currency, a negative amount and, for a total, zero (`parseAmount`).
+- **Major-unit text** appears once: `integrations/domain/engine_case.go`'s `unitsText` writes
+  `125000050` with 2 digits as `1250000.50` for an insurer's engine. Reading an insurer's decimals
+  (`minorFromText`) rounds half away from zero through `big.Rat`. That is a domain rule, and it stays
+  there.
+
+## Lowercase codes
+
+`Parse` and `UnmarshalText` (and so JSON, and map keys) accept any three ASCII letters, in any case,
+and fold them to uppercase. `"usd"`, `"Usd"` and `"uSD"` read as USD. `Code`, `String`, `AppendText`
+and `MarshalText` always write uppercase.
+
+- **The check** is one mask and one range test per byte: `u := b &^ 0x20`, then `'A' <= u && u <= 'Z'`.
+  Clearing bit 5 maps exactly `A`–`Z` and `a`–`z` into `A`–`Z`. Every other byte lands outside that
+  range: `` ` `` becomes `@`, `{` becomes `[`, and digits and bytes above `0x7F` stay outside. The
+  index is computed from `u`. Nothing new is allocated, and the hit stays allocation-free.
+- **No Unicode folding.** `strings.ToUpper`, `strings.EqualFold` and `unicode` are never used:
+  `EqualFold` folds U+212A KELVIN SIGN (`"K"`, three bytes) to `k`, and U+017F LATIN SMALL
+  LETTER LONG S to `s`. Both are refused by the byte check above.
+- **The reason** `Not three uppercase letters` becomes `Not three letters`. `currency` is untagged
+  (`v0`), so nothing published changes. It is a change for any test that reads the text.
+- **A JSON map** with both `"usd"` and `"USD"` as keys holds one key: `encoding/json` stores the later
+  value, as it does for any repeated key. This is recorded, not refused.
+
+## Compact tables
+
+**The rule, written 2026-12-01 before any number of the new layout exists:**
+
+- **What is compared.** Today's layout is the tree at commit `449ed44`. The new one is the
+  candidate layout. Both are measured with `tests/bench/currency`'s `pkgs` candidate:
+  `NumericHit`, which looks the row up three times (`FromNumeric`, `MinorUnits`, `Code`), and
+  `AlphaHit`, which is `Parse` and `Numeric` and never reads a row.
+- **How.** One session on one machine. Ten pairs. Each pair runs
+  `go test -run '^$' -bench 'NumericHit|AlphaHit' -benchmem -count 1 ./pkgs/` once in a copy of
+  `449ed44` and once in the worktree. Odd pairs start with today's layout and even pairs with the
+  new one, so order does not favour either. The recorded medians of round 1 are not used: identical
+  code measured 2.75 to 3.50 ns, and once 24 ns, between sessions (round 1's Results). That spread
+  would decide a 1 ns rule by itself. This refines the brief's "today's numbers" to "today's code,
+  measured beside the new code".
+- **The statistic.** For each benchmark, the median over the ten pairs of (new − today) in `ns/op`.
+- **It passes** when both medians are below **1.00 ns**, and the new layout's `allocs/op` is 0 in
+  every run.
+- **Setting aside.** A pair is set aside only for a reason written down before its numbers are read.
+  Before each pair, `ps` shows another `go`, `just` or benchmark process, for example. A set-aside
+  pair is recorded anyway, and another pair replaces it, up to 15 pairs in all. With fewer than ten
+  kept pairs, the result is "not measured": stop and report.
+- **If it fails.** If `AlphaHit` fails and `NumericHit` passes, layout (b) is built (dense rows, flat
+  `byAlpha`, so `Parse` is today's code) and measured by the same rule. If `NumericHit` fails, the
+  dense rows themselves cost too much: today's layout stays, Task 1's commit is reverted, and the
+  numbers are recorded. In every case the outcome is written in "Results" below.
+
+The lowercase change also moves `AlphaHit`, so the compaction is measured before it (plan, Task 2,
+before Task 3).
+
+**Layout (a), as generated in `currency/table.go`:**
+
+```go
+// byNumeric holds the row of each numeric code; 0 is no currency.
+var byNumeric = [1000]uint16{8: 1, /* ALL */ ...}
+
+// infos holds one row per currency, sorted by numeric code; row 0 is empty.
+var infos = [258]info{
+	1: {code: "ALL", name: "Lek", minor: 2}, // 008
+	...
+}
+
+// byPrefix holds the block of each first two letters, at (a-'A')*26 + (b-'A'); 0 is no code.
+var byPrefix = [676]uint8{...}
+
+// byAlpha holds the numeric code of each code, at [block][c-'A']; block 0 is empty.
+var byAlpha = [194][26]uint16{...}
+```
+
+- **Lookups.**
+  - `Parse`: `byAlpha[byPrefix[i]][c]`. A prefix that no code uses reads block 0, which is all
+    zeros, so a miss needs no extra branch.
+  - `FromNumeric` and `Scan`: `byNumeric[n] != 0`.
+  - The accessors: `&infos[byNumeric[c]]` for `c < 1000`, and `&infos[0]` otherwise.
+- **The type `info` does not change.** `table.go` holds `info` rows, as it does today, so the
+  accessors and `currency.go` change only in `info()` and the two lookups.
+- **The generator** refuses a table with more than 255 prefixes, which `uint8` cannot index. Today
+  there are 193, and the most possible is 676. It also sizes `infos` and `byAlpha` from the data, so
+  a new code grows them.
+- **The `-previous` guard** reads code ↔ numeric code from the `<CODE> Currency = <n>` constants
+  instead of `infos`. Both layouts declare one constant for every row. So the first regeneration
+  can read today's flat `table.go`, and every later one the new file. A generated file has always
+  declared exactly the constants of its rows, so the guard's meaning does not change.
+- **The cgo candidate** in `tests/bench/currency` keeps the flat arrays. It is a bound for C, not a
+  copy of this package.
+
+## Amount
+
+### The API
+
+```go
+// Amount is a sum of money: a whole number of the currency's minor units (cents for DOP) and the
+// Currency. It is a 16-byte value. Two Amounts are equal with == when they hold the same minor units
+// in the same currency. The zero Amount has no currency: it is not valid, and every encoder and
+// every operation refuses it.
+type Amount struct {
+	minor int64
+	cur   Currency
+}
+
+// NewAmount is minor units of c. Any int64 is accepted, negative ones included: the sign is the
+// domain's rule. c must be valid (ErrInvalidValue otherwise), so an Amount is either valid or zero.
+// Withdrawn currencies and those without minor units are accepted, so every stored row reads.
+func NewAmount(minor int64, c Currency) (Amount, error)
+
+// ParseAmount reads major units as decimal text, such as "1500.25" for DOP: an optional "-", one
+// or more ASCII digits, then optionally "." and 1 to MinorUnits digits. There is no float, no
+// rounding, no exponent, no "+", no spaces and no grouping. ErrInvalidAmount otherwise, never
+// holding the text. A currency without minor units is refused ("No minor units").
+func ParseAmount(major string, c Currency) (Amount, error)
+
+func (a Amount) Minor() int64        // the minor units; 0 for the zero Amount
+func (a Amount) Currency() Currency  // the currency; Currency(0) for the zero Amount
+func (a Amount) Valid() bool         // a has a currency: it is not the zero Amount
+func (a Amount) Sign() int           // -1, 0 or +1 by minor units; 0 for the zero Amount
+func (a Amount) SameCurrency(b Amount) bool // both valid and in one currency
+
+// Add and Sub return a ± b. Different currencies: ErrCurrencyMismatch. A zero operand:
+// ErrInvalidValue. A result outside int64: ErrOverflow, never a wrapped value.
+func (a Amount) Add(b Amount) (Amount, error)
+func (a Amount) Sub(b Amount) (Amount, error)
+
+// Compare is -1, 0 or +1 as a is less than, equal to or greater than b. It fails as Add does.
+func (a Amount) Compare(b Amount) (int, error)
+
+// Split divides a into n parts that sum exactly to a. Each part is a/n truncated toward zero. The
+// remainder's |a mod n| minor units are added one each, with a's sign, to the first parts. So the
+// parts differ by at most one minor unit, and the first ones are the largest in absolute value:
+// DOP 1.00 in 3 is 0.34, 0.33, 0.33, and -1.00 is -0.34, -0.33, -0.33. The zero Amount splits into
+// n zero Amounts. It panics when n < 1: n is the caller's constant, never input (as ids.ParseList's
+// max).
+func (a Amount) Split(n int) []Amount
+
+// AppendMajor appends the major units as decimal text, with exactly MinorUnits digits after the
+// point ("1500.25", "-0.05", "1500" for JPY). It is false, and b is unchanged, when a is zero or its
+// currency has no minor units (XAU, a withdrawn code).
+func (a Amount) AppendMajor(b []byte) ([]byte, bool)
+
+// String is for logs: "1500.25 DOP", and "150025 minor units of BGN" when AppendMajor is false.
+// For the zero Amount it is "0 minor units of Currency(0)", which shows the bug.
+func (a Amount) String() string
+
+// JSON is {"amountMinor":150025,"currency":"DOP"}.
+func (a Amount) MarshalJSON() ([]byte, error)  // ErrInvalidValue for the zero Amount
+func (a *Amount) UnmarshalJSON(b []byte) error // see "JSON"; *a unchanged on failure
+```
+
+There is no `IsZero` (Open item 3), no `Equal` (`==` is exact), no `MarshalText` (a JSON object, not
+a string) and no `Scan` or `Value` (an Amount spans two columns: see "database/sql").
+
+### The zero Amount
+
+Fields are unexported, so the only invalid `Amount` is `Amount{}`. Every constructor, `NewAmount`,
+`ParseAmount` and `UnmarshalJSON`, refuses an invalid currency.
+
+| Call | With `Amount{}` |
+|---|---|
+| `Valid()` | `false` |
+| `Minor()`, `Sign()` | `0` |
+| `Currency()` | `Currency(0)` |
+| `SameCurrency(x)` | `false`, for every `x`, `Amount{}` included |
+| `Add`, `Sub`, `Compare` (either side zero) | `ErrInvalidValue`, `numericCode=0` |
+| `Split(n)` | `n` zero Amounts |
+| `AppendMajor(b)` | `b, false` |
+| `String()` | `"0 minor units of Currency(0)"` |
+| `MarshalJSON()` | `ErrInvalidValue`. With `omitzero`, the field is left out without calling it |
+| `a == currency.Amount{}` | `true`: this is how a program asks "absent?" |
+
+A zero operand is the program's bug (a required amount nobody set), so it is `90302`, `Internal`,
+the same code as encoding a zero `Currency`. It is never a client's `400`.
+
+### Currencies without minor units, and withdrawn ones
+
+`NewAmount`, arithmetic, `Split` and JSON accept them, because a stored BGN row must still read
+(ruling 3 gives BGN no minor units). Only the major-unit text forms need the digits: `ParseAmount`
+refuses (`No minor units`), and `AppendMajor` returns false. A use case that must refuse such
+currencies checks `c.Withdrawn()` or `c.MinorUnits()`.
+
+### Arithmetic
+
+- **Overflow is checked, never wrapped.** `Add`: `s := a + b`, then overflow when
+  `(s > a) != (b > 0)`. `Sub` is the same check on `a - b` with `b < 0`. That is one compare and one
+  branch, which the benchmark records. `math/bits` is not needed for `int64`.
+- **Mismatch before overflow:** the order of checks is zero operand, then currency, then range.
+- **Split** cannot overflow. With `n = 1` the one part is `a`. With `n ≥ 2` a part is `a/n` or one
+  minor unit further from zero, at most `|a|/2 + 1` in magnitude, which fits in `int64` (even for
+  `math.MinInt64`). It allocates its slice, and `n` parts cost `16·n` bytes. A caller splitting into a number taken from
+  input bounds it first, as `ids.ParseList` makes its caller do.
+- **No division, no rates, no rounding.** A rate needs a rounding rule, and that rule is the domain's
+  (prima's `roundHalfAway`).
+
+### Text
+
+- **Major text, written:** `AppendMajor` writes the sign, the integer part, `.`, and exactly
+  `MinorUnits` digits, with no grouping and no symbol. It uses a `uint64` magnitude so that
+  `math.MinInt64` formats correctly. For `d = 0` there is no point.
+- **Major text, read:** `ParseAmount` is strict.
+  - It accepts `-?[0-9]+(\.[0-9]{1,d})?`, where `d` is `MinorUnits`. Fewer digits than `d` are
+    padded: `"1500.2"` DOP is 150020 minor units and `"1500"` is 150000. Leading zeros are read.
+  - It refuses more digits than `d` (`Too many decimals`, with pair `minorUnits`): rounding is a
+    domain rule. It refuses `"1500."`, `".5"`, `"+1"`, `"1e3"`, `" 1"`, `"1,500"` and `"-"` (all
+    `Not a decimal number`), the empty string (`Empty`), anything outside `int64` (`Out of range`,
+    found while accumulating, so a long text stops early) and a currency without minor units
+    (`No minor units`).
+  - An invalid `c` is `ErrInvalidValue`: the currency is the program's to supply.
+- **Locale formatting is out of scope:** symbols, grouping and decimal commas are the frontend's
+  (round 1's non-goal). `String` is for logs. `AppendMajor` is for a machine that wants a decimal
+  (prima's `unitsText`).
+
+### JSON
+
+`{"amountMinor":150025,"currency":"DOP"}`: the integer as a JSON number (Open items 1 and 2), the
+currency as `Currency` writes it.
+
+- **`MarshalJSON`** appends `{"amountMinor":`, the integer, `,"currency":"`, the code and `"}`
+  into one new slice (exempt: it must return one). The zero Amount is `ErrInvalidValue`, which
+  `encoding/json` wraps and `errors.Is` finds. An optional amount is `omitzero` (or a pointer).
+- **`UnmarshalJSON`** decodes with an inner `json.Decoder` with `DisallowUnknownFields`, into
+  `struct{ AmountMinor *int64 \`json:"amountMinor"\`; Currency *Currency \`json:"currency"\` }`.
+  It sets `*a` only when both members are present and valid. Verified with Go 1.26.0 (probe,
+  2026-12-01):
+
+  | Input | Result |
+  |---|---|
+  | `{"amountMinor":150025,"currency":"DOP"}` (or `"dop"`) | DOP 1500.25 |
+  | `null` | `encoding/json` does call `UnmarshalJSON` for `null` (unlike `UnmarshalText`). By convention it is a no-op: `*a` is unchanged, a new struct's field stays zero, and the domain refuses it as missing |
+  | `{"amountMinor":1.0,…}`, `1e3`, `"150025"`, `9223372036854775808` | the inner `*json.UnmarshalTypeError`, returned as it is. `encoding/json` prefixes the outer path, so its `Field` is `premium.amountMinor`, and `httpserver` answers `400 90102` with `Fields{"premium.amountMinor": "Wrong type"}` |
+  | `[1]`, `"x"`, `1` (not an object) | the same type error, with `Field` `premium` |
+  | `{"amountMinor":5,"x":1}` | the inner `json: unknown field "x"` error, as it is. `httpserver` answers `Unknown field`, `field=x`, without the outer path |
+  | `{"currency":"DOP"}`, `{"amountMinor":null,"currency":"DOP"}` | `ErrInvalidAmount`, `reason=Missing amountMinor` |
+  | `{"amountMinor":5}` | `ErrInvalidAmount`, `reason=Missing currency` |
+  | `{}` | `ErrInvalidAmount`, `reason=Missing amountMinor` (checked first) |
+  | `{"amountMinor":5,"currency":"XYZ"}` | `90301` from `Currency`, unwrapped |
+  | `{"AMOUNTMINOR":5,"currency":"DOP"}` | accepted: `encoding/json` matches member names case-insensitively, as it does for every body `httpserver` decodes |
+
+  A fault passes through `httpserver/decode.go` as it is, so `90306` and `90301` reach the client
+  without naming the field, as round 1's `90301` already does for a `Currency` field. A request DTO
+  that wants a field-level message keeps `{amountMinor int64; currency string}` and builds the
+  Amount in the domain, as prima's `parseAmount` does. Response DTOs and event payloads take
+  `currency.Amount` directly, which replaces prima's five copies of `amountBody`.
+- **Allocation:** both JSON methods allocate, and both are exempt. A body decode allocates anyway.
+
+### database/sql
+
+An Amount is two columns, so it is neither a `Scanner` nor a `Valuer`. The package adds nothing for
+SQL. `Minor()`, `Currency()` (already a `Valuer` and `Scanner`) and `NewAmount` are enough, and no
+step allocates (`Currency.Value` boxes an `int64` above 255, which round 1 exempts).
+
+One amount, one currency column:
+
+```go
+// write: Currency.Value refuses Currency(0), so a zero Amount fails the insert (90302).
+values := qb.M{"total_minor": order.Total.Minor(), "currency": order.Total.Currency()}
+
+// read
+var (
+	minor int64
+	cur   currency.Currency
+)
+if err := row.Scan(&order.ID, &minor, &cur); err != nil {
+	return domain.Order{}, err // an unknown numeric code is 90303, Internal
+}
+if order.Total, err = currency.NewAmount(minor, cur); err != nil {
+	return domain.Order{}, err // cannot fail after a successful Scan
+}
+```
+
+Several amounts sharing one currency column, two of them nullable (prima's quote):
+
+```go
+// write: the domain has checked SameCurrency; a zero optional Amount writes NULL.
+values := qb.M{
+	"total_minor":   q.Total.Minor(),
+	"premium_minor": sql.Null[int64]{V: q.Premium.Minor(), Valid: q.Premium.Valid()},
+	"tax_minor":     sql.Null[int64]{V: q.Tax.Minor(), Valid: q.Tax.Valid()},
+	"currency":      q.Total.Currency(),
+}
+
+// read
+var (
+	total        int64
+	premium, tax sql.Null[int64]
+	cur          currency.Currency
+)
+err = row.Scan(&total, &premium, &tax, &cur)
+q.Total, err = currency.NewAmount(total, cur)
+q.Premium, err = optionalAmount(premium, cur)
+q.Tax, err = optionalAmount(tax, cur)
+
+// optionalAmount is the repository's own three lines: NULL is the zero Amount.
+func optionalAmount(minor sql.Null[int64], c currency.Currency) (currency.Amount, error) {
+	if !minor.Valid {
+		return currency.Amount{}, nil
+	}
+	return currency.NewAmount(minor.V, c)
+}
+```
+
+- **A bad row** fails in `Currency.Scan` with `90303` (`Internal`). The minor column is a plain
+  `int64`, which `database/sql` converts. `NewAmount` after a successful `Scan` cannot fail. Its
+  error exists for the zero `Currency`, and it would be `90302`, `Internal` too. A bad row is never
+  a client's `400`, which keeps round 1's split between `90301` and `90303`.
+- **Why no helper type** (such as `AmountColumns{Minor, Currency}` with `Scan` targets): the
+  shared-currency row does not fit a pair of columns, and the simple case is two `Scan` targets and
+  one call.
+
+### Faults (module 903, continued)
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `90304` | `ErrCurrencyMismatch` | `InvalidArgument` | The amounts are in different currencies | `currency`, `otherCurrency` (alphabetic codes from the table, never text given) |
+| `90305` | `ErrOverflow` | `InvalidArgument` | The amount is out of range | `operation`: `Add`, `Sub` |
+| `90306` | `ErrInvalidAmount` | `InvalidArgument` | Invalid amount | `reason`: `Empty`, `Not a decimal number`, `Too many decimals`, `Out of range`, `No minor units` (from `ParseAmount`); `Missing amountMinor`, `Missing currency` (from `UnmarshalJSON`); `minorUnits` (with `Too many decimals`); never the text given |
+
+`90302` (`ErrInvalidValue`) gains these sources: `NewAmount` and `ParseAmount` given an invalid
+`Currency`, `Add`, `Sub` and `Compare` with a zero operand, and `MarshalJSON` of the zero Amount.
+Its pair stays `numericCode`. `90301`'s `Not three uppercase letters` becomes `Not three letters`.
+
+- `90304`, `90305` and `90306` reach clients as they are. In both arithmetic faults the operands
+  usually come from a request: a premium in USD for a total in DOP, or minor units near 2^63. A use
+  case that combines stored amounts checks `SameCurrency` first, or wraps the fault in an
+  `Internal` code of its own.
+- `90302` and `90303` stay the program's (`Internal`, `12`).
+- `UnmarshalJSON`'s type errors and unknown members are `encoding/json`'s own errors. `httpserver`
+  answers them as `90102`.
+
+### Allocation and speed
+
+- **Allocation-free on success** (tested with `testing.AllocsPerRun`, under `-race`, in the
+  non-parallel allocation test): `NewAmount`, `Minor`, `Currency`, `Valid`, `Sign`,
+  `SameCurrency`, `Add`, `Sub`, `Compare`, `AppendMajor` into a buffer with room, and `ParseAmount`.
+- **Exempt:**
+  - `Split`: one allocation, its slice.
+  - `String`: a new string.
+  - `MarshalJSON`: one new slice.
+  - `UnmarshalJSON`: the inner decoder.
+  - Every failure, which builds a fault.
+- **Targets** (findings, not gates; a miss is reported, not failed):
+  - `Add`, `Sub` and `Compare` at most about 2 ns;
+  - `ParseAmount` and `AppendMajor` of `"1500.25"` at most about 20 ns.
+- **Size:** `unsafe.Sizeof(Amount{})` is 16 (probe), against go-money's `*Money`: an 8-byte pointer
+  to a 16-byte heap `Money` (an `int64` and a `*Currency`), so one allocation per amount.
+
+### The benchmark (findings, measured, not scored)
+
+Amounts are not chosen between libraries: the founder ruled that `Amount` lives in this package.
+The benchmark records the cost against go-money v1.0.15, which `tests/bench/currency` already
+requires. It adds benchmarks to `pkgs/` and `gomoney/` with the same names, so `tools/benchtable`
+lines them up. x/text and cgo have no amounts.
+
+| Benchmark | pkgs | go-money | Like for like? |
+|---|---|---|---|
+| `AmountNew` | `NewAmount(150025, DOP)` | `money.New(150025, money.DOP)` | yes; go-money allocates |
+| `AmountAdd` | `a.Add(b)` | `a.Add(b)` | yes |
+| `AmountCompare` | `a.Compare(b)` | `a.Compare(b)` | yes |
+| `AmountSplit3` | `a.Split(3)` | `a.Split(3)` | yes |
+| `AmountFormat` | `AppendMajor(buf[:0])` | `Display()` | **no**: `Display` adds the symbol and grouping |
+| `AmountParse` | `ParseAmount("1500.25", DOP)` | `NewFromFloat(1500.25, "DOP")` | **no**: go-money has no text parser, and this goes through a float |
+| `AmountJSONRoundTrip` | one `Amount` field | one `*money.Money` field | shape differs (`amount`/`currency`, read through `float64`) |
+
+`TestAmountMemory` in each candidate prints `unsafe.Sizeof` of one value, and the heap growth
+(`runtime.MemStats.HeapAlloc`, after `runtime.GC()`) of a slice of 1,000,000 amounts: `[]Amount`
+for pkgs, `[]*money.Money` made with `money.New` for go-money.
+
+## Results
+
+To be filled by the plan's Task 2 (the compact-table rule) and Task 6 (the Amount benchmark).
+
+## Files (round 2)
+
+```text
+currency/currency.go          Parse folds case; info() and the lookups read the new arrays
+currency/encoding.go          fromStored reads byNumeric
+currency/amount.go            Amount, NewAmount, Minor, Currency, Valid, Sign, SameCurrency, Add, Sub, Compare, Split
+currency/amount_text.go       ParseAmount, AppendMajor, String, MarshalJSON, UnmarshalJSON
+currency/faults.go            90304-90306
+currency/doc.go               Parse's case rule, the 903 table, Amount, the usage block
+currency/table.go             regenerated: byNumeric, infos, byPrefix, byAlpha
+tools/currencytable/          render.go (layout a), read.go (the guard reads constants), table.go (prefix limit)
+tests/units/tools/currencytable_test.go  reads the new layout; old-layout previous; prefix limit
+tests/units/currency/         amount_test.go, amount_text_test.go, and changes to currency_test.go, encoding_test.go,
+                              blind_test.go (lowercase only), allocs_test.go, fuzz_test.go, example_test.go
+tests/bench/currency/         pkgs/ and gomoney/: the Amount benchmarks and TestAmountMemory
+docs/superpowers/handoff/currency.md  updated for round 2
+```
+
+## Calls made by the lead engineer
+
+- **Unexported fields and a validating constructor**, so the only invalid Amount is the zero one.
+  Every method then needs one check (`cur != 0`), not a table lookup.
+- **`NewAmount` returns an error** rather than panicking or accepting anything. A `Currency` from
+  `Parse`, `Scan` or a constant is always valid, so in practice the error is the zero `Currency`.
+- **Any `int64`, any sign.** Prima refuses negatives in `parseAmount`, but that is its domain's rule.
+  A refund or an adjustment is negative.
+- **`==` for equality.** `Amount` is comparable, so a separate `Equal` would only repeat it. Different
+  currencies are simply not equal, with no error. `Compare` fails on a mismatch, because "less than"
+  across currencies has no answer.
+- **The mismatch and the overflow are `InvalidArgument`.** See "Faults" for why, and for how a use
+  case that combines stored amounts makes them `Internal`.
+- **`Split` panics on `n < 1`** and returns no error: the zero Amount splits into zero Amounts, and
+  nothing else can fail.
+- **`AppendMajor` returns a bool**, like `MinorUnits`. "This currency has no minor units" is not a
+  fault: on the server it is the program's choice of form, not anyone's mistake.
+- **`String` puts the number first** (`"1500.25 DOP"`). It is for logs, as SI units are written.
+- **No SQL helper type.** The shared-currency row shows why.
+- **Lowercase is folded with a byte mask**, never `unicode`, so `Parse` stays a load and a few
+  compares, and the Kelvin sign cannot read as `K`.
