@@ -34,7 +34,7 @@ func Example_minio() {
 		Endpoint:        u.Scheme + "://" + u.Host,
 		Bucket:          "uploads",
 		AccessKeyID:     u.User.Username(),
-		SecretAccessKey: s3.Secret(secret),
+		SecretAccessKey: s3.NewSecret(secret),
 		PathStyle:       true,
 	}, slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err != nil {

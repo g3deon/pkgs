@@ -34,7 +34,8 @@ const (
 // by hand or set to 0 explicitly in the environment or the YAML file: Open cannot tell the two apart.
 //
 // SecretAccessKey is read from the environment or sealed in the stage file; the access key ID is not
-// a secret to config, but it never reaches an error or a log either.
+// a secret to config, and it prints with the Config, but it never reaches an error or the store's
+// logs.
 type Config struct {
 	// Endpoint is the server's URL, "http://127.0.0.1:9000" or Cloudflare R2's
 	// "https://<account>.r2.cloudflarestorage.com"; empty means AWS S3 for Region. It may hold a scheme,
@@ -91,7 +92,7 @@ func (c Config) validated() (Config, error) {
 		return Config{}, invalid("AccessKeyID", "Too long")
 	case !printableASCII(c.AccessKeyID):
 		return Config{}, invalid("AccessKeyID", "Not printable ASCII")
-	case c.SecretAccessKey == "":
+	case c.SecretAccessKey.Reveal() == "":
 		return Config{}, invalid("SecretAccessKey", "Empty")
 	case c.PartSizeMiB < minPartSizeMiB:
 		return Config{}, invalid("PartSizeMiB", "below the minimum")

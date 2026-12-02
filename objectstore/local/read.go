@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"sync/atomic"
 	"syscall"
 
 	"go.g3deon.com/pkgs/fault"
@@ -166,6 +167,8 @@ type reader struct {
 	ctx context.Context
 	key string
 	f   *os.File
+	// closed makes a second Close nil, as in every driver: os.File.Close fails the second time.
+	closed atomic.Bool
 }
 
 func (r *reader) Read(p []byte) (int, error) {
@@ -180,6 +183,9 @@ func (r *reader) Read(p []byte) (int, error) {
 }
 
 func (r *reader) Close() error {
+	if r.closed.Swap(true) {
+		return nil
+	}
 	if err := r.f.Close(); err != nil {
 		return storageFault(err, "Read", "key", r.key)
 	}

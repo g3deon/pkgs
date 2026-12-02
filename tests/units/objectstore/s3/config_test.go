@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -56,8 +57,8 @@ func TestConfig_Tags(t *testing.T) {
 			}
 		})
 	}
-	if got := reflect.TypeFor[s3.Secret]().Kind(); got != reflect.String {
-		t.Errorf("Secret kind = %v, want string", got)
+	if got := reflect.TypeFor[s3.Secret]().Kind(); got != reflect.Struct {
+		t.Errorf("Secret kind = %v, want an opaque struct: a string would print through an unexported field", got)
 	}
 }
 
@@ -120,7 +121,7 @@ func TestConfig_SealedSecretLoads(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
-			if got := string(s.Storage.SecretAccessKey); got != secretMark {
+			if got := s.Storage.SecretAccessKey.Reveal(); got != secretMark {
 				t.Errorf("SecretAccessKey = %q, want the plaintext", got)
 			}
 			if s.Storage.Bucket != "uploads" || s.Storage.AccessKeyID != "AKIA-ID" {
@@ -133,6 +134,36 @@ func TestConfig_SealedSecretLoads(t *testing.T) {
 	}
 }
 
+// config refuses a sealed text from the environment for a string field; the Secret, opaque to that
+// check, refuses it itself, so the sealed text is never sent to the store as a password.
+func TestConfig_SealedTextInEnvironmentRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "configs", "api", "dev.yml")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"APP_ENV":                          "development",
+		"OBJECTSTORE_S3_BUCKET":            "uploads",
+		"OBJECTSTORE_S3_ACCESS_KEY_ID":     "AKIA-ID",
+		"OBJECTSTORE_S3_SECRET_ACCESS_KEY": "enc:v1:" + secretMark,
+	}
+
+	var s settings
+	err := config.Load("api", &s, config.WithWorkingDir(dir), config.WithEnvironment(env))
+
+	if err == nil {
+		t.Fatalf("Load() = nil, want a refusal of a sealed text in the environment; secret = %v", s.Storage.SecretAccessKey.Reveal() != "")
+	}
+	if strings.Contains(err.Error(), secretMark) || strings.Contains(fmt.Sprintf("%+v", err), secretMark) {
+		t.Errorf("the error %q holds the text", err)
+	}
+}
+
 // valid is a Config every rule accepts.
 func valid() s3.Config {
 	return s3.Config{
@@ -140,7 +171,7 @@ func valid() s3.Config {
 		Region:          "us-east-1",
 		Bucket:          "uploads",
 		AccessKeyID:     "AKIA-ID",
-		SecretAccessKey: s3.Secret(secretMark),
+		SecretAccessKey: s3.NewSecret(secretMark),
 		PartSizeMiB:     8,
 		Concurrency:     2,
 	}
@@ -178,7 +209,7 @@ func TestOpen_InvalidConfig(t *testing.T) {
 		{"access key ID with a control character", func(c *s3.Config) { c.AccessKeyID = "AKIA\nID" }, "AccessKeyID", "Not printable ASCII", "AKIA"},
 		{"access key ID not ASCII", func(c *s3.Config) { c.AccessKeyID = "AKIAé" }, "AccessKeyID", "Not printable ASCII", "AKIA"},
 		{"access key ID too long", func(c *s3.Config) { c.AccessKeyID = strings.Repeat("K", 129) }, "AccessKeyID", "Too long", strings.Repeat("K", 129)},
-		{"secret empty", func(c *s3.Config) { c.SecretAccessKey = "" }, "SecretAccessKey", "Empty", ""},
+		{"secret empty", func(c *s3.Config) { c.SecretAccessKey = s3.Secret{} }, "SecretAccessKey", "Empty", ""},
 		{"part size below 5 MiB", func(c *s3.Config) { c.PartSizeMiB = 4 }, "PartSizeMiB", "below the minimum", ""},
 		{"part size negative", func(c *s3.Config) { c.PartSizeMiB = -1 }, "PartSizeMiB", "below the minimum", ""},
 		{"part size above 5120 MiB", func(c *s3.Config) { c.PartSizeMiB = 5121 }, "PartSizeMiB", "above the maximum", "5121"},

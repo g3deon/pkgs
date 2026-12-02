@@ -78,24 +78,19 @@ func newBucket(t testing.TB) string {
 	return name
 }
 
-// removeBucket deletes every object, listed through the driver, and then the bucket. It uses a new
-// context: the test's may have ended.
+// removeBucket deletes every object, and then the bucket, with minio-go itself and not the driver:
+// the driver's List skips keys it refuses (a "dir/" marker), and what it does not list would keep the
+// bucket from going. It uses a new context: the test's may have ended.
 func removeBucket(t testing.TB, c *miniogo.Client, name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	store, err := s3.Open(ctx, config(t, name, s3.Config{}), slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Errorf("cleaning up bucket %s: %v", name, err)
-		return
-	}
-	defer store.Close()
-	for info, err := range store.List(ctx, "") {
-		if err != nil {
-			t.Errorf("listing bucket %s to clean it: %v", name, err)
+	for obj := range c.ListObjects(ctx, name, miniogo.ListObjectsOptions{Recursive: true}) {
+		if obj.Err != nil {
+			t.Errorf("listing bucket %s to clean it: %v", name, obj.Err)
 			break
 		}
-		if err := store.Delete(ctx, info.Key); err != nil {
-			t.Errorf("deleting an object of bucket %s: %v", name, err)
+		if err := c.RemoveObject(ctx, name, obj.Key, miniogo.RemoveObjectOptions{}); err != nil {
+			t.Errorf("deleting object %q of bucket %s: %v", obj.Key, name, err)
 		}
 	}
 	// A multipart upload a test left open would keep the bucket from going.
@@ -119,12 +114,12 @@ func config(t testing.TB, bucket string, over s3.Config) s3.Config {
 		Endpoint:        u.Scheme + "://" + u.Host,
 		Bucket:          bucket,
 		AccessKeyID:     u.User.Username(),
-		SecretAccessKey: s3.Secret(secretOf(u)),
+		SecretAccessKey: s3.NewSecret(secretOf(u)),
 		PathStyle:       true,
 		PartSizeMiB:     over.PartSizeMiB,
 		Concurrency:     over.Concurrency,
 	}
-	if over.SecretAccessKey != "" {
+	if over.SecretAccessKey.Reveal() != "" {
 		cfg.SecretAccessKey = over.SecretAccessKey
 	}
 	return cfg

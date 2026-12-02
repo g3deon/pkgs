@@ -56,7 +56,7 @@ func open(b *testing.B) *s3.Store {
 		Endpoint:        u.Scheme + "://" + u.Host,
 		Bucket:          bucket,
 		AccessKeyID:     u.User.Username(),
-		SecretAccessKey: s3.Secret(secret),
+		SecretAccessKey: s3.NewSecret(secret),
 		PathStyle:       true,
 	}, slog.New(slog.DiscardHandler))
 	if err != nil {

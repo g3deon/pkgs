@@ -20,7 +20,7 @@ func Example_open() {
 		Endpoint:        "http://127.0.0.1:9000",
 		Bucket:          "uploads",
 		AccessKeyID:     "minioadmin",
-		SecretAccessKey: "minioadmin",
+		SecretAccessKey: s3.NewSecret("minioadmin"),
 		PathStyle:       true,
 	}, logger)
 	if err != nil {

@@ -254,3 +254,48 @@ func TestList_PrefixNeverFollowsALink(t *testing.T) {
 		t.Errorf("List(\"real/\") = %q, want %q", got, want)
 	}
 }
+
+// openDescriptors is how many descriptors the process holds (the one the count opens included).
+func openDescriptors(t *testing.T) int {
+	t.Helper()
+	dir, err := os.Open("/dev/fd")
+	if err != nil {
+		t.Skipf("cannot count descriptors: %v", err)
+	}
+	defer dir.Close()
+	names, err := dir.Readdirnames(-1) // names only: ReadDir would lstat the descriptor it reads with
+	if err != nil {
+		t.Skipf("cannot count descriptors: %v", err)
+	}
+	return len(names)
+}
+
+// A listing holds a directory open only while it still has a subdirectory to open, so a deep chain of
+// single-child directories costs one descriptor, not one per level (a key may have 500 levels, and a
+// process may be allowed 256 descriptors). It is not parallel: the count is the whole process's, and
+// a test without t.Parallel runs before the parallel ones resume.
+func TestList_DeepChainHoldsOneDescriptor(t *testing.T) {
+	s, _ := open(t)
+	const levels = 200
+	deep := strings.Repeat("d/", levels) + "leaf"
+	mustPut(t, s, deep, "x", "")
+	mustPut(t, s, "z", "y", "")
+	baseline := openDescriptors(t)
+
+	peak := 0
+	var got []string
+	for info, err := range s.List(context.Background(), "") {
+		if err != nil {
+			t.Fatalf("List(\"\"): %v", err)
+		}
+		peak = max(peak, openDescriptors(t))
+		got = append(got, info.Key)
+	}
+
+	if want := []string{deep, "z"}; !slices.Equal(got, want) {
+		t.Errorf("List(\"\") = %q, want %q", got, want)
+	}
+	if extra := peak - baseline; extra > 10 {
+		t.Errorf("a listing of a %d-level chain held %d more descriptors, want a handful", levels, extra)
+	}
+}

@@ -3,17 +3,23 @@ package local
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"iter"
+	"os"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"go.g3deon.com/pkgs/objectstore"
 )
 
 // List implements objectstore.Store. It walks the directory tree in key order, reading one directory
-// at a time and no object's header, and descends only where the prefix allows.
+// at a time and no object's header, and descends only where the prefix allows. It opens the start
+// directory once and then every subdirectory on its parent's descriptor, and takes each entry's kind,
+// size and time with one fstatat on that descriptor, so an object costs the same at any depth and a
+// file system that does not report entry types (DT_UNKNOWN) lists as well as any other.
 func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[objectstore.Info, error] {
 	return func(yield func(objectstore.Info, error) bool) {
 		if err := objectstore.ValidatePrefix(prefix); err != nil {
@@ -44,12 +50,21 @@ func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[objectstore.I
 		if !real {
 			return
 		}
-		w := &walker{s: s, ctx: ctx, prefix: prefix, yield: yield}
+		// openDir opens the last name with O_DIRECTORY|O_NOFOLLOW: a FIFO, a file or a link swapped in
+		// since the check above is ELOOP or ENOTDIR, so it is skipped, never followed or waited on.
+		dir, err := s.openDir(start)
+		if err != nil {
+			if !isAbsent(err) && !errors.Is(err, syscall.ELOOP) {
+				yield(objectstore.Info{}, storageFault(err, "List", "prefix", prefix))
+			}
+			return
+		}
+		w := &walker{ctx: ctx, prefix: prefix, yield: yield}
 		keyPrefix := ""
 		if dirPart != "" {
 			keyPrefix = dirPart + "/"
 		}
-		w.walk(start, keyPrefix, namePrefix)
+		w.walk(dir, start, keyPrefix, namePrefix)
 	}
 }
 
@@ -94,7 +109,6 @@ func (s *Store) realDirectories(dir string) (bool, error) {
 
 // walker is one listing's state: after it yields an error or the loop breaks, it yields nothing more.
 type walker struct {
-	s      *Store
 	ctx    context.Context
 	prefix string
 	yield  func(objectstore.Info, error) bool
@@ -107,96 +121,133 @@ func (w *walker) fail(err error) {
 	w.yield(objectstore.Info{}, err)
 }
 
-// entry is one name in a directory: the segment it stands for, and where it sorts among the keys.
+// entry is one name of a directory that is an object or a subdirectory: the segment it stands for,
+// where it sorts among the keys, and what its fstatat said.
 type entry struct {
-	segment string
-	sortKey string // the segment, and a slash for a directory: byte order of the full keys
-	de      fs.DirEntry
+	name     string
+	segment  string
+	sortKey  string // the segment, and a slash for a directory: byte order of the full keys
+	isDir    bool
+	size     int64
+	modified time.Time
 }
 
-// walk lists the directory at rel, whose keys start with keyPrefix, keeping the names that start
-// with namePrefix. A directory or file that vanishes is skipped: the listing may or may not show
-// what changes while it runs, and shows what stays once.
-func (w *walker) walk(rel, keyPrefix, namePrefix string) {
-	if err := ctxFault(w.ctx, "List", "prefix", w.prefix); err != nil {
-		w.fail(err)
-		return
-	}
-	// openDir opens the last name with O_DIRECTORY|O_NOFOLLOW: a FIFO, a file or a link swapped in
-	// since the ReadDir that named it is ELOOP or ENOTDIR, so it is skipped, never followed or waited
-	// on.
-	dir, err := w.s.openDir(rel)
-	if err != nil {
-		if !isAbsent(err) && !errors.Is(err, syscall.ELOOP) {
-			w.fail(storageFault(err, "List", "prefix", w.prefix))
+// walk lists the directory dir, which is at rel and whose keys start with keyPrefix, keeping the names
+// that start with namePrefix, and closes dir. A directory or file that vanishes is skipped: the
+// listing may or may not show what changes while it runs, and shows what stays once.
+//
+// Every entry is looked at before the first is yielded (the order of the keys needs to know which
+// are directories), so a loop that breaks early has still paid for its directory. dir is closed as
+// soon as its last subdirectory is open, so a chain of directories with one child each, however
+// deep, holds one descriptor, not one per level.
+func (w *walker) walk(dir *os.File, rel, keyPrefix, namePrefix string) {
+	open := true
+	release := func() {
+		if open {
+			open = false
+			_ = dir.Close() // read only: nothing to lose
 		}
-		return
 	}
-	des, err := dir.ReadDir(-1)
-	_ = dir.Close() // read only: nothing to lose
+	defer release()
+
+	entries, err := entriesOf(dir, rel, namePrefix)
 	if err != nil {
 		if !isAbsent(err) {
 			w.fail(storageFault(err, "List", "prefix", w.prefix))
 		}
 		return
 	}
-
-	entries := make([]entry, 0, len(des))
-	for _, de := range des {
-		// Type is the entry's own, never its target's: a link is skipped, so is a FIFO or a device.
-		typ := de.Type()
-		if !typ.IsDir() && !typ.IsRegular() {
-			continue
-		}
-		segment, ok := decodeName(de.Name())
-		if !ok || !strings.HasPrefix(segment, namePrefix) {
-			continue
-		}
-		sortKey := segment
-		if typ.IsDir() {
-			sortKey += "/"
-		}
-		entries = append(entries, entry{segment: segment, sortKey: sortKey, de: de})
-	}
 	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.sortKey, b.sortKey) })
+	lastDir := -1
+	for i, e := range entries {
+		if e.isDir {
+			lastDir = i
+		}
+	}
 
-	for _, e := range entries {
+	for i, e := range entries {
 		if w.done {
 			return
 		}
-		if e.de.IsDir() {
-			w.walk(joinPath(rel, e.de.Name()), keyPrefix+e.segment+"/", "")
+		if err := ctxFault(w.ctx, "List", "prefix", w.prefix); err != nil {
+			w.fail(err)
+			return
+		}
+		if !e.isDir {
+			w.object(e, keyPrefix)
 			continue
 		}
-		w.object(joinPath(rel, e.de.Name()), e.segment, keyPrefix)
+		child, err := openChild(dir, e.name, rel)
+		if i == lastDir {
+			release()
+		}
+		if err != nil {
+			if !isAbsent(err) && !errors.Is(err, syscall.ELOOP) {
+				w.fail(storageFault(err, "List", "prefix", w.prefix))
+			}
+			continue
+		}
+		w.walk(child, joinPath(rel, e.name), keyPrefix+e.segment+"/", "")
 	}
 }
 
-// object yields the file at rel as an object, unless it has gone or is not one. It asks the root
-// for the file's Info rather than the directory entry, which looks the file up by its whole path
-// and fails ("file name too long") on a deep key that the root reaches one directory at a time.
-func (w *walker) object(rel, segment, keyPrefix string) {
-	if err := ctxFault(w.ctx, "List", "prefix", w.prefix); err != nil {
-		w.fail(err)
-		return
-	}
-	info, err := w.s.root.Lstat(rel)
+// entriesOf reads the names of dir and keeps those that are a key segment's escape starting with
+// namePrefix and are a directory or a regular file that could be an object, by fstatat on dir's
+// descriptor without following a link. Type is the entry's own, never its target's: a link is
+// skipped, so is a FIFO or a device, and so is a file under the header, which no object this store
+// made can be (Stat calls it corrupt) and has no size to report.
+func entriesOf(dir *os.File, rel, namePrefix string) ([]entry, error) {
+	names, err := dir.Readdirnames(-1)
 	if err != nil {
-		if !isAbsent(err) {
-			w.fail(storageFault(err, "List", "prefix", w.prefix))
+		return nil, err
+	}
+	entries := make([]entry, 0, len(names))
+	err = withFD(dir, func(fd int) error {
+		for _, name := range names {
+			segment, ok := decodeName(name)
+			if !ok || !strings.HasPrefix(segment, namePrefix) {
+				continue
+			}
+			var st unix.Stat_t
+			if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				if errors.Is(err, unix.ENOENT) { // gone since the read
+					continue
+				}
+				return &os.PathError{Op: "fstatat", Path: joinPath(rel, name), Err: err}
+			}
+			e := entry{name: name, segment: segment, sortKey: segment}
+			switch st.Mode & unix.S_IFMT {
+			case unix.S_IFDIR:
+				e.isDir = true
+				e.sortKey += "/"
+			case unix.S_IFREG:
+				if st.Size < headerSize {
+					continue
+				}
+				e.size = st.Size - headerSize
+				e.modified = time.Unix(st.Mtim.Unix()).UTC()
+			default:
+				continue
+			}
+			entries = append(entries, e)
 		}
-		return
-	}
-	// A file under the header is no object this store made (Stat calls it corrupt); it has no size
-	// to report, so the listing leaves it out.
-	if !info.Mode().IsRegular() || info.Size() < headerSize {
-		return
-	}
-	if !w.yield(objectstore.Info{
-		Key:      keyPrefix + segment,
-		Size:     info.Size() - headerSize,
-		Modified: info.ModTime().UTC(),
-	}, nil) {
+		return nil
+	})
+	return entries, err
+}
+
+// openChild opens the subdirectory name of dir, never following a link.
+func openChild(dir *os.File, name, rel string) (child *os.File, err error) {
+	err = withFD(dir, func(fd int) (err error) {
+		child, err = openDirAt(fd, name, joinPath(rel, name))
+		return err
+	})
+	return child, err
+}
+
+// object yields e, a regular file entriesOf found, as an object.
+func (w *walker) object(e entry, keyPrefix string) {
+	if !w.yield(objectstore.Info{Key: keyPrefix + e.segment, Size: e.size, Modified: e.modified}, nil) {
 		w.done = true
 	}
 }

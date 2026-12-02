@@ -69,7 +69,7 @@ func TestIntegration_WrongSecret_NotInError(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 
-	store, err := s3.Open(bg, config(t, bucket, s3.Config{SecretAccessKey: wrong}), logger)
+	store, err := s3.Open(bg, config(t, bucket, s3.Config{SecretAccessKey: s3.NewSecret(wrong)}), logger)
 	if err == nil {
 		store.Close()
 		t.Fatal("Open with a wrong secret succeeded")
@@ -85,7 +85,7 @@ func TestIntegration_WrongSecret_NotInError(t *testing.T) {
 		"%+v":     fmt.Sprintf("%+v", err),
 		"the log": logs.String(),
 	} {
-		for _, secret := range []string{wrong, string(cfg.SecretAccessKey)} {
+		for _, secret := range []string{wrong, cfg.SecretAccessKey.Reveal()} {
 			if strings.Contains(text, secret) {
 				t.Errorf("%s holds a secret: %q", what, text)
 			}

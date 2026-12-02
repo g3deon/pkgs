@@ -72,7 +72,7 @@ func newMinioClient(cfg Config) (*minioClient, error) {
 		return nil, err
 	}
 	mc, err := minio.New(host, &minio.Options{
-		Creds:        credentials.NewStaticV4(cfg.AccessKeyID, string(cfg.SecretAccessKey), ""),
+		Creds:        credentials.NewStaticV4(cfg.AccessKeyID, cfg.SecretAccessKey.Reveal(), ""),
 		Secure:       secure,
 		Transport:    transport,
 		Region:       cfg.Region,

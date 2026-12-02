@@ -5,19 +5,31 @@
 //
 // # Usage
 //
+// The example in tests/units/objectstore/s3/example_test.go needs a server, so it is compiled and
+// never run (it has no output):
+//
+//	ctx := context.Background()
+//	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+//
 //	store, err := s3.Open(ctx, s3.Config{
 //		Endpoint:        "http://127.0.0.1:9000",
 //		Bucket:          "uploads",
 //		AccessKeyID:     "minioadmin",
-//		SecretAccessKey: "minioadmin",
+//		SecretAccessKey: s3.NewSecret("minioadmin"),
 //		PathStyle:       true,
 //	}, logger)
 //	if err != nil {
-//		return err
+//		fmt.Println(err)
+//		return
 //	}
 //	defer store.Close()
 //
-//	info, err := store.Put(ctx, "reports/2026-12.csv", body, objectstore.PutOptions{ContentType: "text/csv"})
+//	info, err := store.Put(ctx, "reports/2026-12.csv", strings.NewReader("id,total\n1,10\n"), objectstore.PutOptions{ContentType: "text/csv"})
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	fmt.Println(info.Key, info.Size)
 //
 // Open validates the settings, builds the client and checks the bucket with one HEAD request; it
 // never creates the bucket. A bucket that does not exist, a refused credential or a server that
@@ -54,7 +66,11 @@
 // ErrNotFound. A List pages through ListObjectsV2 in the caller's
 // goroutine, so breaking out of the loop stops the paging at once and leaves nothing running; a
 // listing whose context ends between two pages yields the context's fault, never a short listing that
-// looks complete.
+// looks complete. A List skips an object whose key objectstore.ValidateKey refuses, which another
+// writer may have put in the bucket (the AWS console's "Create folder" writes a zero-byte "dir/"):
+// every key it yields is one Get, Stat and Delete accept, as local skips a file no key escapes to. The
+// skipped objects stay in the bucket, and a program that must see them lists the bucket with the
+// library or a console.
 //
 // The ETag is the store's own, without quotes: an MD5 in hex for an object stored in one PUT, and
 // "<md5>-<parts>" for a multipart one. The ContentType of Get and Stat is what the store holds; an
@@ -82,9 +98,11 @@
 //	  XMinioInvalidObjectName, XMinioInvalidResourceName   objectstore.ErrInvalidKey, reason "Refused by the store"
 //	anything else (NoSuchBucket after Open, EntityTooLarge...)  objectstore.ErrStorage
 //
-// Every fault but ErrNotFound and ErrInvalidKey carries the pair "op" (Put, Get, Stat, Delete, List,
-// Read, or Open for the failures inside ErrOpen) and "key" or "prefix"; ErrAccessDenied,
-// ErrUnavailable and ErrStorage add "errorCode" (the store's code) and "status" when the server
+// ErrCanceled, ErrTimeout, ErrAccessDenied, ErrUnavailable and ErrStorage carry the pair "op" (Put,
+// Get, Stat, Delete, List or Read) and "key" or "prefix"; inside ErrOpen they carry "op" Open and no
+// key. The others carry only their own pairs: ErrNotFound "key", ErrInvalidKey "argument" and
+// "reason", ErrBodyRead "key", ErrOpen "bucket" and "host", ErrInvalidConfig "setting" and "reason".
+// ErrAccessDenied, ErrUnavailable and ErrStorage add "errorCode" (the store's code) and "status" when the server
 // answered. The pair is not named "code" because fault keeps that key for its own number. Delete of a
 // key the store does not have is nil. A HEAD answer has no body, so a Stat knows the status and not
 // the store's code. An answer whose body is not an S3 error document (a proxy's HTML page, which may
@@ -124,11 +142,16 @@
 //
 // # The secret
 //
-// SecretAccessKey is a Secret, a string that prints "[REDACTED]" through every fmt verb, json,
-// log/slog's JSON and text handlers, whether it is printed alone or as a field of a struct. Write it
-// in the environment, or sealed in the stage file (enc:v1:..., made by `g3 seal` under the purpose
-// config.Purpose("storage.secretAccessKey") for a Config under the key storage); config opens it. A
-// plain secret in a stage file is forbidden by the repository's rules.
+// SecretAccessKey is a Secret, which prints "[REDACTED]" through every fmt verb, json, and log/slog's
+// JSON and text handlers, whether it is printed alone or as a field of a struct, exported or not
+// (a Config kept in a server's unexported field is safe to log whole). Secret is a struct around a
+// pointer to the text, not a string type, for that last case: fmt cannot call a method on an
+// unexported field and prints what is inside, which here is an address. A program builds one with
+// NewSecret, and the driver reads it with Reveal; config fills it from the environment, or from the
+// stage file where it is sealed (enc:v1:..., made by `g3 seal` under the purpose
+// config.Purpose("storage.secretAccessKey") for a Config under the key storage) and opened by config.
+// A Secret refuses a sealed text that reaches it from the environment, as config refuses one in a
+// string field. A plain secret in a stage file is forbidden by the repository's rules.
 //
 // # Validation
 //

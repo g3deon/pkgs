@@ -155,6 +155,48 @@ func TestStore_GetIsOneRequest(t *testing.T) {
 	}
 }
 
+// Another writer may put keys in the bucket that ValidateKey refuses (the S3 console's "Create
+// folder" writes "dir/"). Like local skips names that are not a key's escape, List yields only keys
+// every other method accepts, so a loop that deletes what it lists cannot fail on a foreign object.
+func TestStore_ListSkipsKeysItsRulesRefuse(t *testing.T) {
+	t.Parallel()
+	f := newFakeS3(t)
+	store := openFake(t, f)
+	ctx := context.Background()
+	for _, k := range []string{"a/1", "a//2", "b/", "c", "d", `x\y`, "z", "/lead", "dir/"} {
+		f.store(k, "text/plain", []byte(k))
+	}
+	want := []string{"a/1", "c", "d", "z"}
+	listRequests := func() int {
+		return f.Count(http.MethodGet, func(r request) bool { return r.Query.Get("list-type") == "2" })
+	}
+	before := listRequests()
+
+	var got []string
+	for info, err := range store.List(ctx, "") {
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
+		if err := objectstore.ValidateKey(info.Key); err != nil {
+			t.Errorf("List() yielded %q, which ValidateKey refuses: %v", info.Key, err)
+		}
+		got = append(got, info.Key)
+	}
+
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("List() = %q, want %q", got, want)
+	}
+	// Nine objects at two a page: the skipped keys still count for the paging.
+	if n := listRequests() - before; n != 5 {
+		t.Errorf("List() made %d requests for 9 keys at 2 a page, want 5", n)
+	}
+	for _, k := range got {
+		if err := store.Delete(ctx, k); err != nil {
+			t.Errorf("Delete(%q) of a listed key error = %v", k, err)
+		}
+	}
+}
+
 // minio-go's ListObjects pages in a goroutine that blocks on a send when the loop stops reading;
 // List must not leave one behind each time a caller breaks out early.
 func TestStore_ListBreakLeavesNoGoroutine(t *testing.T) {

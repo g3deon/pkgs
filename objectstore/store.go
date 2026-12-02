@@ -43,7 +43,7 @@ type Store interface {
 
 	// Get returns the object's bytes and its Info (every field set). ErrNotFound comes from Get
 	// itself, never from the first Read; on error the reader is nil and the Info is the zero Info. The
-	// caller closes the reader. A Read returns io.EOF unchanged at the end; any other failure is a
+	// caller closes the reader; a second Close returns nil. A Read returns io.EOF unchanged at the end; any other failure is a
 	// fault of module 914 with the pair "op" Read, and a Read after the context ends returns
 	// ErrCanceled or ErrTimeout.
 	Get(ctx context.Context, key string) (io.ReadCloser, Info, error)
@@ -61,7 +61,9 @@ type Store interface {
 	// and Modified; ContentType and ETag are empty. An invalid prefix or a context already done yields
 	// one error, and after any error List yields nothing more. Breaking out of the loop stops the
 	// listing and frees what it held. The store may change while listing: a key deleted or added
-	// during the loop may or may not be yielded, and every key that stays is yielded once.
+	// during the loop may or may not be yielded, and every key that stays is yielded once. A driver
+	// skips objects whose keys its rules refuse (a "folder" object "dir/" that another writer put in a
+	// bucket, a file no key escapes to), so every key List yields is one Get, Stat and Delete accept.
 	List(ctx context.Context, prefix string) iter.Seq2[Info, error]
 }
 

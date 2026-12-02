@@ -125,7 +125,7 @@ func putFault(ctx context.Context, src *countingBody, key string, err error) err
 // fill reads src until the buffer holds a whole part or src ends, and reports which. The buffer
 // grows geometrically from firstBuffer but never past one part, so a small object costs about its
 // own size and a large one one part (a plain bytes.Buffer doubles past the part: 54.6 MB allocated for
-// a 32 MiB Put against 20.9 MB). The buffers are not pooled: kept across a collection, a part's buffer
+// a 32 MiB Put against 37.7 MB with the cap). The buffers are not pooled: kept across a collection, a part's buffer
 // raised the peak of a 64 MiB Put from 16.4 to 24.1 MiB for a gain of milliseconds beside a network
 // round trip, and a pooled buffer handed back while the HTTP transport still reads it is a race.
 func (s *Store) fill(src io.Reader) (buf []byte, ended bool, err error) {
@@ -236,6 +236,12 @@ func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[objectstore.I
 			if err != nil {
 				yield(objectstore.Info{}, storeFault(ctx, err, "List", "prefix", prefix))
 				return
+			}
+			// An object another writer put under a key objectstore.ValidateKey refuses (the console's "folder"
+			// object "dir/") is left out, as local leaves out a name that is no key's escape: every key
+			// List yields is one Get, Stat and Delete accept.
+			if objectstore.ValidateKey(info.Key) != nil {
+				continue
 			}
 			if !yield(info, nil) {
 				return

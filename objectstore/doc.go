@@ -59,7 +59,9 @@
 // either, and a failed Put leaves the old one. Get reports ErrNotFound itself, never from the first
 // Read. Delete of a key that holds nothing is not an error. List yields in byte order of the keys, at
 // any depth, as an iter.Seq2[Info, error]: an invalid prefix or a finished context yields one error and
-// stops, and a store that changes while it is listed yields every key that stays exactly once.
+// stops, and a store that changes while it is listed yields every key that stays exactly once. A
+// driver skips objects whose keys its rules refuse (a "folder" object "dir/" that another writer put
+// in a bucket, a file no key escapes to), so every key List yields is one the other methods accept.
 //
 // Order of checks: every call validates its arguments first (the key or prefix, then the content
 // type) and only then checks the context, so an invalid key with a canceled context is ErrInvalidKey.

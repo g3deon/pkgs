@@ -1,9 +1,11 @@
 package s3
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 )
 
 // redacted is all a Secret ever shows.
@@ -11,9 +13,42 @@ const redacted = "[REDACTED]"
 
 // Secret is a string that never prints: every fmt verb, String, MarshalText (so encoding/json too)
 // and LogValue give "[REDACTED]", also when the Secret is a field of a struct that is printed or
-// logged whole. config fills it from the environment or from a sealed value like any string; the
-// driver reads it by converting it, string(secret), and nowhere else.
-type Secret string
+// logged whole, whether that field is exported or not. It is a struct around a pointer to the text,
+// not a string type, for that last case: fmt and slog's text handler cannot call a method on an
+// unexported field, so they print what lies inside it, and inside a Secret there is only an address.
+//
+// config fills it from the environment or from a sealed value like any text (it implements
+// encoding.TextUnmarshaler); a program builds one with NewSecret, and the driver reads it with
+// Reveal. The zero Secret is empty.
+type Secret struct{ v *string }
+
+// NewSecret is a Secret holding text.
+func NewSecret(text string) Secret { return Secret{v: &text} }
+
+// errSealedText never carries the text: autoenv reports only that the setting could not be read.
+var errSealedText = errors.New("s3: a sealed text where only a plain secret is read")
+
+// UnmarshalText keeps text as the secret, which is how config and autoenv fill it. A text that holds
+// "enc:" is refused, as config refuses it in a string field: a sealed value is opened only from the
+// stage file, so one that reaches the environment unopened would be sent to the store as it is. (config
+// cannot check a Secret itself, since a type that reads itself from text is opaque to it.)
+func (s *Secret) UnmarshalText(text []byte) error {
+	t := string(text)
+	if strings.Contains(t, "enc:") {
+		return errSealedText
+	}
+	s.v = &t
+	return nil
+}
+
+// Reveal is the text the Secret holds, "" for the zero Secret. It is for the code that signs a
+// request; never log or print what it returns.
+func (s Secret) Reveal() string {
+	if s.v == nil {
+		return ""
+	}
+	return *s.v
+}
 
 // String is "[REDACTED]".
 func (Secret) String() string { return redacted }

@@ -5,8 +5,11 @@ package s3_test
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
+
+	miniogo "github.com/minio/minio-go/v7"
 
 	"go.g3deon.com/pkgs/objectstore"
 	"go.g3deon.com/pkgs/objectstore/objectstoretest"
@@ -59,4 +62,39 @@ func TestIntegration_ParentAndChildKeys(t *testing.T) {
 		return
 	}
 	t.Logf("Get(a) after a/b gives %q", bytes.TrimSpace(readAll(t, rc)))
+}
+
+// Another writer may put keys the package refuses: the AWS console's "Create folder" writes a
+// zero-byte "dir/", which MinIO takes as well. List skips them, in order, and every key it yields is
+// one Delete accepts (the unit test through the fake covers "//" and the rest, which MinIO refuses).
+func TestIntegration_ListSkipsFolderMarker(t *testing.T) {
+	bucket := newBucket(t)
+	store := openStore(t, bucket, s3.Config{})
+	ctx := context.Background()
+	for _, key := range []string{"dir/a", "dir/b", "z"} {
+		if _, err := store.Put(ctx, key, strings.NewReader(key), objectstore.PutOptions{}); err != nil {
+			t.Fatalf("Put(%q): %v", key, err)
+		}
+	}
+	// minio-go, not the driver, which would refuse the key.
+	if _, err := admin(t).PutObject(ctx, bucket, "dir/", bytes.NewReader(nil), 0, miniogo.PutObjectOptions{}); err != nil {
+		t.Fatalf("putting the folder marker: %v", err)
+	}
+
+	var got []string
+	for info, err := range store.List(ctx, "") {
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
+		got = append(got, info.Key)
+	}
+
+	if want := []string{"dir/a", "dir/b", "z"}; !slices.Equal(got, want) {
+		t.Errorf("List() = %q, want the folder marker left out: %q", got, want)
+	}
+	for _, key := range got {
+		if err := store.Delete(ctx, key); err != nil {
+			t.Errorf("Delete(%q) of a listed key error = %v", key, err)
+		}
+	}
 }

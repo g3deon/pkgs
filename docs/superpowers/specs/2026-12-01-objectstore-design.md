@@ -60,6 +60,29 @@ Each line is a real choice; the build follows the default until the founder rule
     threshold, plus `Concurrency`+1 pooled parts.)
 15. **`local` depends on `golang.org/x/sys/unix`** (`Unlinkat`, `Openat`: `os.Root` has no rmdir-only
     removal and no open that refuses a final link). Linux and macOS only, which the doc already states.
+16. **A foreign object in an S3 bucket.** Another writer may put a key `ValidateKey` refuses (the AWS
+    console's "Create folder" writes a zero-byte `dir/`; MinIO takes it). Default (final review,
+    2026-12-01): `s3`'s `List` skips such an object, as `local` skips a file no key escapes to, so every
+    key `List` yields is one `Get`, `Stat` and `Delete` accept and a program that deletes what it lists
+    never fails on a marker; the objects stay in the bucket and the doc says so. Alternative: yield
+    them and loosen `s3`'s key rule for reading, which would make `s3` accept keys `memory` and
+    `local` refuse.
+17. **`Secret` is a struct, not a string type.** Default (final review, 2026-12-01): `type Secret
+    struct{ v *string }`, built with `NewSecret`, read with `Reveal`, filled by `config` through
+    `UnmarshalText`. A `string` type with `String`/`Format` prints its text when its `Config` sits in
+    an unexported field of a program's struct (`type server struct{ cfg Config }`: fmt cannot call a
+    method there, and slog's text handler formats such a struct with `%+v`); a pointer inside prints
+    as an address. The price: `config`'s sealed-text check cannot see into a type that reads itself
+    from text (it is opaque to it, by `config/secrets.go`), so `Secret.UnmarshalText` refuses a text
+    holding `enc:` itself, as `config` refuses one in a string field; and a `Config` literal uses
+    `s3.NewSecret("...")`. Alternative: keep the `string` type and document that a `Config` must not
+    sit in an unexported field that is printed.
+18. **`Open`'s context.** `s3.Open` takes a context (it makes a request), `local.Open` does not (its
+    I/O is local and short), and `memory` has no `Close`; so do `Close`'s after-effects differ (`local`:
+    later calls fail with `Closed`; `s3`: later calls still work). A program that picks a driver by
+    stage writes one branch per driver. Default: as built, each driver's `Open` is what its I/O
+    needs. Alternative: `local.Open(ctx, cfg, logger)` with the context unused, uniform with
+    `database/sqlite.Open`.
 
 ## Intent
 
@@ -122,14 +145,15 @@ type Store interface {
 	// the old object or the new one, never part of either. On failure the key holds what it held.
 	Put(ctx context.Context, key string, body io.Reader, opts PutOptions) (Info, error)
 	// Get returns the object's bytes and its Info. ErrNotFound comes from Get itself, never from the
-	// first Read. The caller closes the reader.
+	// first Read. The caller closes the reader; a second Close returns nil in every driver.
 	Get(ctx context.Context, key string) (io.ReadCloser, Info, error)
 	// Stat is Get without the bytes.
 	Stat(ctx context.Context, key string) (Info, error)
 	// Delete removes the object; deleting a key that holds nothing is not an error.
 	Delete(ctx context.Context, key string) error
 	// List yields every object whose key starts with prefix ("" is every object), in byte order of
-	// the keys, at any depth. After an error it yields nothing more.
+	// the keys, at any depth. After an error it yields nothing more. A driver skips objects whose
+	// keys its rules refuse.
 	List(ctx context.Context, prefix string) iter.Seq2[Info, error]
 }
 
@@ -376,9 +400,19 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
 - **`List`** walks the tree in order without reading it all: in each directory it sorts the decoded
   names, a directory's as `name/`, which is byte order of the full keys (`a-b` < `a.b` < `a/b`
   because `-` < `.` < `/`). It descends only into the directories the prefix allows, and reads no
-  header. It never goes through a link, not even among the prefix's directories (each is `Lstat`ed),
-  and opens directories with `unix.Openat(holder, name, O_DIRECTORY|O_NOFOLLOW)` (`os.Root.OpenFile`
-  ignores `O_NOFOLLOW`), so a FIFO is never waited on and a link swapped in later is skipped.
+  header. It never goes through a link, not even among the prefix's directories (each is `Lstat`ed,
+  once per listing). It opens the start directory once (through the root) and every subdirectory on
+  its parent's descriptor with `unix.Openat(parent, name, O_DIRECTORY|O_NOFOLLOW)` (`os.Root.OpenFile`
+  ignores `O_NOFOLLOW`), so a FIFO is never waited on and a link swapped in later is skipped. It reads
+  a directory's names only (`Readdirnames`) and takes each candidate's kind, size and time with one
+  `fstatat(AT_SYMLINK_NOFOLLOW)` on that descriptor, so an object costs the same at any depth
+  (measured by the final review: 500 objects 8 levels down took 17 times as long as at the root when
+  each was `Lstat`ed by its whole path through `os.Root`), and a file system that reports no entry
+  types (`DT_UNKNOWN`: XFS without `ftype`, some FUSE and network file systems) lists as any other,
+  where `os.File.ReadDir` would look each entry up from the working directory and drop it. A directory
+  is closed as soon as its last subdirectory is open (the entries were all stat-ed up front), so a
+  chain of single-child directories holds one descriptor, not one per level; the price is that a loop
+  that breaks early has stat-ed its whole directory. The stale-file cleanup of `Open` does the same.
 - **Opening files.** `Get` and `Stat` open the object through its parent directory: `fstatat(
   AT_SYMLINK_NOFOLLOW)` first (a link, FIFO, socket or device is `Not an object file` and never
   opened; a directory is `ErrNotFound`), then `openat(O_RDONLY|O_NOFOLLOW|O_NONBLOCK)` and `fstat` on
@@ -420,9 +454,14 @@ type Config struct {
 	Concurrency     int    `env:"OBJECTSTORE_S3_CONCURRENCY"       yaml:"concurrency"     default:"2"`
 }
 
-// Secret is a string that never prints: every fmt verb, String, MarshalText (so encoding/json too)
-// and LogValue give "[REDACTED]".
-type Secret string
+// Secret never prints: every fmt verb, String, MarshalText (so encoding/json too) and LogValue give
+// "[REDACTED]", also behind an unexported field. It is a struct around a pointer to the text, so fmt
+// there prints an address; config fills it through UnmarshalText.
+type Secret struct{ v *string }
+
+func NewSecret(text string) Secret
+func (s *Secret) UnmarshalText(text []byte) error // refuses a text holding "enc:"
+func (s Secret) Reveal() string                  // for the driver; "" for the zero Secret
 
 // Open validates cfg, builds the client and checks the bucket with one HEAD request. A nil logger
 // panics.
@@ -430,9 +469,15 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Store, error)
 ```
 
 `SecretAccessKey` comes from the environment or **sealed** in a stage file (`enc:v1:...`); config
-opens it. Probed (2026-12-01) with the real `config.Load`: a named `string` type with these methods
-loads from the environment and from a sealed YAML value, and the enclosing struct prints
-`[REDACTED]` through `%v`, `%+v`, `%#v`, `%s`, `%q`, `%x`, `json.Marshal`, slog JSON and slog text.
+opens it. Probed (2026-12-01) with the real `config.Load`: a type that implements
+`encoding.TextUnmarshaler` loads from the environment and from a sealed YAML value (`config` replaces
+the sealed scalar with its plaintext before `autoenv` fills the struct), and the enclosing struct prints
+`[REDACTED]` through `%v`, `%+v`, `%#v`, `%s`, `%q`, `%x`, `json.Marshal`, slog JSON and slog text when
+the `Config` sits in an exported field. Behind an unexported field (`type server struct{ cfg Config }`)
+a `string` type printed its text (final review, probed), which is why `Secret` is a struct around a
+pointer: there fmt prints an address (`{storage:{SecretAccessKey:{v:0x...}}}`) and `encoding/json`
+skips the field. `config`'s check that no sealed text reaches a field from the environment does not
+see inside a type that reads itself from text, so `UnmarshalText` makes the same check (Open item 17).
 
 **Validation** (`ErrInvalidConfig`, `setting` the field name, never the value; zero numbers and an
 empty `Region` take the defaults first, as `password` does):
@@ -451,12 +496,17 @@ empty `Region` take the defaults first, as `password` does):
 **Behaviour.** The driver is built on minio-go (the benchmark's winner, Results). `Put` takes one of
 two paths by the size of the body, which it does not know in advance:
 
-- **Small object.** The body is read into a growing `bytes.Buffer` (never a whole part allocated up
-  front) up to `PartSizeMiB`. If the body ends within it, one `PutObject` with the known size makes
+- **Small object.** The body is read into a buffer that starts at 32 KiB and doubles, but never past
+  one part (never a whole part allocated up front; a `bytes.Buffer` would double past the part), up to
+  `PartSizeMiB`. If the body ends within it, one `PutObject` with the known size makes
   a single `PUT` (multipart disabled), with an MD5 ETag.
 - **Large object.** Otherwise `PutObject` with size -1 and `io.MultiReader(buffered, rest)`, `PartSize`
   `PartSizeMiB`, `NumThreads` `Concurrency`, `ConcurrentStreamParts` true: a multipart upload, a few
   parts in memory, never the object.
+
+- **`List`** pages `ListObjectsV2` in the caller's goroutine (`ListObjectsIter`) and skips an object
+  whose key `ValidateKey` refuses (Open item 16), so a "folder" marker or a key with `//` that another
+  writer put is never yielded.
 
 minio-go with size -1 alone always makes three requests (initiate, one part, complete) and allocates
 about 17 MiB, even for one byte (measured: 4.35 ms and 17 MiB for 1 KiB against 1.46 ms for a known
@@ -702,7 +752,8 @@ failed by 8 MiB; the founder may overrule (Open item 14).
 
 The scored `PutUnknown` of minio-go is the library's own size -1 path, which costs three requests and
 about 17 MiB allocated even for 1 KiB (4.35 ms, against 1.46 ms for `PutKnown`). The driver ships a
-small-object path instead (the `s3` section): read the body into a growing buffer up to `PartSizeMiB`;
+small-object path instead (the `s3` section): read the body into a buffer that grows by doubling up to
+one part (`PartSizeMiB`);
 if it ends there, one `PutObject` with the known size (a single `PUT`); otherwise `PutObject` with
 size -1 on `io.MultiReader(buffered, rest)`, `PartSize` 8 MiB, `NumThreads` 2,
 `ConcurrentStreamParts` true. The benchmark adapter was changed to exactly that path and measured on
@@ -722,6 +773,11 @@ the same machine and MinIO (2026-12-01, `-count 5`, medians):
 - **Cost:** a small object is twice as fast and allocates 170 times less; the 32 MiB object is slower
   (the five runs ranged 67.0 to 83.5 ms against 65.1 ms before, and allocate 54.6 MB against 20.9 MB)
   because the buffer grows by doubling to hold the first 8 MiB before the upload starts.
+- **Capped growth** (final review, 2026-12-01). The first version used a `bytes.Buffer`, which doubles
+  past the part, and measured as above (54.6 MB for 32 MiB). The shipped `fill` grows its own buffer
+  and stops at one part: the driver's own `Put/32MiB` benchmark (five runs of ten, median) is 59.2 ms
+  and 37.7 MB allocated (26,290 allocs), against 54.6 MB with `bytes.Buffer`; the 8 MiB buffer still
+  costs the doublings before it (about 16 MiB allocated) that the library's own path does not.
 - With these `PutUnknown` medians in the score, minio-go's score is 2.857 ms and the ratio AWS ÷
   minio-go 1.086 on the median table; informational, it changes no decision.
 - **`MaxBuffered` for Task 12:** the peak rounded up to a MiB (17), plus 8 MiB: **25 MiB**.
@@ -732,7 +788,7 @@ the same machine and MinIO (2026-12-01, `-count 5`, medians):
 |---|---|---|
 | `tests/units/objectstore/` | `go.g3deon.com/pkgs/tests/units/objectstore` (one module, three packages; Open item 13) | key and content-type rules, faults, `memory`, the suite against `memory` |
 | `tests/units/objectstore/local/` | same | names, header, `Open`, containment and symlinks, leftovers, the suite against `local` in `t.TempDir()` |
-| `tests/units/objectstore/s3/` | same | settings, `Secret`, `config.Load` with a sealed secret, error mapping through a fake S3 server (`net/http/httptest`, in a `_test.go` file), the secret never in a request, an error or a log |
+| `tests/units/objectstore/s3/` | same | settings, `Secret` (also behind unexported fields), `config.Load` with a sealed secret, error mapping through a fake S3 server (`net/http/httptest`, in a `_test.go` file), the secret never in a request, an error or a log |
 | `tests/integration/s3/` | `go.g3deon.com/pkgs/tests/integration/s3`, `//go:build integration` | the suite against MinIO (a bucket per subtest, `ManyObjects` 1005), `Open` failures, a wrong secret |
 | `tests/bench/objectstore/` | `go.g3deon.com/pkgs/tests/bench/objectstore` | the benchmark above |
 

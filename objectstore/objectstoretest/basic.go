@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ func (s *suite) basic(t *testing.T) {
 	s.run(t, "Delete", deleteObject)
 	s.run(t, "InvalidContentType", invalidContentType)
 	s.run(t, "BodyFails", bodyFails)
+	s.run(t, "CloseTwice", closeTwice)
 }
 
 func roundTrip(t *testing.T, store objectstore.Store) {
@@ -93,6 +95,27 @@ func replace(t *testing.T, store objectstore.Store) {
 	}
 	if keys := listKeys(t, store, ""); len(keys) != 1 || keys[0] != key {
 		t.Errorf("List = %q, want only %q", keys, key)
+	}
+}
+
+// closeTwice: a caller with a deferred Close and an explicit, checked one sees no error from the
+// second.
+func closeTwice(t *testing.T, store objectstore.Store) {
+	const key = "close/twice"
+	put(t, store, key, []byte("body"), "")
+
+	rc, _, err := store.Get(bg, key)
+	if err != nil {
+		t.Fatalf("Get(%q): %v", key, err)
+	}
+	if _, err := io.ReadAll(rc); err != nil {
+		t.Fatalf("reading: %v", err)
+	}
+	if err := rc.Close(); err != nil {
+		t.Errorf("first Close: %v, want nil", err)
+	}
+	if err := rc.Close(); err != nil {
+		t.Errorf("second Close: %v, want nil", err)
 	}
 }
 

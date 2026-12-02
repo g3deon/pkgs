@@ -155,23 +155,24 @@ func (s *Store) removeOld(dir string, match func(name string) bool) int {
 		return 0
 	}
 	defer d.Close() // read only: nothing to lose
-	entries, err := d.ReadDir(-1)
+	// Names only: the type a directory read reports may be unknown, so each candidate's own status
+	// is taken below, on the descriptor.
+	names, err := d.Readdirnames(-1)
 	if err != nil {
 		s.logger.Warn("objectstore.cleanup.failed", "op", "Open", "error", err)
 		return 0
 	}
 	removed := 0
-	for _, e := range entries {
-		if !e.Type().IsRegular() || !match(e.Name()) {
+	for _, name := range names {
+		if !match(name) {
 			continue
 		}
-		// The entry's own status, on the descriptor of the directory (DirEntry.Info of a file opened
-		// by descriptor looks the name up from the working directory), and the removal in the same call:
+		// The entry's own status, on the descriptor of the directory, and the removal in the same call:
 		// unlinkat without AT_REMOVEDIR removes a file and refuses a directory.
 		gone := false
 		err := withFD(d, func(fd int) error {
 			var st unix.Stat_t
-			if err := unix.Fstatat(fd, e.Name(), &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				return err
 			}
 			mtime := time.Unix(st.Mtim.Unix())
@@ -179,7 +180,7 @@ func (s *Store) removeOld(dir string, match func(name string) bool) int {
 				return nil
 			}
 			gone = true
-			return unix.Unlinkat(fd, e.Name(), 0)
+			return unix.Unlinkat(fd, name, 0)
 		})
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) { // another process removed it first

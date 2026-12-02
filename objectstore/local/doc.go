@@ -7,17 +7,45 @@
 //
 // The example in tests/units/objectstore/local/example_test.go is the whole cycle:
 //
-//	store, err := local.Open(local.Config{Root: dir}, logger)
+//	ctx := context.Background()
+//
+//	dir, err := os.MkdirTemp("", "objectstore-local-example")
 //	if err != nil {
-//		return err
+//		fmt.Println(err)
+//		return
+//	}
+//	defer os.RemoveAll(dir)
+//
+//	store, err := local.Open(local.Config{Root: dir}, slog.New(slog.DiscardHandler))
+//	if err != nil {
+//		fmt.Println(err)
+//		return
 //	}
 //	defer store.Close()
 //
-//	_, err = store.Put(ctx, "reports/2026-12.csv", body, objectstore.PutOptions{ContentType: "text/csv"})
-//	info, err := store.Stat(ctx, "reports/2026-12.csv")
-//	for info, err := range store.List(ctx, "reports/") {
-//		// info.Key, info.Size, info.Modified
+//	_, err = store.Put(ctx, "reports/2026-12.csv", strings.NewReader("id,total\n1,10\n"), objectstore.PutOptions{ContentType: "text/csv"})
+//	if err != nil {
+//		fmt.Println(err)
+//		return
 //	}
+//
+//	info, err := store.Stat(ctx, "reports/2026-12.csv")
+//	if err != nil {
+//		fmt.Println(err)
+//		return
+//	}
+//	fmt.Println(info.Size, info.ContentType)
+//
+//	for info, err := range store.List(ctx, "reports/") {
+//		if err != nil {
+//			fmt.Println(err)
+//			return
+//		}
+//		fmt.Println(info.Key)
+//	}
+//	// Output:
+//	// 14 text/csv
+//	// reports/2026-12.csv
 //
 // # Listing
 //
@@ -25,9 +53,13 @@
 // "%41" and still sorts before "a") and reads no header, so it reports Size and Modified and no
 // content type or ETag, as every driver does. It skips what the store did not make: symlinks, FIFOs
 // and other special files, names that are not an escape of a valid key segment, ".tmp", and a file
-// shorter than the header. A directory or file that vanishes while it walks is skipped. A listing by
+// shorter than the header (a driver skips what its rules refuse, so every key List yields is one Get,
+// Stat and Delete accept). A directory or file that vanishes while it walks is skipped. A listing by
 // prefix never goes through a link either: List("lnk/") yields nothing, as List("") skips lnk, and
-// a FIFO is never opened, so a listing never waits on one.
+// a FIFO is never opened, so a listing never waits on one. It opens the starting directory once and
+// each subdirectory on its parent's descriptor, and asks each entry's kind and size of that
+// descriptor (never the directory read's own, which a file system may leave unknown), so an object
+// costs the same at any depth and the listing works on any file system.
 //
 // # Opening
 //
