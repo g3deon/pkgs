@@ -196,7 +196,7 @@ func BenchmarkCanonicalize4KiB(b *testing.B) {
 			sb.WriteString(",")
 		}
 		n := strconv.Itoa(i)
-		sb.WriteString(`"field` + n + `":{"name":"value ` + n + ` with \"quotes\" and café","amountMinor":` + n + `5,"tags":["a","b","c"],"ok":true}`)
+		sb.WriteString(`"field` + n + `":{"name":"value ` + n + ` with \"quotes\" and café","amountMinor":1` + n + `,"tags":["a","b","c"],"ok":true}`)
 	}
 	sb.WriteString("}")
 	doc := []byte(sb.String())
