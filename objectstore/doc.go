@@ -113,24 +113,27 @@
 //
 // # Faults
 //
-// Every failure is a fault of module 914. The pairs are those of each line below: the call faults
-// (91406 to 91410) carry "op" (Put, Get, Stat, Delete, List, Read, or Open for the failures inside ErrOpen) and "key" or "prefix", and the
-// others only what their line says. None carries a refused key, a refused content type, a setting's
-// value, a secret or object bytes. The S3 store's "errorCode" is the server's own code; it is not
-// called "code" because fault keeps that key for its own number.
+// Every failure is a fault of module 914. The pairs are those of each line below, and no line has
+// more. "op" is one of Put, Get, Stat, Delete, List or Read (a failed Read of a Get's reader), or
+// Open for a failure inside ErrOpen; "key" or "prefix" names what the call was about, and an
+// "op" of Open has neither. "errorCode" is the S3 server's own code, present only when the server
+// answered with one; "status" is its HTTP status, present only when it answered. The pair is not
+// called "code" because fault keeps that key for its own number. None carries a refused key, a
+// refused content type, a setting's value, a secret, an access key ID or object bytes; a valid key
+// does appear.
 //
-//	91401 ErrInvalidKey         InvalidArgument     pairs argument, reason
-//	91402 ErrInvalidContentType InvalidArgument     pair reason
+//	91401 ErrInvalidKey         InvalidArgument     pairs argument ("key" or "prefix"), reason; never the key
+//	91402 ErrInvalidContentType InvalidArgument     pair reason; never the value
 //	91403 ErrNotFound           NotFound            pair key
 //	91404 ErrKeyConflict        FailedPrecondition  pair key
 //	91405 ErrBodyRead           InvalidArgument     pair key; wraps the body's error
 //	91406 ErrCanceled           Canceled            pairs op, key or prefix; wraps the context's error
 //	91407 ErrTimeout            DeadlineExceeded    pairs op, key or prefix; wraps the context's error
-//	91408 ErrUnavailable        Unavailable         pairs op, key or prefix, and errorCode, status when the server answered
-//	91409 ErrAccessDenied       Internal            pairs op, key or prefix, errorCode, status; the program's credentials were refused
-//	91410 ErrStorage            Internal            pairs op, key or prefix, and reason (local) or errorCode, status (s3); anything else
-//	91411 ErrInvalidConfig      InvalidArgument     pairs setting, reason
-//	91412 ErrOpen               Internal            a driver could not open its store
+//	91408 ErrUnavailable        Unavailable         pairs op, key or prefix, and errorCode, status when the server answered (s3); wraps
+//	91409 ErrAccessDenied       Internal            pairs op, key or prefix, and errorCode, status when the server answered (s3); wraps; the program's credentials or permissions were refused
+//	91410 ErrStorage            Internal            pairs op, key or prefix, and reason (local) or errorCode, status when the server answered (s3); wraps; anything else
+//	91411 ErrInvalidConfig      InvalidArgument     pairs setting (the Go field's name), reason; never the value
+//	91412 ErrOpen               Internal            local: pairs root, reason (when it has one); s3: pairs bucket, host; wraps the cause
 //
 // The first five can come from a client's input and may reach it as they are. ErrCanceled and
 // ErrTimeout come from the caller's own context. ErrInvalidConfig and ErrOpen stop startup and never

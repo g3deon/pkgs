@@ -43,9 +43,9 @@ type Store interface {
 
 	// Get returns the object's bytes and its Info (every field set). ErrNotFound comes from Get
 	// itself, never from the first Read; on error the reader is nil and the Info is the zero Info. The
-	// caller closes the reader. A
-	// Read returns io.EOF unchanged at the end; any other failure is a fault of module 914 with the
-	// pair "op" Read, and a Read after the context ends returns ErrCanceled or ErrTimeout.
+	// caller closes the reader. A Read returns io.EOF unchanged at the end; any other failure is a
+	// fault of module 914 with the pair "op" Read, and a Read after the context ends returns
+	// ErrCanceled or ErrTimeout.
 	Get(ctx context.Context, key string) (io.ReadCloser, Info, error)
 
 	// Stat is Get without the bytes: the same Info, with every field set. A missing key is

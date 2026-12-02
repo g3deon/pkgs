@@ -24,7 +24,9 @@
 // cannot be reached is objectstore.ErrOpen with the pairs "bucket" and "host", wrapping the fault of
 // the cause (objectstore.ErrAccessDenied, ErrUnavailable, ErrCanceled, ErrTimeout, or ErrStorage for
 // a missing bucket). A nil logger panics. Open logs objectstore.opened (info: driver s3, bucket, host)
-// and nothing per call. Close drops the idle connections.
+// and nothing per call; host is the endpoint's host and port only (s3.amazonaws.com for an empty
+// Endpoint). Close drops the idle connections and never fails; calls after it still work, on new
+// connections.
 //
 // # Memory
 //
@@ -45,11 +47,19 @@
 // deadline. The bytes of an upload that was cut by a crash stay in the bucket, so give the bucket a
 // lifecycle rule that aborts incomplete multipart uploads after a day or two.
 //
-// A Get is one GET request. The reader streams the body from the connection and is bound to the
-// context of the Get; the caller closes it. A List pages through ListObjectsV2 in the caller's
+// A Get is one GET request whose answer holds both the Info and the body, so they are of the same
+// version of the object even if a Put replaces the key meanwhile, and a missing key is ErrNotFound
+// from Get itself. The reader streams the body from the connection and is bound to the context of
+// the Get; the caller closes it. A failed Read is a fault with the pair "op" Read, never
+// ErrNotFound. A List pages through ListObjectsV2 in the caller's
 // goroutine, so breaking out of the loop stops the paging at once and leaves nothing running; a
 // listing whose context ends between two pages yields the context's fault, never a short listing that
 // looks complete.
+//
+// The ETag is the store's own, without quotes: an MD5 in hex for an object stored in one PUT, and
+// "<md5>-<parts>" for a multipart one. The ContentType of Get and Stat is what the store holds; an
+// object that was not stored by this driver and has none reports DefaultContentType. List fills no
+// ContentType or ETag, and Modified is UTC to the second.
 //
 // # Retries
 //

@@ -5,6 +5,13 @@
 // It is the one driver that holds a whole object in memory: Put reads the body into a new byte slice.
 // It refuses a key that is a parent or a child of another with objectstore.ErrKeyConflict, as local
 // does, so a program tested here does not come to rely on the two coexisting.
+//
+// A reader that Get returned keeps the version it opened, whatever a later Put or Delete does, and
+// stays bound to the Get's context: a Read after it ends is ErrCanceled or ErrTimeout (pair "op"
+// Read). The ETag of an object is 16 random bytes in lowercase hex made at each Put. A List holds no
+// lock while the caller's loop body runs, so the body may call Put or Delete. There is no Close and
+// no limit on the size or the number of objects. The Info of each call, the order of checks and the
+// faults are those of package objectstore.
 package memory
 
 import (
