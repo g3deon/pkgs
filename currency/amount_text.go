@@ -237,7 +237,7 @@ func readCanonicalAmount(b []byte) (Amount, bool) {
 		return Amount{}, false
 	}
 	i++
-	for n := 0; n < 2; n++ {
+	for n := range 2 {
 		if i = skipSpace(b, i); i >= len(b) || b[i] != '"' {
 			return Amount{}, false
 		}

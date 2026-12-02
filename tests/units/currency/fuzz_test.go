@@ -408,20 +408,22 @@ func FuzzAmountUnmarshalJSONCanonical(f *testing.F) {
 		i     uint16
 		order bool
 		ws    uint8
+		lower bool
 	}{
-		{150025, 0, false, 0}, {0, 3, true, 1}, {math.MaxInt64, 7, false, 2}, {math.MinInt64, 9, true, 3},
-		{9007199254740993, 4, false, 4}, {-9007199254740993, 5, true, 5}, {-1, 6, false, 255},
+		{150025, 0, false, 0, false}, {0, 3, true, 1, true}, {math.MaxInt64, 7, false, 2, false},
+		{math.MinInt64, 9, true, 3, true}, {9007199254740993, 4, false, 4, true},
+		{-9007199254740993, 5, true, 5, false}, {-1, 6, false, 255, true}, {5, 8, true, 0, true},
 	} {
-		f.Add(seed.m, seed.i, seed.order, seed.ws)
+		f.Add(seed.m, seed.i, seed.order, seed.ws, seed.lower)
 	}
 	all := everyCurrency()
 	spaces := [4]string{"", " ", "\t\n", "\r \t"}
-	f.Fuzz(func(t *testing.T, m int64, i uint16, order bool, ws uint8) {
+	f.Fuzz(func(t *testing.T, m int64, i uint16, order bool, ws uint8, lower bool) {
 		c := all[int(i)%len(all)]
 		sp := func(k uint) string { return spaces[(ws>>(2*(k%4)))&3] }
 		minor := sp(0) + `"amountMinor"` + sp(1) + ":" + sp(2) + strconv.FormatInt(m, 10) + sp(3)
 		cur := sp(1) + `"currency"` + sp(2) + ":" + sp(3) + `"` + c.Code() + `"` + sp(0)
-		if ws&1 == 1 { // the lowercase spelling, which Parse reads as the same currency
+		if lower { // the lowercase spelling, which Parse reads as the same currency
 			cur = strings.ToLower(cur)
 		}
 		first, second := minor, cur
