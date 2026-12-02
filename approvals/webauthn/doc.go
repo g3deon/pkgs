@@ -1,0 +1,44 @@
+// Package webauthn verifies one WebAuthn assertion (W3C WebAuthn Level 3, §7.2 "Verifying an
+// Authentication Assertion") given the challenge, RP ID and origins the relying party expects and the
+// credential's P-256 public key. It knows nothing of approvals, signs nothing and keeps no state.
+//
+// VerifyAssertion runs, in this order, the steps of §7.2 that apply once the relying party holds the
+// response, each refusal an ErrAssertion whose "check" pair is the value in brackets:
+//
+//  1. The client data: UTF-8 with a leading byte order mark stripped; the strict JSON reader of
+//     package jcs, tolerant of unknown members (§5.8.1) and refusing duplicate names, invalid UTF-8
+//     and numbers that are not integers [clientData, also for a type, challenge or origin that is
+//     not a string and a crossOrigin that is not a boolean]; "type" is "webauthn.get" [type];
+//     "challenge" equals, as a string, the base64url encoding without padding of the expected
+//     challenge, compared in constant time [challenge]; "origin" is exactly one of the configured
+//     origins (§13.4.9) [origin]; no "topOrigin" [topOrigin]; "crossOrigin" absent or false
+//     [crossOrigin].
+//  2. The authenticator data (§6.1): at least 37 bytes [authenticatorData]; "rpIdHash" is the
+//     SHA-256 of the RP ID [rpIdHash]; the UP flag is set [userPresent]; the UV flag is set when
+//     Options.RequireUV [userVerified]; the AT flag is clear [attestedData]; BS is not set without BE
+//     [backupState]; exactly 37 bytes when ED is clear, and at least one more when it is set
+//     [extensions]. The extension map is signed but not parsed: §7.2 lets a relying party ignore
+//     extension outputs.
+//  3. The signature: an ASN.1 DER Ecdsa-Sig-Value (§6.5.5) by ECDSA over SHA-256 of the
+//     authenticator data followed by the SHA-256 of the client data as received. A failure is
+//     ErrSignature. A key that is nil or not on P-256, or an empty challenge, RP ID or origin list,
+//     is ErrInvalidCall.
+//
+// The steps of §7.2 that are not here belong to the application, each for a reason:
+//
+//   - the ceremony itself (navigator.credentials.get, the response type, getClientExtensionResults):
+//     the browser's;
+//   - "allowCredentials" and "credential.id", "userHandle" and the credential record's lookup: the
+//     key is found by the receipt's key ID and bound by the signature, there are no user accounts
+//     in this package;
+//   - the BE/BS comparison with the stored record and any policy on backup state: not used as policy
+//     (synced passkeys are accepted), only the consistency rule above is applied;
+//   - the signature counter's comparison with the stored one: the caller's record, see
+//     approvals.CheckCounter;
+//   - client extension outputs, the extension outputs in authData and the appid extension: none is
+//     requested, and the relying party may ignore them;
+//   - updating the credential record (signCount, backupState, uvInitialized): the caller's.
+//
+// The reserved flag bits (RFU1 and RFU2) are not checked: §7.2 does not ask for it and a later
+// revision may give them a meaning.
+package webauthn
