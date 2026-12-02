@@ -65,6 +65,12 @@ func ParseAmount(major string, c Currency) (Amount, error) {
 	if i < len(major) && major[i] == '.' {
 		for i++; i < len(major) && isDigit(major[i]); i++ {
 			if fraction == digits {
+				// The shape comes first: "1.234x" is not a number at all, whatever its digits.
+				for ; i < len(major) && isDigit(major[i]); i++ {
+				}
+				if i != len(major) {
+					return Amount{}, invalidAmount("Not a decimal number")
+				}
 				return Amount{}, fault.New(ErrInvalidAmount, "reason", "Too many decimals", "minorUnits", digits)
 			}
 			fraction++
@@ -170,8 +176,8 @@ type amountJSON struct {
 // valid, so a failure leaves it as it was.
 //
 // A type error, an unknown member and a syntax error are encoding/json's own errors, returned as they
-// are: httpserver names the field from them (the outer decoder prefixes its path, "premium.amountMinor"),
-// and an error built here would lose it. The inner decoder reads the integer as an int64, so nothing
+// are: httpserver names the field from them (the outer decoder prefixes its path, as in
+// "premium.amountMinor"), and an error built here would lose it. The inner decoder reads the integer as an int64, so nothing
 // passes through a float64 and a number above 2^53 is exact. Unknown members are refused, as a typo in
 // a member name would otherwise read as "missing". Member names match in any case, as encoding/json
 // does for every body. A failure of Currency's own (90301) passes through unwrapped.

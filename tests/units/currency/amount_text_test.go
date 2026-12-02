@@ -71,6 +71,9 @@ func TestParseAmount_Invalid(t *testing.T) {
 		{"full-width digit", "１", currency.DOP, prefix + "Not a decimal number"},
 		{"sign after a digit", "1-", currency.DOP, prefix + "Not a decimal number"},
 		{"garbage after a fraction", "1.2x", currency.DOP, prefix + "Not a decimal number"},
+		{"garbage after too many decimals", "1.234x", currency.DOP, prefix + "Not a decimal number"},
+		{"a second point after too many decimals", "1.234.5", currency.DOP, prefix + "Not a decimal number"},
+		{"garbage after an overflow", "99999999999999999999x", currency.DOP, prefix + "Out of range"},
 		{"DOP three decimals", "1.234", currency.DOP, prefix + "Too many decimals minorUnits=2"},
 		{"JPY with a fraction", "1.5", currency.JPY, prefix + "Too many decimals minorUnits=0"},
 		{"DOP above MaxInt64", "92233720368547758.08", currency.DOP, prefix + "Out of range"},
@@ -318,7 +321,8 @@ func TestAmount_JSON_Unmarshal(t *testing.T) {
 		t.Parallel()
 		preset := amount(t, 7, currency.USD)
 		got := premiumBody{Premium: preset}
-		err := json.Unmarshal([]byte(`{"premium":{"amountMinor":5,"currency":"DOP","x":1}}`), &got)
+		// No currency either: the decoder's error must come before "Missing currency".
+		err := json.Unmarshal([]byte(`{"premium":{"amountMinor":5,"x":1}}`), &got)
 		if err == nil || err.Error() != `json: unknown field "x"` {
 			t.Fatalf("Unmarshal error = %v, want json: unknown field \"x\"", err)
 		}
@@ -372,6 +376,9 @@ func TestAmount_JSON_Unmarshal(t *testing.T) {
 		err := json.Unmarshal([]byte(`{"premium":{"amountMinor":5,"currency":"XYZ"}}`), &got)
 		if !fault.Is(err, currency.ErrUnknownCurrency) {
 			t.Fatalf("Unmarshal error = %v, want ErrUnknownCurrency", err)
+		}
+		if want := "90301 Unknown currency reason=Not assigned"; err.Error() != want {
+			t.Errorf("err = %q, want %q: the fault as it is, with no wrapper", err.Error(), want)
 		}
 		if got.Premium != preset {
 			t.Errorf("Premium = %v after a failure, want %v, unchanged", got.Premium, preset)
