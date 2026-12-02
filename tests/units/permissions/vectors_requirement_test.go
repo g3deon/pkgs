@@ -1,0 +1,80 @@
+package permissions_test
+
+import (
+	"reflect"
+	"strconv"
+	"testing"
+
+	"go.g3deon.com/pkgs/permissions"
+)
+
+func TestVectors_Requirement(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "requirement") {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			req, err := permissions.NewRequirement(v.Permission, v.Resource)
+			if !v.Valid {
+				wantFault(t, err, codeNamed(t, v.Error), v.Reason, nil)
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewRequirement(%q, %q) error = %v", v.Permission, v.Resource, err)
+			}
+			if req.Permission() != v.Permission || req.Resource() != v.Resource {
+				t.Errorf("requirement = %q %q, want %q %q", req.Permission(), req.Resource(), v.Permission, v.Resource)
+			}
+		})
+	}
+}
+
+// setOfVector parses the 'granted' document of an allows, resources or check_set vector.
+func setOfVector(t testing.TB, granted []byte) permissions.Set {
+	t.Helper()
+	set, err := permissions.ParseSet(granted)
+	if err != nil {
+		t.Fatalf("ParseSet(%s) error = %v", granted, err)
+	}
+	return set
+}
+
+func TestVectors_Allows(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "allows") {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			set := setOfVector(t, v.Granted)
+			req := mustRequirement(t, v.Permission, v.Resource)
+			if got := permissions.Allows(set, req); got != v.Allowed {
+				t.Errorf("Allows(%s, %q on %q) = %v, want %v", v.Granted, v.Permission, v.Resource, got, v.Allowed)
+			}
+			// Can is Allows for a requirement with no resource.
+			if v.Resource == "" {
+				if got := set.Can(v.Permission); got != v.Allowed {
+					t.Errorf("Can(%q) = %v, want %v", v.Permission, got, v.Allowed)
+				}
+			}
+		})
+	}
+}
+
+func TestVectors_Resources(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "resources") {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			set := setOfVector(t, v.Granted)
+			all, resources := set.Resources(v.Permission)
+			if all != v.All {
+				t.Errorf("Resources(%q) all = %v, want %v", v.Permission, all, v.All)
+			}
+			// An empty list and no list are the same answer: nothing.
+			if len(resources) == 0 && len(v.Resources) == 0 {
+				return
+			}
+			if !reflect.DeepEqual(resources, v.Resources) {
+				t.Errorf("Resources(%q) = %q, want %q", v.Permission, resources, v.Resources)
+			}
+		})
+	}
+}
