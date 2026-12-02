@@ -498,7 +498,62 @@ for pkgs, `[]*money.Money` made with `money.New` for go-money.
 
 ## Results
 
-To be filled by the plan's Task 2 (the compact-table rule) and Task 6 (the Amount benchmark).
+### The compact-table rule
+
+- **Date and machine.** 2026-12-01, Apple M5 (10 cores), macOS (Darwin 27.0.0), Go 1.26.0 darwin/arm64.
+  Today's layout is `449ed44`, copied to a directory outside the worktree; the new one is layout (a)
+  as committed in `5183c6a`. The copy of `449ed44` passed `TestGates` before the pairs ran.
+- **Sizes** (ELF build, `GOOS=linux GOARCH=arm64`, `go tool nm -size`; macOS over-reports because it
+  measures the gap to the next symbol): `byNumeric` 2,000, `infos` 10,320, `byPrefix` 676, `byAlpha`
+  10,088, so 23,084 bytes against 75,152.
+- **The machine was not idle.** It was the founder's Mac with other sessions running `go test` and
+  `just check` (a `password.test` and a `database.test` appeared during the run). Load average 2.8 to
+  4.3 throughout, and background apps (Discord, WindowServer) used CPU all the time. The first run
+  of the loop set aside pairs 1 to 3 back to back, all for `password.test`, burning three of the
+  fifteen pairs in 30 seconds. It was stopped after pair 4 and restarted with a wait: before each pair,
+  the script waits until no `go`, `just`, compiler or `*.test` process uses more than 5% of a CPU for
+  three checks 5 s apart, and only then writes `ps`'s top five and "keep" or "set aside" to the
+  notes, and runs the pair. A process that starts during a pair is not seen, and pairs 7 and 13 were
+  set aside for `database.test` that appeared just before. The decisions were made by the script
+  from `ps` alone, before any number was read. Raw output and the notes: `.superpowers/currency/ab/`
+  (ignored).
+- **Every pair** (`ns/op`, `-count 1`; difference is new − today):
+
+| Pair | Order | Decision | NumericHit today | NumericHit new | difference | AlphaHit today | AlphaHit new | difference |
+|---|---|---|---|---|---|---|---|---|
+| 1 | old first | set aside (password.test running) | 2.653 | 2.985 | +0.332 | 2.579 | 2.477 | -0.102 |
+| 2 | new first | set aside (password.test running) | 3.172 | 4.389 | +1.217 | 3.494 | 3.154 | -0.340 |
+| 3 | old first | set aside (password.test running) | 3.211 | 3.406 | +0.195 | 2.507 | 2.745 | +0.238 |
+| 4 | new first | kept | 2.772 | 2.954 | +0.182 | 2.457 | 2.415 | -0.042 |
+| 5 | old first | kept | 2.572 | 2.950 | +0.378 | 2.288 | 2.411 | +0.123 |
+| 6 | new first | kept | 2.780 | 2.940 | +0.160 | 2.591 | 2.663 | +0.072 |
+| 7 | old first | set aside (database.test running) | 2.577 | 2.973 | +0.396 | 2.370 | 2.434 | +0.064 |
+| 8 | new first | kept | 2.717 | 3.034 | +0.317 | 2.310 | 2.502 | +0.192 |
+| 9 | old first | kept | 2.579 | 2.973 | +0.394 | 2.320 | 2.407 | +0.087 |
+| 10 | new first | kept | 2.818 | 2.952 | +0.134 | 2.275 | 2.444 | +0.169 |
+| 11 | old first | kept | 2.591 | 2.942 | +0.351 | 2.346 | 2.408 | +0.062 |
+| 12 | new first | kept | 2.615 | 2.955 | +0.340 | 2.496 | 2.830 | +0.334 |
+| 13 | old first | set aside (database.test running) | 2.474 | 2.958 | +0.484 | 2.293 | 2.413 | +0.120 |
+| 14 | new first | kept | 2.559 | 2.946 | +0.387 | 2.330 | 2.411 | +0.081 |
+| 15 | old first | kept | 2.570 | 2.941 | +0.371 | 2.326 | 2.547 | +0.221 |
+
+- **The medians of the ten kept pairs** (4, 5, 6, 8, 9, 10, 11, 12, 14, 15):
+  - `NumericHit`: **+0.345 ns** (today about 2.6 ns, new about 2.95 ns), so about 13% slower, for the
+    extra load of `byNumeric` before the row;
+  - `AlphaHit`: **+0.105 ns** (today about 2.33 ns, new about 2.43 ns).
+  - `allocs/op` is 0 in every new run.
+- **Verdict: passes.** Both medians are below 1.00 ns and every allocation count is 0. The spread
+  between pairs (+0.13 to +0.39 on `NumericHit`, -0.04 to +0.33 on `AlphaHit`) is well under the
+  limit, and the set-aside pairs, which were not used, point the same way except pair 2 (+1.217),
+  which ran under a `password.test` at 100% of a core, which is what the rule sets aside.
+- **Built:** layout (a), as committed in `5183c6a`. Not measured: the variant with `byAlpha` declared as
+  `[256][26]uint16` (which removes `parse`'s bounds check on the block, for +3,224 bytes). `AlphaHit`
+  is 0.9 ns under its limit, so nothing justifies it. The fallback to layout (b) is not taken, and
+  Open item 4 and round 1's "(round 2)" note on `table.go` already name layout (a).
+
+### The Amount benchmark
+
+To be filled by the plan's Task 6.
 
 ## Files (round 2)
 
