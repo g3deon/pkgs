@@ -98,3 +98,41 @@ func TestIntegration_ListSkipsFolderMarker(t *testing.T) {
 		}
 	}
 }
+
+// MinIO refuses a list prefix whose last segment is "." or "..", which ValidatePrefix allows. The
+// driver lists from the prefix cut at its last "/" and keeps the keys that have the whole prefix.
+func TestIntegration_ListPrefixEndingInDot(t *testing.T) {
+	store := openStore(t, newBucket(t), s3.Config{})
+	ctx := context.Background()
+	keys := []string{"..y", ".env", "a/-x", "a/..x", "a/.hidden", "a/.z", "a/0", "a/d/.k", "b"}
+	for _, key := range keys {
+		if _, err := store.Put(ctx, key, strings.NewReader(key), objectstore.PutOptions{}); err != nil {
+			t.Fatalf("Put(%q): %v", key, err)
+		}
+	}
+	tests := []struct {
+		givePrefix string
+		wantKeys   []string
+	}{
+		{givePrefix: "a/.", wantKeys: []string{"a/..x", "a/.hidden", "a/.z"}},
+		{givePrefix: "a/..", wantKeys: []string{"a/..x"}},
+		{givePrefix: "a/d/.", wantKeys: []string{"a/d/.k"}},
+		{givePrefix: ".", wantKeys: []string{"..y", ".env"}},
+		{givePrefix: "..", wantKeys: []string{"..y"}},
+		{givePrefix: "c/.", wantKeys: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.givePrefix, func(t *testing.T) {
+			var got []string
+			for info, err := range store.List(ctx, tt.givePrefix) {
+				if err != nil {
+					t.Fatalf("List(%q) error = %v", tt.givePrefix, err)
+				}
+				got = append(got, info.Key)
+			}
+			if !slices.Equal(got, tt.wantKeys) {
+				t.Errorf("List(%q) = %q, want %q", tt.givePrefix, got, tt.wantKeys)
+			}
+		})
+	}
+}

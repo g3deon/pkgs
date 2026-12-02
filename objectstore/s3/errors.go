@@ -42,11 +42,20 @@ func callPairs(op, k, v string) []any {
 // errNotS3Answer is the cause of a fault whose answer was not an S3 error document.
 var errNotS3Answer = errors.New("the answer was not an S3 error document")
 
+// errHeadAnswer is the cause of a fault whose request was a HEAD: its answer has no body, so there is
+// no store code to tell, and the library's code and message for it are its own inventions.
+var errHeadAnswer = errors.New("the answer to a HEAD request has a status and no body")
+
+// isHead is whether op is made with a HEAD request: Stat's, and Open's check of the bucket.
+func isHead(op string) bool { return op == "Stat" || op == "Open" }
+
 // storeFault is the one place the library's error becomes a fault. The context's own fault wins over
 // anything the store said (a request that fails because the context ended says "canceled" in the
 // library's words), then the design's table by the store's error code and status. None of the
-// library's error texts holds the secret, and the two that could echo something are dropped: a key the
-// store refuses, and a body that is not an S3 error document (see notS3Document).
+// library's error texts holds the secret, and the three that could echo or invent something are
+// dropped: a key the store refuses, a body that is not an S3 error document (see notS3Document), and
+// the code and message the library makes up for an answer to a HEAD request, which has no body: only
+// its status is known, so a HEAD is mapped by status alone.
 func storeFault(ctx context.Context, err error, op, k, v string) error {
 	args := callPairs(op, k, v)
 	if cerr := ctxFault(ctx, args...); cerr != nil {
@@ -56,7 +65,9 @@ func storeFault(ctx context.Context, err error, op, k, v string) error {
 	errors.As(err, &resp)
 	code, status := resp.Code, resp.StatusCode
 	cause := err
-	if notS3Document(resp) {
+	if isHead(op) && status != 0 {
+		code, cause = "", errHeadAnswer
+	} else if notS3Document(resp) {
 		// What the library took for a code is the status line, and its message is the body.
 		code, cause = "", errNotS3Answer
 	}
@@ -77,7 +88,7 @@ func storeFault(ctx context.Context, err error, op, k, v string) error {
 			argument = "prefix"
 		}
 		return fault.New(objectstore.ErrInvalidKey, "argument", argument, "reason", "Refused by the store")
-	case isNotFound(err) && (op == "Stat" || op == "Get"):
+	case notFound(code, status) && (op == "Stat" || op == "Get"):
 		// Get's and Stat's own request: a Read never says a key is missing, since Get already did.
 		return fault.Wrap(err, objectstore.ErrNotFound, "key", v)
 	case accessDenied(code, status):
@@ -95,14 +106,18 @@ func notS3Document(resp minio.ErrorResponse) bool {
 	return resp.StatusCode != 0 && strings.HasPrefix(resp.Code, strconv.Itoa(resp.StatusCode)+" ")
 }
 
-// isNotFound is a store saying the key is not there: its code, or a 404 that came with none.
+// isNotFound is a store saying the key is not there, in the answer to a request with a body (Delete's).
 func isNotFound(err error) bool {
 	var resp minio.ErrorResponse
 	if !errors.As(err, &resp) {
 		return false
 	}
-	return resp.Code == "NoSuchKey" || resp.Code == "NotFound" ||
-		(resp.StatusCode == http.StatusNotFound && resp.Code == "")
+	return notFound(resp.Code, resp.StatusCode)
+}
+
+// notFound is a store saying the key is not there: its code, or a 404 that came with none.
+func notFound(code string, status int) bool {
+	return code == "NoSuchKey" || code == "NotFound" || (status == http.StatusNotFound && code == "")
 }
 
 func refusedKey(code string) bool {

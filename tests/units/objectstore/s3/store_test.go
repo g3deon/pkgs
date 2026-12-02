@@ -524,3 +524,65 @@ func (b *failingBody) Read(p []byte) (int, error) {
 func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 func newJSONLogger(w io.Writer) *slog.Logger { return slog.New(slog.NewJSONHandler(w, nil)) }
+
+// MinIO refuses a list prefix whose last segment is "." or "..", which ValidatePrefix allows ("a/."
+// lists "a/.hidden"). The driver lists from the prefix cut at its last "/" and keeps the keys that have
+// the whole prefix, in order, so the store's refusal never shows.
+func TestStore_ListPrefixEndingInDot(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		givePrefix string
+		wantKeys   []string
+		wantSent   string // the prefix the server was asked for
+	}{
+		{name: "dot", givePrefix: "a/.", wantKeys: []string{"a/..x", "a/.hidden", "a/.z"}, wantSent: "a/"},
+		{name: "dot dot", givePrefix: "a/..", wantKeys: []string{"a/..x"}, wantSent: "a/"},
+		{name: "deeper", givePrefix: "a/d/.", wantKeys: []string{"a/d/.k"}, wantSent: "a/d/"},
+		{name: "root dot", givePrefix: ".", wantKeys: []string{"..y", ".env"}, wantSent: ""},
+		{name: "root dot dot", givePrefix: "..", wantKeys: []string{"..y"}, wantSent: ""},
+		{name: "nothing matches", givePrefix: "q/.", wantKeys: nil, wantSent: "q/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeS3(t)
+			f.Intercept = func(w http.ResponseWriter, r *http.Request) bool {
+				p := r.URL.Query().Get("prefix")
+				if r.Method != http.MethodGet || r.URL.Query().Get("list-type") != "2" || p == "" {
+					return false
+				}
+				if last := p[strings.LastIndexByte(p, '/')+1:]; last == "." || last == ".." {
+					writeError(w, http.StatusBadRequest, "XMinioInvalidObjectName", "Object name contains unsupported characters.")
+					return true
+				}
+				return false
+			}
+			store := openFake(t, f)
+			for _, k := range []string{"..y", ".env", "a/-x", "a/..x", "a/.hidden", "a/.z", "a/0", "a/d/.k", "a/d/x", "b", "q/a"} {
+				f.store(k, "text/plain", []byte(k))
+			}
+
+			var got []string
+			for info, err := range store.List(context.Background(), tt.givePrefix) {
+				if err != nil {
+					t.Fatalf("List(%q) error = %v", tt.givePrefix, err)
+				}
+				got = append(got, info.Key)
+			}
+
+			if strings.Join(got, ",") != strings.Join(tt.wantKeys, ",") {
+				t.Errorf("List(%q) = %q, want %q", tt.givePrefix, got, tt.wantKeys)
+			}
+			sent := ""
+			for _, r := range f.Requests() {
+				if r.Query.Get("list-type") == "2" {
+					sent = r.Query.Get("prefix")
+				}
+			}
+			if sent != tt.wantSent {
+				t.Errorf("List(%q) asked the server for prefix %q, want %q", tt.givePrefix, sent, tt.wantSent)
+			}
+		})
+	}
+}

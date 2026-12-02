@@ -7,6 +7,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"sync/atomic"
 
@@ -44,7 +45,8 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Store, error) 
 	}
 	exists, err := c.bucketExists(ctx)
 	if err == nil && !exists {
-		err = fault.New(objectstore.ErrStorage, "op", "Open", "errorCode", "NoSuchBucket", "status", 404)
+		// A HEAD answer has no body, so only the status is known (see storeFault).
+		err = fault.Wrap(errHeadAnswer, objectstore.ErrStorage, "op", "Open", "status", http.StatusNotFound)
 	} else if err != nil {
 		err = storeFault(ctx, err, "Open", "", "")
 	}

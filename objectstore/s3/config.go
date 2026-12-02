@@ -94,6 +94,10 @@ func (c Config) validated() (Config, error) {
 		return Config{}, invalid("AccessKeyID", "Not printable ASCII")
 	case c.SecretAccessKey.Reveal() == "":
 		return Config{}, invalid("SecretAccessKey", "Empty")
+	// A Secret built by hand (NewSecret) skips UnmarshalText's check, so Open repeats it: a sealed text
+	// would be signed with as if it were the key.
+	case strings.Contains(c.SecretAccessKey.Reveal(), sealedMark):
+		return Config{}, invalid("SecretAccessKey", "Sealed text")
 	case c.PartSizeMiB < minPartSizeMiB:
 		return Config{}, invalid("PartSizeMiB", "below the minimum")
 	case c.PartSizeMiB > maxPartSizeMiB:

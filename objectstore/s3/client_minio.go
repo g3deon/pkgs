@@ -146,12 +146,29 @@ func (c *minioClient) remove(ctx context.Context, key string) error {
 
 func (c *minioClient) list(ctx context.Context, prefix string) iter.Seq2[objectstore.Info, error] {
 	return func(yield func(objectstore.Info, error) bool) {
+		opts := minio.ListObjectsOptions{Prefix: prefix, Recursive: true}
+		cut := endsInDot(prefix)
+		if cut {
+			// MinIO refuses a prefix whose last segment is "." or ".." (objectstore.ValidatePrefix allows
+			// it: "a/." lists "a/.hidden"), so the listing starts from the prefix cut at its last "/"
+			// and the keys are filtered here by the whole prefix. (StartAfter would skip the keys that
+			// sort before it, but MinIO refuses a StartAfter with a dot segment as well.)
+			opts.Prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
+		}
 		// ListObjectsIter pages in the caller's goroutine, so breaking out of the loop stops it. Its
 		// channel twin, ListObjects, pages in a goroutine that blocks for good when the loop stops reading.
-		for obj := range c.mc.ListObjectsIter(ctx, c.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		for obj := range c.mc.ListObjectsIter(ctx, c.bucket, opts) {
 			if obj.Err != nil {
 				yield(objectstore.Info{}, obj.Err)
 				return
+			}
+			if cut && !strings.HasPrefix(obj.Key, prefix) {
+				// The keys with the prefix are one run in byte order, which starts after the prefix
+				// itself: a key past it without the prefix is past the run, and nothing else matches.
+				if obj.Key > prefix {
+					return
+				}
+				continue
 			}
 			info := objectstore.Info{Key: obj.Key, Size: obj.Size, Modified: obj.LastModified.UTC()}
 			if !yield(info, nil) {
@@ -164,6 +181,12 @@ func (c *minioClient) list(ctx context.Context, prefix string) iter.Seq2[objects
 			yield(objectstore.Info{}, err)
 		}
 	}
+}
+
+// endsInDot is whether the last segment of prefix is "." or "..", which MinIO refuses as a prefix.
+func endsInDot(prefix string) bool {
+	last := prefix[strings.LastIndexByte(prefix, '/')+1:]
+	return last == "." || last == ".."
 }
 
 func (c *minioClient) close() { c.transport.CloseIdleConnections() }

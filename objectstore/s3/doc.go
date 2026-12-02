@@ -70,17 +70,28 @@
 // writer may have put in the bucket (the AWS console's "Create folder" writes a zero-byte "dir/"):
 // every key it yields is one Get, Stat and Delete accept, as local skips a file no key escapes to. The
 // skipped objects stay in the bucket, and a program that must see them lists the bucket with the
-// library or a console.
+// library or a console. A prefix whose last segment is "." or ".." ("a/.", which lists "a/.hidden"),
+// which MinIO refuses, is listed from the prefix cut at its last "/" and filtered here by the whole
+// prefix, so it yields the same keys in the same order as any other.
 //
 // The ETag is the store's own, without quotes: an MD5 in hex for an object stored in one PUT, and
 // "<md5>-<parts>" for a multipart one. The ContentType of Get and Stat is what the store holds; an
 // object that was not stored by this driver and has none reports DefaultContentType. List fills no
-// ContentType or ETag, and Modified is UTC to the second.
+// ContentType or ETag. Modified is UTC: Get and Stat give whole seconds (the store's Last-Modified
+// header), and List gives the listing's own timestamp, which may carry milliseconds, so never compare
+// it below a second.
 //
 // # Retries
 //
-// A request is tried 3 times in all, waiting up to one second between tries, when the store answers
-// 5xx, SlowDown or RequestTimeout or the connection fails. The caller's context bounds it anyway.
+// A request is tried 3 times in all, waiting up to one second between tries, and the caller's context
+// bounds it anyway. What is tried again is minio-go's own rule, which the driver does not change: an
+// answer with the status 408, 429, 499, 500, 502, 503, 504 or 520, or with one of the codes
+// RequestError, RequestTimeout, Throttling, ThrottlingException, RequestLimitExceeded,
+// RequestThrottled, InternalError, ExpiredToken, ExpiredTokenException, SlowDown, SlowDownWrite or
+// SlowDownRead, and a request that failed before an answer (a refused or dropped connection, a
+// timeout of the request itself) unless the caller's context ended. ExpiredToken is in the list
+// although it ends as objectstore.ErrAccessDenied. Nothing else is tried again, and a request whose
+// body cannot be rewound is sent once. The mapping to faults below does not depend on it.
 //
 // # Errors
 //
@@ -104,8 +115,11 @@
 // "reason", ErrBodyRead "key", ErrOpen "bucket" and "host", ErrInvalidConfig "setting" and "reason".
 // ErrAccessDenied, ErrUnavailable and ErrStorage add "errorCode" (the store's code) and "status" when the server
 // answered. The pair is not named "code" because fault keeps that key for its own number. Delete of a
-// key the store does not have is nil. A HEAD answer has no body, so a Stat knows the status and not
-// the store's code. An answer whose body is not an S3 error document (a proxy's HTML page, which may
+// key the store does not have is nil. A HEAD answer (a Stat's, and Open's check of the bucket) has no
+// body, so it has "status" and no "errorCode", its cause is a fixed text, and it is mapped by the
+// status alone: 404 is ErrNotFound for a Stat and a missing bucket (ErrStorage) for Open, 401 and 403
+// are ErrAccessDenied, 500, 502, 503 and 504 are ErrUnavailable, any other is ErrStorage; the library's
+// own code and message for a HEAD answer, which it makes up, are dropped. An answer whose body is not an S3 error document (a proxy's HTML page, which may
 // echo the request's headers) has "status" and no "errorCode", and its cause is a fixed text, never the
 // body.
 // Neither the secret nor the access key ID is ever in an error or a log, and a key the store refuses is
@@ -142,7 +156,8 @@
 //
 // # The secret
 //
-// SecretAccessKey is a Secret, which prints "[REDACTED]" through every fmt verb, json, and log/slog's
+// SecretAccessKey is a Secret, which prints "[REDACTED]" through every fmt verb except %p (which prints
+// only an address), json, and log/slog's
 // JSON and text handlers, whether it is printed alone or as a field of a struct, exported or not
 // (a Config kept in a server's unexported field is safe to log whole). Secret is a struct around a
 // pointer to the text, not a string type, for that last case: fmt cannot call a method on an
@@ -152,7 +167,8 @@
 // config.Purpose("storage.secretAccessKey") for a Config under the key storage) and opened by config.
 // A Secret refuses a sealed text that reaches it from the environment, as config refuses one in a
 // string field: objectstore.ErrInvalidConfig with "setting" SecretAccessKey and "reason" Sealed text,
-// whoever calls UnmarshalText, and never the text. A plain secret in a stage file is forbidden by the repository's rules.
+// whoever calls UnmarshalText, and never the text; Open refuses the same text in a Secret that
+// NewSecret built, before any request. A plain secret in a stage file is forbidden by the repository's rules.
 //
 // # Validation
 //

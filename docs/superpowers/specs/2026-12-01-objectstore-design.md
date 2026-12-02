@@ -190,7 +190,9 @@ it does not. `s3` returns the store's (an MD5 for a single-part upload, `<md5>-<
 one). `memory` and `local` make 16 random bytes in lowercase hex at each `Put` (cheaper than hashing,
 and nothing promises a content hash).
 
-**Modified** is UTC; S3 keeps seconds, so a program must not compare it below a second.
+**Modified** is UTC; S3 keeps seconds, so a program must not compare it below a second. `s3`'s `Get` and
+`Stat` give whole seconds (the `Last-Modified` header); its `List` gives the listing's own timestamp,
+which may carry milliseconds ("to the second at least").
 
 **Iteration.** `List` is `iter.Seq2[Info, error]`, so `for info, err := range store.List(ctx, p)`
 pages under the hood (S3 returns 1000 keys a page). An invalid prefix or a context already done
@@ -335,8 +337,9 @@ Linux and macOS (it uses `os.Root`, whose guarantees hold there; Windows is a no
 `Open` opens the root with `os.OpenRoot` and every later access goes through that `*os.Root`
 (Go 1.24+; the repository is on 1.26). Probed on macOS (2026-12-01): a symlink inside the root that
 points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` through it fail with
-"path escapes from parent", and nothing outside is touched; a link that stays inside is followed; a
-`..` path is refused. The rules, each with a named test:
+"path escapes from parent", and nothing outside is touched; a relative link that stays inside is
+followed, an absolute one is refused even when it points inside the root (probed again by the blind
+round, 2026-12-01); a `..` path is refused. The rules, each with a named test:
 
 - The root may itself be a symlink: it is resolved once, at `Open`, and the store keeps the
   directory even if it is moved.
@@ -346,8 +349,8 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
   socket, a device) is `ErrStorage` (`reason` `Not an object file`) and is never opened. Neither the
   last name nor the directory that holds it is ever followed (both are opened on their holder's
   descriptor with `O_NOFOLLOW`, so a swap during the call is refused too). A link further up the
-  path is followed only while it stays in the root (`os.Root`'s rule); one that leads out fails with
-  `ErrStorage` wrapping the `os` error.
+  path is followed only when it is relative and stays in the root (`os.Root`'s rule); one that leads
+  out, and any absolute one, fails with `ErrStorage` wrapping the `os` error.
 - `Put` follows no link: it makes and opens the key's directories one name at a time from the root's
   descriptor (`mkdirat`, `openat(O_DIRECTORY|O_NOFOLLOW)`; `os.Root.MkdirAll` and `Rename` follow a
   link that stays inside the root) and renames the temporary file with `renameat` from `.tmp`'s
@@ -434,7 +437,8 @@ points outside, absolute or relative, makes `Open`, `MkdirAll` and `Rename` thro
 root, a closed store) is `ErrStorage` wrapping the `os` error. `Open` fails with `ErrOpen` (`root`,
 `reason`: `Not a directory`, `Does not exist`, `Not writable` (only for EACCES, EPERM, EROFS),
 `Temporary directory is not a directory`; wraps, with no `reason` for any other failure). Logs: `objectstore.opened`
-(info: `driver` `local`, `root` as an absolute path); `objectstore.cleanup.failed` (warn: `op`,
+(info: `driver` `local`, `root`: the given root made absolute and cleaned with `filepath.Abs`; no symlink
+in it is resolved); `objectstore.cleanup.failed` (warn: `op`,
 `key`, `error`) when a temporary file or an empty directory cannot be removed after the call's result
 is already decided; nothing per call (the edge logs failures once).
 
@@ -454,8 +458,8 @@ type Config struct {
 	Concurrency     int    `env:"OBJECTSTORE_S3_CONCURRENCY"       yaml:"concurrency"     default:"2"`
 }
 
-// Secret never prints: every fmt verb, String, MarshalText (so encoding/json too) and LogValue give
-// "[REDACTED]", also behind an unexported field. It is a struct around a pointer to the text, so fmt
+// Secret never prints: every fmt verb except %p (which fmt handles before Format and prints only an
+// address), String, MarshalText (so encoding/json too) and LogValue give "[REDACTED]", also behind an unexported field. It is a struct around a pointer to the text, so fmt
 // there prints an address; config fills it through UnmarshalText.
 type Secret struct{ v *string }
 
@@ -472,7 +476,7 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Store, error)
 opens it. Probed (2026-12-01) with the real `config.Load`: a type that implements
 `encoding.TextUnmarshaler` loads from the environment and from a sealed YAML value (`config` replaces
 the sealed scalar with its plaintext before `autoenv` fills the struct), and the enclosing struct prints
-`[REDACTED]` through `%v`, `%+v`, `%#v`, `%s`, `%q`, `%x`, `json.Marshal`, slog JSON and slog text when
+`[REDACTED]` through `%v`, `%+v`, `%#v`, `%s`, `%q`, `%x` (every verb but `%p`, which fmt takes before `Format` and prints only an address), `json.Marshal`, slog JSON and slog text when
 the `Config` sits in an exported field. Behind an unexported field (`type server struct{ cfg Config }`)
 a `string` type printed its text (final review, probed), which is why `Secret` is a struct around a
 pointer: there fmt prints an address (`{storage:{SecretAccessKey:{v:0x...}}}`) and `encoding/json`
@@ -490,7 +494,7 @@ empty `Region` take the defaults first, as `password` does):
 | `Region` | `[a-z0-9-]`, 1–32 bytes | `Not a region` |
 | `Bucket` | S3's naming: 3–63 bytes of `[a-z0-9.-]`, starting and ending with a letter or digit | `Empty`, `Not a bucket name` |
 | `AccessKeyID` | 1–128 bytes of printable ASCII | `Empty`, `Too long`, `Not printable ASCII` |
-| `SecretAccessKey` | not empty; a text holding `enc:` is refused by `Secret.UnmarshalText` (a sealed value reaching it from the environment unopened), never the text | `Empty`, `Sealed text` |
+| `SecretAccessKey` | not empty; a text holding `enc:` is refused by `Secret.UnmarshalText` (a sealed value reaching it from the environment unopened), never the text; `Open` repeats the check for a `Secret` built with `NewSecret` (a text holding `enc:` is refused before any request) | `Empty`, `Sealed text` |
 | `PartSizeMiB` | 5–5120 (S3's part limits) | `below the minimum`, `above the maximum` |
 | `Concurrency` | 1–64 | `below the minimum`, `above the maximum` |
 | `PartSizeMiB` x `Concurrency` | at most 256 (minio-go allocates that many bytes in one piece at the start of every large `Put`; checked last, so the setting named is `Concurrency` whichever of the two is too large) | `Part size times concurrency above 256 MiB` |
@@ -528,8 +532,14 @@ dotted bucket over https, and in the path anywhere else. minio-go's default send
 trailing checksum headers (`Options.TrailingHeaders` stays false: probed, MinIO accepts both; the AWS
 SDK's default since 2025 adds trailing checksums that some S3-compatible stores have refused, and TLS
 protects the bytes).
-**Retries:** 3 attempts in all, backoff capped at 1 s, for 5xx, `SlowDown`, `RequestTimeout` and
-connection failures. minio-go's `Options.MaxRetries` counts attempts, not retries (probed: with 3, a
+**Retries:** 3 attempts in all, backoff capped at 1 s. What is tried again is minio-go's own rule, which
+the driver does not change (changing it would mean rewriting its retry loop; the fixer's ruling,
+2026-12-01, after a blind test found `ExpiredToken` tried 3 times): statuses 408, 429, 499, 500, 502,
+503, 504 and 520; codes `RequestError`, `RequestTimeout`, `Throttling`, `ThrottlingException`,
+`RequestLimitExceeded`, `RequestThrottled`, `InternalError`, `ExpiredToken`, `ExpiredTokenException`,
+`SlowDown`, `SlowDownWrite` and `SlowDownRead`; a request that failed before an answer (unless the
+caller's context ended). `ExpiredToken` is retried although it maps to `ErrAccessDenied`. A request
+whose body cannot be rewound is sent once. minio-go's `Options.MaxRetries` counts attempts, not retries (probed: with 3, a
 store that always answers 503 gets exactly 3 requests), so the driver sets `MaxRetries: 3`; its
 backoff cap, `minio.DefaultRetryCap`, is already 1 s. (minio-go defaults to 10 attempts with a 1 s
 cap, the AWS SDK to 3 attempts with up to 20 s backoff.) A store that is down answers
@@ -546,8 +556,18 @@ cap, the AWS SDK to 3 attempts with up to 20 s backoff.) A store that is down an
 | `KeyTooLongError`, `InvalidObjectName`, `XMinioInvalidObjectName`, `XMinioInvalidResourceName` | `ErrInvalidKey`, `reason` `Refused by the store` |
 | anything else (`NoSuchBucket` after `Open`, `EntityTooLarge`...) | `ErrStorage` with `errorCode`, `status` |
 
-`Open`'s HEAD: 404/`NoSuchBucket`, 401/403 and network failures are `ErrOpen` wrapping the mapped
-fault. Probed: neither library's error text holds the secret (a wrong secret gives
+**HEAD answers** (`Stat`, and `Open`'s check of the bucket) have no body, and minio-go invents a code
+and a message for one (`AccessDenied` for a 403, `Conflict` with "Bucket not empty" for a 409...). The
+driver drops them: the fault has `status` and no `errorCode`, a fixed cause, and is mapped by status
+alone (404 `ErrNotFound` for `Stat`, a missing bucket `ErrStorage` for `Open`; 401/403 `ErrAccessDenied`;
+500/502/503/504 `ErrUnavailable`; anything else `ErrStorage`).
+
+**`List`** with a prefix whose last segment is `.` or `..` (`ValidatePrefix` allows it: `a/.` lists
+`a/.hidden`): MinIO refuses such a prefix, so the driver lists from the prefix cut at its last `/`
+(MinIO refuses a `StartAfter` with a dot segment too) and keeps only the keys that have the whole
+prefix, stopping at the first one that follows the run; the same keys in the same order as any other prefix.
+
+`Open`'s HEAD: 404, 401/403 and network failures are `ErrOpen` wrapping the mapped fault. Probed: neither library's error text holds the secret (a wrong secret gives
 `SignatureDoesNotMatch` with the server's sentence; the AWS SDK's text carries request IDs only).
 
 **Targets.** Tested against MinIO (the pinned image). AWS S3 and Cloudflare R2 (`Region` `auto`,

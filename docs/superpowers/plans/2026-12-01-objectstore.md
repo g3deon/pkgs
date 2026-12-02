@@ -387,3 +387,23 @@ No library yet: the module requires only `objectstore` and `fault`.
   6. **Redraw:** `just progress` (three new boxes: `objectstore`, `objectstore/local`, `objectstore/s3`) and `just bench-readme` with MinIO, after the `justfile` change.
   7. **`.superpowers/blind/`:** where the blind tests go (Task 13's README).
 - [ ] **Step 2: Commit** `docs(objectstore): the handoff for the shared files`.
+
+## Blind round (2026-12-01): what changed after the plan
+
+The blind testers (who saw only `go doc`) found seven places where code, doc and design disagreed; the
+design's "local", "s3" and `Info` sections say the final rules, and the tasks above stand with these
+changes:
+
+- **local**: a symlink further up a key's path is followed only when it is relative and stays inside the
+  root (`os.Root`'s rule; an absolute one is `ErrStorage`, even to a directory inside the root); the
+  `objectstore.opened` log's `root` is the given root made absolute and cleaned, nothing resolved.
+- **s3 `Open`** refuses a `Secret` holding `enc:` (built with `NewSecret`) with `ErrInvalidConfig`
+  (`SecretAccessKey`, `Sealed text`) before any request, as `UnmarshalText` does.
+- **s3 HEAD answers** (`Stat`, `Open`'s bucket check): `status` only, no `errorCode`, a fixed cause, mapped
+  by status (`TestErrors_Mapping` and `TestOpen_BucketCheck` follow the same table).
+- **s3 retries** are minio-go's own rule, documented exactly (`ExpiredToken`, 408, 429, 499, 520 are in it).
+- **`Secret`**: `%p` is the one verb that does not print `[REDACTED]` (fmt takes it before `Format`; only
+  an address appears).
+- **s3 `List`** with a prefix ending in `.` or `..`: listed from the prefix cut at its last `/`, filtered
+  client-side (`TestStore_ListPrefixEndingInDot`, `TestIntegration_ListPrefixEndingInDot`).
+- **s3 `List`'s `Modified`** may carry milliseconds; `Get` and `Stat` give whole seconds.

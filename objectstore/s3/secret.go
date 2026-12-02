@@ -13,8 +13,12 @@ import (
 // redacted is all a Secret ever shows.
 const redacted = "[REDACTED]"
 
-// Secret is a string that never prints: every fmt verb, String, MarshalText (so encoding/json too)
-// and LogValue give "[REDACTED]", also when the Secret is a field of a struct that is printed or
+// sealedMark is what a sealed value holds ("enc:v1:..."); only a stage file may carry one, and config
+// opens it before it reaches a Secret.
+const sealedMark = "enc:"
+
+// Secret is a string that never prints: every fmt verb except %p (which prints only an address), String,
+// MarshalText (so encoding/json too) and LogValue give "[REDACTED]", also when the Secret is a field of a struct that is printed or
 // logged whole, whether that field is exported or not. It is a struct around a pointer to the text,
 // not a string type, for that last case: fmt and slog's text handler cannot call a method on an
 // unexported field, so they print what lies inside it, and inside a Secret there is only an address.
@@ -36,7 +40,7 @@ func NewSecret(text string) Secret { return Secret{v: &text} }
 // (encoding/json, say) gets a fault like every other bad setting.
 func (s *Secret) UnmarshalText(text []byte) error {
 	t := string(text)
-	if strings.Contains(t, "enc:") {
+	if strings.Contains(t, sealedMark) {
 		return fault.New(objectstore.ErrInvalidConfig, "setting", "SecretAccessKey", "reason", "Sealed text")
 	}
 	s.v = &t
@@ -56,7 +60,9 @@ func (s Secret) Reveal() string {
 func (Secret) String() string { return redacted }
 
 // Format writes "[REDACTED]" for every verb, so %x, %q and %#v cannot show the value that String
-// alone would not stop: fmt calls String only for the verbs that print text.
+// alone would not stop: fmt calls String only for the verbs that print text. The one exception is %p,
+// which fmt handles before it looks for a Formatter and prints only an address (that of a *Secret, or
+// the pointer inside a Secret in a "%!p(s3.Secret={0x...})" complaint), never the text.
 func (Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
 
 // MarshalText is "[REDACTED]", which is what encoding/json writes for a Secret.

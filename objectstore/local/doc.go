@@ -72,8 +72,8 @@
 // and removing it, so a read-only directory is refused even when it already holds .tmp. A .tmp that
 // is a file or a link is refused with the reason "Temporary directory is not a directory": it is
 // never followed, and nothing in it is cleaned. Any other failure is ErrOpen wrapping the os error,
-// with no reason. Open logs "objectstore.opened" at info level (driver "local", root as an absolute
-// path). Close releases the directory; calls after it fail with objectstore.ErrStorage and the
+// with no reason. Open logs "objectstore.opened" at info level (driver "local", root: the given root made
+// absolute and cleaned by filepath.Abs; no symlink in it is resolved). Close releases the directory; calls after it fail with objectstore.ErrStorage and the
 // reason "Closed". Several processes may share a root.
 //
 // # Containment
@@ -82,13 +82,14 @@
 // the directory later, can lead a call outside it. The root itself may be a symlink: it is resolved
 // once, at Open. A symlink is never an object: Get, Stat and Delete of a key whose file is a link
 // fail with objectstore.ErrStorage (reason "Not an object file"), and List skips links. A link in
-// the middle of a path is followed only while it stays inside the root; one that leads out fails
-// with ErrStorage wrapping the os error. A link is never followed at the end of a path, nor as the
+// the middle of a path is followed only when it is relative and stays inside the root (os.Root's
+// rule); one that leads out, and any absolute one, even to a directory inside the root, fails with
+// ErrStorage wrapping the os error. A link is never followed at the end of a path, nor as the
 // directory that holds the last name: the store opens both on their holder's descriptor with
 // O_NOFOLLOW, so even a link swapped in while a call runs is refused there (a key's file that is a
 // link is "Not an object file", and so is a link as the directory that holds it for Get and Stat,
 // ErrStorage for Delete; List skips it and Open's cleanup never enters it). Only the directories further up are checked by os.Root, which
-// follows a link there while it stays inside the root. The kind of the entry is taken from the file
+// follows a link there only while it is relative and stays inside the root. The kind of the entry is taken from the file
 // that was opened, so a FIFO is never waited on, and a socket or a device is never opened: all are
 // "Not an object file". Put follows no link at all: it makes and opens the key's directories one
 // name at a time from the root's descriptor with O_NOFOLLOW, and renames the temporary file from

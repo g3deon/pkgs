@@ -842,10 +842,19 @@ func TestBlindGetMapsStoreAnswers(t *testing.T) {
 			}
 			blindNoLeakErr(t, err, "qxproxypage")
 			blindNoLeak(t, logs.String())
-			// Only 5xx, SlowDown, RequestTimeout and a failed connection are tried again.
+			// Only minio-go's retryable answers are tried again (the doc's "Retries"); of the codes
+			// here, ExpiredToken is one although it ends as ErrAccessDenied.
+			//
+			// Edited by the fixer (2026-12-01): the test expected one try for every fault but
+			// ErrUnavailable; minio-go hardwires ExpiredToken as retryable, and the corrected doc says
+			// so instead of the driver rewriting the library's retry.
 			if tt.wantFault != objectstore.ErrUnavailable {
-				if got := srv.count(http.MethodGet, blindObjectPath(key)); got != 1 {
-					t.Errorf("Get tried %d times, want 1 (requests: %s)", got, srv.describe())
+				want := 1
+				if tt.giveCode == "ExpiredToken" {
+					want = 3
+				}
+				if got := srv.count(http.MethodGet, blindObjectPath(key)); got != want {
+					t.Errorf("Get tried %d times, want %d (requests: %s)", got, want, srv.describe())
 				}
 			}
 			switch tt.wantFault {
@@ -1406,7 +1415,17 @@ func TestBlindSecretFmtVerbs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := fmt.Sprintf(tt.giveVerb, s); got != "[REDACTED]" {
+			got := fmt.Sprintf(tt.giveVerb, s)
+			if tt.giveVerb == "%p" {
+				// Edited by the fixer (2026-12-01): fmt handles %p before it looks for a Formatter, so
+				// the corrected doc says every verb but %p gives "[REDACTED]" and %p prints only an
+				// address; what must hold is that the text is nowhere in it.
+				if strings.Contains(got, blindSecret) {
+					t.Errorf("Sprintf(%%p) = %q, holds the secret", got)
+				}
+				return
+			}
+			if got != "[REDACTED]" {
 				t.Errorf("Sprintf(%s) = %q, want [REDACTED]", tt.giveVerb, got)
 			}
 		})

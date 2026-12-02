@@ -1530,8 +1530,12 @@ func TestBlindListOrderAndFields(t *testing.T) {
 	}
 }
 
-// s3's doc: "List fills no ContentType or ETag, and Modified is UTC to the second." (objectstore's Info
-// says "to the second at least"; the s3 sentence is the narrower promise.)
+// objectstore's Info says Modified is UTC "to the second at least"; s3's doc now says Get and Stat give
+// whole seconds and List the listing's own timestamp, which may carry milliseconds.
+//
+// Edited by the fixer (2026-12-01): the test required whole seconds from List, which the corrected s3
+// doc no longer promises (MinIO's listing carries milliseconds); it now asserts UTC, set, and a time
+// that is plausible to the second (within ten minutes of this machine's clock, as the suite checks).
 func TestBlindListModifiedToTheSecond(t *testing.T) {
 	t.Parallel()
 	store, _, _ := blindStore(t)
@@ -1544,8 +1548,11 @@ func TestBlindListModifiedToTheSecond(t *testing.T) {
 			t.Fatalf("List: %v", err)
 		}
 		n++
-		if info.Modified.Location() != time.UTC || info.Modified.Nanosecond() != 0 {
-			t.Errorf("%q Modified = %v, want UTC to the second", info.Key, info.Modified)
+		if info.Modified.IsZero() || info.Modified.Location() != time.UTC {
+			t.Errorf("%q Modified = %v, want a set UTC time", info.Key, info.Modified)
+		}
+		if d := time.Since(info.Modified); d < -10*time.Minute || d > 10*time.Minute {
+			t.Errorf("%q Modified = %v, want within ten minutes of now", info.Key, info.Modified)
 		}
 	}
 	if n != 3 {

@@ -1975,6 +1975,11 @@ func TestBlindPutUnknownLengthBody(t *testing.T) {
 // inside the root." and "A link in the middle of a path is followed only while it stays inside the
 // root": a link written with an absolute path to a directory inside the (resolved) root stays inside
 // it.
+//
+// Edited by the fixer (2026-12-01): os.Root refuses an absolute link even when it points inside the
+// root ("path escapes from parent"), and the store keeps os.Root, so the corrected doc says a link
+// further up is followed only when it is relative and stays inside the root. The test now expects the
+// refusal, ErrStorage, as for a link that leads out.
 func TestBlindAbsoluteLinkFurtherUpInsideTheRoot(t *testing.T) {
 	t.Parallel()
 	store, root := blindOpen(t)
@@ -1986,12 +1991,11 @@ func TestBlindAbsoluteLinkFurtherUpInsideTheRoot(t *testing.T) {
 		t.Fatalf("the link does not lead to real/: %v", err)
 	}
 	body, _, err := store.Get(context.Background(), "up/mid/x")
-	if err != nil {
-		t.Fatalf("Get through an absolute in-root link further up = %v, want the object", err)
+	if body != nil {
+		_ = body.Close()
+		t.Errorf("Get through an absolute link further up returned a reader, want a refusal")
 	}
-	data, err := io.ReadAll(body)
-	_ = body.Close()
-	if err != nil || string(data) != "inside" {
-		t.Errorf("Get = %q, %v, want %q", data, err, "inside")
+	if !fault.Is(err, objectstore.ErrStorage) {
+		t.Errorf("Get through an absolute in-root link further up = %v, want ErrStorage", err)
 	}
 }
