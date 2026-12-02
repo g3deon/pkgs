@@ -79,12 +79,26 @@ reviewer and blind-tested.
 `snowflake.Parse` without importing it; its unit tests compare the two by fuzzing. Built by Sonnet
 agents (engineer, blind tester, benchmarks) and reviewed by Opus; not merged or tagged yet.
 
+`kvstore` (16, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-kvstore-design.md`, handoff in
+`docs/superpowers/handoff/kvstore.md`): five methods, every write with a TTL, faults of module `910`,
+`memory` and `kvstoretest` (the conformance suite) in the core module; the driver `kvstore/redis` on
+`valkey-go` (median ratio 1.04 against rueidis's 1.09 and go-redis's 1.44, which also allocates 9–14
+times per call against 1–4; the run was on a loaded machine), tested against Redis 8.12, Valkey 9.2
+and once Redis 6.2. Built by Sonnet agents, reviewed by Opus (six final rounds) and blind-tested.
+Merged to `main` 2026-12-01, not pushed or tagged; `kvstore/redis` requires `kvstore` v0.0.0 with
+`replace` until `kvstore/v0.1.0` is tagged. Founder (2026-12-01) accepted the defaults of the nine open
+items: valkey-go over rueidis, `REDIS_URL` from the environment only, a fault never names the key, a key
+of 1 to 1024 bytes and a value of at most 1 MiB, no key prefix, one endpoint (no Cluster or Sentinel),
+the benchmark verdict kept, the `PTTL`-guarded `Increment` script, and no cap on a `Get` without a
+deadline (documented).
+
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
 package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
 older ones compare candidate libraries). `just bench-readme` runs them all, `-count 5`, saves the raw
 output to `docs/bench/raw.txt` and writes the medians between the README's `bench:start`/`bench:end`
 markers (`tools/benchtable`, tests in `tests/units/tools`). Run it with nothing else on the machine;
-it needs cgo, and when `POSTGRES_TEST_URL` is unset it starts a throwaway PostgreSQL in Docker
+it needs cgo, and when `POSTGRES_TEST_URL`, `REDIS_TEST_URL` or `VALKEY_TEST_URL` is unset it starts
+a throwaway PostgreSQL, Redis or Valkey in Docker
 (Kiri on the founder's Mac: 2 CPUs, 4 GiB, so PostgreSQL's times are not comparable with the local
 files'). It stops without touching the README rather than drop a table. Redraw it when a package or
 a benchmark changes. The 2026-11-30 run put snowflake's `Next` at 1.18–1.20 × bwmarrin, over the
@@ -187,7 +201,7 @@ In the order proposed for building (a package comes after those it imports); the
 | 13 | `snowflake` | 64-bit time-sortable IDs, unique across nodes | standard library, `bwmarrin/snowflake` |
 | 14 | `ids` | IDs that arrive as text: lists, caps, validation | standard library |
 | 15 | `password` | Argon2id password hashes (OWASP's minimum profile by default, 19 MiB; a cap on simultaneous hashes; RFC 9106's profiles by configuration) | `golang.org/x/crypto` |
-| 16 | `kvstore` (+ `redis`) | Short-lived shared values: revocations, counters, markers; every value expires. Redis or Valkey | `valkey-go`, `rueidis`, `go-redis` v9 |
+| 16 | `kvstore` (+ `redis`) | Short-lived shared values: revocations, counters, markers; every value expires. Memory for tests, Redis or Valkey (one Lua script makes a counter's expiry atomic) | `valkey-go` (chosen by `tests/bench/kvstore`), `rueidis`, `go-redis` v9 |
 | 17 | `messaging` (+ `rabbitmq`) | Publishing and consuming events with retries and a dead-letter queue, whatever the broker | `amqp091-go` |
 | 18 | `objectstore` (+ `s3`, `local`) | Bytes under a key: any S3-compatible store, a local directory, memory | AWS SDK v2, `minio-go` |
 | 19 | `notify` (+ `email`, `whatsapp`) | A message to a person: a WhatsApp template or an email | — |

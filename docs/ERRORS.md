@@ -153,7 +153,23 @@ To be filled.
 
 ### 910 kvstore
 
-To be filled.
+Pairs never hold a key, a value, the URL, a user name or a password. `op` is one of `get`, `set`,
+`setIfAbsent`, `increment`, `delete`, `open`; `reply` is only an error code from a closed list, and `ERR`
+for any other (a reply's text can repeat a command's arguments).
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91001` | `ErrInvalidArgument` | `InvalidArgument` | Invalid key-value store argument | `op`, `reason`: `Empty key`, `Key too long`, `Value too large`, `TTL not positive` |
+| `91002` | `ErrNotCounter` | `FailedPrecondition` | The value is not a counter | `op`, `reason`: `Not an integer`, `Overflow` |
+| `91003` | `ErrClosed` | `FailedPrecondition` | The key-value store is closed | `op` |
+| `91004` | `ErrCanceled` | `Canceled` | The key-value store call was canceled | `op`; wraps the context's error |
+| `91005` | `ErrTimeout` | `DeadlineExceeded` | The key-value store did not answer in time | `op`; wraps the context's error |
+| `91006` | `ErrUnavailable` | `Unavailable` | The key-value store is unavailable | `op`, `host` (open only), `reply`, or wraps the network error |
+| `91007` | `ErrCommand` | `Internal` | A key-value store command failed | `op`, `reply` |
+| `91008` | `ErrInvalidConfig` | `InvalidArgument` | Invalid key-value store setting | `setting` (`URL`), `reason`: `Empty`, `Invalid URL` |
+
+`91001` can come from a client's input (a key built from a header) and reaches it as it is; the rest
+are the program's. `kvstore/memory` returns `91001`–`91005`, the driver `kvstore/redis` any of them.
 
 ### 911 config
 
