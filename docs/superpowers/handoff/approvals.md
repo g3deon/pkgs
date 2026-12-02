@@ -449,6 +449,24 @@ Tests:
     `encoding/json` ignores it (a `[]string` field, say), the stricter reading; and complex kinds are refused
     although `encoding/json` cannot decode into them at all (they would fail as `Not decodable`).
 
+### The lead's rulings on these questions (2026-12-02)
+
+1. Five boxes stay: the test doubles' own tests are tests. `tools/progress` and the `justfile` are shared
+   files this branch does not touch; whoever merges may teach `tools/progress` to skip `internal`.
+2. RFU bits stay ignored: §7.2 checks none of them, and §6.1 only tells authenticators to send zero.
+3. Unicode simple folding confirmed: it is what Go 1.26's `encoding/json` folds (round 2 enumerated
+   all 1487 pairs), and refusing more fails closed.
+4. No exported reason constants in v1; the reasons are a closed list in `go doc`.
+5. The first failed `FuzzParseReceipt` run stays unexplained. Machine load is a hypothesis, not a
+   finding; since then it ran clean for 10 minutes (29.6 M execs) and twice for 2 minutes.
+6, 7. Resolved (above).
+8, 9, 11. Accepted as done.
+10. Moved to the founder (item 16 below).
+
+After the third review the lead also checked `vectors.json` with RFC 8785's Appendix A ECMAScript
+canonicalizer under Node 24 (9 vectors: canonical forms, `ArgsHash`, statement bytes and challenges, no
+mismatch) and the Go canonical form against §3.2.3's sorting example (same order as the RFC).
+
 ## Open for the founder
 
 As in the design's "Open for the founder", every item built on its default:
@@ -468,3 +486,17 @@ As in the design's "Open for the founder", every item built on its default:
 11. One Host per approval.
 12. A signature counter that does not increase is refused (default), or only reported.
 13. Module number 919.
+14. Arguments never contain `null` (refused by `ArgsHash` and `Decode`): absent means absent. This
+    constrains every capability's argument schema.
+15. A manifest version may step by at most 1000 (so a version at the ceiling cannot freeze revocations).
+16. Single-label hosts are refused as RP ID and origin (`localhost` included); development uses a
+    two-label name such as `app.localhost`.
+17. Replay and counter are the caller's: `Verify` is pure, so Atta and Host must each record the nonce
+    (until `NonceRetention`) and the counter atomically with the decision to act. `Verify` alone accepts a
+    replayed receipt. This is the design, not a default, and it is the first thing to check in each
+    caller.
+18. Fixed, not configurable (the task asked for configurable pending decisions): the second factor
+    (reserved and refused), integers only, cross-origin refused, `localhost` refused. Each is a check a
+    per-deployment setting could loosen, so v1 keeps them fixed; say which should become settings.
+19. `jcs.Decode` matches member names regardless of case (one reading still holds); the app must show the
+    canonical arguments, not look them up by exact key.
