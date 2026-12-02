@@ -170,11 +170,18 @@ func FuzzParseAmount(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, give string) {
 		got, err := currency.ParseAmount(give, currency.DOP)
+		wantMinor, wantOK := oracleDOP(give)
 		if err != nil {
 			if got != (currency.Amount{}) || !fault.Is(err, currency.ErrInvalidAmount) {
 				t.Fatalf("ParseAmount(%.40q) = %v, %v, want the zero Amount and ErrInvalidAmount", give, got, err)
 			}
+			if wantOK {
+				t.Fatalf("ParseAmount(%.40q) refused a text whose value is %v minor units", give, wantMinor)
+			}
 			return
+		}
+		if !wantOK || got.Minor() != wantMinor.Int64() || got.Currency() != currency.DOP {
+			t.Fatalf("ParseAmount(%.40q) = %v, the oracle says %v, %v", give, got, wantMinor, wantOK)
 		}
 		text, ok := got.AppendMajor(nil)
 		if !ok {
@@ -185,6 +192,38 @@ func FuzzParseAmount(f *testing.F) {
 			t.Fatalf("ParseAmount(%.40q) = %v, whose text %q reads back as %v, %v", give, got, text, back, err)
 		}
 	})
+}
+
+// oracleDOP is ParseAmount's rule for DOP (two digits) written a second way, so that a mistake in the
+// code under test is not repeated here: the shape is checked byte by byte with no shared helper, and
+// the value is computed with math/big. It reports false for a text ParseAmount must refuse: a bad
+// shape, more than two fraction digits, or a value outside int64.
+func oracleDOP(text string) (*big.Int, bool) {
+	rest, neg := text, false
+	if strings.HasPrefix(rest, "-") {
+		rest, neg = rest[1:], true
+	}
+	whole, fraction, hasPoint := strings.Cut(rest, ".")
+	allDigits := func(s string) bool {
+		for i := 0; i < len(s); i++ {
+			if !strings.ContainsRune("0123456789", rune(s[i])) {
+				return false
+			}
+		}
+		return true
+	}
+	if whole == "" || !allDigits(whole) || !allDigits(fraction) || (hasPoint && (fraction == "" || len(fraction) > 2)) {
+		return nil, false
+	}
+	digits := whole + (fraction + "00")[:2]
+	value, ok := new(big.Int).SetString(digits, 10)
+	if !ok {
+		return nil, false
+	}
+	if neg {
+		value.Neg(value)
+	}
+	return value, value.IsInt64()
 }
 
 // The text of any valid Amount reads back as the same Amount, in every currency that has minor units,
