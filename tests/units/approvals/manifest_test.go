@@ -4,6 +4,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -131,7 +133,7 @@ func TestOpenGenesis_Refusals(t *testing.T) {
 		{"one signature under a threshold of 2", w.body, sign12[:1], "Below threshold"},
 		{"a signature by an approve-only key", w.body, []signer{{ID: "k_a1", Key: adm1}, {ID: "k_p1", Key: appr1}}, "Signer not admin"},
 		{"a signature by a key not listed", w.body, []signer{{ID: "k_a1", Key: adm1}, {ID: "k_host", Key: hostCred}}, "Signer not admin"},
-		{"a signature by a revoked key", w.body, []signer{{ID: "k_a1", Key: adm1}, {ID: "k_old", Key: oldKey}}, "Signer not admin"},
+		{"a signature by a revoked approver", w.body, []signer{{ID: "k_a1", Key: adm1}, {ID: "k_old", Key: oldKey}}, "Signer not admin"},
 		{"a valid signer under the wrong ID", w.body, []signer{{ID: "k_a1", Key: adm1}, {ID: "k_a2", Key: adm3}}, "Invalid signature"},
 		{"two admins, one of them with another key's signature", w.body, []signer{{ID: "k_a1", Key: adm1}, {ID: "k_a3", Key: hostCred}}, "Invalid signature"},
 		{"the same signer twice", w.body, []signer{{ID: "k_a1", Key: adm1}, {ID: "k_a1", Key: adm1}}, "Duplicate signer"},
@@ -158,7 +160,7 @@ func TestOpenGenesis_Refusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = v.OpenGenesis(fixture.Envelope(other, sign12...))
-		wantManifest(t, err, "Genesis digest mismatch", 1)
+		wantManifest(t, err, "Genesis digest mismatch", 0)
 	})
 	t.Run("version 2 is not a genesis", func(t *testing.T) {
 		t.Parallel()
@@ -178,7 +180,7 @@ func TestOpenGenesis_Refusals(t *testing.T) {
 			Deployment: deployment, RPID: fixture.RPID, Origins: []string{fixture.Origin}, GenesisDigest: b64(make([]byte, 32)),
 		})
 		_, err := v.OpenGenesis(fixture.Envelope(w.body, sign12[:1]...))
-		wantManifest(t, err, "Genesis digest mismatch", 1)
+		wantManifest(t, err, "Genesis digest mismatch", 0)
 	})
 	t.Run("a signature without user verification", func(t *testing.T) {
 		t.Parallel()
@@ -250,6 +252,13 @@ func TestOpenGenesis_Refusals(t *testing.T) {
 		})
 		_, err := v.OpenGenesis(fixture.EnvelopeOf(w.body, sigs...))
 		wantManifest(t, err, "Invalid signatures", 0)
+	})
+	t.Run("a signature by a revoked admin", func(t *testing.T) {
+		t.Parallel()
+		oldAdmin := authn.Key(9)
+		body := genesisBodyWith(2, with(genesisKeys(), fixture.KeyEntry("k_adm_old", oldAdmin, "revoked", "admin"))...)
+		_, _, err := openWith(t, body, signer{ID: "k_a1", Key: adm1}, signer{ID: "k_adm_old", Key: oldAdmin})
+		wantManifest(t, err, "Signer not admin", 1)
 	})
 	t.Run("a nil verifier", func(t *testing.T) {
 		t.Parallel()
@@ -487,7 +496,7 @@ func TestNext_Valid(t *testing.T) {
 		t.Errorf("k_p3 under v2 error = %v, want accepted", err)
 	}
 	_, err = w.v.Verify(receiptFor(stmt, "k_p3", newKey), w.want(), w.m, w.now)
-	wantKeyFault(t, err, approvals.ErrUnknownKey, "k_p3")
+	wantUnknownKey(t, err, "k_p3")
 
 	t.Run("a chain: version 3 on version 2", func(t *testing.T) {
 		body3 := nextBody(m2, 3, 2, m2keys(w)...)
@@ -519,7 +528,7 @@ func TestNext_Valid(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = m2.Next(w.v, fixture.Envelope(nextBody(m2, 3, 3, genesisKeys()...), sign12...)) // v2 needs 3
-		wantManifest(t, err, "Below threshold", 3)
+		wantManifest(t, err, "Below threshold", 0)
 		three := []signer{{ID: "k_a1", Key: adm1}, {ID: "k_a2", Key: adm2}, {ID: "k_a3", Key: adm3}}
 		if _, err := m2.Next(w.v, fixture.Envelope(nextBody(m2, 3, 3, genesisKeys()...), three...)); err != nil {
 			t.Errorf("three signatures error = %v, want accepted", err)
@@ -543,19 +552,19 @@ func TestNext_Refusals(t *testing.T) {
 		wantVer    uint64
 	}{
 		{"version equal", fixture.Canonical(fixture.BodyDoc(deployment, 1, b64(prev[:]), 2, g...)), sign12, "Version not greater", 1},
-		{"version lower", fixture.Canonical(fixture.BodyDoc(deployment, 1, b64(prev[:]), 2, g...)), sign23, "Version not greater", 1},
+		// A version below the head's is TestNext_VersionLower's: from version 1 nothing valid is lower.
 		{"the genesis again", w.body, sign12, "Version not greater", 1},
 		{"previous wrong", fixture.Canonical(fixture.BodyDoc(deployment, 2, b64(make([]byte, 32)), 2, g...)), sign12, "Previous mismatch", 2},
 		{"previous absent", fixture.Canonical(fixture.BodyDoc(deployment, 2, "", 2, g...)), sign12, "Previous mismatch", 2},
 		{"previous naming the body's hash without the domain tag", fixture.Canonical(fixture.BodyDoc(deployment, 2, b64(rawSHA256(w.body)), 2, g...)), sign12, "Previous mismatch", 2},
 
-		{"one admin signature under a threshold of 2", nextBody(w.m, 2, 2, g...), sign12[:1], "Below threshold", 2},
+		{"one admin signature under a threshold of 2", nextBody(w.m, 2, 2, g...), sign12[:1], "Below threshold", 0},
 		{"a signature by a key added in that same version", nextBody(w.m, 2, 2, with(g, fixture.KeyEntry("k_new", newKey, "active", "admin"))...),
-			[]signer{{ID: "k_a1", Key: adm1}, {ID: "k_new", Key: newKey}}, "Signer not admin", 2},
-		{"a signature by an approve-only key", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_p1", Key: appr1}}, "Signer not admin", 2},
-		{"a signature by a revoked key", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_old", Key: oldKey}}, "Signer not admin", 2},
-		{"a signature by Host's own key", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_host", Key: hostCred}}, "Signer not admin", 2},
-		{"a signature that is invalid", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_a2", Key: hostCred}}, "Invalid signature", 2},
+			[]signer{{ID: "k_a1", Key: adm1}, {ID: "k_new", Key: newKey}}, "Signer not admin", 0},
+		{"a signature by an approve-only key", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_p1", Key: appr1}}, "Signer not admin", 0},
+		{"a signature by a revoked approver", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_old", Key: oldKey}}, "Signer not admin", 0},
+		{"a signature by Host's own key", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_host", Key: hostCred}}, "Signer not admin", 0},
+		{"a signature that is invalid", nextBody(w.m, 2, 2, g...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_a2", Key: hostCred}}, "Invalid signature", 0},
 
 		{"a key removed", nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(doc) doc { return nil })...), sign12, "Key removed", 2},
 		{"a revoked key removed", nextBody(w.m, 2, 2, mapKeys(g, "k_old", func(doc) doc { return nil })...), sign12, "Key removed", 2},
@@ -583,9 +592,10 @@ func TestNext_Refusals(t *testing.T) {
 
 func revoke(d doc) doc { d["status"] = "revoked"; return d }
 
+// rawSHA256 is the plain digest of a body, without the domain tag the manifest's digest carries.
 func rawSHA256(b []byte) []byte {
-	d := fixture.StatementChallenge(b) // any digest that is not the tagged body digest
-	return d
+	d := sha256.Sum256(b)
+	return d[:]
 }
 
 // A revoked administrator can no longer sign: the signing set is the previous manifest, in which
@@ -599,7 +609,7 @@ func TestNext_RevokedAdminCannotSign(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = m2.Next(w.v, fixture.Envelope(nextBody(m2, 3, 2, mapKeys(g, "k_a3", revoke)...), []signer{{ID: "k_a1", Key: adm1}, {ID: "k_a3", Key: adm3}}...))
-	wantManifest(t, err, "Signer not admin", 3)
+	wantManifest(t, err, "Signer not admin", 0)
 }
 
 // Two different manifests of one version on the same predecessor: one verifier never accepts both.
@@ -727,5 +737,108 @@ func TestNext_VersionLower(t *testing.T) {
 	}
 	if _, err = m3.Next(w.v, fixture.Envelope(nextBody(m3, 4, 2, g...), sign12...)); err != nil {
 		t.Errorf("version 4 error = %v, want accepted", err)
+	}
+}
+
+// adminKeys are n active administrators of fresh keys, with their private keys.
+func adminKeys(t *testing.T, n int) ([]doc, []*ecdsa.PrivateKey) {
+	t.Helper()
+	var keys []doc
+	var privs []*ecdsa.PrivateKey
+	for i := 0; i < n; i++ {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, fixture.KeyEntry("k_x"+strconv.Itoa(i), k, "active", "admin"))
+		privs = append(privs, k)
+	}
+	return keys, privs
+}
+
+// A threshold above 16 could never be met: a manifest holds at most 16 signatures, so a manifest
+// with it would lock itself, and no later version could replace it.
+func TestManifest_ThresholdAboveTheSignatureLimit(t *testing.T) {
+	t.Parallel()
+	keys, privs := adminKeys(t, 17)
+	signAll := func(n int) []signer {
+		out := make([]signer, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, signer{ID: "k_x" + strconv.Itoa(i), Key: privs[i]})
+		}
+		return out
+	}
+	t.Run("a genesis of 17 administrators with threshold 17", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := openWith(t, genesisBodyWith(17, keys...), signAll(16)...)
+		wantManifest(t, err, "Invalid threshold", 1)
+	})
+	t.Run("a genesis of 17 administrators with threshold 16", func(t *testing.T) {
+		t.Parallel()
+		if _, _, err := openWith(t, genesisBodyWith(16, keys...), signAll(16)...); err != nil {
+			t.Errorf("threshold 16 error = %v, want accepted", err)
+		}
+	})
+	t.Run("a version 2 with threshold 17", func(t *testing.T) {
+		t.Parallel()
+		v, m, err := openWith(t, genesisBodyWith(2, keys...), signAll(2)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.Next(v, fixture.Envelope(nextBody(m, 2, 17, keys...), signAll(2)...))
+		wantManifest(t, err, "Invalid threshold", 2)
+		if _, err = m.Next(v, fixture.Envelope(nextBody(m, 2, 16, keys...), signAll(2)...)); err != nil {
+			t.Errorf("threshold 16 error = %v, want accepted", err)
+		}
+	})
+}
+
+// Next checks the signatures against the current manifest before it parses the body, so a sender with
+// no admin key cannot make the verifier parse and canonicalize a large body. A body that is not even
+// JSON therefore meets the signature rules first.
+func TestNext_SignaturesComeBeforeTheBody(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	garbage := []byte("not json")
+	for _, tc := range []struct {
+		signers []signer
+		reason  string
+	}{
+		{[]signer{{ID: "k_p1", Key: appr1}, {ID: "k_p2", Key: appr2}}, "Signer not admin"},
+		{sign12[:1], "Below threshold"},
+		{[]signer{{ID: "k_a1", Key: adm1}, {ID: "k_a2", Key: hostCred}}, "Invalid signature"},
+	} {
+		_, err := w.m.Next(w.v, fixture.Envelope(garbage, tc.signers...))
+		wantManifest(t, err, tc.reason, 0)
+	}
+	// Signed by the admins, the same body reaches the body rules.
+	_, err := w.m.Next(w.v, fixture.Envelope(garbage, sign12...))
+	wantManifest(t, err, "Malformed body", 0)
+	// Signatures over a body whose bytes were then changed do not verify: the challenge is over the raw bytes.
+	body := nextBody(w.m, 2, 2, genesisKeys()...)
+	env := fixture.Envelope(body, sign12...)
+	_, err = w.m.Next(w.v, fixture.EnvelopeOf([]byte(" "+string(body)), signaturesOf(t, env)...))
+	wantManifest(t, err, "Invalid signature", 0)
+}
+
+// signaturesOf reads the signature entries of an envelope.
+func signaturesOf(t *testing.T, env []byte) []doc {
+	t.Helper()
+	var e struct {
+		Signatures []doc `json:"signatures"`
+	}
+	if err := json.Unmarshal(env, &e); err != nil {
+		t.Fatal(err)
+	}
+	return e.Signatures
+}
+
+// The genesis digest pin is checked on the raw body bytes before anything is parsed.
+func TestOpenGenesis_PinComesBeforeTheBody(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for _, body := range [][]byte{[]byte("not json"), []byte(`{ "a" : 1 }`), []byte(strings.Repeat("[", 100))} {
+		_, err := w.v.OpenGenesis(fixture.Envelope(body, sign12...))
+		wantManifest(t, err, "Genesis digest mismatch", 0)
 	}
 }

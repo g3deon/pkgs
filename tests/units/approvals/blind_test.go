@@ -675,8 +675,8 @@ func TestBlindVerifyKeys(t *testing.T) {
 		code  fault.Code
 		pairs []string
 	}{
-		{"unknown", blindReceipt(t, s, "k_zz", w.p1.key, o), w.v2, approvals.ErrUnknownKey, []string{"keyId=k_zz"}},
-		{"host key", blindReceipt(t, s, "k_host", w.hostKey, o), w.v2, approvals.ErrUnknownKey, []string{"keyId=k_host"}},
+		{"unknown", blindReceipt(t, s, "k_zz", w.p1.key, o), w.v2, approvals.ErrUnknownKey, nil},
+		{"host key", blindReceipt(t, s, "k_host", w.hostKey, o), w.v2, approvals.ErrUnknownKey, nil},
 		{"case of id", blindReceipt(t, s, "K_P1", w.p1.key, o), w.v2, approvals.ErrUnknownKey, nil},
 		{"revoked", blindReceipt(t, s, w.r1.id, w.r1.key, o), w.v2, approvals.ErrKeyRevoked, []string{"keyId=k_r1"}},
 		{"admin only", blindReceipt(t, s, w.a1.id, w.a1.key, o), w.v2, approvals.ErrKeyNotAllowed, []string{"keyId=k_a1", "use=approve"}},
@@ -1646,7 +1646,17 @@ func TestBlindManifestGenesisRefusals(t *testing.T) {
 
 func TestBlindManifestVersionPair(t *testing.T) {
 	w := blindNewWorld(t)
-	_, err := w.v.OpenGenesis(blindSigned(t, blindBody(t, blindDeployment, 1, nil, 9, w.keysV1), w.a1, w.a2))
+	// The pin is checked on the raw bytes before the body is read (fix round 1), so the body whose
+	// rules are tested is the pinned one.
+	body := blindBody(t, blindDeployment, 1, nil, 9, w.keysV1)
+	d := blindBodyDigest(body)
+	cfg := w.cfg
+	cfg.GenesisDigest = blindB64.EncodeToString(d[:])
+	v, verr := approvals.NewVerifier(cfg)
+	if verr != nil {
+		t.Fatal(verr)
+	}
+	_, err := v.OpenGenesis(blindSigned(t, body, w.a1, w.a2))
 	blindWant(t, err, approvals.ErrManifest, "reason=Threshold above admins", "version=1")
 	_, err = w.v.OpenGenesis([]byte(`[]`))
 	blindWant(t, err, approvals.ErrManifest)

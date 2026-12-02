@@ -125,7 +125,8 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	k, ok := trust.key(r.KeyID)
 	switch {
 	case !ok:
-		return Approval{}, fault.New(ErrUnknownKey, "keyId", r.KeyID)
+		// The receipt's key ID is the sender's text, not one the manifest published: it stays out.
+		return Approval{}, fault.New(ErrUnknownKey)
 	case k.revoked:
 		return Approval{}, fault.New(ErrKeyRevoked, "keyId", r.KeyID)
 	case !k.approve:

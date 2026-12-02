@@ -32,6 +32,11 @@ func CanonicalizeArgs(doc []byte, maxBytes int) ([]byte, error) {
 	return v.appendCanonical(make([]byte, 0, len(doc))), nil
 }
 
+// Canonical is the RFC 8785 form of an accepted value, the bytes Canonicalize returns for the
+// document it was parsed from; a caller that has parsed a document already uses it to compare the
+// document with its canonical form without parsing twice.
+func (v Value) Canonical() []byte { return v.appendCanonical(nil) }
+
 func (v Value) appendCanonical(dst []byte) []byte {
 	switch v.kind {
 	case KindNull:

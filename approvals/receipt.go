@@ -129,12 +129,10 @@ func bytesOf(v jcs.Value, lo, hi int) ([]byte, string) {
 	if v.Kind() != jcs.KindString {
 		return nil, reasonNotString
 	}
-	s := v.String()
-	// 4 characters carry at most 3 bytes: refuse before decoding what could not fit.
-	if len(s) > (hi*4+2)/3 {
-		return nil, reasonWrongLength
-	}
-	b, ok := decodeB64(s)
+	// A text that is not the one canonical spelling of some bytes (padding, the standard alphabet,
+	// stray bits) is Invalid base64url whatever its length; only then is the length judged. The text is
+	// already bounded by the document's own limit.
+	b, ok := decodeB64(v.String())
 	if !ok {
 		return nil, reasonBadBase64
 	}

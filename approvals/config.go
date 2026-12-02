@@ -177,6 +177,12 @@ func validOrigin(o string) bool {
 	if port == "" || port[0] == '0' || len(port) > 5 {
 		return false
 	}
+	// ASCII digits only: Atoi alone accepts a sign and an underscore-free "+8443".
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return false
+		}
+	}
 	n, err := strconv.Atoi(port)
 	return err == nil && n >= 1 && n <= 65535 && n != 443
 }

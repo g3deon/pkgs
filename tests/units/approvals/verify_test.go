@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -292,7 +293,7 @@ func TestVerify_Key(t *testing.T) {
 	t.Run("unknown key ID", func(t *testing.T) {
 		t.Parallel()
 		_, err := w.v.Verify(receiptFor(w.stmtDoc(t), "k_nobody", appr1), w.want(), w.m, w.now)
-		wantKeyFault(t, err, approvals.ErrUnknownKey, "k_nobody")
+		wantUnknownKey(t, err, "k_nobody")
 	})
 	t.Run("revoked key", func(t *testing.T) {
 		t.Parallel()
@@ -316,6 +317,25 @@ func wantKeyFault(t *testing.T, err error, code fault.Code, keyID string) {
 	}
 	if want := " keyId=" + keyID; !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %q, want the pair %q", err, want)
+	}
+}
+
+// wantUnknownKey checks ErrUnknownKey and that the fault does not name keyID: the manifest never
+// published it, so it is the sender's text and stays out of the fault.
+func wantUnknownKey(t *testing.T, err error, keyID string) {
+	t.Helper()
+	if !fault.Is(err, approvals.ErrUnknownKey) {
+		t.Fatalf("error = %v, want ErrUnknownKey", err)
+	}
+	for _, text := range []string{err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err)} {
+		if strings.Contains(text, "keyId") || strings.Contains(text, keyID) {
+			t.Errorf("error %q holds the key ID of the receipt", text)
+		}
+	}
+	for k, v := range fault.MetadataOf(err) {
+		if k == "keyId" || strings.Contains(v, keyID) {
+			t.Errorf("metadata %s=%q holds the key ID of the receipt", k, v)
+		}
 	}
 }
 
@@ -383,7 +403,7 @@ func TestVerify_HostCredentialAlone(t *testing.T) {
 		t.Parallel()
 		r := fixture.SignReceipt(stmt, "k_host", hostCred, 1)
 		_, err := w.v.Verify(r, w.want(), w.m, w.now)
-		wantKeyFault(t, err, approvals.ErrUnknownKey, "k_host")
+		wantUnknownKey(t, err, "k_host")
 	})
 	t.Run("by a key listed with admin only", func(t *testing.T) {
 		t.Parallel()
@@ -557,7 +577,7 @@ func TestVerify_OrderOfChecks(t *testing.T) {
 		t.Errorf("error = %v, want ErrExpired", err)
 	}
 	_, err = w.v.Verify(bad, w.want(), w.m, w.now)
-	wantKeyFault(t, err, approvals.ErrUnknownKey, "k_nobody") // 7 before 8
+	wantUnknownKey(t, err, "k_nobody") // 7 before 8
 	good := fixture.ReceiptJSON(stmt, "k_p1", assertWith(appr1, authn.AuthData("x.example", authn.UP|authn.UV, 1), authn.ClientData("webauthn.get", ch, fixture.Origin, "")))
 	_, err = w.v.Verify(good, w.want(), w.m, w.now)
 	if !fault.Is(err, approvals.ErrAssertion) { // 8
@@ -581,15 +601,22 @@ func TestVerify_ErrorsNeverHoldTheSecrets(t *testing.T) {
 	parsed, _ := approvals.ParseReceipt(w.receipt(t))
 	secrets := []string{
 		b64(parsed.WebAuthn.Signature), b64(w.stmt.Nonce), b64(fixture.StatementChallenge(stmt)),
-		string(w.args), "evidence", b64(w.stmt.ArgsHash[:]),
+		string(w.args), "evidence", b64(w.stmt.ArgsHash[:]), "k_nobody",
 	}
 	forged := fixture.ReceiptJSON(stmt, "k_p1", assertWith(hostCred, authn.AuthData(fixture.RPID, authn.UP|authn.UV, 1), authn.ClientData("webauthn.get", fixture.StatementChallenge(stmt), fixture.Origin, "")))
 	want := w.want()
 	want.Args = []byte(`{"other":1}`)
 	for name, call := range map[string]func() error{
 		"signature": func() error { _, err := w.v.Verify(forged, w.want(), w.m, w.now); return err },
-		"mismatch":  func() error { _, err := w.v.Verify(w.receipt(t), want, w.m, w.now); return err },
-		"expired":   func() error { _, err := w.v.Verify(w.receipt(t), w.want(), w.m, w.stmt.ExpiresAt); return err },
+		"unknown key": func() error {
+			_, err := w.v.Verify(receiptFor(w.stmtDoc(t), "k_nobody", appr1), w.want(), w.m, w.now)
+			if !fault.Is(err, approvals.ErrUnknownKey) {
+				t.Errorf("unknown key: error = %v, want ErrUnknownKey", err)
+			}
+			return err
+		},
+		"mismatch": func() error { _, err := w.v.Verify(w.receipt(t), want, w.m, w.now); return err },
+		"expired":  func() error { _, err := w.v.Verify(w.receipt(t), w.want(), w.m, w.stmt.ExpiresAt); return err },
 	} {
 		err := call()
 		if err == nil {

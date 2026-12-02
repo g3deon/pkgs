@@ -102,12 +102,11 @@ func (m *Manifest) key(id string) (manifestKey, bool) {
 	return manifestKey{}, false
 }
 
-// readManifest is a manifest as parsed, before its signatures are checked against a signing set.
-type readManifest struct {
-	m         *Manifest
-	previous  *[32]byte
-	challenge [32]byte
-	signers   []signer
+// envelope is a manifest's outer document: the exact body bytes, which are what is signed, and the
+// signatures over them. Nothing in the body has been read yet.
+type envelope struct {
+	body    []byte
+	signers []signer
 }
 
 type signer struct {
@@ -122,38 +121,63 @@ func manifestFault(reason string, version uint64) error {
 	return fault.New(ErrManifest, "reason", reason, "version", version)
 }
 
+// bodyDigest is what the next manifest's "previous" names and what the genesis pin holds.
+func bodyDigest(body []byte) [32]byte {
+	h := sha256.New()
+	h.Write([]byte(tagManifestBody))
+	h.Write(body)
+	return [32]byte(h.Sum(nil))
+}
+
+// bodyChallenge is what each administrator's passkey signs.
+func bodyChallenge(body []byte) [32]byte {
+	h := sha256.New()
+	h.Write([]byte(tagManifest))
+	h.Write(body)
+	return [32]byte(h.Sum(nil))
+}
+
 // OpenGenesis trusts version 1, whose body digest the deployment pins (Config.GenesisDigest, set out
-// of band at installation, never by Atta). The genesis is its own signing set: at least its
-// threshold of its own active admin keys sign it, with user verification, and the pin makes that
-// trustworthy. A refusal is ErrManifest with a "reason" from the closed list in doc.go.
+// of band at installation, never by Atta). The pin is checked on the body's raw bytes before anything
+// in the body is parsed, so only the pinned document is ever read. The genesis is its own signing set:
+// at least its threshold of its own active admin keys sign it, with user verification, and the pin
+// makes that trustworthy. A refusal is ErrManifest with a "reason" from the closed list in doc.go.
 func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 	if v == nil {
 		return nil, fault.New(ErrInvalidCall, "argument", "v")
 	}
-	r, ver, err := v.read(manifest)
+	env, err := readEnvelope(manifest)
 	if err != nil {
 		return nil, err
 	}
-	if r.m.version != 1 {
-		return nil, manifestFault(mReasonNotGenesis, ver)
+	// The version is the sender's claim until the pin vouches for the bytes: it is not named here.
+	if bodyDigest(env.body) != v.genesis {
+		return nil, manifestFault(mReasonGenesisDigest, 0)
 	}
-	if r.previous != nil {
-		return nil, manifestFault(mReasonPreviousNotAllowed, ver)
-	}
-	if r.m.digest != v.genesis {
-		return nil, manifestFault(mReasonGenesisDigest, ver)
-	}
-	if err := v.checkSigners(r, r.m); err != nil {
+	m, previous, err := v.readBody(env.body)
+	if err != nil {
 		return nil, err
 	}
-	return r.m, nil
+	if m.version != 1 {
+		return nil, manifestFault(mReasonNotGenesis, m.version)
+	}
+	if previous != nil {
+		return nil, manifestFault(mReasonPreviousNotAllowed, m.version)
+	}
+	if err := v.checkSigners(env, m, m.version); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // Next accepts the manifest that follows m. Host keeps every manifest it accepted and, at start,
 // replays them from the genesis with OpenGenesis and Next; it never reopens a stored manifest alone.
-// The version must be greater than m's (equal or lower is refused: anti-rollback), "previous" must be
-// m's digest, every key of m must still be listed with its ID, algorithm and public key, a revoked
-// key must stay revoked, and at least m's threshold of m's active admin keys must have signed.
+// Every signature must verify over the body's raw bytes, and at least m's threshold of m's active
+// admin keys must have signed, before the body is parsed: a sender with no admin key cannot make the
+// verifier parse a large body, and those refusals name no version, which is not read yet. Then the
+// version must be greater than m's (equal or lower is refused: anti-rollback), "previous" must be m's
+// digest, every key of m must still be listed with its ID, algorithm and public key, and a revoked
+// key must stay revoked.
 func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 	if m == nil {
 		return nil, fault.New(ErrInvalidCall, "argument", "m")
@@ -161,18 +185,26 @@ func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 	if v == nil || v.deployment != m.deployment {
 		return nil, fault.New(ErrInvalidCall, "argument", "v")
 	}
-	r, ver, err := v.read(manifest)
+	env, err := readEnvelope(manifest)
 	if err != nil {
 		return nil, err
 	}
-	if r.m.version <= m.version {
+	if err := v.checkSigners(env, m, 0); err != nil {
+		return nil, err
+	}
+	next, previous, err := v.readBody(env.body)
+	if err != nil {
+		return nil, err
+	}
+	ver := next.version
+	if ver <= m.version {
 		return nil, manifestFault(mReasonVersionNotGreater, ver)
 	}
-	if r.previous == nil || *r.previous != m.digest {
+	if previous == nil || *previous != m.digest {
 		return nil, manifestFault(mReasonPreviousMismatch, ver)
 	}
 	for _, old := range m.keys {
-		cur, ok := r.m.key(old.id)
+		cur, ok := next.key(old.id)
 		switch {
 		case !ok:
 			return nil, manifestFault(mReasonKeyRemoved, ver)
@@ -182,75 +214,54 @@ func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 			return nil, manifestFault(mReasonKeyReactivated, ver)
 		}
 	}
-	if err := v.checkSigners(r, m); err != nil {
-		return nil, err
-	}
-	return r.m, nil
+	return next, nil
 }
 
-// checkSigners verifies every signature against signing, the set that may sign this manifest: a
-// signature by any other key, or an invalid one, refuses the whole manifest (never skipped); at
-// least the signing set's threshold of distinct keys must sign. Envelope parsing already refused two
-// signatures by one key ID.
-func (v *Verifier) checkSigners(r *readManifest, signing *Manifest) error {
-	ver := r.m.version
-	opts := webauthn.Options{Challenge: r.challenge[:], RPID: v.rpID, Origins: v.origins, RequireUV: true}
-	for _, s := range r.signers {
+// checkSigners verifies every signature of env over its raw body against signing, the set that may
+// sign this manifest: a signature by any other key, or an invalid one, refuses the whole manifest
+// (never skipped); at least the signing set's threshold of distinct keys must sign. Envelope parsing
+// already refused two signatures by one key ID. version is 0 when the body has not been read.
+func (v *Verifier) checkSigners(env *envelope, signing *Manifest, version uint64) error {
+	challenge := bodyChallenge(env.body)
+	opts := webauthn.Options{Challenge: challenge[:], RPID: v.rpID, Origins: v.origins, RequireUV: true}
+	for _, s := range env.signers {
 		k, ok := signing.key(s.keyID)
 		if !ok || k.revoked || !k.admin {
-			return manifestFault(mReasonSignerNotAdmin, ver)
+			return manifestFault(mReasonSignerNotAdmin, version)
 		}
 		if _, err := webauthn.VerifyAssertion(s.assertion, k.pub, opts); err != nil {
-			return manifestFault(mReasonSignatureInvalid, ver)
+			return manifestFault(mReasonSignatureInvalid, version)
 		}
 	}
-	if len(r.signers) < signing.threshold {
-		return manifestFault(mReasonBelowThreshold, ver)
+	if len(env.signers) < signing.threshold {
+		return manifestFault(mReasonBelowThreshold, version)
 	}
 	return nil
 }
 
-// read parses the envelope and the body of a manifest and checks every rule that needs no other
-// manifest. The version it returns is 0 until the body's version has been read.
-func (v *Verifier) read(raw []byte) (*readManifest, uint64, error) {
+// readEnvelope parses the outer document of a manifest and decodes its body bytes and signatures,
+// without reading the body.
+func readEnvelope(raw []byte) (*envelope, error) {
 	root, err := jcs.Parse(raw, maxManifest)
 	if err != nil {
 		if len(raw) > maxManifest {
-			return nil, 0, manifestFault(mReasonTooLong, 0)
+			return nil, manifestFault(mReasonTooLong, 0)
 		}
-		return nil, 0, manifestFault(mReasonMalformedJSON, 0)
+		return nil, manifestFault(mReasonMalformedJSON, 0)
 	}
 	env, reason := members(root, []string{"body", "signatures"}, nil)
 	if reason != "" {
-		return nil, 0, manifestFault(manifestReason(reason), 0)
+		return nil, manifestFault(manifestReason(reason), 0)
 	}
 	signers, reason := readSigners(env["signatures"])
 	if reason != "" {
-		return nil, 0, manifestFault(reason, 0)
+		return nil, manifestFault(reason, 0)
 	}
 	body, reason := bytesOf(env["body"], 1, maxManifest)
 	if reason != "" {
-		return nil, 0, manifestFault(mReasonBodyEncoding, 0)
+		return nil, manifestFault(mReasonBodyEncoding, 0)
 	}
-	bodyValue, err := jcs.Parse(body, maxManifest)
-	if err != nil {
-		return nil, 0, manifestFault(mReasonMalformedBody, 0)
-	}
-	// The exact bytes are signed and must already be canonical, so one document has one signed form.
-	if canon, err := jcs.Canonicalize(body, maxManifest); err != nil || !slices.Equal(canon, body) {
-		return nil, 0, manifestFault(mReasonNotCanonical, 0)
-	}
-	m, previous, ver, reason := v.readBody(bodyValue)
-	if reason != "" {
-		return nil, ver, manifestFault(reason, ver)
-	}
-	m.digest = sha256.Sum256(append([]byte(tagManifestBody), body...))
-	return &readManifest{
-		m:         m,
-		previous:  previous,
-		challenge: sha256.Sum256(append([]byte(tagManifest), body...)),
-		signers:   signers,
-	}, ver, nil
+	return &envelope{body: body, signers: signers}, nil
 }
 
 // manifestReason maps the shape reasons shared with receipts onto the manifest's list.
@@ -291,9 +302,28 @@ func readSigners(v jcs.Value) ([]signer, string) {
 	return out, ""
 }
 
-// readBody reads the body's members and applies the body rules. It returns the version as soon as it
+// readBody parses a body once, requires it to be in canonical form (the exact bytes are signed, so one
+// document has one signed form), and applies the body rules. A refusal names the body's version as soon
+// as it has been read.
+func (v *Verifier) readBody(body []byte) (*Manifest, *[32]byte, error) {
+	root, err := jcs.Parse(body, maxManifest)
+	if err != nil {
+		return nil, nil, manifestFault(mReasonMalformedBody, 0)
+	}
+	if !slices.Equal(root.Canonical(), body) {
+		return nil, nil, manifestFault(mReasonNotCanonical, 0)
+	}
+	m, previous, ver, reason := v.bodyRules(root)
+	if reason != "" {
+		return nil, nil, manifestFault(reason, ver)
+	}
+	m.digest = bodyDigest(body)
+	return m, previous, nil
+}
+
+// bodyRules reads the body's members and applies the body rules. It returns the version as soon as it
 // has read it, so later refusals can name it.
-func (v *Verifier) readBody(b jcs.Value) (*Manifest, *[32]byte, uint64, string) {
+func (v *Verifier) bodyRules(b jcs.Value) (*Manifest, *[32]byte, uint64, string) {
 	m, reason := members(b, []string{"deployment", "keys", "threshold", "type", "version"}, []string{"previous"})
 	if reason != "" {
 		return nil, nil, 0, manifestReason(reason)
@@ -321,7 +351,8 @@ func (v *Verifier) readBody(b jcs.Value) (*Manifest, *[32]byte, uint64, string) 
 	}
 	th := m["threshold"]
 	switch {
-	case th.Kind() != jcs.KindInteger || th.Int() < minThreshold:
+	case th.Kind() != jcs.KindInteger || th.Int() < minThreshold || th.Int() > maxSignatures:
+		// Above maxSignatures no later version could collect the signatures: the manifest would lock itself.
 		return nil, nil, version, mReasonThreshold
 	case th.Int() > int64(admins):
 		return nil, nil, version, mReasonThresholdAdmins

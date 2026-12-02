@@ -6,8 +6,9 @@ import "go.g3deon.com/pkgs/approvals/internal/codes"
 // return, so fault.Is(err, approvals.ErrMalformed) matches a receipt refused anywhere below.
 //
 // Pairs: ErrMalformed has "part" (json, receipt, statement, webauthn) and "reason"; ErrMismatch has
-// "field"; ErrUnknownKey and ErrKeyRevoked have "keyId"; ErrKeyNotAllowed has "keyId" and "use";
-// ErrAssertion has "check"; ErrSignature has "keyId" when known; ErrManifest has "reason" and
+// "field"; ErrKeyRevoked has "keyId"; ErrKeyNotAllowed has "keyId" and "use"; ErrUnknownKey
+// has none (the key ID is the sender's text, never one the manifest published); ErrAssertion has
+// "check"; ErrSignature has "keyId" (Verify raises it only for a key the manifest lists); ErrManifest has "reason" and
 // "version" when read; ErrInvalidConfig has "setting" and "reason"; ErrInvalidCall has "argument";
 // ErrInvalidArgs has "reason". ErrTTLTooLong has no pair: the design table listed "maxTTL", but a
 // setting's value is never in a fault.

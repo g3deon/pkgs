@@ -115,12 +115,18 @@ func TestParseReceipt_Refusals(t *testing.T) {
 		{"suite empty", func(d fixture.Doc) { d["statement"].(map[string]any)["suite"] = "" }, "statement", "Invalid text"},
 		{"argsHash of 31 bytes", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 31)) }, "statement", "Wrong length"},
 		{"argsHash of 33 bytes", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 33)) }, "statement", "Wrong length"},
-		{"argsHash with padding", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 32)) + "=" }, "statement", "Wrong length"},
+		{"argsHash with padding", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 32)) + "=" }, "statement", "Invalid base64url"},
+		{"evidenceHash with padding", func(d fixture.Doc) { d["statement"].(map[string]any)["evidenceHash"] = b64(make([]byte, 32)) + "=" }, "statement", "Invalid base64url"},
+		{"argsHash padded to a longer text", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 32)) + "====" }, "statement", "Invalid base64url"},
+		{"argsHash of 33 bytes with padding", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 33)) + "=" }, "statement", "Invalid base64url"},
+		{"argsHash in the standard alphabet", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = strings.Repeat("+", 43) }, "statement", "Invalid base64url"},
+		{"nonce with padding", func(d fixture.Doc) { d["statement"].(map[string]any)["nonce"] = b64(make([]byte, 16)) + "==" }, "statement", "Invalid base64url"},
+		{"nonce of 65 bytes with padding", func(d fixture.Doc) { d["statement"].(map[string]any)["nonce"] = b64(make([]byte, 65)) + "=" }, "statement", "Invalid base64url"},
 		{"evidenceHash not base64url", func(d fixture.Doc) { d["statement"].(map[string]any)["evidenceHash"] = strings.Repeat("!", 43) }, "statement", "Invalid base64url"},
 		{"evidenceHash with trailing bits", func(d fixture.Doc) { d["statement"].(map[string]any)["evidenceHash"] = strings.Repeat("A", 42) + "B" }, "statement", "Invalid base64url"},
 		{"evidenceHash with a newline escape", func(d fixture.Doc) {
 			d["statement"].(map[string]any)["evidenceHash"] = b64(make([]byte, 32))[:20] + "\n" + b64(make([]byte, 32))[20:]
-		}, "statement", "Wrong length"},
+		}, "statement", "Invalid base64url"},
 		{"nonce of 15 bytes", func(d fixture.Doc) { d["statement"].(map[string]any)["nonce"] = b64(make([]byte, 15)) }, "statement", "Wrong length"},
 		{"nonce of 65 bytes", func(d fixture.Doc) { d["statement"].(map[string]any)["nonce"] = b64(make([]byte, 65)) }, "statement", "Wrong length"},
 		{"nonce in the standard alphabet", func(d fixture.Doc) {
