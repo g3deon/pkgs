@@ -242,6 +242,8 @@ func TestParseCatalog_Malformed(t *testing.T) {
 		{"a repeated service", `{"service":"atta","service":"atta","permissions":[]}`},
 		{"a repeated permissions", `{"service":"atta","permissions":[],"permissions":[]}`},
 		{"a repeated name", one(`{"name":"a.b","name":"a.b","description":"x"}`)},
+		{"a repeated description", one(`{"name":"a.b","description":"x","description":"y"}`)},
+		{"a repeated scopes", one(`{"name":"a.b","description":"x","scopes":[],"scopes":[]}`)},
 		{"a repeat spelled with an escape", one(`{"name":"a.b","name":"a.b","description":"x"}`)},
 		{"no service", `{"permissions":[{"name":"a.b","description":"x"}]}`},
 		{"no permissions key", `{"service":"atta"}`},

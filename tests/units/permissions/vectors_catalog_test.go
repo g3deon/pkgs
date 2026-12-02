@@ -55,7 +55,9 @@ func TestVectors_Check(t *testing.T) {
 					}
 					return
 				}
-				wantFault(t, err, codeNamed(t, tc.Error), tc.Reason, nil)
+				// The fault names the grant's permission, and has no locating pair of a set or catalog.
+				pairs := map[string]string{"permission": grants[0].Permission().String(), "grant": "-", "field": "-", "index": "-"}
+				wantFault(t, err, codeNamed(t, tc.Error), tc.Reason, pairs)
 			})
 		}
 	}
@@ -81,7 +83,8 @@ func TestVectors_CheckSet(t *testing.T) {
 					}
 					return
 				}
-				wantFault(t, err, codeNamed(t, tc.Error), tc.Reason, map[string]string{"permission": tc.Permission})
+				wantFault(t, err, codeNamed(t, tc.Error), tc.Reason,
+					map[string]string{"permission": tc.Permission, "grant": "-", "field": "-", "index": "-"})
 			})
 		}
 	}

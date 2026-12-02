@@ -15,7 +15,12 @@ func TestVectors_Requirement(t *testing.T) {
 			t.Parallel()
 			req, err := permissions.NewRequirement(v.Permission, v.Resource)
 			if !v.Valid {
-				wantFault(t, err, codeNamed(t, v.Error), v.Reason, nil)
+				// An invalid requirement names its permission; a text that is not one never appears.
+				pairs := map[string]string{"grant": "-", "permission": "-"}
+				if v.Error == "invalid_requirement" {
+					pairs["permission"] = v.Permission
+				}
+				wantFault(t, err, codeNamed(t, v.Error), v.Reason, pairs)
 				return
 			}
 			if err != nil {

@@ -123,7 +123,7 @@ func FuzzParseSet(f *testing.F) {
 }
 
 func FuzzAllows(f *testing.F) {
-	f.Fuzz(func(t *testing.T, doc, permission, resource, extra string) {
+	f.Fuzz(func(t *testing.T, doc, permission, resource, extra, extraResource string) {
 		set, err := permissions.ParseSet([]byte(doc))
 		if err != nil {
 			return
@@ -155,8 +155,12 @@ func FuzzAllows(f *testing.F) {
 				t.Fatalf("Resources(%q) = %v %q but Allows(%q) = %v", permission, all, resources, resource, got)
 			}
 		}
-		// Adding a grant never takes a permission away.
-		if g, err := permissions.NewGrant(extra); err == nil && got {
+		// Adding a grant never takes a permission away, a limited one (extra on extraResource) included.
+		var extraResources []string
+		if extraResource != "" {
+			extraResources = []string{extraResource}
+		}
+		if g, err := permissions.NewGrant(extra, extraResources...); err == nil && got {
 			bigger, err := permissions.NewSet(append(set.Grants(), g)...)
 			if err == nil && !permissions.Allows(bigger, req) {
 				t.Fatalf("adding %q to %v took away %q on %q", extra, describe(set), permission, resource)
