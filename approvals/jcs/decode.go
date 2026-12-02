@@ -9,27 +9,116 @@ import (
 	"go.g3deon.com/pkgs/fault"
 )
 
+// The reasons of Decode that are not the parser's. A target the decoder cannot read faithfully is the
+// caller's bug (ErrInvalidCall, argument=v) and says why in its own "reason" pair.
+const (
+	reasonNotDecodable = "Not decodable"
+	reasonNull         = "Null"
+	reasonArrayTarget  = "Array target"
+	reasonMapKey       = "Map key not a string"
+)
+
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
 // encoding/json's Decoder set to UseNumber and DisallowUnknownFields. An executor decodes the
 // arguments it runs with this, from the bytes the verifier accepted: the reader already refused
 // duplicate and case-colliding names, so encoding/json's own habits (last duplicate wins, names
 // matched without regard to case) cannot give the executor another reading than the one hashed.
+// Three more habits of encoding/json are closed, because each would hand the executor something other
+// than what was hashed:
 //
-// A refusal is ErrInvalidArgs with a fixed reason: the parser's own, or "Not decodable" when the
-// document does not fit v. encoding/json's text is never used, because it quotes the document.
-// A v that is not a non-nil pointer is a bug in the caller (ErrInvalidCall).
+//   - a Go array (a fixed-size [N]T anywhere in the target, through pointers, structs, slices and
+//     maps) is refused, because encoding/json drops the elements that do not fit and zeroes the ones
+//     that are missing; use a slice;
+//   - a map whose key kind is not a string is refused;
+//   - null anywhere in the document is refused (ErrInvalidArgs, reason "Null"), because encoding/json
+//     leaves a non-pointer field unchanged on null, so a value preset in the target would be run
+//     without the person having seen it; absent means absent.
+//
+// The document is decoded into a fresh zero value of v's type and copied into *v only on success, so a
+// refused document never leaves v half written, and *v's previous value is not a default: whatever
+// the document does not name is zero.
+//
+// A refusal of the document is ErrInvalidArgs with a fixed reason: the parser's own, "Null", or "Not
+// decodable" when the document does not fit v. encoding/json's text is never used, because it quotes
+// the document. A v that is not a non-nil pointer, or whose type holds an array or a map keyed by a
+// non-string, is a bug in the caller (ErrInvalidCall, argument=v, and a "reason" of "Array target" or
+// "Map key not a string").
 func Decode(doc []byte, maxBytes int, v any) error {
-	if rv := reflect.ValueOf(v); rv.Kind() != reflect.Pointer || rv.IsNil() {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fault.New(codes.ErrInvalidCall, "argument", "v")
 	}
-	if _, reason := parse(doc, maxBytes); reason != "" {
+	if reason := checkTarget(rv.Type().Elem(), map[reflect.Type]bool{}); reason != "" {
+		return fault.New(codes.ErrInvalidCall, "argument", "v", "reason", reason)
+	}
+	root, reason := parse(doc, maxBytes)
+	if reason != "" {
 		return fault.New(ErrInvalidArgs, "reason", reason)
 	}
+	if hasNull(root) {
+		return fault.New(ErrInvalidArgs, "reason", reasonNull)
+	}
+	fresh := reflect.New(rv.Type().Elem())
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return fault.New(ErrInvalidArgs, "reason", "Not decodable")
+	if err := dec.Decode(fresh.Interface()); err != nil {
+		return fault.New(ErrInvalidArgs, "reason", reasonNotDecodable)
 	}
+	rv.Elem().Set(fresh.Elem())
 	return nil
+}
+
+// checkTarget walks a type the way encoding/json would fill it and returns the reason it must be
+// refused, "" when every part can be read faithfully. seen stops the walk at a type it has entered
+// already, so a recursive type is walked once. An interface is fine: encoding/json fills it with
+// maps, slices and json.Number, never arrays. A field tagged "-" is never filled.
+func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
+	if seen[t] {
+		return ""
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Array:
+		return reasonArrayTarget
+	case reflect.Pointer, reflect.Slice:
+		return checkTarget(t.Elem(), seen)
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String {
+			return reasonMapKey
+		}
+		return checkTarget(t.Elem(), seen)
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if !f.IsExported() && !f.Anonymous || f.Tag.Get("json") == "-" {
+				continue
+			}
+			if reason := checkTarget(f.Type, seen); reason != "" {
+				return reason
+			}
+		}
+	}
+	return ""
+}
+
+// hasNull reports whether a null is anywhere in v. Parse bounds the depth, so the recursion is short.
+func hasNull(v Value) bool {
+	switch v.kind {
+	case KindNull:
+		return true
+	case KindArray:
+		for _, item := range v.items {
+			if hasNull(item) {
+				return true
+			}
+		}
+	case KindObject:
+		for _, m := range v.members {
+			if hasNull(m.Value) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -53,6 +53,23 @@ func TestParse_Refusals(t *testing.T) {
 		{"utf8/0xff", "\"\xff\"", "Invalid UTF-8"},
 		{"utf8/invalid in a name", "{\"\xff\":1}", "Invalid UTF-8"},
 
+		// RFC 7493 §2.1: no Unicode noncharacters, raw or escaped: U+FDD0 to U+FDEF and U+xxFFFE, U+xxFFFF.
+		{"noncharacter/raw U+FDD0", "\"\xef\xb7\x90\"", "Noncharacter"},
+		{"noncharacter/raw U+FDEF", "\"\xef\xb7\xaf\"", "Noncharacter"},
+		{"noncharacter/raw U+FFFE", "\"\xef\xbf\xbe\"", "Noncharacter"},
+		{"noncharacter/raw U+FFFF", "\"\xef\xbf\xbf\"", "Noncharacter"},
+		{"noncharacter/raw U+1FFFE", "\"\xf0\x9f\xbf\xbe\"", "Noncharacter"},
+		{"noncharacter/raw U+10FFFF", "\"\xf4\x8f\xbf\xbf\"", "Noncharacter"},
+		{"noncharacter/raw in a name", "{\"\xef\xbf\xbf\":1}", "Noncharacter"},
+		{"noncharacter/raw among text", "\"a\xef\xb7\x90b\"", "Noncharacter"},
+		{"noncharacter/escaped U+FDD0", `"~ufdd0"`, "Noncharacter"},
+		{"noncharacter/escaped U+FDEF", `"~uFDEF"`, "Noncharacter"},
+		{"noncharacter/escaped U+FFFE", `"~ufffe"`, "Noncharacter"},
+		{"noncharacter/escaped U+FFFF", `"~uffff"`, "Noncharacter"},
+		{"noncharacter/escaped pair U+1FFFE", `"~ud83f~udffe"`, "Noncharacter"},
+		{"noncharacter/escaped pair U+10FFFF", `"~udbff~udfff"`, "Noncharacter"},
+		{"noncharacter/escaped in a name", `{"~ufffe":1}`, "Noncharacter"},
+
 		// RFC 8785 §3.2.2.2 (a lone surrogate must stop a JCS implementation) and RFC 7493 §2.1.
 		{"surrogate/lone high", `"\ud800"`, "Lone surrogate"},
 		{"surrogate/lone low then text", `"\udc00x"`, "Lone surrogate"},
@@ -361,6 +378,27 @@ func TestParse_ErrorNeverHoldsTheInput(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("Parse(%q) error = %q, must not hold the document", doc, err)
+		}
+	}
+}
+
+// The characters next to the noncharacters are ordinary text.
+func TestParse_NearNoncharactersAreAccepted(t *testing.T) {
+	t.Parallel()
+	for name, doc := range map[string]string{
+		"U+FDCF raw":       "\"\xef\xb7\x8f\"",
+		"U+FDF0 raw":       "\"\xef\xb7\xb0\"",
+		"U+FFFD raw":       "\"\xef\xbf\xbd\"",
+		"U+FFFD escaped":   `"~ufffd"`,
+		"U+FDCF escaped":   `"~ufdcf"`,
+		"U+FDF0 escaped":   `"~ufdf0"`,
+		"U+E000 escaped":   `"~ue000"`,
+		"U+1FFFD raw":      "\"\xf0\x9f\xbf\xbd\"",
+		"U+10FFFD escaped": `"~udbff~udffd"`,
+		"U+1F600 escaped":  `"~ud83d~ude00"`,
+	} {
+		if _, err := jcs.Parse([]byte(u(doc)), maxBytes); err != nil {
+			t.Errorf("%s: error = %v, want accepted", name, err)
 		}
 	}
 }

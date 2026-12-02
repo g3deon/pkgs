@@ -20,11 +20,11 @@ const (
 	emoji   = "\xf0\x9f\x98\x80" // U+1F600
 	uD7FF   = "\xed\x9f\xbf"
 	uE000   = "\xee\x80\x80"
-	uFFFF   = "\xef\xbf\xbf"
+	uFFFD   = "\xef\xbf\xbd"
 	u10000  = "\xf0\x90\x80\x80"
 	u10400  = "\xf0\x90\x90\x80"
 	u10401  = "\xf0\x90\x90\x81"
-	u10FFFF = "\xf4\x8f\xbf\xbf"
+	u10FFFD = "\xf4\x8f\xbf\xbd"
 )
 
 // obj is {"a":1,"b":2} with the two names, raw.
@@ -79,7 +79,7 @@ func TestCanonicalize_UTF16Sort_SupplementaryBeforeE000(t *testing.T) {
 		want    string
 	}{
 		{"U+10000 before U+E000", obj(uE000, 1, u10000, 2), obj(u10000, 2, uE000, 1)},
-		{"U+10FFFF before U+FFFF", obj(uFFFF, 1, u10FFFF, 2), obj(u10FFFF, 2, uFFFF, 1)},
+		{"U+10FFFD before U+FFFD", obj(uFFFD, 1, u10FFFD, 2), obj(u10FFFD, 2, uFFFD, 1)},
 		{"U+D7FF before U+10000", obj(u10000, 1, uD7FF, 2), obj(uD7FF, 2, u10000, 1)},
 		{"same high surrogate, low decides", obj(u10401, 1, u10400, 2), obj(u10400, 2, u10401, 1)},
 		{"prefix is shorter first", `{"ab":1,"a":2,"":3,"aa":4}`, `{"":3,"a":2,"aa":4,"ab":1}`},
@@ -358,6 +358,90 @@ func TestDecode(t *testing.T) {
 			t.Errorf("error = %q, must not hold the caller's text", err)
 		}
 	})
+	t.Run("an array target is refused, since encoding/json would drop what does not fit", func(t *testing.T) {
+		t.Parallel()
+		var arr [2]int
+		err := jcs.Decode([]byte(`[1,2,3]`), maxBytes, &arr)
+		wantTargetFault(t, err, "Array target")
+		if arr != [2]int{} {
+			t.Errorf("target = %v, want it untouched", arr)
+		}
+		var inStruct struct {
+			A struct{ B [3]string } `json:"a"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"a":{"B":["x"]}}`), maxBytes, &inStruct), "Array target")
+		var inSlice [][2]int
+		wantTargetFault(t, jcs.Decode([]byte(`[[1,2]]`), maxBytes, &inSlice), "Array target")
+		var inMap map[string][1]int
+		wantTargetFault(t, jcs.Decode([]byte(`{"a":[1]}`), maxBytes, &inMap), "Array target")
+		var viaPointer struct{ P *[1]int }
+		wantTargetFault(t, jcs.Decode([]byte(`{"P":[1]}`), maxBytes, &viaPointer), "Array target")
+		var empty [0]int
+		wantTargetFault(t, jcs.Decode([]byte(`[]`), maxBytes, &empty), "Array target")
+	})
+	t.Run("a map whose key is not a string is refused", func(t *testing.T) {
+		t.Parallel()
+		var m map[int]string
+		wantTargetFault(t, jcs.Decode([]byte(`{"1":"a"}`), maxBytes, &m), "Map key not a string")
+		var nested struct{ M map[bool][]string }
+		wantTargetFault(t, jcs.Decode([]byte(`{"M":{}}`), maxBytes, &nested), "Map key not a string")
+		type name string
+		var ok map[name]int
+		if err := jcs.Decode([]byte(`{"a":1}`), maxBytes, &ok); err != nil || ok["a"] != 1 {
+			t.Errorf("map with a string-kind key = %v, %v, want accepted", ok, err)
+		}
+	})
+	t.Run("a recursive type is walked once", func(t *testing.T) {
+		t.Parallel()
+		type node struct {
+			Name string  `json:"name"`
+			Next *node   `json:"next"`
+			Kids []*node `json:"kids"`
+		}
+		var n node
+		if err := jcs.Decode([]byte(`{"name":"a","next":{"name":"b"},"kids":[{"name":"c"}]}`), maxBytes, &n); err != nil || n.Next.Name != "b" || n.Kids[0].Name != "c" {
+			t.Errorf("recursive decode = %+v, %v", n, err)
+		}
+	})
+	t.Run("null anywhere is refused: a field would keep a value the person never saw", func(t *testing.T) {
+		t.Parallel()
+		for _, doc := range []string{`{"name":null}`, `null`, `[null]`, `{"a":{"b":[1,null]}}`} {
+			v := struct{ Name string }{Name: "preset"}
+			var any1 any
+			for _, target := range []any{&v, &any1} {
+				err := jcs.Decode([]byte(doc), maxBytes, target)
+				if !fault.Is(err, jcs.ErrInvalidArgs) || !strings.HasSuffix(err.Error(), " reason=Null") {
+					t.Errorf("Decode(%s) error = %v, want ErrInvalidArgs, Null", doc, err)
+				}
+			}
+			if v.Name != "preset" {
+				t.Errorf("Decode(%s) changed the target to %+v", doc, v)
+			}
+		}
+	})
+	t.Run("a refused document leaves the target untouched", func(t *testing.T) {
+		t.Parallel()
+		type target struct {
+			A int    `json:"a"`
+			B string `json:"b"`
+		}
+		v := target{A: 7, B: "kept"}
+		// The first member decodes, the second does not fit: nothing may reach v.
+		err := jcs.Decode([]byte(`{"a":1,"b":2}`), maxBytes, &v)
+		if !fault.Is(err, jcs.ErrInvalidArgs) {
+			t.Fatalf("error = %v, want ErrInvalidArgs", err)
+		}
+		if v != (target{A: 7, B: "kept"}) {
+			t.Errorf("target = %+v, want it untouched", v)
+		}
+		err = jcs.Decode([]byte(`{"a":1,"unknown":2}`), maxBytes, &v)
+		if !fault.Is(err, jcs.ErrInvalidArgs) || v != (target{A: 7, B: "kept"}) {
+			t.Errorf("unknown member: error = %v, target = %+v, want it untouched", err, v)
+		}
+		if err := jcs.Decode([]byte(`{"a":1,"b":"x"}`), maxBytes, &v); err != nil || v != (target{A: 1, B: "x"}) {
+			t.Errorf("success: error = %v, target = %+v", err, v)
+		}
+	})
 	t.Run("a target that is not a pointer is a call bug", func(t *testing.T) {
 		t.Parallel()
 		var s struct{}
@@ -367,4 +451,16 @@ func TestDecode(t *testing.T) {
 			}
 		}
 	})
+}
+
+// wantTargetFault checks a target the decoder cannot read faithfully: a caller's bug (ErrInvalidCall
+// with argument=v), with the fixed reason in its own pair.
+func wantTargetFault(t *testing.T, err error, reason string) {
+	t.Helper()
+	if !fault.Is(err, fault.Internal) {
+		t.Fatalf("error = %v, want an Internal fault (ErrInvalidCall)", err)
+	}
+	if want := " argument=v reason=" + reason; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("error = %q, want it to end with %q", err, want)
+	}
 }

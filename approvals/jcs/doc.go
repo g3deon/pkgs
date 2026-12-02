@@ -15,6 +15,8 @@
 //     continuation byte or a truncated sequence;
 //   - "Lone surrogate": a backslash-u escape of a surrogate that is not half of a valid pair;
 //   - "Control character": U+0000 to U+001F unescaped in a string;
+//   - "Noncharacter": a Unicode noncharacter, raw or as an escape (RFC 7493 §2.1): U+FDD0 to U+FDEF
+//     and U+FFFE and U+FFFF of every plane (U+1FFFE, U+10FFFF...), in a value or in a name;
 //   - "Duplicate name": two members of one object with equal names, after unescaping;
 //   - "Case-colliding name": two members whose names differ only under Unicode simple case folding,
 //     the match encoding/json makes between a name and a struct field (bytes.EqualFold): "amount"
@@ -39,10 +41,17 @@
 //
 // Decode reads a document into a value only after Parse accepts it, with encoding/json's Decoder set
 // to UseNumber and DisallowUnknownFields; an executor decodes the arguments it runs with it, from the
-// bytes the verifier accepted, so both read the same values. CanonicalizeArgs is Canonicalize for the
-// caller's own arguments: the same rules, with ErrInvalidArgs. Decode and CanonicalizeArgs return
-// ErrInvalidArgs with the parser's reason, or "Not decodable" when a document does not fit the target;
-// encoding/json's text is never used, because it quotes the document.//
+// bytes the verifier accepted, so both read the same values. It also refuses what encoding/json would
+// read differently from what was hashed: a target holding a Go array or a map keyed by a non-string
+// (ErrInvalidCall, with the reasons "Array target" and "Map key not a string"), and null anywhere in
+// the document (ErrInvalidArgs, reason "Null"), and it fills a fresh value that it copies into the
+// caller's only on success. CanonicalizeArgs is Canonicalize for the caller's own arguments: the same
+// rules, with ErrInvalidArgs. Decode and CanonicalizeArgs return ErrInvalidArgs with the parser's
+// reason, and Decode "Not decodable" when a document does not fit the target; encoding/json's text is
+// never used, because it quotes the document.
+//
+// Value.Canonical is the canonical form of a value already parsed.
+//
 // # Usage
 //
 // The canonical form, the strict reader and the strict decoder in use; tests/units/approvals/jcs/example_test.go holds this example as a test.

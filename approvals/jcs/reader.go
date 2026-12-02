@@ -15,6 +15,7 @@ const (
 	reasonUTF8          = "Invalid UTF-8"
 	reasonSurrogate     = "Lone surrogate"
 	reasonControl       = "Control character"
+	reasonNoncharacter  = "Noncharacter"
 	reasonDuplicate     = "Duplicate name"
 	reasonCaseCollision = "Case-colliding name"
 	reasonNotInteger    = "Not an integer"
@@ -403,6 +404,9 @@ func (r *reader) str() (string, string) {
 			if rn == utf8.RuneError && size <= 1 {
 				return "", reasonUTF8
 			}
+			if isNoncharacter(rn) {
+				return "", reasonNoncharacter
+			}
 			r.pos += size
 		}
 	}
@@ -448,13 +452,26 @@ func (r *reader) escape(buf []byte) ([]byte, string) {
 			if low < 0xDC00 || low > 0xDFFF {
 				return buf, reasonSurrogate
 			}
-			return utf8.AppendRune(buf, 0x10000+(u-0xD800)<<10+(low-0xDC00)), ""
+			pair := 0x10000 + (u-0xD800)<<10 + (low - 0xDC00)
+			if isNoncharacter(pair) {
+				return buf, reasonNoncharacter
+			}
+			return utf8.AppendRune(buf, pair), ""
 		case u >= 0xDC00 && u <= 0xDFFF:
 			return buf, reasonSurrogate
+		}
+		if isNoncharacter(u) {
+			return buf, reasonNoncharacter
 		}
 		return utf8.AppendRune(buf, u), ""
 	}
 	return buf, reasonSyntax
+}
+
+// isNoncharacter is a Unicode noncharacter: U+FDD0 to U+FDEF and the last two code points of each
+// plane (RFC 7493 §2.1 forbids them in an I-JSON string).
+func isNoncharacter(r rune) bool {
+	return r >= 0xFDD0 && r <= 0xFDEF || r&0xFFFE == 0xFFFE
 }
 
 // hex4 reads four hexadecimal digits, either case.
