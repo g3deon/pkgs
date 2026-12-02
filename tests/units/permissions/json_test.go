@@ -240,9 +240,38 @@ func TestSet_UnmarshalJSON(t *testing.T) {
 	// The strict reader runs on the element, so what encoding/json would fold or keep is refused.
 	err = json.Unmarshal([]byte(`{"permissions":[{"Permission":"atta:jobs.retry"}]}`), &tok)
 	wantFault(t, err, permissions.ErrInvalidSet, "Malformed JSON", nil)
+	// tok held a set from the first decode; a failed decode into it does not keep the old one.
+	if tok.Granted.Len() != 0 {
+		t.Errorf("after a failed decode the set holds %q, want the zero Set", describe(tok.Granted))
+	}
 
 	err = json.Unmarshal([]byte(`{"permissions":null}`), &tok)
 	wantFault(t, err, permissions.ErrInvalidSet, "Malformed JSON", nil)
+}
+
+func TestSet_UnmarshalJSON_FailureLeavesTheZeroSet(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		giveDoc string
+	}{
+		{"malformed", `[5]`},
+		{"a refused permission", `["a:b.*"]`},
+		{"over the cap", "[" + strings.Repeat(`"a:b.c",`, permissions.MaxGrants) + `"a:b.c"]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// A reused receiver holds a set, and a failed decode must not keep it.
+			set := mustSet(t, `["atta:jobs.retry"]`)
+			if err := set.UnmarshalJSON([]byte(tt.giveDoc)); err == nil {
+				t.Fatalf("UnmarshalJSON(%q) error = nil", tt.giveDoc)
+			}
+			if set.Len() != 0 || set.Can("atta:jobs.retry") {
+				t.Errorf("after a failed decode the set holds %q, want the zero Set", describe(set))
+			}
+		})
+	}
 }
 
 func TestSet_RoundTripIsAFixedPoint(t *testing.T) {

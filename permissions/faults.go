@@ -52,6 +52,8 @@ const (
 	reasonRepeatedName       = "Repeated name"
 	reasonRepeatedScope      = "Repeated scope"
 	reasonControlCharacter   = "Control character"
+	reasonTooManyScopes      = "Too many scopes"
+	reasonZeroCatalog        = "Zero catalog"
 
 	reasonOtherService      = "Other service"
 	reasonUnknownPermission = "Unknown permission"

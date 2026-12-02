@@ -22,7 +22,10 @@ import (
 //     array, an element that is neither a string nor an object, a key other than permission and
 //     resources (case-sensitive, compared after unescaping), a repeated key, a missing permission,
 //     a value of the wrong JSON type, null included;
-//  3. more than MaxGrants elements: Too many grants;
+//  3. more than MaxGrants elements: Too many grants. The reader still scans the whole structure (so
+//     Malformed JSON outranks every cap) but keeps no more than cap + 1 elements of any list (the
+//     grants of a set, the resources of a grant), so a document of MaxDocumentBytes costs a few times
+//     its size in memory at most;
 //  4. each grant from the left, as NewGrant checks it, with the pair grant (its zero-based index).
 //
 // The structure goes first and has one reason so that two JSON libraries never disagree on which
@@ -93,8 +96,12 @@ func (s Set) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON is ParseSet, so a Set field of a token or a document is read as strictly as a set on
-// its own, and a null is refused like any other element that is not a set.
+// its own, and a null is refused like any other element that is not a set. It resets the receiver to
+// the zero Set before it reads, so a failed decode leaves an empty set and never the one the receiver
+// held before.
 func (s *Set) UnmarshalJSON(data []byte) error {
+	// A failed decode must not keep the set the receiver held before it.
+	*s = Set{}
 	set, err := ParseSet(data)
 	if err != nil {
 		return err
@@ -119,7 +126,9 @@ func scanSet(data []byte) ([]rawGrant, bool) {
 	var grants []rawGrant
 	ok := s.array(func() bool {
 		g, ok := s.grant()
-		grants = append(grants, g)
+		if len(grants) <= MaxGrants {
+			grants = append(grants, g)
+		}
 		return ok
 	})
 	if !ok || !s.atEnd() {
@@ -154,7 +163,7 @@ func (s *scanner) grant() (rawGrant, bool) {
 			}
 			g.hasResources = true
 			var ok bool
-			g.resources, ok = s.strings()
+			g.resources, ok = s.strings(MaxResources)
 			return ok
 		}
 		return false
@@ -245,11 +254,17 @@ func (s *scanner) object(member func(key string) bool) bool {
 
 // strings reads an array of strings. An empty array is a non-nil empty slice, which is how a key
 // that is present with no elements is told from an absent one.
-func (s *scanner) strings() ([]string, bool) {
+//
+// Every element is read, so a malformed one anywhere still decides, but no more than limit + 1 are
+// kept: one past the cap is all the caller needs to see that the cap was crossed, and what is kept
+// never grows with a document of empty strings.
+func (s *scanner) strings(limit int) ([]string, bool) {
 	list := []string{}
 	ok := s.array(func() bool {
 		item, ok := s.str()
-		list = append(list, item)
+		if len(list) <= limit {
+			list = append(list, item)
+		}
 		return ok
 	})
 	return list, ok

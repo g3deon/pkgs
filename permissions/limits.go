@@ -12,6 +12,8 @@ const (
 	MaxDocumentBytes = 1 << 20
 	// MaxCatalogPermissions is how many permissions a catalog may declare.
 	MaxCatalogPermissions = 1024
+	// MaxScopes is how many scopes one catalog permission may declare.
+	MaxScopes = 32
 	// MaxResourceBytes is the longest resource ID.
 	MaxResourceBytes = 64
 	// MaxDescriptionBytes is the longest description of a catalog entry.

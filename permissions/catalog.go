@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.g3deon.com/pkgs/fault"
@@ -25,8 +26,9 @@ type Definition struct {
 }
 
 // Catalog is what one service says it understands: the permissions Com may assign. It is immutable
-// and its zero value declares nothing and has no service: Check refuses every grant as Other service
-// (a zero Grant as Zero grant), and CheckSet finds no grant of its own to check and returns nil.
+// and its zero value declares nothing and has no service, which is what a failed load that was ignored
+// leaves behind. It refuses everything, so Host cannot skip CheckSet by accident: Check and CheckSet
+// return ErrInvalidCatalog with the reason Zero catalog (and no other pair), a zero Grant included.
 type Catalog struct {
 	service     string
 	definitions []Definition
@@ -41,12 +43,16 @@ type Catalog struct {
 //   - the service is a lone segment: Empty segment, Invalid character, Segment too long, Segment must
 //     start with a letter, then Reserved word for all;
 //   - no definitions: No permissions; over MaxCatalogPermissions: Too many permissions;
-//   - then each definition from the left: its name, its description, its scopes left to right.
+//   - then each definition from the left: its name, its description, how many scopes it has, then its
+//     scopes left to right.
 //   - a name is domain.action: Empty, Too long (over 63 bytes), Invalid character (outside a-z 0-9 _
 //     .), Not domain.action (not exactly two pieces), each segment's own reason, Reserved word (all as
 //     the domain or the action), Repeated name (the later occurrence's index, with the pair name, which is valid);
-//   - a description is 1 to 256 bytes with no control character (U+0000-U+001F, U+007F): Empty, Too
-//     long, Control character;
+//   - a description is 1 to 256 bytes with no control character, which is Unicode category Cc
+//     (U+0000-U+001F and U+007F-U+009F, what Rust's char::is_control gives): Empty, Too long, Control
+//     character;
+//   - more than MaxScopes (32) scopes: Too many scopes, with the pair field scopes, checked before
+//     any scope is looked at, so a document of 33 bad scopes is Too many scopes;
 //   - a scope is a lone segment, as the service is (all is allowed), and a repeat is Repeated scope.
 //
 // Absent and empty Scopes are the same. The catalog keeps its own copies of what it was given.
@@ -75,6 +81,9 @@ func NewCatalog(service string, definitions ...Definition) (Catalog, error) {
 		}
 		if reason := checkDescription(d.Description); reason != "" {
 			return Catalog{}, catalogFault("description", i, reason, d.Name)
+		}
+		if len(d.Scopes) > MaxScopes {
+			return Catalog{}, catalogFault("scopes", i, reasonTooManyScopes, d.Name)
 		}
 		seen := make(map[string]struct{}, len(d.Scopes))
 		for _, scope := range d.Scopes {
@@ -107,7 +116,8 @@ func NewCatalog(service string, definitions ...Definition) (Catalog, error) {
 // document, all as Malformed JSON with no field (the same strictness as sets: a key other than
 // service and permissions, or name, description and scopes, a repeated key, a missing service,
 // permissions, name or description, a wrong type, null, a lone surrogate, trailing data); and then
-// NewCatalog's rules, in its order.
+// NewCatalog's rules, in its order. Like ParseSet it scans the whole structure but keeps no more than
+// cap + 1 permissions, and cap + 1 scopes of a permission.
 func ParseCatalog(data []byte) (Catalog, error) {
 	if len(data) > MaxDocumentBytes {
 		return Catalog{}, catalogFault("", -1, reasonTooLarge, "")
@@ -143,11 +153,15 @@ func (c Catalog) Permissions() []Definition {
 // permission and reason. The first rule broken decides: Other service, Unknown permission (the name
 // is not declared), Scope not allowed (a scope on a permission declared without scopes), Scope
 // required (no scope on one declared with scopes), Scope not admitted (a scope the definition does not
-// list). A zero Grant is ErrInvalidGrant, Zero grant.
+// list). A zero Grant is ErrInvalidGrant, Zero grant, on a catalog that has a service; the zero
+// Catalog refuses every grant, a zero one included, as ErrInvalidCatalog with the reason Zero catalog.
 //
 // The check is by permission and scope only: the resources of a limited grant are Com's own data and
 // are not looked up here.
 func (c Catalog) Check(g Grant) error {
+	if c.service == "" {
+		return catalogFault("", -1, reasonZeroCatalog, "")
+	}
 	p := g.permission
 	if p.text == "" {
 		return fault.New(ErrInvalidGrant, "reason", reasonZeroGrant)
@@ -176,15 +190,19 @@ func (c Catalog) Check(g Grant) error {
 
 // CheckSet checks the grants of the catalog's own service, in canonical order, and returns the first
 // failure as Check gives it (its pair permission names the grant). Grants of other services are not
-// its business.
+// its business. The zero Catalog refuses every set, the empty one included, as ErrInvalidCatalog with
+// the reason Zero catalog, so a program that ignored a failed load does not pass a set unchecked.
 //
 // Host calls it when it loads a set, not only Com when it assigns one: scope all is the one grant that
 // reaches past its own text (it covers every limited scope of its permission, declared or not), so a
 // token minted before a catalog dropped all would otherwise keep every resource.
 func (c Catalog) CheckSet(s Set) error {
+	if c.service == "" {
+		return catalogFault("", -1, reasonZeroCatalog, "")
+	}
 	prefix := c.service + ":"
 	for _, text := range slices.Sorted(maps.Keys(s.grants)) {
-		if c.service == "" || !strings.HasPrefix(text, prefix) {
+		if !strings.HasPrefix(text, prefix) {
 			continue
 		}
 		p, _ := parsePermission(text)
@@ -223,8 +241,11 @@ func checkName(name string) string {
 	return ""
 }
 
-// checkDescription is 1 to 256 bytes with no control character. Every byte of a multi-byte rune is
-// 0x80 or more, so scanning bytes finds exactly U+0000-U+001F and U+007F.
+// checkDescription is 1 to 256 bytes with no control character, which is Unicode category Cc:
+// U+0000-U+001F and U+007F-U+009F, the C1 block included (what Rust's char::is_control gives). The C1
+// controls are two bytes in UTF-8, so the text is read by runes. A string that is not valid UTF-8 can
+// only come from NewCatalog, since ParseCatalog refuses it first; its bytes read as U+FFFD, which is
+// not a control character.
 func checkDescription(d string) string {
 	if d == "" {
 		return reasonEmpty
@@ -232,8 +253,8 @@ func checkDescription(d string) string {
 	if len(d) > MaxDescriptionBytes {
 		return reasonTooLong
 	}
-	for i := 0; i < len(d); i++ {
-		if c := d[i]; c < 0x20 || c == 0x7f {
+	for _, r := range d {
+		if unicode.IsControl(r) {
 			return reasonControlCharacter
 		}
 	}
@@ -278,7 +299,10 @@ func scanCatalog(data []byte) (service string, definitions []Definition, ok bool
 			seenPermissions = true
 			return s.array(func() bool {
 				d, ok := s.definition()
-				definitions = append(definitions, d)
+				// One past the cap is enough for NewCatalog to see it was crossed.
+				if len(definitions) <= MaxCatalogPermissions {
+					definitions = append(definitions, d)
+				}
 				return ok
 			})
 		}
@@ -311,7 +335,7 @@ func (s *scanner) definition() (Definition, bool) {
 				return false
 			}
 			seenScopes = true
-			d.Scopes, ok = s.strings()
+			d.Scopes, ok = s.strings(MaxScopes)
 			if len(d.Scopes) == 0 {
 				d.Scopes = nil
 			}

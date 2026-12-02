@@ -110,6 +110,16 @@ func TestNewCatalog_Invalid(t *testing.T) {
 			map[string]string{"field": "description", "index": "0"}},
 		{"NUL in the description", "atta", []permissions.Definition{{Name: "jobs.retry", Description: "a\x00b"}}, "Control character",
 			map[string]string{"field": "description", "index": "0"}},
+		{"NEL (U+0085) in the description", "atta", []permissions.Definition{{Name: "jobs.retry", Description: "a\u0085b"}}, "Control character",
+			map[string]string{"field": "description", "index": "0"}},
+		{"the last C1 control (U+009F) in the description", "atta", []permissions.Definition{{Name: "jobs.retry", Description: "c1\u009f"}}, "Control character",
+			map[string]string{"field": "description", "index": "0"}},
+		{"too many scopes", "atta", []permissions.Definition{{Name: "jobs.retry", Description: "x", Scopes: scopes(permissions.MaxScopes + 1)}}, "Too many scopes",
+			map[string]string{"field": "scopes", "index": "0", "name": "jobs.retry"}},
+		{"the scope count is checked before the scopes", "atta", []permissions.Definition{{Name: "jobs.retry", Description: "x", Scopes: repeatedList("*", permissions.MaxScopes+1)}}, "Too many scopes",
+			map[string]string{"field": "scopes", "index": "0"}},
+		{"the description is checked before the scope count", "atta", []permissions.Definition{{Name: "jobs.retry", Description: "", Scopes: scopes(permissions.MaxScopes + 1)}}, "Empty",
+			map[string]string{"field": "description", "index": "0"}},
 		{"the name is checked before the description", "atta", []permissions.Definition{{Name: "jobs", Description: ""}}, "Not domain.action",
 			map[string]string{"field": "name", "index": "0"}},
 		{"a scope that is not a segment", "atta", []permissions.Definition{{Name: "jobs.retry", Description: "x", Scopes: []string{"*"}}}, "Invalid character",
@@ -135,6 +145,46 @@ func TestNewCatalog_Invalid(t *testing.T) {
 			}
 		})
 	}
+}
+
+// scopes is n distinct valid scope names.
+func scopes(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = "s" + itoa(i)
+	}
+	return out
+}
+
+func repeatedList(s string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = s
+	}
+	return out
+}
+
+func TestNewCatalog_ScopesAtTheCap(t *testing.T) {
+	t.Parallel()
+	_, err := permissions.NewCatalog("atta", permissions.Definition{Name: "jobs.retry", Description: "x", Scopes: scopes(permissions.MaxScopes)})
+	if err != nil {
+		t.Errorf("NewCatalog with %d scopes error = %v", permissions.MaxScopes, err)
+	}
+}
+
+func TestNewCatalog_DescriptionAcceptsWhatIsNotControl(t *testing.T) {
+	t.Parallel()
+	// U+00A0 and U+00A1 are the first runes after C1, U+0080 is its first; é is two bytes, one of them 0xA9.
+	for _, d := range []string{"a\u00a0b", "¡", "é 😀", "a\u2028b", "a b"} {
+		if _, err := permissions.NewCatalog("atta", permissions.Definition{Name: "jobs.retry", Description: d}); err != nil {
+			t.Errorf("NewCatalog with description %q error = %v", d, err)
+		}
+	}
+	err := func() error {
+		_, err := permissions.NewCatalog("atta", permissions.Definition{Name: "jobs.retry", Description: "a\u0080b"})
+		return err
+	}()
+	wantFault(t, err, permissions.ErrInvalidCatalog, "Control character", map[string]string{"field": "description"})
 }
 
 func TestNewCatalog_TooManyPermissions(t *testing.T) {
@@ -295,11 +345,22 @@ func TestCatalog_Check_ZeroValues(t *testing.T) {
 	c := mustCatalog(t, validCatalog)
 	wantFault(t, c.Check(permissions.Grant{}), permissions.ErrInvalidGrant, "Zero grant", map[string]string{"permission": "-"})
 
+}
+
+func TestCatalog_ZeroCatalogRefusesEverything(t *testing.T) {
+	t.Parallel()
+	// A catalog that failed to load and was ignored has no service: Host must not pass a set by
+	// accident, so Check and CheckSet say so instead of finding nothing to refuse.
 	var zero permissions.Catalog
-	wantFault(t, zero.Check(mustGrant(t, "atta:jobs.retry")), permissions.ErrNotInCatalog, "Other service", nil)
-	if err := zero.CheckSet(mustSet(t, `["atta:jobs.retry"]`)); err != nil {
-		t.Errorf("the zero Catalog's CheckSet error = %v, want nil: it has no service whose grants to check", err)
-	}
+	want := map[string]string{"field": "-", "index": "-", "name": "-", "permission": "-"}
+	wantFault(t, zero.Check(mustGrant(t, "atta:jobs.retry")), permissions.ErrInvalidCatalog, "Zero catalog", want)
+	wantFault(t, zero.Check(permissions.Grant{}), permissions.ErrInvalidCatalog, "Zero catalog", want)
+	wantFault(t, zero.CheckSet(mustSet(t, `["atta:jobs.retry"]`)), permissions.ErrInvalidCatalog, "Zero catalog", want)
+	wantFault(t, zero.CheckSet(permissions.Set{}), permissions.ErrInvalidCatalog, "Zero catalog", want)
+
+	// A zero Grant on a valid catalog is still a grant fault, not a catalog one.
+	c := mustCatalog(t, validCatalog)
+	wantFault(t, c.Check(permissions.Grant{}), permissions.ErrInvalidGrant, "Zero grant", nil)
 }
 
 func TestCatalog_CheckSet(t *testing.T) {
