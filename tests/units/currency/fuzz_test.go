@@ -1,6 +1,7 @@
 package currency_test
 
 import (
+	"encoding/json"
 	"math"
 	"math/big"
 	"strings"
@@ -144,6 +145,116 @@ func FuzzAmountSplit(f *testing.F) {
 		}
 		if new(big.Int).Sub(big.NewInt(hi), big.NewInt(lo)).Cmp(big.NewInt(1)) > 0 {
 			t.Fatalf("parts of %d in %d differ by more than 1: %v", m, n, minorsOf(parts))
+		}
+	})
+}
+
+// everyCurrency is each currency in the table, in numeric order, for a fuzz target to pick from.
+func everyCurrency() []currency.Currency {
+	var all []currency.Currency
+	for n := 1; n <= 999; n++ {
+		if c, err := currency.FromNumeric(n); err == nil {
+			all = append(all, c)
+		}
+	}
+	return all
+}
+
+func FuzzParseAmount(f *testing.F) {
+	for _, seed := range []string{
+		"", "0", "-0", "0.00", "1500.25", "1500.2", "-0.05", "007.50", "1500.", ".5", "+1", "1e3", " 1", "1 ",
+		"1,500", "-", "--1", "1.2.3", "１", "1.234", "92233720368547758.07", "92233720368547758.08",
+		"-92233720368547758.08", "-92233720368547758.09", "99999999999999999999", "s3cr3t", "\x00", "\xff",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, give string) {
+		got, err := currency.ParseAmount(give, currency.DOP)
+		if err != nil {
+			if got != (currency.Amount{}) || !fault.Is(err, currency.ErrInvalidAmount) {
+				t.Fatalf("ParseAmount(%.40q) = %v, %v, want the zero Amount and ErrInvalidAmount", give, got, err)
+			}
+			return
+		}
+		text, ok := got.AppendMajor(nil)
+		if !ok {
+			t.Fatalf("ParseAmount(%.40q) = %v, but AppendMajor refuses it", give, got)
+		}
+		back, err := currency.ParseAmount(string(text), currency.DOP)
+		if err != nil || back != got {
+			t.Fatalf("ParseAmount(%.40q) = %v, whose text %q reads back as %v, %v", give, got, text, back, err)
+		}
+	})
+}
+
+// The text of any valid Amount reads back as the same Amount, in every currency that has minor units,
+// and its JSON does in every currency.
+func FuzzAmountText(f *testing.F) {
+	for _, seed := range []struct {
+		m int64
+		i uint16
+	}{
+		{0, 0}, {1, 1}, {-1, 2}, {150025, 3}, {math.MaxInt64, 4}, {math.MinInt64, 5}, {-5, 60}, {12345, 100},
+	} {
+		f.Add(seed.m, seed.i)
+	}
+	all := everyCurrency()
+	f.Fuzz(func(t *testing.T, m int64, i uint16) {
+		c := all[int(i)%len(all)]
+		a := amount(t, m, c)
+		if text, ok := a.AppendMajor(nil); ok {
+			if _, has := c.MinorUnits(); !has {
+				t.Fatalf("AppendMajor(%d %v) = %q, true, want false: no minor units", m, c, text)
+			}
+			back, err := currency.ParseAmount(string(text), c)
+			if err != nil || back != a {
+				t.Fatalf("ParseAmount(%q, %v) = %v, %v, want %v", text, c, back, err, a)
+			}
+		} else if _, has := c.MinorUnits(); has {
+			t.Fatalf("AppendMajor(%d %v) = false, want the text", m, c)
+		}
+		wire, err := json.Marshal(a)
+		if err != nil {
+			t.Fatalf("Marshal(%d %v) error = %v", m, c, err)
+		}
+		var back currency.Amount
+		if err := json.Unmarshal(wire, &back); err != nil || back != a {
+			t.Fatalf("Unmarshal(%s) = %v, %v, want %v", wire, back, err, a)
+		}
+	})
+}
+
+func FuzzAmountUnmarshalJSON(f *testing.F) {
+	for _, seed := range []string{
+		``, `null`, `{}`, `{"amountMinor":150025,"currency":"DOP"}`, `{"amountMinor":5,"currency":"dop"}`,
+		`{"amountMinor":9223372036854775808,"currency":"DOP"}`, `{"amountMinor":1.5,"currency":"DOP"}`,
+		`{"amountMinor":5}`, `{"currency":"DOP"}`, `{"amountMinor":5,"currency":"XYZ","x":1}`, `[1]`, `"x"`,
+		`{"amountMinor":5,"currency":"DOP"} x`, `{"amountMinor":-9223372036854775808,"currency":"BGN"}`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, give []byte) {
+		preset := amount(t, 7, currency.USD)
+		got := preset
+		if err := got.UnmarshalJSON(give); err != nil {
+			if got != preset {
+				t.Fatalf("UnmarshalJSON(%.40q) = %v after an error, want %v, unchanged", give, got, preset)
+			}
+			return
+		}
+		if got == preset {
+			return // null: a no-op
+		}
+		if !got.Valid() {
+			t.Fatalf("UnmarshalJSON(%.40q) accepted and gave the zero Amount", give)
+		}
+		wire, err := got.MarshalJSON()
+		if err != nil {
+			t.Fatalf("MarshalJSON(%v) error = %v", got, err)
+		}
+		var back currency.Amount
+		if err := back.UnmarshalJSON(wire); err != nil || back != got {
+			t.Fatalf("UnmarshalJSON(%s) = %v, %v, want %v", wire, back, err, got)
 		}
 	})
 }

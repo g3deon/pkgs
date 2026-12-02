@@ -1,6 +1,7 @@
 package currency_test
 
 import (
+	"math"
 	"testing"
 
 	"go.g3deon.com/pkgs/currency"
@@ -65,8 +66,8 @@ var (
 	sinkInt64  int64
 )
 
-// Split is not here: it allocates its slice, which the design exempts, as every failure that builds a
-// fault. The same rule as above applies: no t.Parallel.
+// Split is not here: it allocates its slice, which the design exempts, as do String, MarshalJSON,
+// UnmarshalJSON and every failure that builds a fault. The same rule as above applies: no t.Parallel.
 func TestAllocs_Amount(t *testing.T) {
 	a, err := currency.NewAmount(150025, currency.DOP)
 	if err != nil {
@@ -76,6 +77,11 @@ func TestAllocs_Amount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lowest, err := currency.NewAmount(math.MinInt64, currency.DOP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 0, 32)
 	tests := []struct {
 		name string
 		run  func()
@@ -89,6 +95,10 @@ func TestAllocs_Amount(t *testing.T) {
 		{"Add", func() { sinkAmount, sinkErr = a.Add(b) }},
 		{"Sub", func() { sinkAmount, sinkErr = a.Sub(b) }},
 		{"Compare", func() { sinkInt, sinkErr = a.Compare(b) }},
+		{"ParseAmount", func() { sinkAmount, sinkErr = currency.ParseAmount("1500.25", currency.DOP) }},
+		{"ParseAmount negative", func() { sinkAmount, sinkErr = currency.ParseAmount("-92233720368547758.08", currency.DOP) }},
+		{"AppendMajor", func() { sinkBytes, sinkBool = a.AppendMajor(buf[:0]) }},
+		{"AppendMajor MinInt64", func() { sinkBytes, sinkBool = lowest.AppendMajor(buf[:0]) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
