@@ -7,12 +7,12 @@ with no minor units, 532 follows ISO), the compact tables (23,084 bytes of array
 `Amount` type with its JSON fast path, faults `90304`-`90306` and the renamed reason `Not three
 letters`. The branch touches none of the shared files (`README.md`, `docs/progress.svg`,
 `docs/bench/`, `docs/ERRORS.md`, `CLAUDE.md`, `justfile`) because other packages are built on
-parallel branches; the text to paste is below, verbatim. As of `main` at `af7f2a8` (checked
-2026-12-02 with `git diff 449ed44 main`), none of `currency`'s text has been pasted: `docs/ERRORS.md`
+parallel branches; the text to paste is below, verbatim. As of `origin/main` at `745c722` (checked
+2026-12-02 with `git fetch` and `git diff 449ed44 origin/main`), none of `currency`'s text has been pasted: `docs/ERRORS.md`
 still says "To be filled." under `### 903 currency`, `justfile` has no `currency-` recipe, and
 `CLAUDE.md` still has round 1's row 20 and no `currency` State line. Round 1's handoff was never
 applied, so this document replaces it: paste only this one. `main` has moved since `449ed44` (the
-`kvstore` handoff was applied to all four shared files), so paste by merging into what is there, not
+`kvstore`, `messaging`, `notify` and `objectstore` handoffs were applied to all four shared files), so paste by merging into what is there, not
 by replacing a file.
 
 Designs: `docs/superpowers/specs/2026-12-01-currency-design.md` (round 1) and
@@ -21,14 +21,14 @@ Designs: `docs/superpowers/specs/2026-12-01-currency-design.md` (round 1) and
 
 ## 1. README.md: a row in the packages table
 
-Under the last package row (`kvstore/redis` on `main` at `af7f2a8`, `ids` on this branch), in the same format:
+Under the last package row (`objectstore/local` on `origin/main` at `745c722`, `ids` on this branch), in the same format:
 
 ```markdown
 | `currency` | ISO 4217 currencies as a database stores them, and amounts in minor units: numeric code in the column, alphabetic code on the wire |
 ```
 
-The sentence at the end of README's "Install" section is unchanged by round 2 and by `kvstore`'s
-handoff. It reads, on `main` at `af7f2a8`:
+The sentence at the end of README's "Install" section is unchanged by round 2 and by the other
+handoffs. It reads, on `origin/main` at `745c722` (line 362):
 
 ```markdown
 Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); the first fourteen are at `v0.1.0` today and `ids` gets its tag when it is merged.
@@ -52,8 +52,8 @@ After merging, on a machine with cgo:
 just progress
 ```
 
-Commit `docs/progress.svg`. `currency` is one box with every test of `tests/units/currency` (81
-top-level functions, 1,226 with subtests today; see "Test counts").
+Commit `docs/progress.svg`. `currency` is one box with every test of `tests/units/currency` (129
+top-level functions, 1,716 with subtests today; see "Test counts").
 
 ## 3. The benchmark tables
 
@@ -348,7 +348,7 @@ The final reviewer recomputed the table from the XML with an independent script 
 `byAlpha` entries), regenerated `table.go` byte for byte, confirmed 0 allocations on every hit path
 under `-race`, and found the package's `init` does only the three `fault.Define`.
 
-**Blind round.** An Opus tester that saw only `go doc -all` of `currency` and `fault`,
+**Blind round (round 1).** An Opus tester that saw only `go doc -all` of `currency` and `fault`,
 `docs/ERRORS.md` and `docs/CONVENTIONS.md` wrote `tests/units/currency/blind_test.go`: 23
 `TestBlind*` and 3 `FuzzBlind*` functions, 426 cases with subtests and seeds. All passed on the
 first run, so no fixer was needed. One gap it named: the documentation says which codes are funds
@@ -371,23 +371,27 @@ record:
 | Task 5 (text and JSON) | `4da078c`, `1790251`, `214cad1`, `4843ccb` |
 | Task 6 (benchmark) | `c167839`, `1d1c519`, `f7b93ff` |
 | The JSON fast path, a finding of Task 6's first run (it changes `currency/amount_text.go` and its tests) | `f4964a3`, `52bbcfd` |
-| Task 7 (examples, `doc.go`, this handoff) | the commit that adds this table |
+| Task 7 (examples, `doc.go`, this handoff) | `d2f3794`, `a6a6722` |
+| Blind round (Amount) | `e3f36f2` (only the test file) |
+| Final review (Opus) | 3 minor: `UnmarshalJSON`'s `null` check trimmed non-JSON whitespace, so a body with such whitespace around `null` was a no-op instead of refused (fixed in `2aae7ea`); this handoff's counts and blind round were stale after `e3f36f2` and `2aae7ea`; `main` had moved on (`745c722`), so its paste instructions were stale. The last two are fixed in the commit that adds this row |
 
-Blind round (Amount) and final review: to be completed by the orchestrator.
+**Blind round (Amount).** An Opus tester that saw only `go doc -all` of `currency` and `fault`,
+`docs/ERRORS.md` and `docs/CONVENTIONS.md` wrote `tests/units/currency/blind_amount_test.go`
+(`TestBlindAmt*`, `FuzzBlindAmt*`; prefix `blind`, fault module `399`): 48 functions (41 `TestBlindAmt*`
+and 7 `FuzzBlindAmt*`), 481 cases with subtests and seeds. All passed on the first run, so no fixer was
+needed, and only the test file changed (`e3f36f2`). Blind totals with round 1's 26 functions (430
+cases): 74 functions, 911 cases.
 
-The blind round for the new API is the orchestrator's (the plan's "After the tasks"): `go doc -all` of
-`currency` into `.superpowers/blind/currency-amount.txt`, a tester that sees only that file, `fault`'s
-header, `docs/ERRORS.md` and `docs/CONVENTIONS.md` adding `TestBlindAmount*` in
-`tests/units/currency/blind_amount_test.go` (prefix `blind`, fault module `399`), and a fixer only if
-a test fails; then an Opus review of the whole diff against both designs and the plan's Review Focus.
+Final review: to be completed by the orchestrator.
 
 ## Test counts
 
-2026-12-02, before the blind round for `Amount`, all passing under `-race` (`go test -race
--count=1 -json`; the plan's `=== RUN` count gives the same totals):
+2026-12-02, after the blind round for `Amount` (`e3f36f2`) and `2aae7ea`, all passing under `-race`
+(`go test -race -count=1 -json`; the plan's `=== RUN` count gives the same totals):
 
-- `tests/units/currency`: **81 top-level functions** (61 tests, 14 fuzz targets, 6 examples), **1,226
-  with subtests** (430 of them in the 26 blind functions, 23 `TestBlind*` and 3 `FuzzBlind*`). Round 1
+- `tests/units/currency`: **129 top-level functions** (102 tests, 21 fuzz targets, 6 examples),
+  **1,716 with subtests** (911 of them in the 74 blind functions: round 1's 23 `TestBlind*` and 3
+  `FuzzBlind*`, 430 cases, and round 2's 41 `TestBlindAmt*` and 7 `FuzzBlindAmt*`, 481 cases). Round 1
   had 52 and 816.
 - `tests/units/tools`' `currencytable_test.go`: **12 top-level, 76 with subtests** (round 1: 10 and
   67).
