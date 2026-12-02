@@ -1,0 +1,161 @@
+package approvals
+
+import (
+	"time"
+
+	"go.g3deon.com/pkgs/approvals/webauthn"
+	"go.g3deon.com/pkgs/fault"
+)
+
+// Expected is what the caller is about to execute, built from its own records, never from the
+// receipt: the verifier compares the receipt's statement with it field by field.
+type Expected struct {
+	Host         string
+	Proposal     string
+	Capability   string
+	Args         []byte   // the arguments about to be executed, as JSON
+	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds
+	JobVersion   string
+	Nonce        []byte // optional: Atta sets the nonce it issued; Host leaves it nil
+}
+
+// Approval is what a verified receipt tells the caller to record before it acts.
+type Approval struct {
+	KeyID string
+	// Nonce must be recorded as used, refusing (ErrReplay) when it already was, until NonceRetention.
+	Nonce []byte
+	// SignCount is the new counter, to store for KeyID after CheckCounter accepts it.
+	SignCount uint32
+	Flags     webauthn.Flags
+	Statement Statement
+	// NonceRetention is ExpiresAt + ClockSkew: after it no receipt with this nonce can verify, so
+	// the record may be dropped.
+	NonceRetention time.Time
+}
+
+// Verify says yes only to a receipt signed, with user verification, by a passkey that trust lists as
+// active for approvals, over a statement that names this deployment and exactly the action in want,
+// within its short lifetime. It has no state and no effects: the caller must, atomically with each
+// other and with the decision to act, record Approval.Nonce (refusing a repeat as ErrReplay) and run
+// CheckCounter on Approval.SignCount. Replay is keyed on the nonce, never on the signature bytes,
+// which ECDSA lets anyone rewrite.
+//
+// The checks run in this order and the first failure is returned:
+//
+//  1. trust is a Manifest of this deployment and want is complete (ErrInvalidCall);
+//  2. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
+//  3. the receipt parses (ErrMalformed);
+//  4. its suite is "webauthn-es256" (ErrUnsupportedSuite);
+//  5. its statement matches, field by field in this order: deployment, host, proposal, capability,
+//     jobVersion, argsHash (recomputed from want.Args), evidenceHash, and nonce when want.Nonce is
+//     set (ErrMismatch, pair "field");
+//  6. the time: expiresAt after issuedAt (else ErrMalformed), issuedAt no later than now + ClockSkew
+//     (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL (ErrTTLTooLong);
+//  7. the key is listed (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
+//     (ErrKeyNotAllowed);
+//  8. the WebAuthn assertion over the statement's challenge, user verification required
+//     (ErrAssertion with "check", or ErrSignature);
+//  9. the Approval.
+func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now time.Time) (Approval, error) {
+	// 1.
+	switch {
+	case v == nil:
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "v")
+	case trust == nil || trust.deployment != v.deployment:
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "trust")
+	case now.IsZero():
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "now")
+	case want.Host == "":
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Host")
+	case want.Proposal == "":
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Proposal")
+	case want.Capability == "":
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Capability")
+	case want.JobVersion == "":
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.JobVersion")
+	}
+	// 2.
+	argsHash, err := ArgsHash(want.Args)
+	if err != nil {
+		return Approval{}, err
+	}
+	// 3.
+	r, err := ParseReceipt(receipt)
+	if err != nil {
+		return Approval{}, err
+	}
+	s := r.Statement
+	// 4.
+	if s.Suite != SuiteWebAuthnES256 {
+		return Approval{}, fault.New(ErrUnsupportedSuite)
+	}
+	// 5. The pair names the field, never the value.
+	for _, c := range [...]struct {
+		field string
+		ok    bool
+	}{
+		{"deployment", s.Deployment == v.deployment},
+		{"host", s.Host == want.Host},
+		{"proposal", s.Proposal == want.Proposal},
+		{"capability", s.Capability == want.Capability},
+		{"jobVersion", s.JobVersion == want.JobVersion},
+		{"argsHash", s.ArgsHash == argsHash},
+		{"evidenceHash", s.EvidenceHash == want.EvidenceHash},
+		{"nonce", want.Nonce == nil || string(s.Nonce) == string(want.Nonce)},
+	} {
+		if !c.ok {
+			return Approval{}, fault.New(ErrMismatch, "field", c.field)
+		}
+	}
+	// 6. The positivity check comes first so that a statement with expiresAt <= issuedAt is
+	// malformed whatever the clock says.
+	if !s.ExpiresAt.After(s.IssuedAt) {
+		return Approval{}, malformed(partStatement, reasonLifetime)
+	}
+	switch {
+	case s.IssuedAt.After(now.Add(v.clockSkew)):
+		return Approval{}, fault.New(ErrNotYetValid)
+	case !now.Before(s.ExpiresAt):
+		return Approval{}, fault.New(ErrExpired)
+	case s.ExpiresAt.Sub(s.IssuedAt) > v.maxTTL:
+		// The maximum is a setting: its value stays out of the fault.
+		return Approval{}, fault.New(ErrTTLTooLong)
+	}
+	// 7.
+	k, ok := trust.key(r.KeyID)
+	switch {
+	case !ok:
+		return Approval{}, fault.New(ErrUnknownKey, "keyId", r.KeyID)
+	case k.revoked:
+		return Approval{}, fault.New(ErrKeyRevoked, "keyId", r.KeyID)
+	case !k.approve:
+		return Approval{}, fault.New(ErrKeyNotAllowed, "keyId", r.KeyID, "use", useApprove)
+	}
+	// 8.
+	challenge, err := s.Challenge()
+	if err != nil {
+		// Unreachable for a parsed statement; refuse rather than sign-check a challenge not built.
+		return Approval{}, malformed(partStatement, reasonWrongType)
+	}
+	res, err := webauthn.VerifyAssertion(r.WebAuthn, k.pub, webauthn.Options{
+		Challenge: challenge,
+		RPID:      v.rpID,
+		Origins:   v.origins,
+		RequireUV: true,
+	})
+	if err != nil {
+		if fault.Is(err, ErrSignature) {
+			return Approval{}, fault.New(ErrSignature, "keyId", r.KeyID)
+		}
+		return Approval{}, err
+	}
+	// 9.
+	return Approval{
+		KeyID:          r.KeyID,
+		Nonce:          s.Nonce,
+		SignCount:      res.SignCount,
+		Flags:          res.Flags,
+		Statement:      s,
+		NonceRetention: s.ExpiresAt.Add(v.clockSkew),
+	}, nil
+}
