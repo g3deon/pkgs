@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/objectstore"
 	"go.g3deon.com/pkgs/objectstore/s3"
 )
 
@@ -132,6 +134,32 @@ func TestSecret_UnmarshalText(t *testing.T) {
 	copied := secret
 	if got := copied.Reveal(); got != secretMark {
 		t.Errorf("Reveal() of a copy = %q, want %q", got, secretMark)
+	}
+}
+
+// A sealed text that reaches a Secret from anywhere but config (here encoding/json) is a 914 fault
+// like every other bad setting, with the pairs of the validation table, and never carries the text.
+func TestSecret_UnmarshalText_SealedTextIsInvalidConfig(t *testing.T) {
+	t.Parallel()
+	var cfg s3.Config
+	err := json.Unmarshal([]byte(`{"Bucket":"uploads","SecretAccessKey":"enc:v1:`+secretMark+`"}`), &cfg)
+
+	if !fault.Is(err, objectstore.ErrInvalidConfig) {
+		t.Fatalf("json.Unmarshal() error = %v, want ErrInvalidConfig", err)
+	}
+	want := fault.New(objectstore.ErrInvalidConfig, "setting", "SecretAccessKey", "reason", "Sealed text").Error()
+	if got := err.Error(); got != want {
+		t.Errorf("error = %q, want %q (exactly the pairs setting and reason)", got, want)
+	}
+	var logs bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logs, nil)).Error("load failed", "err", err)
+	for _, shown := range []string{err.Error(), fmt.Sprintf("%+v", err), logs.String()} {
+		if strings.Contains(shown, secretMark) || strings.Contains(shown, "enc:") {
+			t.Errorf("%q shows the sealed text", shown)
+		}
+	}
+	if got := cfg.SecretAccessKey.Reveal(); got != "" {
+		t.Errorf("Reveal() after a refusal = %q, want empty", got)
 	}
 }
 

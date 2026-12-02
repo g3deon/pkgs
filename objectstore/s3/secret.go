@@ -1,11 +1,13 @@
 package s3
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"strings"
+
+	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/objectstore"
 )
 
 // redacted is all a Secret ever shows.
@@ -25,17 +27,17 @@ type Secret struct{ v *string }
 // NewSecret is a Secret holding text.
 func NewSecret(text string) Secret { return Secret{v: &text} }
 
-// errSealedText never carries the text: autoenv reports only that the setting could not be read.
-var errSealedText = errors.New("s3: a sealed text where only a plain secret is read")
-
 // UnmarshalText keeps text as the secret, which is how config and autoenv fill it. A text that holds
 // "enc:" is refused, as config refuses it in a string field: a sealed value is opened only from the
 // stage file, so one that reaches the environment unopened would be sent to the store as it is. (config
-// cannot check a Secret itself, since a type that reads itself from text is opaque to it.)
+// cannot check a Secret itself, since a type that reads itself from text is opaque to it.) The refusal
+// is objectstore.ErrInvalidConfig with the pairs setting SecretAccessKey and reason "Sealed text",
+// never the text: autoenv reports only that the setting could not be read, and any other caller
+// (encoding/json, say) gets a fault like every other bad setting.
 func (s *Secret) UnmarshalText(text []byte) error {
 	t := string(text)
 	if strings.Contains(t, "enc:") {
-		return errSealedText
+		return fault.New(objectstore.ErrInvalidConfig, "setting", "SecretAccessKey", "reason", "Sealed text")
 	}
 	s.v = &t
 	return nil

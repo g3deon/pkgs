@@ -460,7 +460,7 @@ type Config struct {
 type Secret struct{ v *string }
 
 func NewSecret(text string) Secret
-func (s *Secret) UnmarshalText(text []byte) error // refuses a text holding "enc:"
+func (s *Secret) UnmarshalText(text []byte) error // refuses a text holding "enc:": ErrInvalidConfig, reason "Sealed text"
 func (s Secret) Reveal() string                  // for the driver; "" for the zero Secret
 
 // Open validates cfg, builds the client and checks the bucket with one HEAD request. A nil logger
@@ -477,7 +477,9 @@ the `Config` sits in an exported field. Behind an unexported field (`type server
 a `string` type printed its text (final review, probed), which is why `Secret` is a struct around a
 pointer: there fmt prints an address (`{storage:{SecretAccessKey:{v:0x...}}}`) and `encoding/json`
 skips the field. `config`'s check that no sealed text reaches a field from the environment does not
-see inside a type that reads itself from text, so `UnmarshalText` makes the same check (Open item 17).
+see inside a type that reads itself from text, so `UnmarshalText` makes the same check (Open item 17),
+and refuses with `ErrInvalidConfig` (pairs `setting` `SecretAccessKey`, `reason` `Sealed text`) rather
+than a plain error, so no error that leaves an exported method is outside a fault.
 
 **Validation** (`ErrInvalidConfig`, `setting` the field name, never the value; zero numbers and an
 empty `Region` take the defaults first, as `password` does):
@@ -488,7 +490,7 @@ empty `Region` take the defaults first, as `password` does):
 | `Region` | `[a-z0-9-]`, 1–32 bytes | `Not a region` |
 | `Bucket` | S3's naming: 3–63 bytes of `[a-z0-9.-]`, starting and ending with a letter or digit | `Empty`, `Not a bucket name` |
 | `AccessKeyID` | 1–128 bytes of printable ASCII | `Empty`, `Too long`, `Not printable ASCII` |
-| `SecretAccessKey` | not empty | `Empty` |
+| `SecretAccessKey` | not empty; a text holding `enc:` is refused by `Secret.UnmarshalText` (a sealed value reaching it from the environment unopened), never the text | `Empty`, `Sealed text` |
 | `PartSizeMiB` | 5–5120 (S3's part limits) | `below the minimum`, `above the maximum` |
 | `Concurrency` | 1–64 | `below the minimum`, `above the maximum` |
 | `PartSizeMiB` x `Concurrency` | at most 256 (minio-go allocates that many bytes in one piece at the start of every large `Put`; checked last, so the setting named is `Concurrency` whichever of the two is too large) | `Part size times concurrency above 256 MiB` |

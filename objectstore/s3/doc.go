@@ -151,7 +151,8 @@
 // stage file where it is sealed (enc:v1:..., made by `g3 seal` under the purpose
 // config.Purpose("storage.secretAccessKey") for a Config under the key storage) and opened by config.
 // A Secret refuses a sealed text that reaches it from the environment, as config refuses one in a
-// string field. A plain secret in a stage file is forbidden by the repository's rules.
+// string field: objectstore.ErrInvalidConfig with "setting" SecretAccessKey and "reason" Sealed text,
+// whoever calls UnmarshalText, and never the text. A plain secret in a stage file is forbidden by the repository's rules.
 //
 // # Validation
 //
@@ -164,7 +165,7 @@
 //	Region           Not a region                         ([a-z0-9-], 1 to 32 bytes)
 //	Bucket           Empty, Not a bucket name             (3 to 63 bytes of [a-z0-9.-], a letter or digit at both ends)
 //	AccessKeyID      Empty, Too long, Not printable ASCII (1 to 128 bytes)
-//	SecretAccessKey  Empty
+//	SecretAccessKey  Empty, Sealed text                   (a text holding "enc:", which only a stage file may seal)
 //	PartSizeMiB      below the minimum, above the maximum (5 to 5120, S3's part limits)
 //	Concurrency      below the minimum, above the maximum (1 to 64), and
 //	                 Part size times concurrency above 256 MiB (PartSizeMiB x Concurrency at most 256, checked last)
