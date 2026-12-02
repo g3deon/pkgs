@@ -24,7 +24,8 @@ type Set struct {
 // than MaxGrants as given (ErrInvalidSet, Too many grants), a zero Grant (ErrInvalidGrant, Zero
 // grant) and a merge that takes one permission over MaxResources distinct resources (ErrInvalidGrant,
 // Too many resources); the last two carry the pair grant, the zero-based index of the grant that
-// failed. A Set from NewSet may marshal to more than MaxDocumentBytes; MarshalJSON writes it anyway.
+// failed, which for a merge is the later grant, the one that crossed the cap. A Set from NewSet may
+// marshal to more than MaxDocumentBytes; MarshalJSON writes it anyway.
 func NewSet(grants ...Grant) (Set, error) {
 	if len(grants) > MaxGrants {
 		return Set{}, fault.New(ErrInvalidSet, "reason", reasonTooManyGrants)
@@ -53,14 +54,40 @@ func merge(m map[string][]string, g Grant) *problem {
 	if len(g.resources) == 0 {
 		return nil
 	}
-	joined := slices.Concat(have, g.resources)
-	slices.Sort(joined)
-	joined = slices.Compact(joined)
-	if len(joined) > MaxResources {
+	joined, ok := mergeSorted(have, g.resources, MaxResources)
+	if !ok {
 		return &problem{code: ErrInvalidGrant, permission: text, reason: reasonTooManyResources, resourceIndex: -1}
 	}
 	m[text] = joined
 	return nil
+}
+
+// mergeSorted joins two lists that are already sorted and without repeats (a grant keeps its
+// resources that way) in one pass, into a new slice: the inputs may be a Grant's own backing array and
+// are never changed. It gives up as soon as the result would hold more than limit elements.
+func mergeSorted(a, b []string, limit int) ([]string, bool) {
+	out := make([]string, 0, min(len(a)+len(b), limit+1))
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		var next string
+		switch {
+		case j == len(b) || (i < len(a) && a[i] < b[j]):
+			next = a[i]
+			i++
+		case i == len(a) || b[j] < a[i]:
+			next = b[j]
+			j++
+		default: // equal: kept once
+			next = a[i]
+			i++
+			j++
+		}
+		if len(out) == limit {
+			return nil, false
+		}
+		out = append(out, next)
+	}
+	return out, true
 }
 
 // Len is the number of distinct permissions granted.

@@ -164,8 +164,9 @@ func (s Set) Can(permission string) bool {
 
 // Resources answers, for a limited permission service:domain.action.scope, whether the set holds
 // service:domain.action.all and otherwise the sorted IDs of the grant of that scope: the filter a
-// "list what I may see" handler needs. For an unscoped, scope-all or invalid text it gives false and
-// nil. The returned slice is a copy.
+// "list what I may see" handler needs. When all is true the list is nil, even if the set also lists
+// resources under the limited scope: scope all covers them. For an unscoped, scope-all or invalid text
+// it gives false and nil. The returned slice is a copy.
 //
 // False with no resources means nothing, never "no filter": a handler must answer an empty list, not
 // run a query with an empty IN or no condition.

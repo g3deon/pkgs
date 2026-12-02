@@ -304,6 +304,17 @@ func TestSet_Resources(t *testing.T) {
 	}
 }
 
+func TestSet_Resources_AllTrueHasNoList(t *testing.T) {
+	t.Parallel()
+	// The set lists resources under the limited scope too, and scope all still wins: the list is nil,
+	// not a list a handler could filter by.
+	set := mustSet(t, `[{"permission":"atta:users.read.selected","resources":["1","2"]},"atta:users.read.all"]`)
+	all, resources := set.Resources("atta:users.read.selected")
+	if !all || resources != nil {
+		t.Errorf("Resources = %v, %#v, want true, nil", all, resources)
+	}
+}
+
 func TestSet_Resources_ReturnsACopy(t *testing.T) {
 	t.Parallel()
 	set := mustSet(t, `[{"permission":"atta:agents.read.selected","resources":["1","2"]}]`)

@@ -31,7 +31,9 @@ type Permission struct {
 // 127 bytes), Invalid character (the whole text is scanned, so a capital, a star or a non-ASCII byte
 // lands here), No service, Too many colons, the service segment, Too few segments, Too many segments,
 // each segment from the left (Empty segment, Segment too long, Segment must start with a letter) and
-// last Reserved word. The fault never holds the text given.
+// last Reserved word. Because Reserved word is the last check, all:jobs is Too few segments and
+// all:jobs.all is Reserved word, and :jobs.retry is Empty segment (the service is empty), not No
+// service. The fault never holds the text given.
 //
 // The service is checked as a lone segment before the pieces after the colon are counted, so a dot in
 // it (a.b:c.d) is Invalid character, not a text with a longer service.

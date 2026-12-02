@@ -33,8 +33,10 @@ import (
 // keeps the last of two equal keys and turns a lone surrogate into U+FFFD, so the document is walked
 // by a small reader of its own that accepts only this grammar.
 //
-// Grants with the same permission text are merged. A set is checked against the catalog separately
-// (Catalog.CheckSet).
+// Grants with the same permission text are merged, and the resource cap holds after merging: the
+// grant whose merge takes a permission over MaxResources distinct resources is Too many resources with
+// its own grant index (the later grant, the one that crossed), so every set ParseSet returns marshals
+// to a document ParseSet accepts. A set is checked against the catalog separately (Catalog.CheckSet).
 func ParseSet(data []byte) (Set, error) {
 	if len(data) > MaxDocumentBytes {
 		return Set{}, fault.New(ErrInvalidSet, "reason", reasonTooLarge)

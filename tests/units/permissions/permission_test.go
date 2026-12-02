@@ -93,6 +93,8 @@ func TestParse_Invalid(t *testing.T) {
 		{"all as the domain", "atta:all.read", "Reserved word"},
 		{"all as both", "atta:all.all", "Reserved word"},
 		{"all as the service", "all:jobs.retry", "Reserved word"},
+		{"Reserved word is the last check: all as the service with one piece", "all:jobs", "Too few segments"},
+		{"Reserved word is the last check: all as the service with four pieces", "all:a.b.c.d", "Too many segments"},
 		{"a segment error comes before a reserved word", "all:2x.y", "Segment must start with a letter"},
 	}
 	for _, tt := range tests {
