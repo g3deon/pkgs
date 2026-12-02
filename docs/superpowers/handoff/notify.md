@@ -35,9 +35,12 @@ was deleted from both drivers and `go mod tidy` run (commit `1653762`, they requ
 (`go list -m go.g3deon.com/pkgs/<module>@v0.1.0`). The test and bench modules keep their `replace`
 lines, as every other one does. Nothing is left to tag.
 
-## What is still to add to the shared files
+## What was added to the shared files, and what is left
 
-### `README.md`: three rows in the package table (after `ids`)
+Done 2026-12-02 at the founder's request: the README rows, `docs/progress.svg` and the benchmark
+tables. Left for the founder: `docs/ERRORS.md` (912) and the `CLAUDE.md` lines below.
+
+### `README.md`: three rows in the package table (done)
 
 ```markdown
 | `notify` | A message to a person: the email and WhatsApp-template ports, shared validation, a recorder for tests |
@@ -45,17 +48,22 @@ lines, as every other one does. Nothing is left to tag.
 | `notify/whatsapp` | WhatsApp template messages through Meta's Cloud API |
 ```
 
-### `docs/progress.svg`
+### `docs/progress.svg` (done)
 
-Run `just progress` now that it is merged; it finds the three new unit modules by itself (no list to edit).
-Expected: every cell green, three new boxes (`notify`, `email`, `whatsapp`, as the tool names a test
-module by its directory).
+`just progress` drew three new boxes, all green: `notify` 41/41, `email` 94/94, `whatsapp` 58/58 (the
+tool names a test module by its directory).
 
-### The README's benchmark tables
+### The README's benchmark tables (done)
 
-Run `just bench-readme` now that it is merged (it finds `tests/bench/notify` by itself; it needs the
-machine idle). For reference, `just bench notify` on this branch (Apple M5, darwin/arm64, go1.26.0,
-2026-12-01, median of 5 runs; loopback servers, so the send numbers are mostly the network stack):
+`just bench-readme` ran on 2026-12-02 and wrote `tests/bench/notify`'s table (and the tables the
+README lacked for `currency`, `kvstore` and `messaging`). It could not finish at first:
+`tests/bench/currency/baseline` has only `TestMemory`, prints only its `ok` line, and `benchtable`
+refuses a package with no benchmark line. The recipe now passes `go test -bench` only the packages that
+define a `Benchmark` (commit `af8a039`); a package whose benchmarks all skip is still run, so the
+refusal of a database without a server stands. The README's numbers are that run's (the send benchmarks
+are 10 to 25 % faster than below); for reference, `just bench notify` on this branch (Apple M5,
+darwin/arm64, go1.26.0, 2026-12-01, median of 5 runs; loopback servers, so the send numbers are mostly
+the network stack):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
