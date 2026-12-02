@@ -162,6 +162,9 @@ func TestStatement_Refusals(t *testing.T) {
 		{"jobVersion empty", func(s *approvals.Statement) { s.JobVersion = "" }, "Statement.JobVersion", false},
 		{"jobVersion invalid UTF-8", func(s *approvals.Statement) { s.JobVersion = "\xff" }, "Statement.JobVersion", false},
 
+		{"argsHash zero", func(s *approvals.Statement) { s.ArgsHash = [32]byte{} }, "Statement.ArgsHash", false},
+		{"evidenceHash zero", func(s *approvals.Statement) { s.EvidenceHash = [32]byte{} }, "Statement.EvidenceHash", false},
+
 		{"nonce nil", func(s *approvals.Statement) { s.Nonce = nil }, "Statement.Nonce", false},
 		{"nonce 15 bytes", func(s *approvals.Statement) { s.Nonce = make([]byte, 15) }, "Statement.Nonce", false},
 		{"nonce 65 bytes", func(s *approvals.Statement) { s.Nonce = make([]byte, 65) }, "Statement.Nonce", false},

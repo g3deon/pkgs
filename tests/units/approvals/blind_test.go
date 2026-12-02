@@ -1484,12 +1484,16 @@ func TestBlindNewVerifierRefusals(t *testing.T) {
 	}
 	_, err := approvals.NewVerifier(cfg)
 	blindWant(t, err, approvals.ErrInvalidConfig, "reason=Too many")
-	// Ports and a lone ASCII host are origins.
+	// Ports are fine; a lone ASCII host is no longer an origin (fix round 2, item 6: a single label is
+	// a public suffix or a local name).
 	cfg = w.cfg
-	cfg.Origins = []string{"https://g3deon.example:8443", "https://localhost"}
+	cfg.Origins = []string{"https://g3deon.example:8443"}
 	if _, err := approvals.NewVerifier(cfg); err != nil {
 		t.Fatalf("origins with port: %v", err)
 	}
+	cfg.Origins = []string{"https://g3deon.example:8443", "https://localhost"}
+	_, err = approvals.NewVerifier(cfg)
+	blindWant(t, err, approvals.ErrInvalidConfig, "reason=Single label")
 }
 
 // ============================ Manifest ============================

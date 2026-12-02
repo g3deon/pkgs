@@ -11,6 +11,7 @@ import (
 const (
 	defaultMaxTTL    = 5 * time.Minute
 	defaultClockSkew = 30 * time.Second
+	minMaxTTL        = 10 * time.Second
 	maxMaxTTL        = 15 * time.Minute
 	maxClockSkew     = 2 * time.Minute
 	maxOrigins       = 16
@@ -29,6 +30,8 @@ const (
 	reasonBadOrigin = "Invalid origin"
 	reasonNegative  = "Negative"
 	reasonAboveMax  = "Above the maximum"
+	reasonSingleLbl = "Single label"
+	reasonBelowMin  = "Below the minimum"
 )
 
 // Config is the verifier's section of a program's configuration; config fills it. MaxTTL and
@@ -37,16 +40,18 @@ const (
 type Config struct {
 	// Deployment is this installation's ID, in every statement and manifest.
 	Deployment string `env:"APPROVALS_DEPLOYMENT" yaml:"deployment"`
-	// RPID is the WebAuthn relying party ID: a lowercase DNS name, per deployment (mejia.example for a
-	// self-hosted client, g3deon.app for G3deon's), never a constant.
+	// RPID is the WebAuthn relying party ID: a lowercase DNS name of at least two labels, per
+	// deployment (mejia.example for a self-hosted client, g3deon.app for G3deon's), never a constant.
 	RPID string `env:"APPROVALS_RP_ID" yaml:"rpId"`
-	// Origins are the exact origins the passkey ceremony may run on: https://host[:port], or an
-	// android:apk-key-hash: origin (WebAuthn 13.4.9 allows OS-specific origins).
+	// Origins are the exact origins the passkey ceremony may run on: https://host[:port] with a host
+	// of at least two labels, or an android:apk-key-hash: origin (WebAuthn 13.4.9 allows OS-specific
+	// origins).
 	Origins []string `env:"APPROVALS_ORIGINS" yaml:"origins"`
 	// GenesisDigest pins version 1 of the manifest: the base64url body digest (Manifest.Digest of the
 	// genesis), set out of band when Host is installed, never by Atta.
 	GenesisDigest string `env:"APPROVALS_GENESIS_DIGEST" yaml:"genesisDigest"`
-	// MaxTTL is the longest lifetime (ExpiresAt - IssuedAt) a statement may have.
+	// MaxTTL is the longest lifetime (ExpiresAt - IssuedAt) a statement may have: 10 seconds to 15
+	// minutes.
 	MaxTTL time.Duration `env:"APPROVALS_MAX_TTL" yaml:"maxTTL" default:"5m"`
 	// ClockSkew is how far a statement's IssuedAt may be ahead of the verifier's clock.
 	ClockSkew time.Duration `env:"APPROVALS_CLOCK_SKEW" yaml:"clockSkew" default:"30s"`
@@ -65,8 +70,11 @@ type Verifier struct {
 
 // NewVerifier fills MaxTTL and ClockSkew when zero, then refuses a setting out of range with
 // ErrInvalidConfig, whose pairs name the setting and a reason from a closed list ("Required",
-// "Invalid", "Not a lowercase DNS name", "Too many", "Invalid origin", "Negative", "Above the
-// maximum") and never the value.
+// "Invalid", "Not a lowercase DNS name", "Single label", "Too many", "Invalid origin", "Negative",
+// "Below the minimum", "Above the maximum") and never the value. An RP ID, or the host of an https
+// origin, that is a well-formed name of one label ("com", "localhost") is "Single label": it is a
+// public suffix or a local name, and a passkey scoped to it would be shared by every site under it. A
+// MaxTTL under 10 seconds is "Below the minimum" (0 takes the default).
 func NewVerifier(cfg Config) (*Verifier, error) {
 	if cfg.MaxTTL == 0 {
 		cfg.MaxTTL = defaultMaxTTL
@@ -83,14 +91,16 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 		return nil, invalidConfig("RPID", reasonRequired)
 	case !validRPID(cfg.RPID):
 		return nil, invalidConfig("RPID", reasonNotDNS)
+	case isSingleLabel(cfg.RPID):
+		return nil, invalidConfig("RPID", reasonSingleLbl)
 	case len(cfg.Origins) == 0:
 		return nil, invalidConfig("Origins", reasonRequired)
 	case len(cfg.Origins) > maxOrigins:
 		return nil, invalidConfig("Origins", reasonTooMany)
 	}
 	for _, o := range cfg.Origins {
-		if !validOrigin(o) {
-			return nil, invalidConfig("Origins", reasonBadOrigin)
+		if reason := originReason(o); reason != "" {
+			return nil, invalidConfig("Origins", reason)
 		}
 	}
 	if cfg.GenesisDigest == "" {
@@ -103,6 +113,9 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 	switch {
 	case cfg.MaxTTL < 0:
 		return nil, invalidConfig("MaxTTL", reasonNegative)
+	case cfg.MaxTTL < minMaxTTL:
+		// Below ten seconds no person can read a statement and touch a passkey in time.
+		return nil, invalidConfig("MaxTTL", reasonBelowMin)
 	case cfg.MaxTTL > maxMaxTTL:
 		return nil, invalidConfig("MaxTTL", reasonAboveMax)
 	case cfg.ClockSkew < 0:
@@ -152,28 +165,40 @@ func validRPID(s string) bool {
 	return false
 }
 
-// validOrigin accepts https://<host>[:port] with a lowercase host, no path, no trailing slash, no
+// originReason is "" for an origin that is acceptable, "Single label" for an https origin whose host
+// is a well-formed name of one label, and "Invalid origin" for anything else. An origin is
+// https://<host>[:port] with a lowercase host of at least two labels, no path, no trailing slash, no
 // user info and no explicit default port (a browser never writes :443, so such an origin would never
 // match), or android:apk-key-hash:<43 canonical base64url characters>.
-func validOrigin(o string) bool {
+func originReason(o string) string {
 	if rest, ok := strings.CutPrefix(o, androidOriginPrefix); ok {
 		if len(rest) != androidHashChars {
-			return false
+			return reasonBadOrigin
 		}
-		b, ok := decodeB64(rest)
-		return ok && len(b) == 32
+		if b, ok := decodeB64(rest); !ok || len(b) != 32 {
+			return reasonBadOrigin
+		}
+		return ""
 	}
 	rest, ok := strings.CutPrefix(o, "https://")
 	if !ok {
-		return false
+		return reasonBadOrigin
 	}
 	host, port, hasPort := strings.Cut(rest, ":")
 	if !validRPID(host) {
-		return false
+		return reasonBadOrigin
 	}
-	if !hasPort {
-		return true
+	// The port is judged before the label count, so a malformed origin is never named a single label.
+	if hasPort && !validPort(port) {
+		return reasonBadOrigin
 	}
+	if isSingleLabel(host) {
+		return reasonSingleLbl
+	}
+	return ""
+}
+
+func validPort(port string) bool {
 	if port == "" || port[0] == '0' || len(port) > 5 {
 		return false
 	}
@@ -186,3 +211,6 @@ func validOrigin(o string) bool {
 	n, err := strconv.Atoi(port)
 	return err == nil && n >= 1 && n <= 65535 && n != 443
 }
+
+// isSingleLabel reports whether a name that validRPID accepts has one label.
+func isSingleLabel(name string) bool { return validRPID(name) && !strings.Contains(name, ".") }

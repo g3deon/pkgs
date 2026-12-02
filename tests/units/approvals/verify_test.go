@@ -517,6 +517,7 @@ func TestVerify_InvalidCall(t *testing.T) {
 		{"no proposal", w.v, w.m, func(e *approvals.Expected) { e.Proposal = "" }, w.now, "want.Proposal"},
 		{"no capability", w.v, w.m, func(e *approvals.Expected) { e.Capability = "" }, w.now, "want.Capability"},
 		{"no job version", w.v, w.m, func(e *approvals.Expected) { e.JobVersion = "" }, w.now, "want.JobVersion"},
+		{"zero evidence hash", w.v, w.m, func(e *approvals.Expected) { e.EvidenceHash = [32]byte{} }, w.now, "want.EvidenceHash"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -631,8 +632,9 @@ func TestVerify_ErrorsNeverHoldTheSecrets(t *testing.T) {
 }
 
 // What an empty want.Args and a zero want.EvidenceHash do is documented in package approvals: empty
-// arguments are not JSON (ErrInvalidArgs, before the receipt is read); a zero EvidenceHash is only a
-// value, which no honest receipt carries, so it fails as the mismatch of the "evidenceHash" field.
+// arguments are not JSON (ErrInvalidArgs, before the receipt is read); a zero EvidenceHash is a call
+// bug (the caller forgot to hash its evidence), refused before the receipt is read, so no honest
+// receipt is ever compared with it.
 func TestVerify_EmptyArgsAndZeroEvidenceHash(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -647,7 +649,12 @@ func TestVerify_EmptyArgsAndZeroEvidenceHash(t *testing.T) {
 	want := w.want()
 	want.EvidenceHash = [32]byte{}
 	_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
-	if !fault.Is(err, approvals.ErrMismatch) || !strings.HasSuffix(err.Error(), " field=evidenceHash") {
-		t.Errorf("zero EvidenceHash: error = %v, want ErrMismatch field=evidenceHash", err)
+	if !fault.Is(err, approvals.ErrInvalidCall) || !strings.HasSuffix(err.Error(), " argument=want.EvidenceHash") {
+		t.Errorf("zero EvidenceHash: error = %v, want ErrInvalidCall argument=want.EvidenceHash", err)
+	}
+	// It is judged before the receipt is read: garbage with a zero hash is still the call bug.
+	_, err = w.v.Verify([]byte("garbage"), want, w.m, w.now)
+	if !fault.Is(err, approvals.ErrInvalidCall) {
+		t.Errorf("zero EvidenceHash with a garbage receipt: error = %v, want ErrInvalidCall", err)
 	}
 }

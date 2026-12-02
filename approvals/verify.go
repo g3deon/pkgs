@@ -14,7 +14,7 @@ type Expected struct {
 	Proposal     string
 	Capability   string
 	Args         []byte   // the arguments about to be executed, as JSON; empty is ErrInvalidArgs
-	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds; the zero value is ErrMismatch (field evidenceHash)
+	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds; the zero value is ErrInvalidCall (want.EvidenceHash)
 	JobVersion   string
 	Nonce        []byte // optional: Atta sets the nonce it issued; Host leaves it nil
 }
@@ -43,7 +43,8 @@ type Approval struct {
 // The checks run in this order and the first failure is returned:
 //
 //  1. trust is a Manifest this verifier opened (its deployment and its genesis digest) and want is
-//     complete (ErrInvalidCall);
+//     complete: its Host, Proposal, Capability and JobVersion are set and its EvidenceHash is not the
+//     zero value (ErrInvalidCall, argument want.<field>);
 //  2. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
 //  3. the receipt parses (ErrMalformed);
 //  4. its suite is "webauthn-es256" (ErrUnsupportedSuite);
@@ -74,6 +75,9 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Capability")
 	case want.JobVersion == "":
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.JobVersion")
+	case want.EvidenceHash == [32]byte{}:
+		// Not the hash of any evidence: the caller forgot to hash it, and no honest statement carries it.
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.EvidenceHash")
 	}
 	// 2.
 	argsHash, err := ArgsHash(want.Args)

@@ -78,7 +78,7 @@ func EvidenceHash(evidence []byte) [32]byte {
 //
 // It refuses a statement that breaks the rules the verifier applies (an issuer bug), so Atta cannot
 // emit one Host would refuse: an unsupported suite is ErrUnsupportedSuite; any other broken field is
-// ErrInvalidCall naming it.
+// ErrInvalidCall naming it, a zero ArgsHash or EvidenceHash (a field never filled) among them.
 func (s Statement) Bytes() ([]byte, error) {
 	if err := s.validate(); err != nil {
 		return nil, err
@@ -135,6 +135,13 @@ func (s Statement) validate() error {
 		if !validText(f.value) {
 			return fault.New(ErrInvalidCall, "argument", "Statement."+f.name)
 		}
+	}
+	// A zero hash is a field the issuer forgot to fill: ArgsHash and EvidenceHash never return it.
+	if s.ArgsHash == [32]byte{} {
+		return fault.New(ErrInvalidCall, "argument", "Statement.ArgsHash")
+	}
+	if s.EvidenceHash == [32]byte{} {
+		return fault.New(ErrInvalidCall, "argument", "Statement.EvidenceHash")
 	}
 	if len(s.Nonce) < minNonce || len(s.Nonce) > maxNonce {
 		return fault.New(ErrInvalidCall, "argument", "Statement.Nonce")

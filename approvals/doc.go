@@ -63,9 +63,12 @@
 // bytes it gave Verify, so verifier and executor read the same values.
 //
 // Expected.Args must be acceptable JSON: empty (or blank) arguments are ErrInvalidArgs, before the
-// receipt is read; an action with no arguments passes "{}". Expected.EvidenceHash is just a value: the
-// zero value is not an error and matches no honest receipt, so it fails as ErrMismatch with
-// field=evidenceHash.
+// receipt is read; an action with no arguments passes "{}". A zero Expected.EvidenceHash is not the
+// hash of any evidence (the caller forgot to hash it): ErrInvalidCall, argument want.EvidenceHash,
+// also before the receipt is read. For the same reason Statement.Bytes refuses a zero ArgsHash or
+// EvidenceHash (ErrInvalidCall, argument Statement.ArgsHash or Statement.EvidenceHash) and the
+// receipt reader refuses one (ErrMalformed, part statement, reason "Zero hash"): no honest statement
+// carries one.
 //
 // # The manifest
 //
@@ -136,8 +139,11 @@
 //
 // Config: RPID and the host of an origin are lowercase DNS names of at most 253 bytes, each label 1 to
 // 63 bytes of a to z, 0 to 9 and hyphen, not starting or ending with a hyphen, with no scheme, port,
-// path or trailing dot, and a last label that is not all digits (an IP address is not accepted).
-// MaxTTL 0 takes 5 minutes and may be at most 15 minutes; ClockSkew 0 takes 30 seconds and
+// path or trailing dot, and a last label that is not all digits (an IP address is not accepted); and
+// at least two labels: a name of one label ("com", "localhost") is "Single label", since it is a public
+// suffix or a local name and a passkey scoped to it is shared by every site under it. MaxTTL 0 takes
+// 5 minutes, may be at most 15 minutes and, when set, at least 10 seconds ("Below the minimum": no
+// person can read a statement and touch a passkey sooner); ClockSkew 0 takes 30 seconds and
 // may be at most 2 minutes; 1 to 16 origins. An origin is "https://" and a lowercase DNS host with an
 // optional port of ASCII digits from 1 to 65535 (not 443, not with a leading zero), or an Android
 // origin "android:apk-key-hash:" followed by exactly 43 base64url characters (a 32-byte hash).
@@ -174,8 +180,8 @@
 //
 //   - ErrMalformed "part" is json, receipt, statement or webauthn, and "reason" one of: "Not an
 //     object", "Missing member", "Unknown member", "Not a string", "Not an integer", "Invalid text",
-//     "Invalid base64url", "Wrong length", "Wrong type", "Time out of range", "Lifetime not positive" and
-//     "Invalid key ID"; for part json, the strict reader's own (package jcs: "Too long", "Byte order
+//     "Invalid base64url", "Wrong length", "Wrong type", "Time out of range", "Lifetime not positive",
+//     "Invalid key ID" and "Zero hash"; for part json, the strict reader's own (package jcs: "Too long", "Byte order
 //     mark", "Syntax", "Invalid UTF-8", "Lone surrogate", "Control character", "Noncharacter",
 //     "Duplicate name", "Case-colliding name", "Not an integer", "Number out of range", "Too deep",
 //     "Trailing text");
@@ -186,12 +192,12 @@
 //     (package webauthn);
 //   - ErrManifest "reason" is the list in "The manifest" above;
 //   - ErrInvalidConfig "setting" is a field of Config (Deployment, RPID, Origins, GenesisDigest, MaxTTL,
-//     ClockSkew) and "reason" one of "Required", "Invalid", "Not a lowercase DNS name", "Too many",
-//     "Invalid origin", "Negative" or "Above the maximum";
+//     ClockSkew) and "reason" one of "Required", "Invalid", "Not a lowercase DNS name", "Single label",
+//     "Too many", "Invalid origin", "Negative", "Below the minimum" or "Above the maximum";
 //   - ErrInvalidArgs "reason" is the strict reader's own (as above), or from jcs.Decode "Null" and
 //     "Not decodable";
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
-//     want.Proposal, want.Capability, want.JobVersion, Statement.<field> (package approvals), v
+//     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, Statement.<field> (package approvals), v
 //     (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn); jcs.Decode adds "reason"
 //     "Array target", "Map key not a string", "Inexact number target" (float32, complex), "String
 //     option target" (a ",string" field) or "Number target" (json.Number).

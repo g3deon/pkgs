@@ -113,6 +113,8 @@ func TestParseReceipt_Refusals(t *testing.T) {
 		{"deployment of 129 bytes", func(d fixture.Doc) { d["statement"].(map[string]any)["deployment"] = strings.Repeat("d", 129) }, "statement", "Invalid text"},
 		{"jobVersion empty", func(d fixture.Doc) { d["statement"].(map[string]any)["jobVersion"] = "" }, "statement", "Invalid text"},
 		{"suite empty", func(d fixture.Doc) { d["statement"].(map[string]any)["suite"] = "" }, "statement", "Invalid text"},
+		{"argsHash all zero", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 32)) }, "statement", "Zero hash"},
+		{"evidenceHash all zero", func(d fixture.Doc) { d["statement"].(map[string]any)["evidenceHash"] = b64(make([]byte, 32)) }, "statement", "Zero hash"},
 		{"argsHash of 31 bytes", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 31)) }, "statement", "Wrong length"},
 		{"argsHash of 33 bytes", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 33)) }, "statement", "Wrong length"},
 		{"argsHash with padding", func(d fixture.Doc) { d["statement"].(map[string]any)["argsHash"] = b64(make([]byte, 32)) + "=" }, "statement", "Invalid base64url"},

@@ -40,7 +40,8 @@ func TestNewVerifier_Valid(t *testing.T) {
 	}{
 		{"minimum", func(*approvals.Config) {}},
 		{"maximum TTL and skew", func(c *approvals.Config) { c.MaxTTL = 15 * time.Minute; c.ClockSkew = 2 * time.Minute }},
-		{"one nanosecond of TTL", func(c *approvals.Config) { c.MaxTTL = 1 }},
+		{"the minimum TTL, 10 seconds", func(c *approvals.Config) { c.MaxTTL = 10 * time.Second }},
+		{"two-label origin with a port", func(c *approvals.Config) { c.Origins = []string{"https://a.b:3000"} }},
 		{"origin with a port", func(c *approvals.Config) { c.Origins = []string{"https://mejia.example:8443"} }},
 		{"16 origins", func(c *approvals.Config) {
 			c.Origins = nil
@@ -51,7 +52,7 @@ func TestNewVerifier_Valid(t *testing.T) {
 		{"android origin", func(c *approvals.Config) {
 			c.Origins = append(c.Origins, "android:apk-key-hash:"+b64(make([]byte, 32)))
 		}},
-		{"single-label RP ID", func(c *approvals.Config) { c.RPID = "localhost"; c.Origins = []string{"https://localhost:3000"} }},
+		{"RP ID of two short labels", func(c *approvals.Config) { c.RPID = "a.b"; c.Origins = []string{"https://a.b"} }},
 		{"RP ID with hyphens and digits", func(c *approvals.Config) { c.RPID = "a-1.b2-c.example" }},
 		{"deployment of 128 characters", func(c *approvals.Config) { c.Deployment = strings.Repeat("d", 128) }},
 	}
@@ -103,6 +104,20 @@ func TestNewVerifier_Refusals(t *testing.T) {
 		}, "RPID", "Not a lowercase DNS name"},
 		{"RP ID non-ASCII", func(c *approvals.Config) { c.RPID = "m\xc3\xa9jia.example" }, "RPID", "Not a lowercase DNS name"},
 
+		// A single label is a public suffix or a local name: a passkey scoped to it is shared by every site under it.
+		{"RP ID com", func(c *approvals.Config) { c.RPID = "com" }, "RPID", "Single label"},
+		{"RP ID localhost", func(c *approvals.Config) { c.RPID = "localhost"; c.Origins = []string{"https://localhost:3000"} }, "RPID", "Single label"},
+		{"RP ID a", func(c *approvals.Config) { c.RPID = "a" }, "RPID", "Single label"},
+		{"RP ID of one 63-byte label", func(c *approvals.Config) { c.RPID = strings.Repeat("a", 63) }, "RPID", "Single label"},
+		{"origin host localhost", func(c *approvals.Config) { c.Origins = []string{"https://localhost:3000"} }, "Origins", "Single label"},
+		{"origin host com", func(c *approvals.Config) { c.Origins = []string{"https://com"} }, "Origins", "Single label"},
+		{"origin host a with a port", func(c *approvals.Config) { c.Origins = []string{"https://a:8443"} }, "Origins", "Single label"},
+		{"a good origin then a single-label one", func(c *approvals.Config) { c.Origins = []string{"https://mejia.example", "https://intranet"} }, "Origins", "Single label"},
+		// A malformed host stays what it was: the label count is judged only on a well-formed name.
+		{"origin host single label in capitals", func(c *approvals.Config) { c.Origins = []string{"https://Localhost"} }, "Origins", "Invalid origin"},
+		{"origin host single label with a trailing dot", func(c *approvals.Config) { c.Origins = []string{"https://localhost."} }, "Origins", "Invalid origin"},
+		{"RP ID single label with a trailing dot", func(c *approvals.Config) { c.RPID = "localhost." }, "RPID", "Not a lowercase DNS name"},
+
 		{"no origins", func(c *approvals.Config) { c.Origins = nil }, "Origins", "Required"},
 		{"empty origin list", func(c *approvals.Config) { c.Origins = []string{} }, "Origins", "Required"},
 		{"17 origins", func(c *approvals.Config) { c.Origins = tooMany }, "Origins", "Too many"},
@@ -151,6 +166,8 @@ func TestNewVerifier_Refusals(t *testing.T) {
 		{"genesis digest hex", func(c *approvals.Config) { c.GenesisDigest = strings.Repeat("ab", 32) }, "GenesisDigest", "Invalid"},
 
 		{"negative TTL", func(c *approvals.Config) { c.MaxTTL = -time.Second }, "MaxTTL", "Negative"},
+		{"TTL of one nanosecond", func(c *approvals.Config) { c.MaxTTL = 1 }, "MaxTTL", "Below the minimum"},
+		{"TTL of 9.999 seconds", func(c *approvals.Config) { c.MaxTTL = 10*time.Second - time.Millisecond }, "MaxTTL", "Below the minimum"},
 		{"TTL above 15 minutes", func(c *approvals.Config) { c.MaxTTL = 15*time.Minute + 1 }, "MaxTTL", "Above the maximum"},
 		{"negative skew", func(c *approvals.Config) { c.ClockSkew = -time.Second }, "ClockSkew", "Negative"},
 		{"skew above 2 minutes", func(c *approvals.Config) { c.ClockSkew = 2*time.Minute + 1 }, "ClockSkew", "Above the maximum"},
