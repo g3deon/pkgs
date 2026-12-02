@@ -515,6 +515,15 @@ func TestDecode(t *testing.T) {
 			t.Errorf("Decode = %v, %v; want [a b], nil", v.ID, err)
 		}
 	})
+	t.Run("a decoder promoted from an embedded field is refused: the other fields would stay zero", func(t *testing.T) {
+		t.Parallel()
+		var v struct {
+			lenientBase
+			Amount int64  `json:"amount"`
+			To     string `json:"to"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"amount":500,"to":"acct"}`), maxBytes, &v), "Promoted decoder")
+	})
 	t.Run("CanonicalizeArgs refuses null like Decode", func(t *testing.T) {
 		t.Parallel()
 		_, err := jcs.CanonicalizeArgs([]byte(`{"a":null}`), maxBytes)
@@ -578,3 +587,8 @@ func (id *textID) UnmarshalText(b []byte) error {
 	copy(id[:], b)
 	return nil
 }
+
+// lenientBase has a decoder that accepts anything: embedded, it would be promoted to the outer type.
+type lenientBase struct{}
+
+func (*lenientBase) UnmarshalJSON([]byte) error { return nil }

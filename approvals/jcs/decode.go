@@ -21,6 +21,7 @@ const (
 	reasonInexact      = "Inexact number target"
 	reasonStringOption = "String option target"
 	reasonNumberTarget = "Number target"
+	reasonPromoted     = "Promoted decoder"
 )
 
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
@@ -93,9 +94,20 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 		return ""
 	}
 	seen[t] = true
+	// A struct embedding a type with a decoder gets that decoder promoted: encoding/json then calls it
+	// for the whole struct and the struct's other fields stay zero with no error. Refused: the
+	// struct's author wrote no decoder. (A struct that declares its own as well is refused too; name
+	// the field instead of embedding it.)
+	if t.Kind() == reflect.Struct {
+		for i := 0; i < t.NumField(); i++ {
+			if f := t.Field(i); f.Anonymous && hasDecoder(f.Type) {
+				return reasonPromoted
+			}
+		}
+	}
 	// A type with its own decoder (uuid.UUID is a [16]byte with UnmarshalText) is read by that
 	// decoder, not by encoding/json's array rule: it is its author's to read faithfully.
-	if pt := reflect.PointerTo(t); pt.Implements(jsonUnmarshaler) || pt.Implements(textUnmarshaler) {
+	if hasDecoder(t) {
 		return ""
 	}
 	if t == jsonNumber {
@@ -148,6 +160,12 @@ var (
 	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
+
+// hasDecoder reports whether encoding/json reads t with t's own UnmarshalJSON or UnmarshalText.
+func hasDecoder(t reflect.Type) bool {
+	pt := reflect.PointerTo(t)
+	return pt.Implements(jsonUnmarshaler) || pt.Implements(textUnmarshaler)
+}
 
 // hasNull reports whether a null is anywhere in v. Parse bounds the depth, so the recursion is short.
 func hasNull(v Value) bool {

@@ -345,6 +345,21 @@ that `https://localhost` is an acceptable origin ("a lone ASCII host"); item 6 r
 asserts `ErrInvalidConfig reason=Single label` for it (the `:8443` origin it was paired with stays valid).
 `TestBlindVerifyCallBugs`'s zero-`EvidenceHash` case accepts `ErrInvalidCall` or `ErrMismatch` and needed no edit.
 
+## Verification of fix round 2 (third Opus review) and the lead's last fix
+
+A fresh Opus verified every item of both ruling files: each one fixed, documented, and caught by a test
+(34 one-line reverts, every one failing a test); no blocker or important finding left. Two minor ones:
+- **A decoder promoted from an embedded field** (`struct{ Base; Amount int64 }` with `Base` having an
+  `UnmarshalJSON`) made `encoding/json` call `Base`'s decoder for the whole struct and leave `Amount`
+  zero with no error. Fixed by the lead: `Decode` refuses such a target (`ErrInvalidCall`, reason
+  `Promoted decoder`), with a test seen failing first.
+- **`Decode` matches names regardless of case** (`{"NAME":"x"}` fills `json:"name"`). One reading per
+  document still holds (folding names are refused). Documented in `jcs`'s doc: whatever shows the
+  arguments to the person must show the canonical document, not a lookup by exact key. Add to
+  Enmanuel's checklist next to residual risk 2.
+
+`just check` (whole repository) exited 0 after fix round 2.
+
 ## Deviations from the design and plan, and why
 
 Method:

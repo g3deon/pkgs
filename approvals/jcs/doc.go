@@ -46,7 +46,7 @@
 // float32 or complex number (a float32 rounds an integer above 2^24; float64 is exact over every
 // integer the reader accepts), a struct field with the ",string" option or a json.Number
 // (ErrInvalidCall, argument v, with the reasons "Array target", "Map key not a string", "Inexact
-// number target", "String option target" and "Number target"), and null anywhere in the document
+// number target", "String option target", "Number target" and "Promoted decoder": a struct embedding a type that has its own UnmarshalJSON or UnmarshalText), and null anywhere in the document
 // (ErrInvalidArgs, reason "Null"); a []byte field reads as standard base64, whose text is what was
 // hashed, so it has one reading. It fills a fresh value that it copies into the caller's only on
 // success. CanonicalizeArgs is Canonicalize for the caller's own arguments: the same
@@ -57,6 +57,11 @@
 // Value.Canonical is the canonical form of a value already parsed.
 //
 // # Usage
+//
+// Decode leaves encoding/json's name matching as it is, so {"NAME":"x"} fills a field tagged
+// "name". The reader refuses two names that fold together, so each document still has one reading;
+// but a program that shows the person the arguments must show the canonical document itself, not a
+// lookup by exact schema key, or a member spelled in another case would look absent.
 //
 // The canonical form, the strict reader and the strict decoder in use; tests/units/approvals/jcs/example_test.go holds this example as a test.
 //
