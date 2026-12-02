@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"encoding/json"
 	"reflect"
+	"strings"
 
 	"go.g3deon.com/pkgs/approvals/internal/codes"
 	"go.g3deon.com/pkgs/fault"
@@ -17,6 +18,9 @@ const (
 	reasonNull         = "Null"
 	reasonArrayTarget  = "Array target"
 	reasonMapKey       = "Map key not a string"
+	reasonInexact      = "Inexact number target"
+	reasonStringOption = "String option target"
+	reasonNumberTarget = "Number target"
 )
 
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
@@ -24,14 +28,22 @@ const (
 // arguments it runs with this, from the bytes the verifier accepted: the reader already refused
 // duplicate and case-colliding names, so encoding/json's own habits (last duplicate wins, names
 // matched without regard to case) cannot give the executor another reading than the one hashed.
-// Three more habits of encoding/json are closed, because each would hand the executor something other
-// than what was hashed:
+// More habits of encoding/json are closed, because each would hand the executor something other than
+// what was hashed:
 //
 //   - a Go array (a fixed-size [N]T anywhere in the target, through pointers, structs, slices and
 //     maps) is refused, because encoding/json drops the elements that do not fit and zeroes the ones
 //     that are missing; use a slice. A type with its own UnmarshalJSON or UnmarshalText (uuid.UUID)
 //     is not looked into: its decoder reads it, and is its author's to make faithful;
 //   - a map whose key kind is not a string is refused;
+//   - a float32, complex64 or complex128 anywhere in the target is refused ("Inexact number target"):
+//     the reader accepts integers up to 2^53-1, which a float32 rounds (16777217 reads as 16777216);
+//     float64 is exact over the whole range and stays;
+//   - a struct field with the ",string" option is refused ("String option target"), and so is a
+//     json.Number target ("Number target", an any still receives json.Number): either lets the
+//     executor read text as a number, or a number as text, differently from what was hashed. A
+//     []byte field is fine: encoding/json reads a string as standard base64 (with padding), and the
+//     hashed text is that base64 text, so it has one reading;
 //   - null anywhere in the document is refused (ErrInvalidArgs, reason "Null"), because encoding/json
 //     leaves a non-pointer field unchanged on null, so a value preset in the target would be run
 //     without the person having seen it; absent means absent.
@@ -43,8 +55,9 @@ const (
 // A refusal of the document is ErrInvalidArgs with a fixed reason: the parser's own, "Null", or "Not
 // decodable" when the document does not fit v. encoding/json's text is never used, because it quotes
 // the document. A v that is not a non-nil pointer, or whose type holds an array or a map keyed by a
-// non-string, is a bug in the caller (ErrInvalidCall, argument=v, and a "reason" of "Array target" or
-// "Map key not a string").
+// non-string, a float32, a complex number, a ",string" field or a json.Number, is a bug in the
+// caller (ErrInvalidCall, argument=v, and a "reason" of "Array target", "Map key not a string",
+// "Inexact number target", "String option target" or "Number target").
 func Decode(doc []byte, maxBytes int, v any) error {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
@@ -85,9 +98,14 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	if pt := reflect.PointerTo(t); pt.Implements(jsonUnmarshaler) || pt.Implements(textUnmarshaler) {
 		return ""
 	}
+	if t == jsonNumber {
+		return reasonNumberTarget
+	}
 	switch t.Kind() {
 	case reflect.Array:
 		return reasonArrayTarget
+	case reflect.Float32, reflect.Complex64, reflect.Complex128:
+		return reasonInexact
 	case reflect.Pointer, reflect.Slice:
 		return checkTarget(t.Elem(), seen)
 	case reflect.Map:
@@ -98,8 +116,12 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	case reflect.Struct:
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
-			if !f.IsExported() && !f.Anonymous || f.Tag.Get("json") == "-" {
+			tag := f.Tag.Get("json")
+			if !f.IsExported() && !f.Anonymous || tag == "-" {
 				continue
+			}
+			if _, options, _ := strings.Cut(tag, ","); hasOption(options, "string") {
+				return reasonStringOption
 			}
 			if reason := checkTarget(f.Type, seen); reason != "" {
 				return reason
@@ -109,7 +131,20 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	return ""
 }
 
+// hasOption reports whether a comma-separated list of tag options holds name.
+func hasOption(options, name string) bool {
+	for options != "" {
+		var o string
+		o, options, _ = strings.Cut(options, ",")
+		if o == name {
+			return true
+		}
+	}
+	return false
+}
+
 var (
+	jsonNumber      = reflect.TypeFor[json.Number]()
 	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 )

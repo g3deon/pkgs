@@ -193,7 +193,8 @@
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
 //     want.Proposal, want.Capability, want.JobVersion, Statement.<field> (package approvals), v
 //     (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn); jcs.Decode adds "reason"
-//     "Array target" or "Map key not a string".
+//     "Array target", "Map key not a string", "Inexact number target" (float32, complex), "String
+//     option target" (a ",string" field) or "Number target" (json.Number).
 //
 // # Usage
 //

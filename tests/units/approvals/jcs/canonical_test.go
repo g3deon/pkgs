@@ -392,6 +392,92 @@ func TestDecode(t *testing.T) {
 			t.Errorf("map with a string-kind key = %v, %v, want accepted", ok, err)
 		}
 	})
+	t.Run("float32 and complex targets are refused: an integer up to 2^53-1 rounds there", func(t *testing.T) {
+		t.Parallel()
+		var inStruct struct{ F float32 }
+		wantTargetFault(t, jcs.Decode([]byte(`{"F":16777217}`), maxBytes, &inStruct), "Inexact number target")
+		var top float32
+		wantTargetFault(t, jcs.Decode([]byte(`16777217`), maxBytes, &top), "Inexact number target")
+		var inSlice []float32
+		wantTargetFault(t, jcs.Decode([]byte(`[1]`), maxBytes, &inSlice), "Inexact number target")
+		var inMap map[string]float32
+		wantTargetFault(t, jcs.Decode([]byte(`{"a":1}`), maxBytes, &inMap), "Inexact number target")
+		var viaPointer struct{ P *float32 }
+		wantTargetFault(t, jcs.Decode([]byte(`{"P":1}`), maxBytes, &viaPointer), "Inexact number target")
+		var c64 struct{ C complex64 }
+		wantTargetFault(t, jcs.Decode([]byte(`{"C":1}`), maxBytes, &c64), "Inexact number target")
+		var c128 struct{ C complex128 }
+		wantTargetFault(t, jcs.Decode([]byte(`{"C":1}`), maxBytes, &c128), "Inexact number target")
+		if inStruct.F != 0 {
+			t.Errorf("target = %v, want it untouched", inStruct)
+		}
+	})
+	t.Run("float64 stays: every integer the reader accepts is exact in it", func(t *testing.T) {
+		t.Parallel()
+		var v struct{ F float64 }
+		if err := jcs.Decode([]byte(`{"F":9007199254740991}`), maxBytes, &v); err != nil || v.F != 9007199254740991 {
+			t.Errorf("Decode = %v, %v, want 9007199254740991", v.F, err)
+		}
+		if err := jcs.Decode([]byte(`{"F":-9007199254740991}`), maxBytes, &v); err != nil || v.F != -9007199254740991 {
+			t.Errorf("Decode = %v, %v, want -9007199254740991", v.F, err)
+		}
+	})
+	t.Run("a field with the string option is refused: it reads text as a number", func(t *testing.T) {
+		t.Parallel()
+		var a struct {
+			N int `json:"n,string"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"n":"12"}`), maxBytes, &a), "String option target")
+		var b struct {
+			N int `json:",string"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"N":"12"}`), maxBytes, &b), "String option target")
+		var c struct {
+			N int64 `json:"n,omitempty,string"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"n":"12"}`), maxBytes, &c), "String option target")
+		var nested []struct {
+			N bool `json:"n,string"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`[{"n":"true"}]`), maxBytes, &nested), "String option target")
+		// Other options and a skipped field are fine.
+		var ok struct {
+			N    int `json:"n,omitempty"`
+			Skip int `json:"-,"`
+			Gone int `json:"-"`
+		}
+		if err := jcs.Decode([]byte(`{"n":3,"-":4}`), maxBytes, &ok); err != nil || ok.N != 3 || ok.Skip != 4 {
+			t.Errorf("Decode = %+v, %v, want N 3, Skip 4", ok, err)
+		}
+		var skipped struct {
+			Gone int `json:"-,string"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"-":"1"}`), maxBytes, &skipped), "String option target")
+	})
+	t.Run("json.Number targets are refused, json.Number inside an any is not", func(t *testing.T) {
+		t.Parallel()
+		var field struct{ N json.Number }
+		wantTargetFault(t, jcs.Decode([]byte(`{"N":1}`), maxBytes, &field), "Number target")
+		var top json.Number
+		wantTargetFault(t, jcs.Decode([]byte(`1`), maxBytes, &top), "Number target")
+		var inSlice []json.Number
+		wantTargetFault(t, jcs.Decode([]byte(`[1]`), maxBytes, &inSlice), "Number target")
+		var inMap map[string]json.Number
+		wantTargetFault(t, jcs.Decode([]byte(`{"a":1}`), maxBytes, &inMap), "Number target")
+		var viaPointer struct{ P *json.Number }
+		wantTargetFault(t, jcs.Decode([]byte(`{"P":1}`), maxBytes, &viaPointer), "Number target")
+		var free any
+		if err := jcs.Decode([]byte(`[1]`), maxBytes, &free); err != nil {
+			t.Errorf("any target error = %v, want accepted", err)
+		}
+	})
+	t.Run("a byte slice reads as standard base64, the one reading of the hashed text", func(t *testing.T) {
+		t.Parallel()
+		var v struct{ B []byte }
+		if err := jcs.Decode([]byte(`{"B":"aGk="}`), maxBytes, &v); err != nil || string(v.B) != "hi" {
+			t.Errorf("Decode = %q, %v, want hi", v.B, err)
+		}
+	})
 	t.Run("a recursive type is walked once", func(t *testing.T) {
 		t.Parallel()
 		type node struct {
