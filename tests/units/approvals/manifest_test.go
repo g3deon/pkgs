@@ -857,3 +857,110 @@ func TestNext_SignaturesRequireUserVerification(t *testing.T) {
 	_, err := w.m.Next(w.v, fixture.EnvelopeOf(body, sigs...))
 	wantManifest(t, err, "Invalid signature", 0)
 }
+
+// A successor's version is greater than the head's and at most 1000 above it: a version at the
+// ceiling of the reader's integers would forbid every later revocation, and a manifest that can no
+// longer be replaced is a lock.
+func TestNext_VersionStep(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	g := genesisKeys()
+	next := func(m *approvals.Manifest, version int) (*approvals.Manifest, error) {
+		return m.Next(w.v, fixture.Envelope(nextBody(m, version, 2, g...), sign12...))
+	}
+	t.Run("from version 1", func(t *testing.T) {
+		t.Parallel()
+		m, err := next(w.m, 1001)
+		if err != nil || m.Version() != 1001 {
+			t.Errorf("+1000: Next = %v, %v, want version 1001", m, err)
+		}
+		m, err = next(w.m, 1002)
+		wantManifest(t, err, "Version jump too large", 1002)
+		if m != nil {
+			t.Errorf("+1001: Next = %v, want nil with the error", m)
+		}
+	})
+	t.Run("from a later head the step counts from it", func(t *testing.T) {
+		t.Parallel()
+		m2, err := next(w.m, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, err := next(m2, 1002); err != nil || m.Version() != 1002 {
+			t.Errorf("+1000 from 2: Next = %v, %v, want version 1002", m, err)
+		}
+		_, err = next(m2, 1003)
+		wantManifest(t, err, "Version jump too large", 1003)
+	})
+	t.Run("a version at the reader's ceiling", func(t *testing.T) {
+		t.Parallel()
+		_, err := next(w.m, 1<<53-1)
+		wantManifest(t, err, "Version jump too large", 1<<53-1)
+	})
+	t.Run("the step is judged after greater, before previous", func(t *testing.T) {
+		t.Parallel()
+		_, err := w.m.Next(w.v, fixture.Envelope(fixture.Canonical(fixture.BodyDoc(deployment, 5000, b64(make([]byte, 32)), 2, g...)), sign12...))
+		wantManifest(t, err, "Version jump too large", 5000)
+		_, err = next(w.m, 1)
+		wantManifest(t, err, "Version not greater", 1)
+	})
+}
+
+// A Manifest remembers the genesis the verifier that opened it was pinned to: another verifier of the
+// same deployment, pinned to another genesis, is another trust chain and does not take it.
+func TestManifest_BoundToItsVerifiersGenesis(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	g := genesisKeys()
+	otherBody := genesisBodyWith(2, with(g, fixture.KeyEntry("k_p3", newKey, "active", "approve"))...)
+	otherV, otherM, err := openWith(t, otherBody, sign12...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherM.Digest() == w.m.Digest() {
+		t.Fatal("the two genesis manifests have the same digest")
+	}
+	wantArgument := func(t *testing.T, err error, argument string) {
+		t.Helper()
+		if !fault.Is(err, approvals.ErrInvalidCall) {
+			t.Fatalf("error = %v, want ErrInvalidCall argument=%s", err, argument)
+		}
+		if want := " argument=" + argument; !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("error = %q, want it to end with %q", err, want)
+		}
+	}
+	t.Run("Verify", func(t *testing.T) {
+		t.Parallel()
+		_, err := w.v.Verify(w.receipt(t), w.want(), otherM, w.now)
+		wantArgument(t, err, "trust")
+		if _, err := w.v.Verify(w.receipt(t), w.want(), w.m, w.now); err != nil {
+			t.Errorf("its own manifest error = %v, want accepted", err)
+		}
+	})
+	t.Run("Next, either way round", func(t *testing.T) {
+		t.Parallel()
+		_, err := otherM.Next(w.v, fixture.Envelope(nextBody(otherM, 2, 2, otherBodyKeys(g)...), sign12...))
+		wantArgument(t, err, "m")
+		_, err = w.m.Next(otherV, fixture.Envelope(nextBody(w.m, 2, 2, g...), sign12...))
+		wantArgument(t, err, "m")
+	})
+	t.Run("a manifest from Next carries the genesis on", func(t *testing.T) {
+		t.Parallel()
+		m2, err := w.m.Next(w.v, fixture.Envelope(nextBody(w.m, 2, 2, g...), sign12...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.v.Verify(w.receipt(t), w.want(), m2, w.now); err != nil {
+			t.Errorf("Verify under its own chain's version 2 error = %v, want accepted", err)
+		}
+		_, err = otherV.Verify(w.receipt(t), w.want(), m2, w.now)
+		wantArgument(t, err, "trust")
+		_, err = m2.Next(otherV, fixture.Envelope(nextBody(m2, 3, 2, g...), sign12...))
+		wantArgument(t, err, "m")
+	})
+}
+
+// otherBodyKeys are the other genesis's keys.
+func otherBodyKeys(g []doc) []doc {
+	return with(g, fixture.KeyEntry("k_p3", newKey, "active", "approve"))
+}

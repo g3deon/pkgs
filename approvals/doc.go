@@ -72,7 +72,10 @@
 // OpenGenesis trusts version 1, whose body digest Config.GenesisDigest pins (set out of band by
 // whoever installs Host, never by Atta); Manifest.Next accepts each later version, signed by at
 // least the previous manifest's threshold (at least 2) of its active admin keys, with a strictly
-// greater version, "previous" naming the previous digest, no key removed, changed or reactivated.
+// greater version that is at most 1000 above the previous one (a version at the ceiling, 2^53-1,
+// would forbid every later revocation, so a jump is capped), "previous" naming the previous digest,
+// no key removed, changed or reactivated. A Manifest remembers the Verifier's deployment and genesis
+// digest: Verify and Next refuse (ErrInvalidCall, argument trust or m) one opened under another.
 // Host keeps every manifest it accepted and replays them from the genesis at start. The genesis is
 // checked against the pin on its raw body bytes before anything in it is read; Next verifies every
 // signature, and that the threshold is met, before it reads the body, so a refusal for a signature
@@ -110,7 +113,7 @@
 // "Wrong deployment", "Invalid version", "Invalid threshold", "Threshold above admins", "Invalid
 // keys", "Invalid key ID", "Duplicate key ID", "Invalid algorithm", "Invalid public key", "Duplicate
 // public key", "Invalid status", "Invalid uses", "Invalid previous", "Not genesis", "Previous not
-// allowed", "Genesis digest mismatch", "Version not greater", "Previous mismatch", "Key removed", "Key
+// allowed", "Genesis digest mismatch", "Version not greater", "Version jump too large", "Previous mismatch", "Key removed", "Key
 // changed", "Key reactivated", "Signer not admin", "Invalid signature" and "Below threshold"; the
 // "version" pair is added once the body's version has been read (never for the envelope's reasons,
 // "Genesis digest mismatch", or a refusal of Next's signatures).

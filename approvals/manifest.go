@@ -16,6 +16,7 @@ const (
 	maxManifestKey = 1024
 	maxSignatures  = 16
 	minThreshold   = 2
+	maxVersionStep = 1000
 
 	manifestType  = "g3deon.approvals.manifest"
 	algES256      = "ES256"
@@ -57,6 +58,7 @@ const (
 	mReasonPreviousNotAllowed = "Previous not allowed"
 	mReasonGenesisDigest      = "Genesis digest mismatch"
 	mReasonVersionNotGreater  = "Version not greater"
+	mReasonVersionJump        = "Version jump too large"
 	mReasonPreviousMismatch   = "Previous mismatch"
 	mReasonKeyRemoved         = "Key removed"
 	mReasonKeyChanged         = "Key changed"
@@ -77,9 +79,12 @@ type manifestKey struct {
 }
 
 // Manifest is a trusted, versioned list of keys. Only OpenGenesis and Next make one, so every
-// Manifest in memory has passed the rules of the design; it is immutable.
+// Manifest in memory has passed the rules of the design; it is immutable. It remembers the deployment
+// and the genesis digest of the Verifier that opened it, and only that Verifier (or one of the same
+// Config) accepts it as trust, or as the head Next extends.
 type Manifest struct {
 	deployment string
+	genesis    [32]byte
 	version    uint64
 	digest     [32]byte
 	threshold  int
@@ -176,15 +181,24 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 // with user verification, and at least m's threshold of m's active admin keys must have signed,
 // before the body is parsed: a sender with no admin key cannot make the
 // verifier parse a large body, and those refusals name no version, which is not read yet. Then the
-// version must be greater than m's (equal or lower is refused: anti-rollback), "previous" must be m's
-// digest, every key of m must still be listed with its ID, algorithm and public key, and a revoked
-// key must stay revoked.
+// version must be greater than m's (equal or lower is refused: anti-rollback) and at most 1000 above
+// it ("Version jump too large"): a version at the reader's ceiling (2^53-1) would leave no greater
+// one, so no later manifest could ever revoke a key, and the manifest would be locked for good.
+// "previous" must be m's digest, every key of m must still be listed with its ID, algorithm and
+// public key, and a revoked key must stay revoked.
+//
+// m must come from a Verifier of the same Config as v (the same deployment and the same genesis
+// digest): m remembers the genesis of the verifier that opened it, and another one is ErrInvalidCall
+// with argument "m".
 func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 	if m == nil {
 		return nil, fault.New(ErrInvalidCall, "argument", "m")
 	}
 	if v == nil || v.deployment != m.deployment {
 		return nil, fault.New(ErrInvalidCall, "argument", "v")
+	}
+	if v.genesis != m.genesis {
+		return nil, fault.New(ErrInvalidCall, "argument", "m")
 	}
 	env, err := readEnvelope(manifest)
 	if err != nil {
@@ -200,6 +214,9 @@ func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 	ver := next.version
 	if ver <= m.version {
 		return nil, manifestFault(mReasonVersionNotGreater, ver)
+	}
+	if ver-m.version > maxVersionStep {
+		return nil, manifestFault(mReasonVersionJump, ver)
 	}
 	if previous == nil || *previous != m.digest {
 		return nil, manifestFault(mReasonPreviousMismatch, ver)
@@ -367,7 +384,7 @@ func (v *Verifier) bodyRules(b jcs.Value) (*Manifest, *[32]byte, uint64, string)
 		previous = new([32]byte)
 		copy(previous[:], b)
 	}
-	return &Manifest{deployment: v.deployment, version: version, threshold: int(th.Int()), keys: keys}, previous, version, ""
+	return &Manifest{deployment: v.deployment, genesis: v.genesis, version: version, threshold: int(th.Int()), keys: keys}, previous, version, ""
 }
 
 func readKeys(v jcs.Value) ([]manifestKey, string) {

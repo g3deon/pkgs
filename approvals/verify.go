@@ -42,7 +42,8 @@ type Approval struct {
 //
 // The checks run in this order and the first failure is returned:
 //
-//  1. trust is a Manifest of this deployment and want is complete (ErrInvalidCall);
+//  1. trust is a Manifest this verifier opened (its deployment and its genesis digest) and want is
+//     complete (ErrInvalidCall);
 //  2. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
 //  3. the receipt parses (ErrMalformed);
 //  4. its suite is "webauthn-es256" (ErrUnsupportedSuite);
@@ -61,7 +62,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	switch {
 	case v == nil:
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "v")
-	case trust == nil || trust.deployment != v.deployment:
+	case trust == nil || trust.deployment != v.deployment || trust.genesis != v.genesis:
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "trust")
 	case now.IsZero():
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "now")
