@@ -523,6 +523,16 @@ func TestDecode(t *testing.T) {
 			To     string `json:"to"`
 		}
 		wantTargetFault(t, jcs.Decode([]byte(`{"amount":500,"to":"acct"}`), maxBytes, &v), "Promoted decoder")
+		var p struct {
+			*lenientBase
+			Amount int64 `json:"amount"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"amount":500}`), maxBytes, &p), "Promoted decoder")
+		var i struct {
+			json.Unmarshaler
+			Amount int64 `json:"amount"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"amount":500}`), maxBytes, &i), "Promoted decoder")
 	})
 	t.Run("CanonicalizeArgs refuses null like Decode", func(t *testing.T) {
 		t.Parallel()

@@ -100,7 +100,7 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	// the field instead of embedding it.)
 	if t.Kind() == reflect.Struct {
 		for i := 0; i < t.NumField(); i++ {
-			if f := t.Field(i); f.Anonymous && hasDecoder(f.Type) {
+			if f := t.Field(i); f.Anonymous && promotesDecoder(f.Type) {
 				return reasonPromoted
 			}
 		}
@@ -165,6 +165,15 @@ var (
 func hasDecoder(t reflect.Type) bool {
 	pt := reflect.PointerTo(t)
 	return pt.Implements(jsonUnmarshaler) || pt.Implements(textUnmarshaler)
+}
+
+// promotesDecoder reports whether embedding a field of type t gives the outer struct a decoder: t
+// itself or *t has one, or t is a pointer to such a type, or an interface that declares one.
+func promotesDecoder(t reflect.Type) bool {
+	if t.Implements(jsonUnmarshaler) || t.Implements(textUnmarshaler) || hasDecoder(t) {
+		return true
+	}
+	return t.Kind() == reflect.Pointer && hasDecoder(t.Elem())
 }
 
 // hasNull reports whether a null is anywhere in v. Parse bounds the depth, so the recursion is short.
