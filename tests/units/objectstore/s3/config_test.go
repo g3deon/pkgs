@@ -184,6 +184,10 @@ func TestOpen_InvalidConfig(t *testing.T) {
 		{"part size above 5120 MiB", func(c *s3.Config) { c.PartSizeMiB = 5121 }, "PartSizeMiB", "above the maximum", "5121"},
 		{"concurrency negative", func(c *s3.Config) { c.Concurrency = -1 }, "Concurrency", "below the minimum", ""},
 		{"concurrency above 64", func(c *s3.Config) { c.Concurrency = 65 }, "Concurrency", "above the maximum", "65"},
+		// A large Put holds Concurrency parts at once, allocated in one piece.
+		{"parts in flight above 256 MiB", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 64, 5 }, "Concurrency", "Part size times concurrency above 256 MiB", "320"},
+		{"largest part and concurrency", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 5120, 64 }, "Concurrency", "Part size times concurrency above 256 MiB", "320"},
+		{"one part above 256 MiB", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 257, 1 }, "Concurrency", "Part size times concurrency above 256 MiB", "257"},
 	}
 	for _, tt := range tests {
 		t.Run("refused/"+tt.name, func(t *testing.T) {
@@ -232,7 +236,9 @@ func TestOpen_InvalidConfig(t *testing.T) {
 		{"AWS itself, without an endpoint", func(c *s3.Config) { c.Endpoint = "" }},
 		{"endpoint with a slash path", func(c *s3.Config) { c.Endpoint = "https://minio.internal:9000/" }},
 		{"smallest part and concurrency", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 5, 1 }},
-		{"largest part and concurrency", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 5120, 64 }},
+		{"largest parts in flight, many small parts", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 5, 51 }},
+		{"largest parts in flight, one large part", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 256, 1 }},
+		{"largest parts in flight, four parts", func(c *s3.Config) { c.PartSizeMiB, c.Concurrency = 64, 4 }},
 		{"R2's auto region", func(c *s3.Config) { c.Region = "auto" }},
 		{"shortest and longest bucket", func(c *s3.Config) { c.Bucket = strings.Repeat("a", 63) }},
 		{"bucket with dots and hyphens", func(c *s3.Config) { c.Bucket = "a.b-c.0" }},

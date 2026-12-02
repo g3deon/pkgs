@@ -19,6 +19,9 @@ const (
 	minPartSizeMiB = 5
 	maxPartSizeMiB = 5120
 	maxConcurrency = 64
+	// maxPartsInFlightMiB bounds PartSizeMiB x Concurrency: the library allocates that many bytes in
+	// one piece at the start of every large Put.
+	maxPartsInFlightMiB = 256
 
 	maxRegionBytes      = 32
 	minBucketBytes      = 3
@@ -43,13 +46,16 @@ type Config struct {
 	Bucket          string `env:"OBJECTSTORE_S3_BUCKET"            yaml:"bucket"          required:"true"`
 	AccessKeyID     string `env:"OBJECTSTORE_S3_ACCESS_KEY_ID"     yaml:"accessKeyID"     required:"true"`
 	SecretAccessKey Secret `env:"OBJECTSTORE_S3_SECRET_ACCESS_KEY" yaml:"secretAccessKey" required:"true"`
-	// PathStyle puts the bucket in the URL's path instead of the host name, which MinIO and most
-	// self-hosted stores need.
+	// PathStyle true puts the bucket in the URL's path ("host/bucket/key"), which MinIO and most
+	// self-hosted stores need. False leaves the choice to the library: the bucket in the host name
+	// where the server is AWS S3 (and a few others that require it), and in the path where the host
+	// name could not work, such as a bucket with dots over https or an address with no wildcard DNS.
 	PathStyle bool `env:"OBJECTSTORE_S3_PATH_STYLE"        yaml:"pathStyle"       default:"false"`
 	// PartSizeMiB is the size of an upload's parts, and of the buffer a Put fills to tell a small
 	// object from a large one.
 	PartSizeMiB int `env:"OBJECTSTORE_S3_PART_SIZE_MIB"     yaml:"partSizeMiB"     default:"8"`
-	// Concurrency is how many parts of one large upload are sent at once.
+	// Concurrency is how many parts of one large upload are sent at once. PartSizeMiB times
+	// Concurrency is at most 256, the MiB a large Put holds in memory.
 	Concurrency int `env:"OBJECTSTORE_S3_CONCURRENCY"       yaml:"concurrency"     default:"2"`
 }
 
@@ -95,11 +101,14 @@ func (c Config) validated() (Config, error) {
 		return Config{}, invalid("Concurrency", "below the minimum")
 	case c.Concurrency > maxConcurrency:
 		return Config{}, invalid("Concurrency", "above the maximum")
+	case c.PartSizeMiB*c.Concurrency > maxPartsInFlightMiB:
+		return Config{}, invalid("Concurrency", "Part size times concurrency above 256 MiB")
 	}
 	return c, nil
 }
 
-// invalid keeps its reasons to fixed words without digits (see validated).
+// invalid keeps its reasons to fixed words that never hold the setting's value (see validated); one
+// may name a limit.
 func invalid(setting, reason string) error {
 	return fault.New(objectstore.ErrInvalidConfig, "setting", setting, "reason", reason)
 }

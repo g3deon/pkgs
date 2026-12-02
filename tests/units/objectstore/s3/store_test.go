@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,107 @@ func TestStore_GetIsOneRequest(t *testing.T) {
 	reqs := f.Requests()[before:]
 	if len(reqs) != 1 || reqs[0].Method != http.MethodGet {
 		t.Errorf("Get() made %d requests (%v), want one GET", len(reqs), reqs)
+	}
+}
+
+// minio-go's ListObjects pages in a goroutine that blocks on a send when the loop stops reading;
+// List must not leave one behind each time a caller breaks out early.
+func TestStore_ListBreakLeavesNoGoroutine(t *testing.T) {
+	f := newFakeS3(t)
+	store := openFake(t, f)
+	ctx := context.Background()
+	for _, k := range []string{"k/1", "k/2", "k/3", "k/4", "k/5", "k/6", "k/7", "k/8", "k/9"} {
+		if _, err := store.Put(ctx, k, strings.NewReader(k), objectstore.PutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listFirstThree := func() {
+		n := 0
+		for _, err := range store.List(ctx, "k/") {
+			if err != nil {
+				t.Fatalf("List() error = %v", err)
+			}
+			if n++; n == 3 {
+				break
+			}
+		}
+	}
+	listFirstThree() // the first call starts the HTTP transport's own goroutines
+	start := runtime.NumGoroutine()
+
+	for range 50 {
+		listFirstThree()
+	}
+
+	// Allow the connections' goroutines a moment to settle; a leaked one never does.
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > start+5 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := runtime.NumGoroutine(); got > start+5 {
+		t.Errorf("goroutines = %d after 50 early breaks of List, started at %d: List leaks one per break", got, start)
+	}
+}
+
+// The library ends a listing silently when it finds the context done between two pages; List must
+// say so instead of ending as if the listing were complete.
+func TestStore_ListEndedAtAPageBoundary(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// end runs after the second item, the end of the first page, with the cancel of the context.
+		end       func(cancel context.CancelFunc)
+		giveCtx   func() (context.Context, context.CancelFunc)
+		wantFault fault.Code
+	}{
+		{
+			name:      "canceled",
+			giveCtx:   func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+			end:       func(cancel context.CancelFunc) { cancel() },
+			wantFault: objectstore.ErrCanceled,
+		},
+		{
+			name: "deadline",
+			giveCtx: func() (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), 200*time.Millisecond)
+			},
+			end:       func(context.CancelFunc) { time.Sleep(300 * time.Millisecond) },
+			wantFault: objectstore.ErrTimeout,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeS3(t)
+			store := openFake(t, f)
+			for _, k := range []string{"k/1", "k/2", "k/3", "k/4", "k/5"} {
+				if _, err := store.Put(context.Background(), k, strings.NewReader(k), objectstore.PutOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := tt.giveCtx()
+			defer cancel()
+
+			var keys []string
+			var errs []error
+			for info, err := range store.List(ctx, "k/") {
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				keys = append(keys, info.Key)
+				if len(keys) == 2 {
+					tt.end(cancel)
+				}
+			}
+
+			if len(errs) != 1 || !fault.Is(errs[0], tt.wantFault) {
+				t.Fatalf("List() ended with errors %v after %v, want exactly one %v", errs, keys, tt.wantFault)
+			}
+			if len(keys) != 2 {
+				t.Errorf("List() gave %v, want the first page only", keys)
+			}
+		})
 	}
 }
 

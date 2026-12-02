@@ -126,7 +126,7 @@ func putFault(ctx context.Context, src *countingBody, key string, err error) err
 // grows geometrically from firstBuffer but never past one part, so a small object costs about its
 // own size and a large one one part (a plain bytes.Buffer doubles past the part: 54.6 MB allocated for
 // a 32 MiB Put against 20.9 MB). The buffers are not pooled: kept across a collection, a part's buffer
-// raised the peak of a 64 MiB Put from 16.5 to 24.1 MiB for a gain of milliseconds beside a network
+// raised the peak of a 64 MiB Put from 16.4 to 24.1 MiB for a gain of milliseconds beside a network
 // round trip, and a pooled buffer handed back while the HTTP transport still reads it is a race.
 func (s *Store) fill(src io.Reader) (buf []byte, ended bool, err error) {
 	buf = make([]byte, 0, min(firstBuffer, s.partSize))
@@ -263,7 +263,8 @@ func (r *reader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Close is safe to call twice: the library refuses a second Close.
+// Close is safe to call twice: the body of the HTTP response it closes is harmless to close again, and
+// the guard keeps it so whatever the library returns.
 func (r *reader) Close() error {
 	if r.closed.Swap(true) {
 		return nil

@@ -60,7 +60,9 @@ func newMinioClient(cfg Config) (*minioClient, error) {
 		}
 		host, secure = u.Host, u.Scheme == "https"
 	}
-	lookup := minio.BucketLookupDNS
+	// Auto is minio-go's own choice: the bucket in the host name for AWS, Google and Aliyun (except a
+	// bucket with dots over https, whose name no wildcard certificate covers), in the path anywhere else.
+	lookup := minio.BucketLookupAuto
 	if cfg.PathStyle {
 		lookup = minio.BucketLookupPath
 	}
@@ -144,10 +146,9 @@ func (c *minioClient) remove(ctx context.Context, key string) error {
 
 func (c *minioClient) list(ctx context.Context, prefix string) iter.Seq2[objectstore.Info, error] {
 	return func(yield func(objectstore.Info, error) bool) {
-		// The library pages in a goroutine of its own: canceling is what stops it when the loop breaks.
-		ctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		for obj := range c.mc.ListObjects(ctx, c.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		// ListObjectsIter pages in the caller's goroutine, so breaking out of the loop stops it. Its
+		// channel twin, ListObjects, pages in a goroutine that blocks for good when the loop stops reading.
+		for obj := range c.mc.ListObjectsIter(ctx, c.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
 			if obj.Err != nil {
 				yield(objectstore.Info{}, obj.Err)
 				return
@@ -156,6 +157,11 @@ func (c *minioClient) list(ctx context.Context, prefix string) iter.Seq2[objects
 			if !yield(info, nil) {
 				return
 			}
+		}
+		// The library ends the listing without an error when it finds the context done between two
+		// pages, which would read as a complete listing.
+		if err := ctx.Err(); err != nil {
+			yield(objectstore.Info{}, err)
 		}
 	}
 }

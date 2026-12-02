@@ -32,11 +32,14 @@ Each line is a real choice; the build follows the default until the founder rule
    that ends within `PartSizeMiB` is one plain `PUT`, below); a crash or a canceled
    context may leave an incomplete upload on the server, which AWS bills for. Default: the `s3` doc
    asks for a bucket lifecycle rule (`AbortIncompleteMultipartUpload`, 1 day); the driver aborts
-   with a fresh 30 s context when it can.
+   with a fresh context when it can (minio-go gives the abort one minute of its own, so a canceled `Put` against a hung store can return up to a minute after its deadline).
 8. **Memory per `Put` on `s3`.** Default `PartSizeMiB` 8 and `Concurrency` 2: parts of 8 MiB, two
    in flight, objects of unknown length up to 78 GiB (10 000 parts). The peak live heap per upload is
-   measured by the benchmark (Results, "Shipped path, re-measured": 16.4 MiB for a 64 MiB body), not
-   assumed. Larger objects need a larger part size.
+   measured by the benchmark (Results, "Shipped path, re-measured": 16.4 MiB for a 64 MiB body, sampled
+   after a collection), not assumed. For a moment after the first part is copied into the upload's
+   buffers it is still in memory with them, so a large `Put` holds up to `Concurrency`+1 parts (24 MiB
+   with the defaults; sampled without a collection: 24.0 MiB) and `Concurrency` parts after it.
+   `PartSizeMiB` x `Concurrency` is at most 256 MiB (below). Larger objects need a larger part size.
 9. **`memory` has no size limit.** Default: none; it is for tests and single-process programs.
 10. **MinIO for tests.** The official MinIO images are no longer published on Docker Hub or quay.io
     (pulls are denied). Default: Chainguard's image pinned by digest,
@@ -247,13 +250,17 @@ served from an upload. A refusal is `ErrInvalidContentType` with `reason` `Too l
 | `91405` | `ErrBodyRead` | `InvalidArgument` | Cannot read the content to store | `key`; wraps the reader's error |
 | `91406` | `ErrCanceled` | `Canceled` | The object store call was canceled | `op`, `key` or `prefix`; wraps the context's error |
 | `91407` | `ErrTimeout` | `DeadlineExceeded` | The object store call timed out | `op`, `key` or `prefix`; wraps the context's error |
-| `91408` | `ErrUnavailable` | `Unavailable` | The object store is unavailable | `op`, `key` or `prefix`, `code` and `status` when the server answered; wraps |
-| `91409` | `ErrAccessDenied` | `Internal` | The object store refused access | `op`, `key` or `prefix`, `code`, `status`; wraps |
-| `91410` | `ErrStorage` | `Internal` | Object store failure | `op`, `key` or `prefix`, and `reason` (`local`) or `code`/`status` (`s3`); wraps |
+| `91408` | `ErrUnavailable` | `Unavailable` | The object store is unavailable | `op`, `key` or `prefix`, `errorCode` and `status` when the server answered; wraps |
+| `91409` | `ErrAccessDenied` | `Internal` | The object store refused access | `op`, `key` or `prefix`, `errorCode`, `status`; wraps |
+| `91410` | `ErrStorage` | `Internal` | Object store failure | `op`, `key` or `prefix`, and `reason` (`local`) or `errorCode`/`status` (`s3`); wraps |
 | `91411` | `ErrInvalidConfig` | `InvalidArgument` | Invalid object store setting | `setting` (the Go field name), `reason`; never the value |
 | `91412` | `ErrOpen` | `Internal` | Cannot open the object store | `local`: `root`, `reason`; `s3`: `bucket`, `host`; wraps |
 
-`op` is one of `Put`, `Get`, `Stat`, `Delete`, `List`, `Read`. `91401`–`91405` can come from a
+`op` is one of `Put`, `Get`, `Stat`, `Delete`, `List`, `Read`, or `Open` (the failures inside `ErrOpen`).
+The `s3` pair is named `errorCode`, not `code`, because `fault` reserves `code` (with `message`, `metadata`
+and `cause`) for its own number and would store the pair as `!code`; it is the server's code, and absent
+when the answer had none or was not an S3 error document (the cause is then a fixed text, never the
+body, which a proxy's page may fill with request headers). `91401`–`91405` can come from a
 client's input and may reach it as they are; `91406` and `91407` come from the caller's own context;
 `91411` and `91412` stop startup and never reach a client; `91408`, `91409` and `91410` are the
 program's and reach clients as `Unavailable` (10) or `Internal` (12). `ErrAccessDenied` is `Internal`
@@ -435,10 +442,11 @@ empty `Region` take the defaults first, as `password` does):
 | `Endpoint` | `""` (AWS for the region), or a URL with scheme `http`/`https`, a host, no user info, no path but `/`, no query or fragment | `Not a URL`, `Not http or https`, `Has credentials`, `Has a path` |
 | `Region` | `[a-z0-9-]`, 1–32 bytes | `Not a region` |
 | `Bucket` | S3's naming: 3–63 bytes of `[a-z0-9.-]`, starting and ending with a letter or digit | `Empty`, `Not a bucket name` |
-| `AccessKeyID` | 1–128 bytes of printable ASCII | `Empty`, `Not printable ASCII` |
+| `AccessKeyID` | 1–128 bytes of printable ASCII | `Empty`, `Too long`, `Not printable ASCII` |
 | `SecretAccessKey` | not empty | `Empty` |
 | `PartSizeMiB` | 5–5120 (S3's part limits) | `below the minimum`, `above the maximum` |
 | `Concurrency` | 1–64 | `below the minimum`, `above the maximum` |
+| `PartSizeMiB` x `Concurrency` | at most 256 (minio-go allocates that many bytes in one piece at the start of every large `Put`; checked last, so the setting named is `Concurrency` whichever of the two is too large) | `Part size times concurrency above 256 MiB` |
 
 **Behaviour.** The driver is built on minio-go (the benchmark's winner, Results). `Put` takes one of
 two paths by the size of the body, which it does not know in advance:
@@ -454,10 +462,17 @@ minio-go with size -1 alone always makes three requests (initiate, one part, com
 about 17 MiB, even for one byte (measured: 4.35 ms and 17 MiB for 1 KiB against 1.46 ms for a known
 size); the buffer keeps the usual small upload to one request. The peak is measured (Results). The
 body is wrapped to count bytes (`Size`) and to record its own errors (`ErrBodyRead`), also while it
-is being buffered. `Get` makes the
-request before it returns (minio-go's `GetObject` is lazy: the probe got `NoSuchKey` only from the
-first `Read`, so with minio-go `Get` calls `Stat` on the object first). `List` pages through
-`ListObjectsV2` and stops the library's paging when the loop breaks. minio-go's default sends no
+is being buffered. `Get` is one GET
+through `minio.Core.GetObject`, whose answer holds both the `Info` and the body of the same version and
+fails before it returns when the key is missing (minio-go's `Client.GetObject` is lazy: the probe got
+`NoSuchKey` only from the first `Read`; its `Object` stats with a HEAD first and pins the GET to that
+ETag, so a `Put` that replaces the key in between fails the `Read`). `List` pages through
+`ListObjectsV2` with `ListObjectsIter`, in the caller's goroutine, so breaking out of the loop stops the
+paging and leaves no goroutine (the channel form, `ListObjects`, leaks one per early break); the
+library ends a listing silently when the context ends between two pages, so `List` checks the context
+after the loop and yields its fault. `PathStyle` true puts the bucket in the path; false is minio-go's
+automatic lookup (`BucketLookupAuto`): the bucket in the host name for AWS, Google and Aliyun, except a
+dotted bucket over https, and in the path anywhere else. minio-go's default sends no
 trailing checksum headers (`Options.TrailingHeaders` stays false: probed, MinIO accepts both; the AWS
 SDK's default since 2025 adds trailing checksums that some S3-compatible stores have refused, and TLS
 protects the bytes).
@@ -477,7 +492,7 @@ cap, the AWS SDK to 3 attempts with up to 20 s backoff.) A store that is down an
 | `AccessDenied`, `SignatureDoesNotMatch`, `InvalidAccessKeyId`, `ExpiredToken`, `InvalidToken`, any 401/403 | `ErrAccessDenied` |
 | `SlowDown`, `ServiceUnavailable`, `InternalError`, `RequestTimeout`, any 500/502/503/504; a `net.Error`, a refused connection, `io.ErrUnexpectedEOF` | `ErrUnavailable` |
 | `KeyTooLongError`, `InvalidObjectName`, `XMinioInvalidObjectName`, `XMinioInvalidResourceName` | `ErrInvalidKey`, `reason` `Refused by the store` |
-| anything else (`NoSuchBucket` after `Open`, `EntityTooLarge`...) | `ErrStorage` with `code`, `status` |
+| anything else (`NoSuchBucket` after `Open`, `EntityTooLarge`...) | `ErrStorage` with `errorCode`, `status` |
 
 `Open`'s HEAD: 404/`NoSuchBucket`, 401/403 and network failures are `ErrOpen` wrapping the mapped
 fault. Probed: neither library's error text holds the secret (a wrong secret gives

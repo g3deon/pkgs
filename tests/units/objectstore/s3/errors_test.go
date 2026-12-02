@@ -186,6 +186,63 @@ func TestErrors_DeleteOfAMissingKeyIsNil(t *testing.T) {
 	}
 }
 
+// A body that is not S3's XML (a proxy's HTML page, which may echo the request's headers) never
+// reaches the fault: minio-go would put up to 1 KiB of it in the error's text and the status line in the
+// code, so the fault says the status and a fixed text instead.
+func TestErrors_NonXMLAnswerIsNotQuoted(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		giveStatus int
+		want       fault.Code
+	}{
+		{"400", http.StatusBadRequest, objectstore.ErrStorage},
+		{"502", http.StatusBadGateway, objectstore.ErrUnavailable},
+	}
+	for _, tt := range tests {
+		for _, c := range calls {
+			if c.name == "Stat" {
+				continue // a HEAD has no body to quote
+			}
+			t.Run(c.name+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
+				f := newFakeS3(t)
+				store := openFake(t, f)
+				f.Intercept = func(w http.ResponseWriter, r *http.Request) bool {
+					if !c.target(recordOf(r)) {
+						return false
+					}
+					w.Header().Set("Content-Type", "text/html")
+					w.WriteHeader(tt.giveStatus)
+					fmt.Fprintf(w, "<html><body>BODYTEXT bad request, headers: %s</body></html>", r.Header.Get("Authorization"))
+					return true
+				}
+
+				err := c.run(context.Background(), store)
+
+				if !fault.Is(err, tt.want) {
+					t.Fatalf("%s error = %v, want %v", c.name, err, tt.want)
+				}
+				text := err.Error()
+				head, _, _ := strings.Cut(text, ": ")
+				if want := fmt.Sprintf(" status=%d", tt.giveStatus); !strings.Contains(head, want) {
+					t.Errorf("%s error = %q, want the pair %q", c.name, head, want)
+				}
+				if strings.Contains(head, "errorCode") {
+					t.Errorf("%s error = %q, want no errorCode: the answer had none", c.name, head)
+				}
+				for _, never := range []string{"BODYTEXT", "<html", "Credential", "Authorization", "Bad Request", "Bad Gateway", accessKeyID, secretMark} {
+					for form, shown := range map[string]string{"Error()": text, "%+v": fmt.Sprintf("%+v", err)} {
+						if strings.Contains(shown, never) {
+							t.Errorf("%s of the %s fault shows %q", form, c.name, never)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestErrors_NeverHoldTheSecret(t *testing.T) {
 	t.Parallel()
 	answers := []struct {
@@ -194,12 +251,15 @@ func TestErrors_NeverHoldTheSecret(t *testing.T) {
 		code    string
 		message string
 		drop    bool
+		// echo answers with an HTML page that repeats the request's Authorization header.
+		echo bool
 	}{
-		{"denied", 403, "SignatureDoesNotMatch", "The request signature we calculated does not match", false},
-		{"unknown access key", 403, "InvalidAccessKeyId", "The Access Key Id you provided does not exist in our records", false},
-		{"unavailable", 503, "SlowDown", "Reduce your request rate", false},
-		{"other", 400, "WeirdCode", "Something else", false},
-		{"dropped", 0, "", "", true},
+		{"denied", 403, "SignatureDoesNotMatch", "The request signature we calculated does not match", false, false},
+		{"unknown access key", 403, "InvalidAccessKeyId", "The Access Key Id you provided does not exist in our records", false, false},
+		{"unavailable", 503, "SlowDown", "Reduce your request rate", false, false},
+		{"other", 400, "WeirdCode", "Something else", false, false},
+		{"dropped", 0, "", "", true, false},
+		{"not XML, echoing the request", 400, "", "", false, true},
 	}
 	for _, a := range answers {
 		for _, c := range calls {

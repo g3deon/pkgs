@@ -114,7 +114,7 @@
 // # Faults
 //
 // Every failure is a fault of module 914. The pairs are those of each line below: the call faults
-// (91406 to 91410) carry "op" (Put, Get, Stat, Delete, List or Read) and "key" or "prefix", and the
+// (91406 to 91410) carry "op" (Put, Get, Stat, Delete, List, Read, or Open for the failures inside ErrOpen) and "key" or "prefix", and the
 // others only what their line says. None carries a refused key, a refused content type, a setting's
 // value, a secret or object bytes. The S3 store's "errorCode" is the server's own code; it is not
 // called "code" because fault keeps that key for its own number.

@@ -31,18 +31,25 @@
 // A Put does not know the length of its body. It reads up to one part (PartSizeMiB) into a buffer that
 // grows from 32 KiB and never beyond one part. If the body ends within it, the object goes in a
 // single PUT; so an object under one part costs about its own size in memory and one request. A
-// longer body becomes a multipart upload of parts of PartSizeMiB, Concurrency of them in flight, so
-// a large object holds about Concurrency + 1 parts, never the object (measured with the defaults,
-// 8 MiB and 2: the live heap of a 64 MiB Put peaks at 16.5 MiB). A body of exactly one part cannot be
-// told from a longer one until it is read, and becomes a multipart upload of one part. An object of
-// unknown length is at most PartSizeMiB x 10 000 bytes (S3's limit of parts): 80 GB with the default
-// part. A failed Put aborts its multipart upload, also when the context ended; the bytes of an upload
-// that was cut by a crash stay in the bucket, so give the bucket a lifecycle rule that aborts
-// incomplete multipart uploads after a day or two.
+// longer body becomes a multipart upload of parts of PartSizeMiB, Concurrency of them in flight. The
+// library allocates all Concurrency part buffers in one piece when the upload starts, while the first
+// part is still in memory until it has been copied into them, so a large Put holds up to
+// Concurrency + 1 parts for that moment and Concurrency parts after it, never the object. Measured
+// with the defaults (8 MiB and 2) on a 64 MiB Put: 16.4 MiB of live heap after a collection, and up
+// to 24 MiB when the heap is sampled without one. PartSizeMiB x Concurrency is at most 256 MiB (the
+// allocation is not bounded by what the body needs). A body of exactly one part cannot be told from a
+// longer one until it is read, and becomes a multipart upload of one part. An object of unknown length
+// is at most PartSizeMiB x 10 000 bytes (S3's limit of parts): about 78 GiB with the default part. A
+// failed Put aborts its multipart upload, also when the context ended; the library gives the abort a
+// minute of its own, so a canceled Put against a store that hangs may return up to a minute after its
+// deadline. The bytes of an upload that was cut by a crash stay in the bucket, so give the bucket a
+// lifecycle rule that aborts incomplete multipart uploads after a day or two.
 //
 // A Get is one GET request. The reader streams the body from the connection and is bound to the
-// context of the Get; the caller closes it. A List pages through ListObjectsV2 and stops asking when
-// the loop breaks.
+// context of the Get; the caller closes it. A List pages through ListObjectsV2 in the caller's
+// goroutine, so breaking out of the loop stops the paging at once and leaves nothing running; a
+// listing whose context ends between two pages yields the context's fault, never a short listing that
+// looks complete.
 //
 // # Retries
 //
@@ -70,7 +77,9 @@
 // ErrUnavailable and ErrStorage add "errorCode" (the store's code) and "status" when the server
 // answered. The pair is not named "code" because fault keeps that key for its own number. Delete of a
 // key the store does not have is nil. A HEAD answer has no body, so a Stat knows the status and not
-// the store's code.
+// the store's code. An answer whose body is not an S3 error document (a proxy's HTML page, which may
+// echo the request's headers) has "status" and no "errorCode", and its cause is a fixed text, never the
+// body.
 // Neither the secret nor the access key ID is ever in an error or a log, and a key the store refuses is
 // not in the fault.
 //
@@ -91,9 +100,14 @@
 //	Bucket           OBJECTSTORE_S3_BUCKET             bucket           (required)
 //	AccessKeyID      OBJECTSTORE_S3_ACCESS_KEY_ID      accessKeyID      (required)
 //	SecretAccessKey  OBJECTSTORE_S3_SECRET_ACCESS_KEY  secretAccessKey  (required)
-//	PathStyle        OBJECTSTORE_S3_PATH_STYLE         pathStyle        (default false)
+//	PathStyle        OBJECTSTORE_S3_PATH_STYLE         pathStyle        (default false: the library chooses)
 //	PartSizeMiB      OBJECTSTORE_S3_PART_SIZE_MIB      partSizeMiB      (default 8)
 //	Concurrency      OBJECTSTORE_S3_CONCURRENCY        concurrency      (default 2)
+//
+// PathStyle true puts the bucket in the URL's path ("host/bucket/key"), which MinIO and most
+// self-hosted stores need. False leaves the choice to the library: the bucket in the host name for AWS,
+// Google and Aliyun, except a bucket with dots over https (a wildcard certificate does not cover it),
+// and in the path for any other server.
 //
 // The tags are fixed, so one program cannot load two Config sections from the environment (to use
 // two buckets, load the second from the stage file only, or build its Config by hand).
@@ -119,5 +133,6 @@
 //	AccessKeyID      Empty, Too long, Not printable ASCII (1 to 128 bytes)
 //	SecretAccessKey  Empty
 //	PartSizeMiB      below the minimum, above the maximum (5 to 5120, S3's part limits)
-//	Concurrency      below the minimum, above the maximum (1 to 64)
+//	Concurrency      below the minimum, above the maximum (1 to 64), and
+//	                 Part size times concurrency above 256 MiB (PartSizeMiB x Concurrency at most 256, checked last)
 package s3
