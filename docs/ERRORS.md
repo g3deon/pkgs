@@ -45,9 +45,9 @@ never sent by a server.
 | `907` | `telemetry` | | `914` | `objectstore` |
 | `908` | `messaging` | | `915` | `autoenv` |
 | `902` | `logger` | | `916` | `fieldmask` |
-| `917` | `ids` | | | |
+| `917` | `ids` | | `918` | `permissions` |
 
-A package not in the table takes the next free number (`918` onward) when it is designed.
+A package not in the table takes the next free number (`919` onward) when it is designed.
 
 ## Codes
 
@@ -299,3 +299,21 @@ Pairs never hold a setting's value. `field` is the Go path (`HTTP.Port`), `key` 
 | `91702` | `ErrTooManyIDs` | `InvalidArgument` | Too many IDs | `count` (items as written, repeats included), `max` |
 
 Both codes reach clients as they are.
+
+### 918 permissions
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91801` | `ErrInvalidPermission` | `InvalidArgument` | Invalid permission | `reason`: `Empty`, `Too long`, `Invalid character`, `No service`, `Too many colons`, `Too few segments`, `Too many segments`, `Empty segment`, `Segment too long`, `Segment must start with a letter`, `Reserved word`; `grant` (zero-based) inside a set; never the text |
+| `91802` | `ErrInvalidGrant` | `InvalidArgument` | Invalid grant | `permission` (absent for `Zero grant`), `reason`: `Resources not allowed`, `No resources`, `Too many resources`, `Invalid resource`, `Zero grant`; `resourceIndex` (with `Invalid resource`); `grant` (zero-based) inside a set; never a resource |
+| `91803` | `ErrInvalidSet` | `InvalidArgument` | Invalid permission set | `reason`: `Too large`, `Malformed JSON`, `Too many grants` |
+| `91804` | `ErrInvalidRequirement` | `InvalidArgument` | Invalid permission requirement | `permission`, `reason`: `Resource without a scope`, `Resource with scope all`, `Scope needs a resource`, `Invalid resource`; a text that is not a permission is `91801` |
+| `91805` | `ErrInvalidCatalog` | `InvalidArgument` | Invalid permission catalog | `field` (`service`, `permissions`, `name`, `description`, `scopes`; absent for `Too large` and `Malformed JSON`), `index` (the permission's, when there is one), `reason`, `name` (once the name is valid) |
+| `91806` | `ErrNotInCatalog` | `InvalidArgument` | The permission is not in the catalog | `permission`, `reason`: `Other service`, `Unknown permission`, `Scope not allowed`, `Scope required`, `Scope not admitted` |
+
+A permission text is named in a pair only once it parsed, since it is then a catalog word and not
+personal data; a refused text, a resource ID and a description never appear. All six are the
+caller's to fix and none is a program's fault at runtime except through a wrong constant. A denial
+is not a fault: `Allows` is a bool, and the HTTP edge answers a false with `httpserver`'s
+`90105`. The reasons are also the strings `permissions/vectors.json` pins, so another
+implementation (GodEye, in Rust) refuses with the same words.
