@@ -59,3 +59,42 @@ func TestAllocs_Hits(t *testing.T) {
 		})
 	}
 }
+
+var (
+	sinkAmount currency.Amount
+	sinkInt64  int64
+)
+
+// Split is not here: it allocates its slice, which the design exempts, as every failure that builds a
+// fault. The same rule as above applies: no t.Parallel.
+func TestAllocs_Amount(t *testing.T) {
+	a, err := currency.NewAmount(150025, currency.DOP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := currency.NewAmount(2500, currency.DOP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		run  func()
+	}{
+		{"NewAmount", func() { sinkAmount, sinkErr = currency.NewAmount(150025, currency.DOP) }},
+		{"Minor", func() { sinkInt64 = a.Minor() }},
+		{"Currency", func() { sinkCurrency = a.Currency() }},
+		{"Valid", func() { sinkBool = a.Valid() }},
+		{"Sign", func() { sinkInt = a.Sign() }},
+		{"SameCurrency", func() { sinkBool = a.SameCurrency(b) }},
+		{"Add", func() { sinkAmount, sinkErr = a.Add(b) }},
+		{"Sub", func() { sinkAmount, sinkErr = a.Sub(b) }},
+		{"Compare", func() { sinkInt, sinkErr = a.Compare(b) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := testing.AllocsPerRun(1000, tt.run); got != 0 {
+				t.Errorf("%s allocates %v times per call, want 0", tt.name, got)
+			}
+		})
+	}
+}

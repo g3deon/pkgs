@@ -274,6 +274,9 @@ func TestCodes(t *testing.T) {
 		{"unknown currency", currency.ErrUnknownCurrency, 90301, fault.InvalidArgument, "Unknown currency"},
 		{"invalid value", currency.ErrInvalidValue, 90302, fault.Internal, "The currency value is not a known currency"},
 		{"invalid stored", currency.ErrInvalidStored, 90303, fault.Internal, "The stored currency is invalid"},
+		{"currency mismatch", currency.ErrCurrencyMismatch, 90304, fault.InvalidArgument, "The amounts are in different currencies"},
+		{"overflow", currency.ErrOverflow, 90305, fault.InvalidArgument, "The amount is out of range"},
+		{"invalid amount", currency.ErrInvalidAmount, 90306, fault.InvalidArgument, "Invalid amount"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
