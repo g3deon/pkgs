@@ -244,7 +244,7 @@ func (f *fakeS3) store(key, contentType string, data []byte) string {
 	sum := md5.Sum(data)
 	etag := hex.EncodeToString(sum[:])
 	f.mu.Lock()
-	f.objects[key] = &fakeObject{data: data, contentType: contentType, etag: etag, modified: time.Now().UTC().Truncate(time.Second)}
+	f.objects[key] = &fakeObject{data: data, contentType: contentType, etag: etag, modified: time.Now().UTC().Truncate(time.Second).Add(123 * time.Millisecond)}
 	f.mu.Unlock()
 	return etag
 }

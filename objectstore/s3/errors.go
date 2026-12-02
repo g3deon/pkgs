@@ -90,7 +90,7 @@ func storeFault(ctx context.Context, err error, op, k, v string) error {
 		return fault.New(objectstore.ErrInvalidKey, "argument", argument, "reason", "Refused by the store")
 	case notFound(code, status) && (op == "Stat" || op == "Get"):
 		// Get's and Stat's own request: a Read never says a key is missing, since Get already did.
-		return fault.Wrap(err, objectstore.ErrNotFound, "key", v)
+		return fault.Wrap(cause, objectstore.ErrNotFound, "key", v)
 	case accessDenied(code, status):
 		return fault.Wrap(cause, objectstore.ErrAccessDenied, answer...)
 	case unavailable(err, code, status):

@@ -399,11 +399,11 @@ changes:
   `objectstore.opened` log's `root` is the given root made absolute and cleaned, nothing resolved.
 - **s3 `Open`** refuses a `Secret` holding `enc:` (built with `NewSecret`) with `ErrInvalidConfig`
   (`SecretAccessKey`, `Sealed text`) before any request, as `UnmarshalText` does.
-- **s3 HEAD answers** (`Stat`, `Open`'s bucket check): `status` only, no `errorCode`, a fixed cause, mapped
+- **s3 HEAD answers** (`Stat`, `Open`'s bucket check): `status` only, no `errorCode`, a fixed cause (a Stat's 404 included), mapped
   by status (`TestErrors_Mapping` and `TestOpen_BucketCheck` follow the same table).
-- **s3 retries** are minio-go's own rule, documented exactly (`ExpiredToken`, 408, 429, 499, 520 are in it).
+- **s3 retries** are minio-go's own rule, documented exactly (`ExpiredToken`, 408, 429, 499, 520 are in it); recorded as Open item 19 of the design, with the default as built.
 - **`Secret`**: `%p` is the one verb that does not print `[REDACTED]` (fmt takes it before `Format`; only
   an address appears).
 - **s3 `List`** with a prefix ending in `.` or `..`: listed from the prefix cut at its last `/`, filtered
   client-side (`TestStore_ListPrefixEndingInDot`, `TestIntegration_ListPrefixEndingInDot`).
-- **s3 `List`'s `Modified`** may carry milliseconds; `Get` and `Stat` give whole seconds.
+- **s3 `List`'s `Modified`** is cut to the UTC second, as `Get` and `Stat` give it (`TestStore_ListModifiedIsUTCToTheSecond`).

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -170,7 +171,9 @@ func (c *minioClient) list(ctx context.Context, prefix string) iter.Seq2[objects
 				}
 				continue
 			}
-			info := objectstore.Info{Key: obj.Key, Size: obj.Size, Modified: obj.LastModified.UTC()}
+			// MinIO's listing carries milliseconds and Get and Stat give the whole second of Last-Modified:
+			// cut here so the same object reports the same Modified in every call.
+			info := objectstore.Info{Key: obj.Key, Size: obj.Size, Modified: obj.LastModified.UTC().Truncate(time.Second)}
 			if !yield(info, nil) {
 				return
 			}

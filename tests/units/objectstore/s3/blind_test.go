@@ -847,7 +847,8 @@ func TestBlindGetMapsStoreAnswers(t *testing.T) {
 			//
 			// Edited by the fixer (2026-12-01): the test expected one try for every fault but
 			// ErrUnavailable; minio-go hardwires ExpiredToken as retryable, and the corrected doc says
-			// so instead of the driver rewriting the library's retry.
+			// so instead of the driver rewriting the library's retry (design, Open item 19: the
+			// founder may rule for a retry of our own).
 			if tt.wantFault != objectstore.ErrUnavailable {
 				want := 1
 				if tt.giveCode == "ExpiredToken" {

@@ -83,6 +83,17 @@ Each line is a real choice; the build follows the default until the founder rule
     stage writes one branch per driver. Default: as built, each driver's `Open` is what its I/O
     needs. Alternative: `local.Open(ctx, cfg, logger)` with the context unused, uniform with
     `database/sqlite.Open`.
+19. **What `s3` retries.** minio-go retries a fixed list of S3 codes (`RequestError`, `RequestTimeout`,
+    `Throttling`, `ThrottlingException`, `RequestLimitExceeded`, `RequestThrottled`, `InternalError`,
+    `ExpiredToken`, `ExpiredTokenException`, `SlowDown`, `SlowDownWrite`, `SlowDownRead`) and statuses
+    (408, 429, 499, 5xx, 520), 3 attempts in all, backoff capped at 1 s; the library offers no hook
+    to change the list. The design first said only 5xx, `SlowDown`, `RequestTimeout` and connection
+    failures; a blind test found `ExpiredToken` tried 3 times (it ends as `ErrAccessDenied`, and with the
+    static keys this driver uses it cannot come back). Default (the blind round, 2026-12-01): accept
+    minio-go's rule and document it exactly (`s3/doc.go` "Retries"); the blind test's `ExpiredToken`
+    case was edited to expect 3 tries accordingly. Alternative: wrap our own retry (`MaxRetries` 1 in
+    minio-go, a loop in the driver over the original list), which costs code the library already has
+    and a second place where a retry can be wrong.
 
 ## Intent
 
@@ -191,8 +202,8 @@ one). `memory` and `local` make 16 random bytes in lowercase hex at each `Put` (
 and nothing promises a content hash).
 
 **Modified** is UTC; S3 keeps seconds, so a program must not compare it below a second. `s3`'s `Get` and
-`Stat` give whole seconds (the `Last-Modified` header); its `List` gives the listing's own timestamp,
-which may carry milliseconds ("to the second at least").
+`Stat` give the whole second of the `Last-Modified` header and its `List` cuts the listing's timestamp
+(MinIO's carries milliseconds) to the second too, so one object reports the same `Modified` in every call.
 
 **Iteration.** `List` is `iter.Seq2[Info, error]`, so `for info, err := range store.List(ctx, p)`
 pages under the hood (S3 returns 1000 keys a page). An invalid prefix or a context already done
@@ -533,8 +544,7 @@ trailing checksum headers (`Options.TrailingHeaders` stays false: probed, MinIO 
 SDK's default since 2025 adds trailing checksums that some S3-compatible stores have refused, and TLS
 protects the bytes).
 **Retries:** 3 attempts in all, backoff capped at 1 s. What is tried again is minio-go's own rule, which
-the driver does not change (changing it would mean rewriting its retry loop; the fixer's ruling,
-2026-12-01, after a blind test found `ExpiredToken` tried 3 times): statuses 408, 429, 499, 500, 502,
+the driver does not change (Open item 19): statuses 408, 429, 499, 500, 502,
 503, 504 and 520; codes `RequestError`, `RequestTimeout`, `Throttling`, `ThrottlingException`,
 `RequestLimitExceeded`, `RequestThrottled`, `InternalError`, `ExpiredToken`, `ExpiredTokenException`,
 `SlowDown`, `SlowDownWrite` and `SlowDownRead`; a request that failed before an answer (unless the

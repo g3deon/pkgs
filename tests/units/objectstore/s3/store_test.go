@@ -586,3 +586,54 @@ func TestStore_ListPrefixEndingInDot(t *testing.T) {
 		})
 	}
 }
+
+// S3 keeps seconds and a listing carries milliseconds (the fake's does, as MinIO's), so List cuts its
+// Modified to the second, the same as Stat and Get give: comparing a listing with a Stat must not show
+// a change that did not happen.
+func TestStore_ListModifiedIsUTCToTheSecond(t *testing.T) {
+	t.Parallel()
+	f := newFakeS3(t)
+	store := openFake(t, f)
+	ctx := context.Background()
+	if _, err := store.Put(ctx, "m/1", strings.NewReader("x"), objectstore.PutOptions{}); err != nil {
+		t.Fatalf("Put() error = %v", err)
+	}
+	stat, err := store.Stat(ctx, "m/1")
+	if err != nil {
+		t.Fatalf("Stat() error = %v", err)
+	}
+
+	n := 0
+	for info, err := range store.List(ctx, "m/") {
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
+		n++
+		if info.Modified.Location() != time.UTC || info.Modified.Nanosecond() != 0 {
+			t.Errorf("List() Modified = %v, want UTC to the second", info.Modified)
+		}
+		if !info.Modified.Equal(stat.Modified) {
+			t.Errorf("List() Modified = %v, Stat() gave %v, want the same", info.Modified, stat.Modified)
+		}
+	}
+	if n != 1 {
+		t.Errorf("List() yielded %d objects, want 1", n)
+	}
+}
+
+// A HEAD answer has no body, so a Stat's 404 wraps the fixed text, not the message minio-go makes up
+// for a bodiless 404 ("The specified key does not exist.").
+func TestStore_StatNotFoundCauseIsFixed(t *testing.T) {
+	t.Parallel()
+	f := newFakeS3(t)
+	store := openFake(t, f)
+
+	_, err := store.Stat(context.Background(), "absent/key")
+
+	if !fault.Is(err, objectstore.ErrNotFound) {
+		t.Fatalf("Stat() error = %v, want ErrNotFound", err)
+	}
+	if text := err.Error(); strings.Contains(text, "The specified key does not exist") || !strings.Contains(text, "the answer to a HEAD request has a status and no body") {
+		t.Errorf("Stat() error = %q, want the fixed HEAD cause and no library message", text)
+	}
+}

@@ -77,9 +77,9 @@
 // The ETag is the store's own, without quotes: an MD5 in hex for an object stored in one PUT, and
 // "<md5>-<parts>" for a multipart one. The ContentType of Get and Stat is what the store holds; an
 // object that was not stored by this driver and has none reports DefaultContentType. List fills no
-// ContentType or ETag. Modified is UTC: Get and Stat give whole seconds (the store's Last-Modified
-// header), and List gives the listing's own timestamp, which may carry milliseconds, so never compare
-// it below a second.
+// ContentType or ETag. Modified is UTC to the second in every call (S3 keeps seconds): Get and Stat
+// take the store's Last-Modified header, and List cuts the listing's timestamp, which MinIO gives in
+// milliseconds.
 //
 // # Retries
 //
@@ -119,9 +119,9 @@
 // body, so it has "status" and no "errorCode", its cause is a fixed text, and it is mapped by the
 // status alone: 404 is ErrNotFound for a Stat and a missing bucket (ErrStorage) for Open, 401 and 403
 // are ErrAccessDenied, 500, 502, 503 and 504 are ErrUnavailable, any other is ErrStorage; the library's
-// own code and message for a HEAD answer, which it makes up, are dropped. An answer whose body is not an S3 error document (a proxy's HTML page, which may
-// echo the request's headers) has "status" and no "errorCode", and its cause is a fixed text, never the
-// body.
+// own code and message for a HEAD answer, which it makes up, are dropped, a Stat's ErrNotFound
+// included. An answer whose body is not an S3 error document (a proxy's HTML page, which may echo the
+// request's headers) has "status" and no "errorCode", and its cause is a fixed text, never the body.
 // Neither the secret nor the access key ID is ever in an error or a log, and a key the store refuses is
 // not in the fault.
 //
