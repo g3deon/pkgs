@@ -33,6 +33,9 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `notify` | A message to a person: the email and WhatsApp-template ports, shared validation, a recorder for tests |
 | `notify/email` | Email over SMTP submission (any server: Postfix, SES, Mailgun, Gmail…), TLS required |
 | `notify/whatsapp` | WhatsApp template messages through Meta's Cloud API |
+| `objectstore` | Bytes under a key, streaming both ways: the `Store` interface, an in-memory store and the conformance suite every driver passes |
+| `objectstore/local` | A directory as an object store, which cannot be made to touch anything outside its root |
+| `objectstore/s3` | Any S3-compatible store (tested on MinIO), on minio-go |
 
 ## Tests
 
