@@ -34,8 +34,10 @@ confirmed**; the reading below is the lead engineer's.
 6. **Character set.** Default: segments are `[a-z][a-z0-9_]*`, 1 to 31 bytes: lowercase ASCII,
    digits, underscore; no hyphen, capitals or accents (`agentes` is fine, `acción` is not). No
    case folding or trimming anywhere, so Go and Rust cannot disagree on a normalization.
-7. **`all` is reserved** as a domain or an action (`atta:all.read`, `atta:agents.all` are
-   refused), so nothing reads like a wildcard. `*` is not a character of the grammar at all.
+7. **`all` is reserved** as a service, a domain or an action (`all:jobs.retry`, `atta:all.read`,
+   `atta:agents.all` are refused), so nothing reads like a wildcard. `*` is not a character of the
+   grammar at all. As a scope, `all` covers every limited scope of its permission, declared or not
+   (see "Requirements and `Allows`").
 8. **No "any scope" check.** A requirement without a scope matches only a grant without a scope;
    a handler that lists what a caller may see asks `Set.Resources` instead (see below).
 9. **Caps:** 1,024 grants per set, 1,024 resources per grant, 1 MiB per JSON document,
@@ -44,10 +46,17 @@ confirmed**; the reading below is the lead engineer's.
 10. **Repeated grants are merged**, not refused: Com's role expansion produces repeats naturally.
 11. **A grant in JSON is a string or an object** (`"atta:jobs.retry"` or
     `{"permission":"...","resources":[...]}`), so a token stays short when it holds no lists.
-12. **Fault module `918`**, the next free number on `main`. `feat/approvals` is built in parallel
-    and may claim it too; whoever merges second renumbers (see the handoff).
-13. **The vectors live in the module** (`permissions/vectors.json`, versioned by `"version"`), and
+12. **Fault module `918`**, the next free number on `main`. `feat/approvals`, built in parallel,
+    already took `919` and names `918` as this package's.
+13. **Resource IDs are compared as exact text.** `"7"`, `"007"` and `"-7"` are three resources;
+    callers use the canonical form (snowflake decimal, lowercase UUID). The character set
+    `[A-Za-z0-9_-]` leaves out URNs and emails on purpose.
+14. **Host must check a set against the catalog when it loads it** (`Catalog.CheckSet`), because
+    `.all` is the one grant shape that reaches past its own text: a token minted before a catalog
+    dropped `all` would otherwise keep every resource.
+15. **The vectors live in the module** (`permissions/vectors.json`, versioned by `"version"`), and
     GodEye copies them at a tag. They assert reasons and error names, never fault numbers.
+
 
 ## Intent
 
@@ -90,7 +99,12 @@ resource   = [A-Za-z0-9_-]{1,64}
    `Too many segments`;
 7. each segment left to right (service, domain, action, scope): empty `Empty segment`, over 31
    bytes `Segment too long`, first byte not `a-z` `Segment must start with a letter`;
-8. domain or action equal to `all`: `Reserved word`.
+8. service, domain or action equal to `all`: `Reserved word`.
+
+A **lone segment** (a catalog's service or scope) is checked in the same order: empty
+`Empty segment`, a byte outside `a-z 0-9 _` `Invalid character`, over 31 bytes `Segment too long`,
+a first byte not `a-z` `Segment must start with a letter`, then (a service) `all` `Reserved word`.
+One helper serves both, so the two orders cannot drift.
 
 `String` gives back the exact text; a valid text has one spelling, so parse and print round-trip.
 
@@ -107,12 +121,22 @@ A **grant** is a permission plus, for a limited scope, the resources it covers:
 `NewGrant(permission, resources...)` and the JSON form check, after the permission text: resources
 given (in JSON, the key present, even `[]`) with no scope or with `all`: `Resources not allowed`;
 a limited scope with none: `No resources`; more than 1,024 as written: `Too many resources`; the
-first resource, left to right, that is not a resource: `Invalid resource` with pair `resource`
-(its zero-based index). Repeated resources are kept once.
+first resource, left to right, that is not a resource: `Invalid resource` with pair
+`resourceIndex` (its zero-based index). Repeated resources are kept once. In Go,
+`NewGrant(p)` and `NewGrant(p, []string{}...)` are the same call (no resources); only JSON can say
+`"resources": []`, and JSON refuses it on a grant that takes none.
 
 A **set** is the grants of one user, any number of services. `NewSet(grants...)` and `ParseSet`
 merge grants with the same permission text (resources joined). More than 1,024 grants as written:
-`Too many grants`.
+`Too many grants`. The resource cap holds **after merging** too: the grant whose merge takes a
+permission over 1,024 distinct resources is refused with `Too many resources` and its own `grant`
+index, so every set `ParseSet` returns marshals to a document `ParseSet` accepts. A zero `Grant`
+passed to `NewSet` is `ErrInvalidGrant` with reason `Zero grant`.
+
+`Grant`, `Set`, `Permission` and `Requirement` are structs with unexported fields; their zero values
+are valid and deny everything (a zero `Set` is empty, a zero `Requirement` is never allowed), and
+every constructor returns the zero value with its error. `Set` is not a map or a pointer, so
+`httpserver`'s nil check never mistakes it for an anonymous caller.
 
 ### JSON
 
@@ -123,17 +147,25 @@ merge grants with the same permission text (resources joined). More than 1,024 g
 `ParseSet` reads in this order:
 
 1. more than 1 MiB: `Too large`;
-2. the structure of the whole document: `Malformed JSON` for invalid JSON, invalid UTF-8, trailing
-   data, a top level that is not an array, an element that is neither a string nor an object, a
+2. the structure of the whole document: `Malformed JSON` for invalid JSON, invalid UTF-8, a byte
+   order mark, a `\u` escape of a lone surrogate (Go's decoder would turn it into U+FFFD, serde
+   refuses it, so Go checks by hand), trailing data, a top level that is not an array, an element that is neither a string nor an object, a
    key other than `permission` and `resources` (case-sensitive), a repeated key, a missing
-   `permission`, a value of the wrong JSON type (`null` included). One reason for all of them, so
-   two JSON libraries never disagree on which structural problem they saw first;
+   `permission`, a value of the wrong JSON type (`null` included: a Rust `Option<Vec<_>>` with
+   `#[serde(default)]` would accept `"resources": null`, so it must not be written that way). Keys
+   are compared after unescaping (`"permission"` is `permission`, and a repeat spelled with an
+   escape is a repeat). One reason for all of them, so two JSON libraries never disagree on which
+   structural problem they saw first;
 3. more than 1,024 elements: `Too many grants`;
 4. each grant left to right, as `NewGrant` checks it; the fault is that grant's own
    (`ErrInvalidPermission` or `ErrInvalidGrant`) with the pair `grant` (zero-based index).
 
 `MarshalJSON` writes the canonical form: grants sorted by permission text (bytewise), resources
-sorted bytewise and unique, a grant without resources as a plain string. The vectors pin it.
+sorted bytewise and unique, a grant without resources as a plain string, an object's keys in the
+order `permission`, `resources`, no whitespace, no escapes (every valid text and resource is ASCII
+that JSON writes as it is). The vectors pin it. Canonical output is never longer than the
+`ParseSet` input it came from, so it stays under 1 MiB; a `Set` built with `NewSet` may be larger,
+and `MarshalJSON` writes it anyway.
 
 ## Requirements and `Allows`
 
@@ -157,19 +189,38 @@ name. Comparison is bytewise on the exact text. The rules mean:
 - a grant without a scope never satisfies a scoped requirement, and `all` never satisfies a
   requirement without a scope (they are different permissions; the catalog lets a permission have
   only one of the two shapes);
-- `X` covers the resource kind its name says, so `selected` never answers for `teams`;
+- a limited grant's resources answer only under its own scope name, so a `selected` grant never
+  answers a `teams` requirement;
 - adding a grant never turns an allowed requirement into a denied one.
 
-`Allows` reads no catalog: a set is checked against the catalog when Com assigns it, and Host may
-check it again on load, but `Allows` stays safe on a set nobody checked, because a grant the
-catalog would refuse can only satisfy a requirement with exactly its own text.
+**Every scope of one permission selects the same kind of resource**, the one its domain names
+(`agents.edit.selected` and a future `agents.edit.own` both select agents). That is why `all`
+covers them all. A different kind of resource is a different permission (`teams.edit.selected`),
+never a scope; a catalog cannot check this, so its doc says it.
+
+`Allows` reads no catalog. Every grant shape but one can only satisfy a requirement with exactly its
+own text, so a grant the catalog would refuse is harmless; the exception is `s:d.a.all`, which
+covers every `s:d.a.X`. So a set is checked against the catalog when Com assigns it **and** when
+Host loads it (`Catalog.CheckSet`, item 14). `Requirement` precomputes its lookup keys (its text and,
+for a limited scope, the `s:d.a.all` text), so `Allows` is two map lookups and allocates nothing.
+
+`NewRequirement` checks the permission text first (`ErrInvalidPermission`), then the resource rules
+in the table's order.
 
 `Set.Can(permission string) bool` is `Allows` for a requirement with no resource, false when the
 text is not a valid requirement, so a `Set` fits `httpserver.Principal` (`Require("atta:jobs.retry")`).
+It parses its text on each call (cheap: no allocation); a limited text such as
+`atta:agents.edit.selected` always gives false, since it needs a resource: a route checks a limited
+scope inside its handler with `Allows`. For package-level constants, `MustRequire(permission)`
+panics on an invalid text only; given a limited text it returns a requirement with no resource,
+which `Allows` denies, and `Requirement.On(resource) (Requirement, error)` returns a copy for one
+resource, checked as `NewRequirement` checks it (`On` on an unscoped or `all` requirement is
+`Resource without a scope` or `Resource with scope all`).
 `Set.Resources(permission string) (all bool, resources []string)` answers, for a limited
 `s:d.a.X`, whether the set holds `s:d.a.all` and otherwise the sorted IDs of `s:d.a.X`: the list
-filter a "list what I may see" handler needs. `MustRequire(permission)` panics on a bad text, for
-route constants.
+filter a "list what I may see" handler needs. For an unscoped, `all` or invalid text it gives
+`false, nil`. **`false` with no resources means "nothing"**, never "no filter": a handler must
+answer an empty list, not run a query with an empty `IN`.
 
 ## Catalog
 
@@ -194,13 +245,15 @@ The order is pinned for the vectors: `Too large`; `Malformed JSON` (the whole do
 that is not an object, keys other than `service`/`permissions` and `name`/`description`/`scopes`,
 a missing `service`, `permissions`, `name` or `description`, wrong types, `null`); the service;
 `No permissions` / `Too many permissions`; then each permission in order, its name, then its
-description, then its scopes left to right. A lone segment (service, scope) is checked as: empty
-`Empty segment`, over 31 bytes `Segment too long`, a byte outside `a-z 0-9 _` `Invalid character`,
-a first byte not `a-z` `Segment must start with a letter`. A name: empty `Empty`, over 63 bytes
+description, then its scopes left to right. A service or a scope is a lone segment (Grammar). A
+name: empty `Empty`, over 63 bytes
 `Too long`, a byte outside `a-z 0-9 _ .` `Invalid character`, not exactly two pieces split on `.`
 `Not domain.action`, each segment as above, `Reserved word`, `Repeated name`.
 
-`Catalog.Check(grant)` says whether Com may assign the grant: another service `Other service`,
+`Repeated name` names the later occurrence's `index`. `Catalog.CheckSet(set)` checks the set's
+grants of the catalog's own service in canonical order and returns the first failure with pair
+`permission`; grants of other services are not its business. `Catalog.Check(grant)` says whether
+Com may assign the grant: another service `Other service`,
 an undeclared name `Unknown permission`, a scope on an unscoped permission `Scope not allowed`, no
 scope on a scoped one `Scope required`, a scope not declared `Scope not admitted`. The order is
 that one.
@@ -210,7 +263,7 @@ that one.
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
 | `91801` | `ErrInvalidPermission` | `InvalidArgument` | Invalid permission | `reason` (Grammar); `grant` inside a set; never the text |
-| `91802` | `ErrInvalidGrant` | `InvalidArgument` | Invalid grant | `permission`, `reason`, `resource` (index, with `Invalid resource`); `grant` inside a set |
+| `91802` | `ErrInvalidGrant` | `InvalidArgument` | Invalid grant | `permission`, `reason` (`Resources not allowed`, `No resources`, `Too many resources`, `Invalid resource`, `Zero grant`), `resourceIndex` (with `Invalid resource`); `grant` inside a set |
 | `91803` | `ErrInvalidSet` | `InvalidArgument` | Invalid permission set | `reason`: `Too large`, `Malformed JSON`, `Too many grants` |
 | `91804` | `ErrInvalidRequirement` | `InvalidArgument` | Invalid permission requirement | `permission`, `reason`: `Resource without a scope`, `Resource with scope all`, `Scope needs a resource`, `Invalid resource` |
 | `91805` | `ErrInvalidCatalog` | `InvalidArgument` | Invalid permission catalog | `field`, `index`, `reason`; `name` once the name is valid |
@@ -226,8 +279,10 @@ bool), and the HTTP edge answers it with `httpserver.ErrPermissionDenied`.
 `permissions/vectors.json`, written with this design and before the code, so the implementation is
 measured against them and not the other way round. Groups: `permission` (text → valid, or `error`
 and `reason`), `grant`, `set` (document → valid and `canonical`, or `error`, `reason`, `grant`),
-`requirement`, `allows` (set, permission, resource → `allowed`), `resources`, `catalog` and
-`check`. `error` is a name (`invalid_permission`, `invalid_grant`, `invalid_set`,
+`requirement`, `allows` (set, permission, resource → `allowed`), `resources`, `catalog`, `check`
+and `caps` (documents too large to write out, described by a generator the `notes` field defines).
+A `grant` vector is run by wrapping its `json` in a one-element array and parsing it as a set
+(`grant` index 0 on failure). `error` is a name (`invalid_permission`, `invalid_grant`, `invalid_set`,
 `invalid_requirement`, `invalid_catalog`, `not_in_catalog`), so a renumbering never breaks GodEye.
 Inputs that are not valid JSON are written as strings in a `raw` field. The Go unit suite runs all
 of them; a vector is changed only with the design.
