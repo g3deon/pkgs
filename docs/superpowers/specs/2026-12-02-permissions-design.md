@@ -41,7 +41,7 @@ confirmed**; the reading below is the lead engineer's.
 8. **No "any scope" check.** A requirement without a scope matches only a grant without a scope;
    a handler that lists what a caller may see asks `Set.Resources` instead (see below).
 9. **Caps:** 1,024 grants per set, 1,024 resources per grant, 1 MiB per JSON document,
-   1,024 permissions per catalog, resource IDs of 1 to 64 bytes of `[A-Za-z0-9_-]`, descriptions
+   1,024 permissions per catalog, 32 scopes per permission, resource IDs of 1 to 64 bytes of `[A-Za-z0-9_-]`, descriptions
    of 1 to 256 bytes. Constants in `limits.go`.
 10. **Repeated grants are merged**, not refused: Com's role expansion produces repeats naturally.
 11. **A grant in JSON is a string or an object** (`"atta:jobs.retry"` or
@@ -99,7 +99,8 @@ resource   = [A-Za-z0-9_-]{1,64}
    `Too many segments`;
 7. each segment left to right (service, domain, action, scope): empty `Empty segment`, over 31
    bytes `Segment too long`, first byte not `a-z` `Segment must start with a letter`;
-8. service, domain or action equal to `all`: `Reserved word`.
+8. service, domain or action equal to `all`: `Reserved word`. It is the last check, so
+   `all:jobs` is `Too few segments` and `:jobs.retry` is `Empty segment` (not `No service`).
 
 A **lone segment** (a catalog's service or scope) is checked in the same order: empty
 `Empty segment`, a byte outside `a-z 0-9 _` `Invalid character`, over 31 bytes `Segment too long`,
@@ -130,7 +131,7 @@ A **set** is the grants of one user, any number of services. `NewSet(grants...)`
 merge grants with the same permission text (resources joined). More than 1,024 grants as written:
 `Too many grants`. The resource cap holds **after merging** too: the grant whose merge takes a
 permission over 1,024 distinct resources is refused with `Too many resources` and its own `grant`
-index, so every set `ParseSet` returns marshals to a document `ParseSet` accepts. A zero `Grant`
+index (the later grant, the one that crossed), so every set `ParseSet` returns marshals to a document `ParseSet` accepts. A zero `Grant`
 passed to `NewSet` is `ErrInvalidGrant` with reason `Zero grant`.
 
 `Grant`, `Set`, `Permission` and `Requirement` are structs with unexported fields; their zero values
@@ -156,7 +157,9 @@ every constructor returns the zero value with its error. `Set` is not a map or a
    are compared after unescaping (`"permission"` is `permission`, and a repeat spelled with an
    escape is a repeat). One reason for all of them, so two JSON libraries never disagree on which
    structural problem they saw first;
-3. more than 1,024 elements: `Too many grants`;
+3. more than 1,024 elements: `Too many grants`. The reader still scans the whole structure (so
+   `Malformed JSON` outranks every cap) but keeps no more than cap + 1 elements of any list, so a
+   1 MiB document never costs more than a few times its size in memory;
 4. each grant left to right, as `NewGrant` checks it; the fault is that grant's own
    (`ErrInvalidPermission` or `ErrInvalidGrant`) with the pair `grant` (zero-based index).
 
@@ -218,7 +221,8 @@ resource, checked as `NewRequirement` checks it (`On` on an unscoped or `all` re
 `Resource without a scope` or `Resource with scope all`).
 `Set.Resources(permission string) (all bool, resources []string)` answers, for a limited
 `s:d.a.X`, whether the set holds `s:d.a.all` and otherwise the sorted IDs of `s:d.a.X`: the list
-filter a "list what I may see" handler needs. For an unscoped, `all` or invalid text it gives
+filter a "list what I may see" handler needs; with `all` true the list is nil. For an unscoped,
+`all` or invalid text it gives
 `false, nil`. **`false` with no resources means "nothing"**, never "no filter": a handler must
 answer an empty list, not run a query with an empty `IN`.
 
@@ -238,19 +242,22 @@ sets) and `Too large` over 1 MiB; a service that is not a segment (the segment's
 permissions `No permissions`; over 1,024 `Too many permissions`; a name that is not two segments
 `Not domain.action`, a bad segment (its reason), `Reserved word`, a name twice `Repeated name`; a
 description empty `Empty`, over 256 bytes `Too long`, with a control character
-(U+0000-U+001F, U+007F) `Control character`; a scope that is not a segment (its reason), a scope
+(Unicode category Cc: U+0000-U+001F and U+007F-U+009F, what Rust's `char::is_control`
+gives) `Control character`; a scope that is not a segment (its reason), a scope
 twice `Repeated scope`. An absent or empty `scopes` is a permission without scope.
 
 The order is pinned for the vectors: `Too large`; `Malformed JSON` (the whole document: a top level
 that is not an object, keys other than `service`/`permissions` and `name`/`description`/`scopes`,
 a missing `service`, `permissions`, `name` or `description`, wrong types, `null`); the service;
 `No permissions` / `Too many permissions`; then each permission in order, its name, then its
-description, then its scopes left to right. A service or a scope is a lone segment (Grammar). A
+description, then its scope count (over 32: `Too many scopes`), then its scopes left to right. A service or a scope is a lone segment (Grammar). A
 name: empty `Empty`, over 63 bytes
 `Too long`, a byte outside `a-z 0-9 _ .` `Invalid character`, not exactly two pieces split on `.`
 `Not domain.action`, each segment as above, `Reserved word`, `Repeated name`.
 
-`Repeated name` names the later occurrence's `index`. `Catalog.CheckSet(set)` checks the set's
+`Repeated name` names the later occurrence's `index`. A zero `Catalog` (no service: a failed load
+that was ignored) refuses everything: `Check` and `CheckSet` return `ErrInvalidCatalog` with reason
+`Zero catalog`, so Host cannot skip item 14 by accident. `Catalog.CheckSet(set)` checks the set's
 grants of the catalog's own service in canonical order and returns the first failure with pair
 `permission`; grants of other services are not its business. `Catalog.Check(grant)` says whether
 Com may assign the grant: another service `Other service`,

@@ -753,6 +753,46 @@
    "raw": "\t\n\r []\n",
    "valid": true,
    "canonical": "[]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.b.selected\",\"resources\":[\"1\",\"-\",\"A\",\"_\",\"a\",\"Z\",\"0\"]}]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:a.b.selected\",\"resources\":[\"-\",\"0\",\"1\",\"A\",\"Z\",\"_\",\"a\"]}]"
+  },
+  {
+   "raw": "[\"b:a.b\",\"a:b.c\",\"a:b_c.d\",\"a:b.c_\",\"a:b0.c\"]",
+   "valid": true,
+   "canonical": "[\"a:b.c\",\"a:b.c_\",\"a:b0.c\",\"a:b_c.d\",\"b:a.b\"]"
+  },
+  {
+   "raw": "[{\"resources\":[\"1\"]}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[\"a\\n\tb\"]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[\"a:b\\'c\"]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[\"a:b.c\\x41\"]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[\"a:b.c\\u004\"]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
   }
  ],
  "requirement": [
@@ -1872,6 +1912,216 @@
    "field": "description",
    "index": 0,
    "reason": "Empty"
+  },
+  {
+   "raw": "[\"atta\",[{\"name\":\"a.b\",\"description\":\"x\"}]]",
+   "valid": false,
+   "error": "invalid_catalog",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "{\"service\":\"atta\",\"permissions\":[[\"a.b\",\"x\"]]}",
+   "valid": false,
+   "error": "invalid_catalog",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "{\"service\":\"atta\",\"permissions\":[{\"name\":\"a.b\",\"description\":\"x\",\"description\":\"y\"}]}",
+   "valid": false,
+   "error": "invalid_catalog",
+   "reason": "Malformed JSON"
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "nextline"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "invalid_catalog",
+   "field": "description",
+   "index": 0,
+   "reason": "Control character"
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "c1"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "invalid_catalog",
+   "field": "description",
+   "index": 0,
+   "reason": "Control character"
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "sep ok "
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "x",
+      "scopes": [
+       "s0",
+       "s1",
+       "s2",
+       "s3",
+       "s4",
+       "s5",
+       "s6",
+       "s7",
+       "s8",
+       "s9",
+       "s10",
+       "s11",
+       "s12",
+       "s13",
+       "s14",
+       "s15",
+       "s16",
+       "s17",
+       "s18",
+       "s19",
+       "s20",
+       "s21",
+       "s22",
+       "s23",
+       "s24",
+       "s25",
+       "s26",
+       "s27",
+       "s28",
+       "s29",
+       "s30",
+       "s31"
+      ]
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "x",
+      "scopes": [
+       "s0",
+       "s1",
+       "s2",
+       "s3",
+       "s4",
+       "s5",
+       "s6",
+       "s7",
+       "s8",
+       "s9",
+       "s10",
+       "s11",
+       "s12",
+       "s13",
+       "s14",
+       "s15",
+       "s16",
+       "s17",
+       "s18",
+       "s19",
+       "s20",
+       "s21",
+       "s22",
+       "s23",
+       "s24",
+       "s25",
+       "s26",
+       "s27",
+       "s28",
+       "s29",
+       "s30",
+       "s31",
+       "s32"
+      ]
+     }
+    ]
+   },
+   "valid": false,
+   "error": "invalid_catalog",
+   "field": "scopes",
+   "index": 0,
+   "reason": "Too many scopes"
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "x",
+      "scopes": [
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*",
+       "*"
+      ]
+     }
+    ]
+   },
+   "valid": false,
+   "error": "invalid_catalog",
+   "field": "scopes",
+   "index": 0,
+   "reason": "Too many scopes"
   }
  ],
  "check": [
