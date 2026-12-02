@@ -24,8 +24,9 @@ import (
 //     a value of the wrong JSON type, null included;
 //  3. more than MaxGrants elements: Too many grants. The reader still scans the whole structure (so
 //     Malformed JSON outranks every cap) but keeps no more than cap + 1 elements of any list (the
-//     grants of a set, the resources of a grant), so a document of MaxDocumentBytes costs a few times
-//     its size in memory at most;
+//     grants of a set, the resources of a grant), so a hostile document the caps cut off costs a
+//     few times its size in memory; a valid document of MaxDocumentBytes with every grant full peaks
+//     at about seven times its size;
 //  4. each grant from the left, as NewGrant checks it, with the pair grant (its zero-based index).
 //
 // The structure goes first and has one reason so that two JSON libraries never disagree on which

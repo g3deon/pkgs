@@ -160,7 +160,8 @@ every constructor returns the zero value with its error. `Set` is not a map or a
    structural problem they saw first;
 3. more than 1,024 elements: `Too many grants`. The reader still scans the whole structure (so
    `Malformed JSON` outranks every cap) but keeps no more than cap + 1 elements of any list, so a
-   1 MiB document never costs more than a few times its size in memory;
+   hostile 1 MiB document the caps cut off costs a few times its size in memory (a valid one
+   with every grant full peaks at about seven times);
 4. each grant left to right, as `NewGrant` checks it; the fault is that grant's own
    (`ErrInvalidPermission` or `ErrInvalidGrant`) with the pair `grant` (zero-based index).
 
