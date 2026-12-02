@@ -88,8 +88,11 @@ Residual risks, stated for the review:
 9. **Manifest forks.** Two different manifests of the same version, both validly signed by the
    threshold with the same `previous`, could be accepted by different verifiers. Only a colluding
    threshold of administrators can produce one; a verifier that sees both (same version, different
-   digest) must stop and alert. `Next` refuses a manifest whose version is not greater, so one
-   verifier never accepts both.
+   digest) must stop and alert. `Next` keeps no state: it accepts either fork when called on their
+   common predecessor, so the caller must store its chain and its highest version and never call
+   `Next` twice on the same predecessor with different successors. Once the caller has taken one,
+   `Next` refuses the other as a successor of it (its version is not greater), so one verifier that
+   keeps its head never accepts both.
 10. **Genesis pinning.** The genesis digest is set out of band, by whoever installs Host, never by
     Atta. Whoever can set it controls everything.
 
@@ -126,9 +129,12 @@ replaces invalid UTF-8 and reads numbers into `float64`). It follows RFC 8259's 
 
 - invalid UTF-8; a `\u` escape that encodes a lone surrogate; a string holding U+0000 to U+001F
   unescaped (RFC 8259);
-- two members of one object whose names are equal **or equal after ASCII case folding**
-  (`"amount"` and `"Amount"`), compared after unescaping, so an executor that matches names
-  case-insensitively cannot read a member the canonical form ordered differently;
+- two members of one object whose names are equal **or equal under Unicode simple case folding**
+  (`"amount"` and `"Amount"`, but also `k` and U+212A, the Kelvin sign), compared after unescaping,
+  which is the match `encoding/json` makes between a name and a struct field, so an executor that
+  matches names case-insensitively cannot read a member the canonical form ordered differently;
+- a Unicode noncharacter (U+FDD0 to U+FDEF, U+xxFFFE and U+xxFFFF), raw or as an escape, in a value or
+  a name (RFC 7493 §2.1);
 - any number that is not a canonical integer: `-?(0|[1-9][0-9]*)` with no `-0`, no fraction, no
   exponent, between -(2^53-1) and 2^53-1. `1.0`, `1e2`, `-0`, `01` and `9007199254740992` are refused.
   Money travels as integer minor units (`currency.Amount` already marshals
@@ -153,6 +159,15 @@ func Canonicalize(doc []byte, maxBytes int) ([]byte, error)
 // accepted, so the verifier and the executor read the same values.
 func Decode(doc []byte, maxBytes int, v any) error
 ```
+
+`Decode` also closes the habits of `encoding/json` that would give the executor another reading than
+the one hashed: `null` anywhere in the document is refused (a field would keep a value preset in the
+target, which the person never saw; `ArgsHash` refuses it too, so Atta learns before the person
+signs); a target holding a Go array, a map keyed by a non-string, a `float32` or complex number (an
+integer above 2^24 rounds in a `float32`), a struct field with the `,string` option or a
+`json.Number` is refused as a call bug (`ErrInvalidCall`, `argument=v`, a fixed `reason`); a
+`[]byte` field is read as standard base64, whose text is what was hashed. The document is decoded into
+a fresh value copied into `*v` only on success.
 
 Every number the canonical form emits is an integer, so ECMAScript's float serialization (RFC 8785
 §3.2.2.3) is not needed and not written; a later version that needs non-integers adds it with the
@@ -258,8 +273,9 @@ never on the signature bytes (ECDSA signatures are malleable). Atta and Host eac
 
 Order of checks (the first failure is returned):
 
-1. `trust` is not nil (`ErrInvalidCall`); `want` is complete: `Host`, `Proposal`, `Capability`,
-   `JobVersion` non-empty (`ErrInvalidCall`, pair `argument`).
+1. `trust` is a `Manifest` that this verifier opened (not nil, the same deployment and the same
+   genesis digest: `ErrInvalidCall`); `want` is complete: `Host`, `Proposal`, `Capability`,
+   `JobVersion` non-empty and `EvidenceHash` not the zero value (`ErrInvalidCall`, pair `argument`).
 2. `ArgsHash(want.Args)` (`ErrInvalidArgs`, pair `reason`: the arguments the caller holds are not
    acceptable JSON).
 3. Parse the receipt (`ErrMalformed`).
@@ -370,11 +386,12 @@ func (m *Manifest) Digest() [32]byte
 Rules (`ErrManifest`, pairs `reason` and `version` once read; reasons are a closed list the plan
 fixes):
 
-- **Envelope:** at most 512 KiB; strict reader; `body` and `signatures` only; 1 to 16 signatures;
+- **Envelope:** at most 512 KiB (so a body of at most about 384 KiB, which travels as base64 inside
+  it); strict reader; `body` and `signatures` only; 1 to 16 signatures;
   no two with the same `keyId`.
 - **Body:** canonical (equal to its own `jcs.Canonicalize`); `type` fixed; `deployment` =
   `Config.Deployment`; `version` from 1 to 2^53-1; `threshold` from 2 to the number of active admin
-  keys; 1 to 1024 keys; `id` as the text rule; `alg` `ES256` (a later algorithm is a new value);
+  keys and at most 16 (a manifest holds at most 16 signatures); 1 to 1024 keys; `id` as the text rule; `alg` `ES256` (a later algorithm is a new value);
   `publicKey` a valid P-256 point (`ecdsa.ParseUncompressedPublicKey`); `status` `active` or
   `revoked`; `uses` a non-empty subset of {`approve`, `admin`}, no repeats; no two keys with the same
   ID or the same public key.
@@ -383,8 +400,9 @@ fixes):
   invalid one, refuses the whole manifest (never skipped); at least the signing set's `threshold`
   distinct keys sign.
 - **Genesis:** version 1, no `previous`, digest equal to `Config.GenesisDigest`.
-- **Next:** version greater than the current one (equal or lower refused: anti-rollback);
-  `previous` equal to the current body's digest; every key of the current manifest still listed
+- **Next:** version greater than the current one (equal or lower refused: anti-rollback) and at most
+  1000 above it (a version at the ceiling would forbid every later revocation); the current manifest
+  must come from this verifier (same deployment and genesis digest); `previous` equal to the current body's digest; every key of the current manifest still listed
   (removal refused; a key leaves by becoming `revoked`); a listed key keeps its ID, `alg` and public
   key; `revoked` is terminal; a public key once listed never reappears under another ID. Versions need
   not be consecutive, but `previous` binds each manifest to one predecessor, so a Host that missed one
@@ -411,11 +429,13 @@ them against `autoenv`'s doc.)
 
 `NewVerifier` refuses (`ErrInvalidConfig`, pairs `setting`, `reason`; never the value): an empty
 `Deployment`, `RPID` or `GenesisDigest`; a deployment ID breaking the text rule; an RP ID that is not
-a lowercase DNS name; a genesis digest that is not 32 bytes of canonical base64url; an empty origin
+a lowercase DNS name of at least two labels (`com` and `localhost` are refused as `Single label`); a
+genesis digest that is not 32 bytes of canonical base64url; an empty origin
 list, more than 16 origins, or an origin that is neither `https://<host>[:port]` (no path, no trailing
-slash, lowercase host) nor `android:apk-key-hash:<43 base64url characters>` (§13.4.9 allows
+slash, lowercase host of at least two labels) nor `android:apk-key-hash:<43 base64url characters>` (§13.4.9 allows
 OS-specific origins; Android's native passkeys use this one; **Open for the founder**, item 6);
-`MaxTTL` above 15 minutes; `ClockSkew` above 2 minutes; negative durations. A zero `MaxTTL` or
+`MaxTTL` above 15 minutes or, when set, below 10 seconds; `ClockSkew` above 2 minutes; negative
+durations. A zero `MaxTTL` or
 `ClockSkew` takes the default. `http://` origins are refused, `localhost` included (**Open for the
 founder**, item 7).
 
@@ -436,12 +456,12 @@ founder**, item 8.
 | `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` |
 | `91904` | `ErrExpired` | `PermissionDenied` | The approval has expired | |
 | `91905` | `ErrNotYetValid` | `PermissionDenied` | The approval is not valid yet | |
-| `91906` | `ErrTTLTooLong` | `PermissionDenied` | The approval's lifetime is too long | `maxTTL` |
-| `91907` | `ErrUnknownKey` | `PermissionDenied` | The approval key is not trusted | `keyId` |
+| `91906` | `ErrTTLTooLong` | `PermissionDenied` | The approval's lifetime is too long | (none: the maximum is a setting) |
+| `91907` | `ErrUnknownKey` | `PermissionDenied` | The approval key is not trusted | (none: the key ID of a receipt for an unknown key is the sender's text) |
 | `91908` | `ErrKeyRevoked` | `PermissionDenied` | The approval key is revoked | `keyId` |
 | `91909` | `ErrKeyNotAllowed` | `PermissionDenied` | The key may not sign this | `keyId`, `use` |
 | `91910` | `ErrAssertion` | `PermissionDenied` | The passkey assertion is invalid | `check` |
-| `91911` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` (when known) |
+| `91911` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` (from `Verify`, which has found the key in the manifest) |
 | `91912` | `ErrReplay` | `PermissionDenied` | The approval was already used | (returned by the caller's record, defined here so every program uses one code) |
 | `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
 | `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason`, `version` (when read) |
@@ -452,7 +472,7 @@ founder**, item 8.
 `jcs` returns `ErrMalformed` with `part=json`, except `Decode` and `ArgsHash`, whose input is the
 caller's arguments: `ErrInvalidArgs`. `webauthn` returns `ErrAssertion`, `ErrSignature` and
 `ErrInvalidCall`. No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence
-or a setting's value. A key ID is named (the manifest publishes it). The root package imports `jcs`
+or a setting's value. A key ID is named only when the manifest lists it. The root package imports `jcs`
 and `webauthn`, so the codes are defined once in `approvals/internal/codes` and exposed as variables
 of the same value by `approvals` (all of them), `jcs` (`ErrMalformed`, `ErrInvalidArgs`) and
 `webauthn` (`ErrAssertion`, `ErrSignature`, `ErrInvalidCall`); `fault.Is` matches either name.
@@ -518,7 +538,8 @@ at least 2 minutes before the final review, and the durations go in the handoff.
 2. `ArgsHash` and `EvidenceHash` are computed by the verifier from what will be executed, never read
    from the receipt; the executor decodes the arguments with `jcs.Decode` from the bytes `Verify`
    accepted.
-3. Domain separation: four distinct tags (args, evidence, approval, manifest) plus `type`.
+3. Domain separation: five distinct tags (args, evidence, approval, manifest body, manifest challenge)
+   plus `type`.
 4. The strict reader: duplicates, case collisions, UTF-8, surrogates, control characters, depth, size,
    integers only. Compare with RFC 8259, RFC 7493 and RFC 8785.
 5. The canonical form against RFC 8785; issuer and verifier share the code; the app's port shares the
@@ -556,3 +577,31 @@ at least 2 minutes before the final review, and the durations go in the handoff.
     approval per Host.
 12. A signature counter that does not increase is refused (default), or only reported.
 13. Module number 919.
+
+## Changes after review
+
+The code is stricter or different from the text above in these ways, found by the Opus reviews and the
+blind tests (2026-12-02); the sentences above were edited to match, and "Open for the founder" is
+unchanged:
+
+- **Five domain tags**, not four: the manifest's body digest and its challenge have their own
+  (`g3deon.approvals.v1.manifest-body\x00`, `g3deon.approvals.v1.manifest\x00`).
+- **Unicode simple case folding** in the reader's name-collision rule, not ASCII only, and
+  **noncharacters refused**, raw or escaped.
+- **`null` refused** by `jcs.Decode` and by `ArgsHash` (so Atta finds out before the person signs).
+- **`Decode`'s target refusals:** a Go array, a non-string map key, `float32`, complex numbers, a
+  `,string` field and a `json.Number` target are call bugs; the value is decoded fresh and copied on
+  success; `[]byte` reads as the hashed base64 text.
+- **Manifest:** threshold at most 16; a version at most 1000 above the previous one; a `Manifest` is
+  bound to the deployment and genesis digest of the verifier that opened it; `Next` checks every
+  signature against the current manifest before it reads the body, and `OpenGenesis` checks the pin
+  before it reads the body (so those refusals carry no `version` pair); the envelope's real body limit is
+  about 384 KiB; `Next` keeps no state and the caller must not call it twice on one predecessor
+  (residual risk 9).
+- **Zero hashes refused:** a zero `Expected.EvidenceHash` is `ErrInvalidCall`; `Statement.Bytes` and
+  the receipt reader refuse a zero `ArgsHash` or `EvidenceHash`.
+- **Config:** `RPID` and an https origin's host need two labels (`Single label`); `MaxTTL` is at least
+  10 seconds when set (`Below the minimum`); an origin's port is ASCII digits only and never 443.
+- **Faults:** `ErrTTLTooLong` has no `maxTTL` pair and `ErrUnknownKey` no `keyId` pair (a setting's
+  value and the sender's text stay out of a fault); `ErrSignature` names only a key the manifest lists.
+- **Approval.Nonce** is a copy of `Statement.Nonce`, not the same array.

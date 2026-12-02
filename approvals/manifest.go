@@ -144,7 +144,12 @@ func bodyChallenge(body []byte) [32]byte {
 
 // OpenGenesis trusts version 1, whose body digest the deployment pins (Config.GenesisDigest, set out
 // of band at installation, never by Atta). The pin is checked on the body's raw bytes before anything
-// in the body is parsed, so only the pinned document is ever read. The genesis is its own signing set:
+// in the body is parsed, so only the pinned document is ever read.
+//
+// Cost: the envelope (at most 512 KiB, so a body of about 384 KiB, which travels as base64 inside it)
+// is parsed by the strict reader before any signature is checked, and a parsed document takes up to
+// about 40 times its size in transient memory. A caller that receives manifests from the network
+// bounds their size below that limit and the number it handles at once. The genesis is its own signing set:
 // at least its threshold of its own active admin keys sign it, with user verification, and the pin
 // makes that trustworthy. A refusal is ErrManifest with a "reason" from the closed list in doc.go.
 func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
@@ -186,6 +191,15 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 // one, so no later manifest could ever revoke a key, and the manifest would be locked for good.
 // "previous" must be m's digest, every key of m must still be listed with its ID, algorithm and
 // public key, and a revoked key must stay revoked.
+//
+// Next keeps no state. The caller stores the chain it accepted and the highest version, and never calls
+// Next twice on the same predecessor with different successors: both would be accepted (each is a
+// valid successor of m), and only the caller's record of the head says which one it took. A verifier
+// that sees two manifests of one version with different digests must stop and alert.
+//
+// Cost: as OpenGenesis, the envelope (at most 512 KiB) is parsed, up to about 40 times its size in
+// transient memory, before any signature is checked, so a caller that receives manifests from the
+// network bounds their size and the number it handles at once.
 //
 // m must come from a Verifier of the same Config as v (the same deployment and the same genesis
 // digest): m remembers the genesis of the verifier that opened it, and another one is ErrInvalidCall

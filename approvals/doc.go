@@ -79,14 +79,17 @@
 // would forbid every later revocation, so a jump is capped), "previous" naming the previous digest,
 // no key removed, changed or reactivated. A Manifest remembers the Verifier's deployment and genesis
 // digest: Verify and Next refuse (ErrInvalidCall, argument trust or m) one opened under another.
-// Host keeps every manifest it accepted and replays them from the genesis at start. The genesis is
+// Host keeps every manifest it accepted and replays them from the genesis at start. Next keeps no
+// state: the caller stores its chain and its highest version, and never calls Next twice on one
+// predecessor with different successors (both would be accepted). The genesis is
 // checked against the pin on its raw body bytes before anything in it is read; Next verifies every
 // signature, and that the threshold is met, before it reads the body, so a refusal for a signature
 // names no "version" (the body's version is not read yet). Every manifest signature, the genesis's and
 // each Next's, is a WebAuthn assertion over the manifest challenge with user verification required,
 // under Config's RPID and origins.
 //
-// A manifest is an envelope, at most 512 KiB:
+// A manifest is an envelope, at most 512 KiB, whose body is base64url inside it, so the body is at most
+// about 384 KiB (512 KiB x 3/4, less the signatures):
 //
 //	{"body":"<b64url of the body bytes>",
 //	 "signatures":[{"keyId":"k_a1","webauthn":{"authenticatorData":"<b64url>",
@@ -123,8 +126,12 @@
 //
 // # Limits
 //
-// Receipt: at most 16 KiB (16384 bytes) of JSON. Manifest (envelope and body each): at most 512 KiB
-// (524288 bytes), 1 to 1024 keys, 1 to 16 signatures, a threshold from 2 to 16. Arguments given to
+// Receipt: at most 16 KiB (16384 bytes) of JSON. Manifest: the envelope at most 512 KiB (524288
+// bytes) and, because the body is base64url inside it, the body at most about 384 KiB (393216 bytes,
+// less the signatures); 1 to 1024 keys, 1 to 16 signatures, a threshold from 2 to 16, and a version at
+// most 1000 above the previous one. A manifest envelope is parsed (up to about 40 times its size in
+// transient memory) before any signature is checked, so a caller that receives manifests from the
+// network bounds their size and how many it handles at once. Arguments given to
 // ArgsHash: at most 256 KiB (262144 bytes). JSON nests at most 32 containers deep.
 //
 // Text (deployment, host, proposal, capability, jobVersion, suite, key IDs): 1 to 128 bytes, each byte
@@ -194,8 +201,9 @@
 //   - ErrInvalidConfig "setting" is a field of Config (Deployment, RPID, Origins, GenesisDigest, MaxTTL,
 //     ClockSkew) and "reason" one of "Required", "Invalid", "Not a lowercase DNS name", "Single label",
 //     "Too many", "Invalid origin", "Negative", "Below the minimum" or "Above the maximum";
-//   - ErrInvalidArgs "reason" is the strict reader's own (as above), or from jcs.Decode "Null" and
-//     "Not decodable";
+//   - ErrInvalidArgs "reason" is the strict reader's own (as above), "Null" (null anywhere in the
+//     arguments, from ArgsHash and jcs.CanonicalizeArgs as well as jcs.Decode) or, from jcs.Decode
+//     alone, "Not decodable";
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
 //     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, Statement.<field> (package approvals), v
 //     (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn); jcs.Decode adds "reason"

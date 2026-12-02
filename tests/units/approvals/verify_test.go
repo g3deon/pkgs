@@ -658,3 +658,19 @@ func TestVerify_EmptyArgsAndZeroEvidenceHash(t *testing.T) {
 		t.Errorf("zero EvidenceHash with a garbage receipt: error = %v, want ErrInvalidCall", err)
 	}
 }
+
+// Approval.Nonce and Approval.Statement.Nonce are two arrays: a caller that edits the one it records
+// (a nonce set that pads or reuses the slice) does not change the statement it also keeps.
+func TestVerify_ApprovalNonceIsACopy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a, err := w.v.Verify(w.receipt(t), w.want(), w.m, w.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := string(a.Statement.Nonce)
+	a.Nonce[0] ^= 0xff
+	if got := string(a.Statement.Nonce); got != want {
+		t.Errorf("Statement.Nonce = %q after editing Nonce, want %q: the two share an array", got, want)
+	}
+}

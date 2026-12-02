@@ -1,6 +1,7 @@
 package approvals
 
 import (
+	"slices"
 	"time"
 
 	"go.g3deon.com/pkgs/approvals/webauthn"
@@ -23,6 +24,7 @@ type Expected struct {
 type Approval struct {
 	KeyID string
 	// Nonce must be recorded as used, refusing (ErrReplay) when it already was, until NonceRetention.
+	// It is a copy: it does not share its array with Statement.Nonce.
 	Nonce []byte
 	// SignCount is the new counter, to store for KeyID after CheckCounter accepts it.
 	SignCount uint32
@@ -158,7 +160,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	// 9.
 	return Approval{
 		KeyID:          r.KeyID,
-		Nonce:          s.Nonce,
+		Nonce:          slices.Clone(s.Nonce), // not the array of Statement.Nonce: the caller may edit either
 		SignCount:      res.SignCount,
 		Flags:          res.Flags,
 		Statement:      s,

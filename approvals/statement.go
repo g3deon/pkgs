@@ -53,7 +53,9 @@ type Statement struct {
 
 // ArgsHash is SHA-256("g3deon.approvals.v1.args\x00" || jcs.Canonicalize(args)): the arguments in
 // canonical form, so a reordered member hashes the same and a changed value does not. args is at
-// most 256 KiB of strict JSON (integers only, no duplicate or case-colliding names); anything else is
+// most 256 KiB of strict JSON (integers only, no duplicate or case-colliding names, and no null
+// anywhere: jcs.Decode refuses null too, so an action approved with a null in its arguments could
+// never be executed, and Atta learns it here, before the person signs); anything else is
 // ErrInvalidArgs.
 func ArgsHash(args []byte) ([32]byte, error) {
 	canon, err := jcs.CanonicalizeArgs(args, maxArgs)
