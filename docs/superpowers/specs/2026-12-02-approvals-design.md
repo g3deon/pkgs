@@ -1,8 +1,9 @@
 # approvals: design
 
 Status: proposed by the lead engineer, 2026-12-02 (Linear DEVOPS-501), from the founder's decisions
-of 2026-12-02. Items marked **Open for the founder** are built on the default stated and are listed
-again at the end. Not approved yet.
+of 2026-12-02; revised after an Opus design review the same day (two blockers, ten important points,
+all taken). Items marked **Open for the founder** are built on the default stated and listed again at
+the end. Not approved yet.
 
 > **Warning: this package is hand-written cryptographic protocol code.** It uses only the standard
 > library's primitives (`crypto/ecdsa`, `crypto/sha256`), but the protocol around them (what is
@@ -14,70 +15,83 @@ again at the end. Not approved yet.
 
 Atta (the agent engine) and Host (the program on the client's machine) never write to a client's
 system without a valid approval from a person. An approval is a passkey (WebAuthn, ES256 on P-256)
-signature over a one-use challenge that Atta issued for one exact action. `approvals` is the
-verification of that receipt, as a library both Atta and Host call: a pure function of the receipt,
-the trusted keys, the action about to be executed, the caller's replay state and the current time. It
-also verifies the manifest that says which keys are trusted.
+signature over a one-use challenge that Atta issued for one exact action. `approvals` verifies that
+receipt, as a library both Atta and Host call: a pure function of the receipt, the trusted keys, the
+action about to be executed and the current time. It also verifies the manifest that says which keys
+are trusted.
 
 **Goals:**
 - `Verify` says yes only to a receipt signed, with user verification, by a passkey that the current
-  manifest lists as active for approvals, over a statement that names this deployment, this proposal,
-  this capability, these exact arguments (RFC 8785), this evidence and this job version, before its
-  short expiry, never seen before.
+  manifest lists as active for approvals, over a statement that names this deployment, this Host,
+  this proposal, this capability, these exact arguments, this evidence and this job version, within
+  its short lifetime.
 - The statement and its challenge are built by the same code in Atta (which issues it) and in Host
-  (which checks it), so they cannot disagree: `Statement.Challenge` is deterministic and has no
-  effects.
-- The trusted keys are a versioned manifest, signed by administrators that the previous manifest
-  already trusted; a version is never accepted twice or backwards; a revoked key never comes back.
-- Every parser (the receipt, the manifest, the client data, the authenticator data, the arguments)
-  is strict, bounded and fuzzed.
+  (which checks it): `Statement.Challenge` is deterministic and has no effects.
+- The trusted keys are a versioned manifest, signed by a threshold of administrators that the previous
+  manifest already trusted; a version is never accepted twice or backwards; a revoked key never comes
+  back.
+- Every parser (receipt, manifest, client data, authenticator data, arguments) is strict, bounded and
+  fuzzed.
 
 **Non-goals:** signing anything (the person's passkey signs; the app runs the WebAuthn ceremony);
-issuing or storing challenges (Atta stores its pending challenges, each consumer stores its consumed
-nonces and counters); registering passkeys and extracting their public keys (the app does it at
-enrollment and hands over the raw key); users, roles, permissions (the app and Host); the second
-factor itself (an extension point, below); attestation (no authenticator model is required).
+issuing or storing challenges, consumed nonces or counters (Atta and Host keep their own; the package
+returns what they must record); registering passkeys and extracting their keys (the app, at
+enrollment); building and signing manifests (a `g3` command in G3deon's tools repository, later);
+users, roles, permissions (the app and Host); a second factor (reserved, below); attestation.
 **Anti-goals:** an external cryptography or CBOR dependency; a default that skips a check; a fault,
-log or error text that carries a signature, a public key, a challenge, arguments or evidence; a
-decoder that accepts two readings of one document (duplicate keys, case-folded names, invalid
-UTF-8, numbers that lose precision); any state inside the package.
+log or error text that carries a signature, a public key, a challenge, a nonce, arguments or
+evidence; a decoder that accepts two readings of one document; any state or I/O inside the package.
 
 ## Threat model
 
-Assets: the client's system. The thing to prevent is a write that no person approved, or a write
-other than the one the person approved.
+Assets: the client's system. What must not happen: a write that no person approved, or a write other
+than the one the person approved.
 
 | Attacker | Can | Must not be able to | Defense |
 |---|---|---|---|
-| A compromised or buggy Atta | Build any proposal, any receipt bytes, replay old receipts | Make Host write without a person's fresh passkey signature over that exact action | Host verifies independently with its own manifest copy, its own consumed-nonce set and its own recomputed argument and evidence hashes |
-| A compromised Host credential (the machine's own key) | Sign anything with an ordinary ECDSA key, including fake authenticator data with UV set | Approve | Only keys in the manifest with use `approve` can approve; the manifest is signed by administrators' passkeys and Host's key is never one; a plain signature (no WebAuthn envelope) is refused by suite |
-| A network attacker between Atta, the app and Host | Replay, reorder, delay, swap receipts between proposals | Reuse a receipt or move it to another action | One-use nonce, short expiry checked against the verifier's clock with a maximum TTL of its own, every action field bound in the challenge |
-| A phishing site | Run a WebAuthn ceremony on its own origin | Obtain an assertion valid for our RP ID | The authenticator scopes the credential to the RP ID; the verifier checks `rpIdHash` and the exact origin list |
-| An administrator's lost passkey | Sign one manifest | Change the manifest alone | At least 2 distinct active administrator keys sign each manifest |
-| A stale or rolled-back manifest | Re-trust a revoked key | Be accepted | Version strictly increasing, bound to the previous manifest's digest; Host keeps the highest version it accepted |
+| A compromised Host credential (the machine's own key) | Sign anything with an ordinary ECDSA key, including fake authenticator data with UV set | Approve | Only keys the manifest lists with use `approve` can approve; the manifest is signed by administrators' passkeys and Host's key is never one; a signature with no WebAuthn envelope is malformed |
+| A network attacker between Atta, the app and Host | Replay, reorder, delay, swap receipts between proposals or Hosts | Reuse a receipt, or move it to another action or Host | One-use nonce recorded by each verifier, short lifetime checked against the verifier's clock with a maximum TTL of its own, every action field and the Host bound in the challenge |
+| A phishing site | Run a WebAuthn ceremony on its own origin | Obtain an assertion valid for our RP ID | The authenticator scopes the credential to the RP ID; the verifier checks `rpIdHash` and an exact origin list |
+| One administrator's lost passkey | Sign one manifest | Change the manifest alone | A manifest needs `threshold` (≥ 2) distinct active admin keys of the previous manifest |
+| A stale or rolled-back manifest | Re-trust a revoked key | Be accepted | Version strictly increasing, each manifest bound to its predecessor's digest; Host replays its chain from the pinned genesis |
+| A compromised Atta | Build any proposal and statement, replay old receipts, show the person anything | Make Host execute without a person's fresh signature for that Host | Host verifies with its own manifest chain, nonce set, clock and recomputed argument and evidence hashes. **Not covered** by this package: Atta showing the person one action while the challenge commits to another (residual risk 2) |
 
 Residual risks, stated for the review:
 
 1. **Login-challenge confusion.** A passkey signs a challenge the person never sees. Whoever issues
-   ordinary login challenges for the same RP ID (the app's backend) can submit an approval challenge
-   as a "login" one and receive a valid approval assertion. "Host cannot approve" then holds only if
-   the party that runs login ceremonies is trusted not to do this. Mitigations: a separate RP ID for
-   approvals, separate credentials registered only for approvals, or showing the action on the
-   authenticator (not available in WebAuthn today). **Open for the founder** (item 1); the default is
-   the accepted risk, documented.
-2. **Stale manifest at Host.** A revocation reaches Host only when Host receives the new manifest.
-   Until then a revoked key still verifies there. Bounded by how manifests are distributed (not this
-   package).
-3. **The UV flag is the authenticator's word.** A software authenticator, or a key extracted from
+   ordinary login challenges for the same RP ID (the app's backend) can pass an approval challenge off
+   as a login one and receive a valid approval assertion. Mitigations: a separate RP ID for
+   approvals, credentials registered only for approvals, or a dedicated authenticator. **Open for the
+   founder** (item 1); default: accepted risk, documented.
+2. **What the person sees.** The challenge commits to hashes the person cannot read. A compromised
+   Atta (or app backend) can display "update a contact's name" and issue a challenge over "delete all
+   contacts". The defense is in the app: it must recompute `Challenge()` from the arguments and
+   evidence it displays before starting the ceremony, which needs a TypeScript port of the canonical
+   form and the statement, kept in step by the committed vectors (`tests/units/approvals/testdata/vectors.json`).
+   Until that port exists, a compromised Atta can obtain approvals for actions the person did not see.
+   **Open for the founder** (item 2).
+3. **`issuedAt` is Atta's word.** An authenticator has no clock, so nothing ties `issuedAt` to when the
+   person signed. A compromised Atta could issue `issuedAt` in the future, collect the signature now
+   and use it later. Defense in the app (refuse to start a ceremony whose `issuedAt` is far from its
+   own clock) and in the max TTL; documented.
+4. **Stale manifest at Host.** A revocation reaches Host only when Host receives the new manifest.
+5. **The UV flag is the authenticator's word.** A software authenticator, or a key extracted from
    one, can set UV without a person. No attestation is checked (founder: no device-bound keys).
-4. **Synced passkeys** report a signature counter of 0, so the counter detects clones only for
+6. **Synced passkeys** report a signature counter of 0, so the counter detects clones only for
    authenticators that count.
-5. **Hand-written canonicalization.** RFC 8785 and the strict JSON reader are ours; a disagreement
-   between the issuer's and the verifier's canonical forms would refuse valid approvals (fails
-   closed), but a reader that accepts two readings of one document could approve a different action
-   than the person saw. Hence the strict reader, the RFC's vectors and fuzzing.
-6. **The caller's state.** Replay and counter checks need the caller to record what `Verify` returns
-   atomically before acting. A caller that skips it loses replay protection.
+7. **Hand-written canonical form and reader.** A disagreement between issuer and verifier refuses
+   valid approvals (fails closed); a reader that accepts two readings of one document could approve a
+   different action than the one executed. Hence the strict reader, the exported strict decoder the
+   executor must use, the RFC's vectors and fuzzing.
+8. **The caller's records.** Replay and counter protection need the caller to record what `Verify`
+   returns atomically with the decision to act. A caller that skips it loses replay protection.
+9. **Manifest forks.** Two different manifests of the same version, both validly signed by the
+   threshold with the same `previous`, could be accepted by different verifiers. Only a colluding
+   threshold of administrators can produce one; a verifier that sees both (same version, different
+   digest) must stop and alert. `Next` refuses a manifest whose version is not greater, so one
+   verifier never accepts both.
+10. **Genesis pinning.** The genesis digest is set out of band, by whoever installs Host, never by
+    Atta. Whoever can set it controls everything.
 
 ## Approaches
 
@@ -91,411 +105,454 @@ Residual risks, stated for the review:
 ## Layout
 
 One module, `go.g3deon.com/pkgs/approvals`, standard library and `go.g3deon.com/pkgs/fault`. Three
-packages, so each layer can be tested against its own vectors:
+packages, each tested against its own vectors:
 
-- `approvals/jcs`: RFC 8785 canonicalization and the strict JSON reader every other parser uses.
-- `approvals/webauthn`: verification of one WebAuthn assertion (§7.2 steps that apply), given the
-  expected challenge, RP ID, origins and public key. No knowledge of approvals.
-- `approvals`: the statement, the receipt, the manifest, the policy and `Verify`.
+- `approvals/jcs`: the strict JSON reader, the canonical form (RFC 8785 restricted to integers) and
+  the strict decoder executors use.
+- `approvals/webauthn`: verification of one WebAuthn assertion (the §7.2 steps that apply), given the
+  expected challenge, RP ID, origins and public key. It knows nothing of approvals.
+- `approvals`: the statement, the receipt, the manifest, `Verify`, `CheckCounter`.
 
-Fault module **`918`** (the next free number in `docs/ERRORS.md`; `feat/permissions` has not claimed
-one; if another package takes `918` first, this one moves to the next free number before merge).
-Tests in `tests/units/approvals` (three packages: three boxes in the picture), benchmarks in
+Fault module **`919`** (`918` is claimed by `feat/permissions`, built in parallel). Tests in
+`tests/units/approvals` (three packages: three boxes in the picture), benchmarks in
 `tests/bench/approvals`.
 
-## The strict JSON reader (`jcs`)
+## `jcs`: the strict reader, the canonical form, the strict decoder
 
-Every JSON this package reads goes through one reader, not `encoding/json`'s struct decoding, which
-accepts duplicate keys (last wins), matches field names case-insensitively, replaces invalid UTF-8
-with U+FFFD and reads numbers into `float64`. The reader (I-JSON, RFC 7493, plus the limits below):
+**The reader.** Every JSON this module reads goes through one reader, never `encoding/json`'s struct
+decoding (which accepts duplicate keys with the last one winning, matches names case-insensitively,
+replaces invalid UTF-8 and reads numbers into `float64`). It follows RFC 8259's grammar and I-JSON
+(RFC 7493) and refuses:
 
-- refuses: invalid UTF-8; a `\u` escape that is a lone surrogate; a duplicate member name (compared
-  after unescaping); text after the value; a leading byte-order mark (except where WebAuthn says to
-  strip it: client data only); nesting deeper than 32; a document over the caller's size limit;
-- keeps every number as its literal text, never `float64`;
-- gives a tree (`Value`: null, bool, number text, string, array, object with members in order) that
-  the callers walk with exact, case-sensitive names.
+- invalid UTF-8; a `\u` escape that encodes a lone surrogate; a string holding U+0000 to U+001F
+  unescaped (RFC 8259);
+- two members of one object whose names are equal **or equal after ASCII case folding**
+  (`"amount"` and `"Amount"`), compared after unescaping, so an executor that matches names
+  case-insensitively cannot read a member the canonical form ordered differently;
+- any number that is not a canonical integer: `-?(0|[1-9][0-9]*)` with no `-0`, no fraction, no
+  exponent, between -(2^53-1) and 2^53-1. `1.0`, `1e2`, `-0`, `01` and `9007199254740992` are refused.
+  Money travels as integer minor units (`currency.Amount` already marshals
+  `{"amountMinor":12345,"currency":"USD"}`) or as a decimal string;
+- nesting deeper than 32; more than the caller's byte limit; text after the value;
+- a leading byte-order mark (the client-data reader strips one first, as §7.2 says).
 
-`jcs.Canonicalize(doc []byte) ([]byte, error)` is RFC 8785 exactly: members sorted by their names'
-UTF-16 code units, strings escaped as §3.2.2.2 says, numbers serialized as ECMAScript's
-`Number.prototype.toString` (§3.2.2.3), which means through IEEE 754 double. It is tested against
-the RFC's examples (§3.2.2, §3.2.3) and the number samples of Appendix B, all of them.
+Whitespace between tokens is accepted (RFC 8259) and dropped by the canonical form.
 
-**Numbers in arguments.** RFC 8785 turns `1e2` into `100` and loses digits past 2^53. For approval
-arguments the default policy is stricter: every number must be an integer written in canonical
-form, between -(2^53-1) and 2^53-1, so two programs cannot hold different values that canonicalize
-alike. Money travels as integer minor units (`currency.Amount` already marshals
-`{"amountMinor":12345,"currency":"USD"}`) or as a decimal string. `Policy.Numbers` can be set to
-`RFC8785` to accept any number RFC 8785 accepts. **Open for the founder** (item 2).
+```go
+// Value is a parsed document: null, bool, integer (int64), string, array, object (members in order).
+type Value struct{ /* kind and payload */ }
+
+func Parse(doc []byte, maxBytes int) (Value, error)
+
+// Canonicalize returns the RFC 8785 form of an accepted document: members sorted by their names'
+// UTF-16 code units, no whitespace, strings escaped as RFC 8785 §3.2.2.2, integers in decimal.
+func Canonicalize(doc []byte, maxBytes int) ([]byte, error)
+
+// Decode reads doc into v only if Parse accepts it, then with encoding/json's Decoder, UseNumber and
+// DisallowUnknownFields. An executor decodes the arguments it runs with this, from the bytes Verify
+// accepted, so the verifier and the executor read the same values.
+func Decode(doc []byte, maxBytes int, v any) error
+```
+
+Every number the canonical form emits is an integer, so ECMAScript's float serialization (RFC 8785
+§3.2.2.3) is not needed and not written; a later version that needs non-integers adds it with the
+RFC's Appendix B vectors (**Open for the founder**, item 3: integers only).
 
 ## The statement and its challenge
 
-The statement is what the person approves, as Atta builds it:
-
 ```go
 type Statement struct {
-	Suite        string    // "webauthn-es256" today; any other is refused
-	Deployment   string    // the deployment's ID, as Config.Deployment
-	Proposal     string    // the proposal's ID
-	Capability   string    // what is to be done, e.g. "crm.contacts.update"
-	ArgsHash     [32]byte  // SHA-256 of jcs.Canonicalize(args)
-	EvidenceHash [32]byte  // SHA-256 of the evidence, as the caller computes it
-	JobVersion   string    // the job's version
+	Suite        string    // "webauthn-es256"; any other is refused
+	Deployment   string    // Config.Deployment
+	Host         string    // the ID of the Host that will execute
+	Proposal     string
+	Capability   string    // e.g. "crm.contacts.update"
+	ArgsHash     [32]byte  // ArgsHash(args)
+	EvidenceHash [32]byte  // EvidenceHash(evidence)
+	JobVersion   string
 	Nonce        []byte    // 16 to 64 random bytes, from Atta
-	IssuedAt     time.Time // whole seconds, UTC
-	ExpiresAt    time.Time // whole seconds, UTC
+	IssuedAt     time.Time // whole seconds
+	ExpiresAt    time.Time // whole seconds, after IssuedAt
 }
 
-// ArgsHash canonicalizes the arguments under the policy and hashes them: issuer and verifier call it.
-func ArgsHash(args []byte, p Policy) ([32]byte, error)
+// ArgsHash is SHA-256("g3deon.approvals.v1.args\x00" || jcs.Canonicalize(args)), args at most 256 KiB.
+func ArgsHash(args []byte) ([32]byte, error)
+// EvidenceHash is SHA-256("g3deon.approvals.v1.evidence\x00" || evidence): the raw bytes, whatever
+// they are (a file, a JSON document); issuer and verifier hash the same bytes.
+func EvidenceHash(evidence []byte) [32]byte
 
-// Bytes is the statement's canonical JSON (RFC 8785): the bytes the challenge commits to.
+// Bytes is the statement's canonical JSON: what the challenge commits to.
 func (s Statement) Bytes() ([]byte, error)
-
 // Challenge is SHA-256("g3deon.approvals.v1.approval\x00" || s.Bytes()): the WebAuthn challenge.
 func (s Statement) Challenge() ([]byte, error)
 ```
 
-Its JSON form, which `Bytes` emits canonically and the receipt carries:
+JSON form (as `Bytes` emits it, member order canonical):
 
 ```json
 {"argsHash":"<b64url>","capability":"crm.contacts.update","deployment":"mejia-prod",
- "evidenceHash":"<b64url>","expiresAt":1764700000,"issuedAt":1764699880,"jobVersion":"7",
- "nonce":"<b64url>","proposal":"p_123","suite":"webauthn-es256","type":"g3deon.approvals.approval"}
+ "evidenceHash":"<b64url>","expiresAt":1764700000,"host":"host_01","issuedAt":1764699880,
+ "jobVersion":"7","nonce":"<b64url>","proposal":"p_123","suite":"webauthn-es256",
+ "type":"g3deon.approvals.approval"}
 ```
 
-- `type` is fixed and differs from the manifest's, and the challenge's prefix is a domain tag that
-  differs too: an approval challenge can never equal a manifest challenge.
-- Times are integer Unix seconds (no time-text parsing). Byte fields are base64url without padding
-  (RFC 4648 §5), and a non-canonical encoding (padding, trailing bits) is refused.
-- Text fields: 1 to 256 bytes of printable ASCII except `"` and `\`; `Capability` and `Deployment`
-  also forbid spaces. Unknown members are refused.
+- `type` is fixed and differs from the manifest's, and each digest above has its own domain tag:
+  an approval challenge can never equal a manifest challenge, an argument hash or an evidence hash.
+- Times are integer Unix seconds. Byte fields are base64url without padding (RFC 4648 §5); a
+  non-canonical encoding (padding, non-zero trailing bits, the standard alphabet) is refused, and
+  hashes decode to exactly 32 bytes.
+- Text fields (`deployment`, `host`, `proposal`, `capability`, `jobVersion`, `suite`, and key IDs):
+  1 to 128 bytes of ASCII `0x21`–`0x7E` except `"` and `\`. Unknown members are refused.
+- `Bytes` refuses a statement that breaks these rules (an issuer bug), so Atta cannot emit one the
+  verifier would refuse.
 
 ## The receipt
 
 ```json
-{"statement":{...as above...},
+{"statement":{...},
  "keyId":"k_9f2c",
- "webauthn":{"authenticatorData":"<b64url>","clientDataJSON":"<b64url>","signature":"<b64url>"},
- "factors":[]}
+ "webauthn":{"authenticatorData":"<b64url>","clientDataJSON":"<b64url>","signature":"<b64url>"}}
 ```
 
-`ParseReceipt(b []byte) (Receipt, error)`: at most 64 KiB, strict reader, every member required
-except `factors`, unknown members refused, the statement checked as above.
+`ParseReceipt(b []byte) (Receipt, error)`: at most 16 KiB, strict reader, every member required,
+unknown members refused (so `factors`, reserved for the second factor, is refused in v1: a later
+version adds it with a new rule), the statement checked as above. Byte limits: authenticator data
+37 to 1024, client data 1 to 4096, signature 8 to 72.
 
 ## Verify
 
 ```go
 type Expected struct {
+	Host         string
 	Proposal     string
 	Capability   string
 	Args         []byte   // the arguments about to be executed, as JSON
-	EvidenceHash [32]byte // computed by the caller from the evidence it holds
+	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds
 	JobVersion   string
-}
-
-// State is the caller's memory, read only. Verify never writes it.
-type State interface {
-	NonceUsed(nonce []byte) bool
-	SignCount(keyID string) (count uint32, known bool)
+	Nonce        []byte   // optional: Atta sets the nonce it issued; Host leaves it nil
 }
 
 type Approval struct {
 	KeyID     string
-	Nonce     []byte
-	SignCount uint32
-	ExpiresAt time.Time
+	Nonce     []byte    // record it as used until NonceRetention
+	SignCount uint32    // the new counter, to store for KeyID after CheckCounter
+	Flags     webauthn.Flags
 	Statement Statement
-	Flags     Flags // UV, BE, BS as signed
+	NonceRetention time.Time // ExpiresAt + ClockSkew
 }
 
 func NewVerifier(cfg Config) (*Verifier, error)
-func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, st State, now time.Time) (Approval, error)
+func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now time.Time) (Approval, error)
+
+// CheckCounter applies §6.1.1: both zero is accepted; otherwise got must exceed stored. A key with no
+// stored count (known == false) accepts any count.
+func CheckCounter(stored uint32, known bool, got uint32) error
 ```
 
-The caller, before acting, must record `Approval.Nonce` as used until `ExpiresAt` and store
-`Approval.SignCount` for `KeyID`, atomically with each other and with the decision to act (for
-example a database transaction, or `kvstore.SetIfAbsent` on the nonce). Atta and Host each keep their
-own.
+`Verify` has no state and no effects. **Before acting, the caller must, atomically with each other and
+with the decision to act** (one database transaction, or `kvstore.SetIfAbsent` on the nonce followed
+by the counter update): insert `Approval.Nonce` into its consumed-nonce set until `NonceRetention`,
+refusing (as `ErrReplay`, which the package defines for this) if it was already there; call
+`CheckCounter` with its stored count for `KeyID` and store `SignCount`. Replay is keyed on the nonce,
+never on the signature bytes (ECDSA signatures are malleable). Atta and Host each keep their own set.
 
-Order of checks (the first failure is returned; cheap and non-secret checks first, the signature
-last but before any state is trusted to be fresh):
+Order of checks (the first failure is returned):
 
-1. Parse the receipt (`ErrMalformed`).
-2. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
-3. The statement matches: `deployment` = `Config.Deployment`, then `proposal`, `capability`,
-   `jobVersion` equal `want`'s, `argsHash` = `ArgsHash(want.Args)` (computed here, never taken
-   from the receipt), `evidenceHash` = `want.EvidenceHash` (`ErrMismatch` with pair `field`).
-   Comparisons of hashes are constant time.
-4. Time: `issuedAt <= now + ClockSkew`, `now < expiresAt`, `expiresAt - issuedAt <= MaxTTL`
-   (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`).
-5. The key: listed in `trust` (`ErrUnknownKey`), status `active` (`ErrKeyRevoked`), use `approve`
+1. `trust` is not nil (`ErrInvalidCall`); `want` is complete: `Host`, `Proposal`, `Capability`,
+   `JobVersion` non-empty (`ErrInvalidCall`, pair `argument`).
+2. `ArgsHash(want.Args)` (`ErrInvalidArgs`, pair `reason`: the arguments the caller holds are not
+   acceptable JSON).
+3. Parse the receipt (`ErrMalformed`).
+4. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
+5. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
+   `Config.Deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`,
+   and `nonce` when `want.Nonce` is set.
+6. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `issuedAt <= now + ClockSkew`;
+   `now < expiresAt`; `expiresAt - issuedAt <= MaxTTL` (and `expiresAt > issuedAt`, else
+   `ErrMalformed`).
+7. The key: listed in `trust` (`ErrUnknownKey`), `active` (`ErrKeyRevoked`), use `approve`
    (`ErrKeyNotAllowed`).
-6. The assertion (`webauthn.VerifyAssertion`, below) with the statement's challenge
+8. The assertion (`webauthn.VerifyAssertion`) with the statement's challenge, `RequireUV` true
    (`ErrAssertion` with pair `check`, or `ErrSignature`).
-7. Factors (below) (`ErrFactor`).
-8. State: `NonceUsed` (`ErrReplay`); counter (`ErrCounter`).
 9. Return the `Approval`.
-
-`trust` must be a manifest obtained from `OpenGenesis` or `Manifest.Next` (below); a nil manifest is
-`ErrInvalidCall`.
 
 ## The assertion (`webauthn`)
 
-Following W3C WebAuthn Level 3, §7.2 "Verifying an Authentication Assertion", the steps a relying
-party runs after it has the response (steps that need the browser or a user account are the app's):
+W3C WebAuthn Level 3, §7.2 "Verifying an Authentication Assertion", the steps a relying party runs once
+it holds the response. Steps that need the browser or a user account are the app's, and
+`webauthn/doc.go` lists each one with its reason: `allowCredentials` / `credential.id` and
+`userHandle` (the key is found by `keyId` and bound by the signature), the BE/BS comparison with the
+stored record (not used as policy), `uvInitialized` (registration is the app's), client extension
+outputs and `appid` (none requested).
 
 ```go
 type Assertion struct{ AuthenticatorData, ClientDataJSON, Signature []byte }
 type Options struct {
-	Challenge         []byte
-	RPID              string
-	Origins           []string // exact strings
-	RequireUV         bool
+	Challenge []byte
+	RPID      string
+	Origins   []string // exact strings
+	RequireUV bool
 }
-type Result struct{ Flags Flags; SignCount uint32 }
+type Flags struct{ UP, UV, BE, BS, ED bool }
+type Result struct {
+	Flags     Flags
+	SignCount uint32
+}
 
 func VerifyAssertion(a Assertion, pub *ecdsa.PublicKey, o Options) (Result, error)
 ```
 
-- **Client data** (§5.8.1, §7.2): UTF-8, a leading BOM stripped, read by the strict reader (unknown
-  members allowed, as §5.8.1 requires tolerance of new members; duplicates refused). `type` is
-  `webauthn.get`; `challenge` equals base64url of `Options.Challenge` (compared on the decoded
-  bytes, constant time); `origin` is exactly one of `Options.Origins` (§13.4.9: exact string match);
-  `crossOrigin` absent or `false`, and `topOrigin` absent: approvals are not given inside a
-  cross-origin iframe (**Open for the founder**, item 3, default refuse). At most 4 KiB.
-- **Authenticator data** (§6.1): at least 37 bytes. `rpIdHash` equals SHA-256 of `RPID`. UP set. UV
-  set when `RequireUV` (approvals always require it). AT clear (§6.1: "For assertion signatures, the
-  AT flag MUST NOT be set"). BS set without BE refused (§7.2). Bytes after the 37 only when ED is
-  set (the extension map is signed but not parsed: no CBOR; §7.2 lets a relying party ignore
-  extension outputs); 37 bytes exactly when ED is clear. At most 1 KiB.
-- **Signature** (§6.5.5, §7.2): ASN.1 DER `Ecdsa-Sig-Value` over `authenticatorData ||
-  SHA-256(clientDataJSON)`, checked with `ecdsa.VerifyASN1` on P-256. At most 72 bytes.
-- **Counter** (§6.1.1): returned, compared by the caller of `VerifyAssertion` (in `approvals`: step 8).
-- RP ID: a lowercase DNS name (no scheme, port or path), configured per deployment: `mejia.example`
-  for a self-hosted client, `g3deon.app` for ours. Never a constant in the code.
+In this order (each refusal `ErrAssertion` with `check`, except the last):
 
-**Counter rule** (§6.1.1, §7.2): if the new count and the stored one are both 0, accept (the
-authenticator does not count, e.g. a synced passkey). Otherwise the new count must be greater than
-the stored one, else `ErrCounter`. A key with no stored count accepts any count. The spec leaves the
-decision to the relying party; refusing is the default. **Open for the founder** (item 4).
+1. **Client data** (§5.8.1, §7.2): UTF-8; a leading BOM stripped; the strict reader with unknown
+   members allowed (§5.8.1: tolerant of new members), duplicates refused (`check=clientData` for any
+   reading failure). `type`, `challenge`, `origin` must be strings and `crossOrigin`, when present, a
+   boolean (`clientData`). `type` is `webauthn.get` (`type`). `challenge` equals, as a string,
+   base64url without padding of `Options.Challenge`, exactly as §7.2 says (`challenge`). `origin` is
+   exactly one of `Options.Origins` (§13.4.9) (`origin`). `topOrigin` absent (`topOrigin`), then
+   `crossOrigin` absent or `false` (`crossOrigin`): approvals are not given inside a cross-origin
+   iframe (**Open for the founder**, item 4). `topOrigin` is checked first so §16.5's vector, which
+   carries both, reports `topOrigin`.
+2. **Authenticator data** (§6.1): at least 37 bytes (`authenticatorData`). `rpIdHash` equals
+   SHA-256 of `RPID` (`rpIdHash`). UP set (`userPresent`). UV set when `RequireUV`
+   (`userVerified`). AT clear (§6.1: "For assertion signatures, the AT flag MUST NOT be set")
+   (`attestedData`). BS set without BE refused (§7.2) (`backupState`). Bytes after the first 37 only
+   when ED is set, and at least one then; exactly 37 bytes when ED is clear (`extensions`). The
+   extension map is signed but not parsed (no CBOR; §7.2 lets a relying party ignore extension
+   outputs).
+3. **Signature** (§6.5.5, §7.2): ASN.1 DER `Ecdsa-Sig-Value` over `authenticatorData ||
+   SHA-256(clientDataJSON)`, `ecdsa.VerifyASN1` with a P-256 key (any other curve is a call bug:
+   `ErrInvalidCall`). Failure is `ErrSignature`.
+4. Return the flags and `signCount` (big-endian `uint32`, bytes 33–36).
 
-**BE/BS.** Device-bound keys are not required (founder), so synced passkeys (BE set) are accepted;
-the flags are returned for the caller's policy.
+**RP ID** is a lowercase DNS name (no scheme, port or path), configured per deployment
+(`mejia.example` for a self-hosted client, `g3deon.app` for ours), never a constant.
 
-## Second factor (extension point)
-
-The founder wants a second factor, without deciding where or which. The receipt's `factors` is a list
-of `{"type":"<name>","proof":"<b64url>"}`, bound to the statement's challenge by whatever the factor
-defines. The verifier gets:
-
-```go
-type Factor interface {
-	Type() string
-	Verify(challenge []byte, proof []byte, now time.Time) error
-}
-Config.Factors []Factor     // the verifiers available
-Config.RequireFactors []string // types that must be present and pass
-```
-
-Default: none required. A factor present but unknown is refused; a required one absent is refused.
-No factor is implemented in v1. **Open for the founder** (item 5).
+**BE/BS.** Device-bound keys are not required (founder), so synced passkeys (BE set) are accepted.
 
 ## The manifest
 
-The trusted keys of one deployment, as a signed, versioned document:
-
 ```json
-{"body":"<b64url of the canonical body>",
+{"body":"<b64url of the canonical body bytes>",
  "signatures":[{"keyId":"k_a1","webauthn":{...}},{"keyId":"k_b2","webauthn":{...}}]}
 ```
 
-Body (canonical JSON, the exact bytes are what is signed and they must already be canonical):
+Body (the exact bytes are signed and must already be canonical):
 
 ```json
 {"deployment":"mejia-prod","keys":[
    {"alg":"ES256","id":"k_a1","publicKey":"<b64url, 65-byte uncompressed P-256 point>","status":"active","uses":["admin"]},
    {"alg":"ES256","id":"k_9f2c","publicKey":"...","status":"active","uses":["approve"]},
    {"alg":"ES256","id":"k_old","publicKey":"...","status":"revoked","uses":["approve"]}],
- "previous":"<b64url SHA-256 of the previous body, absent in version 1>",
- "type":"g3deon.approvals.manifest","version":2}
+ "previous":"<b64url digest of the previous body; absent in version 1>",
+ "threshold":2,"type":"g3deon.approvals.manifest","version":2}
 ```
 
-No person's name, no role: a key has an ID, a key, a status and uses. Uses are `approve` (may sign
-approvals) and `admin` (may sign manifests); a key may have both. (The founder said "no roles"; uses
-say what a key may sign, not who a person is. **Open for the founder**, item 6.)
+No person's name, no role: a key has an ID, a key, a status and uses. `approve` may sign approvals;
+`admin` may sign manifests; a key may hold both (**Open for the founder**, item 5: uses are what a key
+may sign, not who a person is).
 
-Each signature is a WebAuthn assertion whose challenge is
-`SHA-256("g3deon.approvals.v1.manifest\x00" || body)`, verified like an approval's (UV required, same
-RP ID and origins), without the counter.
+A body's digest is `SHA-256("g3deon.approvals.v1.manifest-body\x00" || body)`. Each signature is a
+WebAuthn assertion whose challenge is `SHA-256("g3deon.approvals.v1.manifest\x00" || body)`, verified
+as an approval's (UV required, same RP ID and origins), without a counter.
 
 ```go
-// OpenGenesis trusts version 1, whose body digest the deployment pins in its configuration.
+// OpenGenesis trusts version 1, whose body digest the deployment pins (Config.GenesisDigest, set out
+// of band at installation, never by Atta).
 func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error)
-// Next accepts the manifest that follows cur.
+// Next accepts the manifest that follows m. Host keeps every manifest it accepted and, at start,
+// replays them from the genesis with OpenGenesis and Next; it never reopens a stored manifest alone.
 func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error)
 func (m *Manifest) Version() uint64
 func (m *Manifest) Digest() [32]byte
 ```
 
-Rules (all `ErrManifest` with a `reason`):
+Rules (`ErrManifest`, pairs `reason` and `version` once read; reasons are a closed list the plan
+fixes):
 
-- **Body:** at most 256 KiB; canonical (the bytes equal `jcs.Canonicalize` of themselves); `type`
-  fixed; `deployment` = `Config.Deployment`; `version` an integer from 1 to 2^53-1; at most 1024
-  keys; each `id` 1 to 128 bytes as the text rule; `alg` `ES256` (other values refused, so a later
-  algorithm is a new value); `publicKey` a valid point on P-256 (`ecdsa.ParseUncompressedPublicKey`);
-  `status` `active` or `revoked`; `uses` a non-empty subset of {`approve`, `admin`} without repeats;
-  no two keys with the same ID or the same public key; at least 2 active `admin` keys
-  (`Config.MinAdmins`, never below 2).
-- **Genesis:** version 1, no `previous`, its body's SHA-256 equals `Config.GenesisDigest`, and it is
-  signed by at least `Config.AdminSignatures` (default 2, never below 2) distinct active admin keys
-  of its own.
-- **Next:** version greater than the current one (anti-rollback; equal is refused too); `previous`
-  equals the current body's digest; signed by at least `AdminSignatures` distinct keys that are
-  active `admin` keys **in the current manifest** (keys added by this version cannot sign it); every
-  key of the current manifest is still listed (removal is refused; a key leaves by becoming
-  `revoked`); a listed key keeps its public key, `alg` and ID forever; `revoked` is terminal.
-- **Signatures:** each one's `keyId` names a distinct key; at most 16 signatures; an invalid signature
-  refuses the whole manifest (never skipped).
-- Versions need not be consecutive (2 → 5 is accepted), but `previous` binds each manifest to exactly
-  one predecessor, so a Host that missed a manifest cannot skip it: it must apply every manifest in
-  order.
+- **Envelope:** at most 512 KiB; strict reader; `body` and `signatures` only; 1 to 16 signatures;
+  no two with the same `keyId`.
+- **Body:** canonical (equal to its own `jcs.Canonicalize`); `type` fixed; `deployment` =
+  `Config.Deployment`; `version` from 1 to 2^53-1; `threshold` from 2 to the number of active admin
+  keys; 1 to 1024 keys; `id` as the text rule; `alg` `ES256` (a later algorithm is a new value);
+  `publicKey` a valid P-256 point (`ecdsa.ParseUncompressedPublicKey`); `status` `active` or
+  `revoked`; `uses` a non-empty subset of {`approve`, `admin`}, no repeats; no two keys with the same
+  ID or the same public key.
+- **Signers:** every signature's `keyId` is an active `admin` key of the **signing set** (the genesis
+  itself for version 1, the previous manifest otherwise); a signature from any other key, or an
+  invalid one, refuses the whole manifest (never skipped); at least the signing set's `threshold`
+  distinct keys sign.
+- **Genesis:** version 1, no `previous`, digest equal to `Config.GenesisDigest`.
+- **Next:** version greater than the current one (equal or lower refused: anti-rollback);
+  `previous` equal to the current body's digest; every key of the current manifest still listed
+  (removal refused; a key leaves by becoming `revoked`); a listed key keeps its ID, `alg` and public
+  key; `revoked` is terminal; a public key once listed never reappears under another ID. Versions need
+  not be consecutive, but `previous` binds each manifest to one predecessor, so a Host that missed one
+  cannot skip it.
 
-Host stores the manifests it accepted (or the latest one and the genesis digest) and calls `Next`
-for each new one in order. The highest accepted version is its anti-rollback state.
+Revoked keys stay listed forever, so a manifest grows; 1024 keys is the cap of a deployment's life
+in v1.
 
 ## Config
 
 ```go
 type Config struct {
-	Deployment      string        `env:"APPROVALS_DEPLOYMENT"       yaml:"deployment"`
-	RPID            string        `env:"APPROVALS_RP_ID"            yaml:"rpId"`
-	Origins         []string      `env:"APPROVALS_ORIGINS"          yaml:"origins"`
-	GenesisDigest   string        `env:"APPROVALS_GENESIS_DIGEST"   yaml:"genesisDigest"` // b64url SHA-256
-	MaxTTL          time.Duration `env:"APPROVALS_MAX_TTL"          yaml:"maxTTL"          default:"5m"`
-	ClockSkew       time.Duration `env:"APPROVALS_CLOCK_SKEW"       yaml:"clockSkew"       default:"30s"`
-	AdminSignatures int           `env:"APPROVALS_ADMIN_SIGNATURES" yaml:"adminSignatures" default:"2"`
-	MinAdmins       int           `env:"APPROVALS_MIN_ADMINS"       yaml:"minAdmins"       default:"2"`
-	Numbers         string        `env:"APPROVALS_NUMBERS"          yaml:"numbers"         default:"integers"`
-	Factors         []Factor      `env:"-" yaml:"-"`
-	RequireFactors  []string      `env:"APPROVALS_REQUIRE_FACTORS"  yaml:"requireFactors"`
+	Deployment    string        `env:"APPROVALS_DEPLOYMENT"     yaml:"deployment"`
+	RPID          string        `env:"APPROVALS_RP_ID"          yaml:"rpId"`
+	Origins       []string      `env:"APPROVALS_ORIGINS"        yaml:"origins"`
+	GenesisDigest string        `env:"APPROVALS_GENESIS_DIGEST" yaml:"genesisDigest"` // b64url
+	MaxTTL        time.Duration `env:"APPROVALS_MAX_TTL"        yaml:"maxTTL"    default:"5m"`
+	ClockSkew     time.Duration `env:"APPROVALS_CLOCK_SKEW"     yaml:"clockSkew" default:"30s"`
 }
 ```
 
-`NewVerifier` refuses (`ErrInvalidConfig`, pairs `setting`, `reason`; never the value): an empty
-`Deployment`, `RPID` or `GenesisDigest`; an RP ID that is not a lowercase DNS name; an empty origin
-list or an origin that is not `https://<host>[:port]` (no path, no trailing slash); `MaxTTL` 0 is the
-default, above 15 minutes refused; `ClockSkew` above 2 minutes refused; `AdminSignatures` or
-`MinAdmins` below 2; `AdminSignatures` above `MinAdmins` (a manifest could not be signed); unknown
-`Numbers`; a required factor with no verifier. Plain `http://` origins are refused, `localhost`
-included (**Open for the founder**, item 7: whether development may use `http://localhost`).
+(The tags follow how `config`/`autoenv` read `[]string` and `time.Duration` today; the plan checks
+them against `autoenv`'s doc.)
 
-## Faults (module 918)
+`NewVerifier` refuses (`ErrInvalidConfig`, pairs `setting`, `reason`; never the value): an empty
+`Deployment`, `RPID` or `GenesisDigest`; a deployment ID breaking the text rule; an RP ID that is not
+a lowercase DNS name; a genesis digest that is not 32 bytes of canonical base64url; an empty origin
+list, more than 16 origins, or an origin that is neither `https://<host>[:port]` (no path, no trailing
+slash, lowercase host) nor `android:apk-key-hash:<43 base64url characters>` (§13.4.9 allows
+OS-specific origins; Android's native passkeys use this one; **Open for the founder**, item 6);
+`MaxTTL` above 15 minutes; `ClockSkew` above 2 minutes; negative durations. A zero `MaxTTL` or
+`ClockSkew` takes the default. `http://` origins are refused, `localhost` included (**Open for the
+founder**, item 7).
+
+## Second factor (reserved)
+
+The founder wants a second factor without deciding where or which. v1 reserves it: the receipt's
+member `factors` and the statement's `suite` are where a later version adds it (a new suite, e.g.
+`webauthn-es256+totp`, binds the factor's proof to the same challenge). v1 refuses both a `factors`
+member and any other suite, so a receipt that carries a factor is never half-checked. **Open for the
+founder**, item 8.
+
+## Faults (module 919)
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91801` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`receipt`, `statement`, `webauthn`, `factors`), `reason` |
-| `91802` | `ErrUnsupportedSuite` | `InvalidArgument` | The approval suite is not supported | |
-| `91803` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` (`deployment`, `proposal`, `capability`, `jobVersion`, `args`, `evidence`) |
-| `91804` | `ErrExpired` | `PermissionDenied` | The approval has expired | |
-| `91805` | `ErrNotYetValid` | `PermissionDenied` | The approval is not valid yet | |
-| `91806` | `ErrTTLTooLong` | `PermissionDenied` | The approval's lifetime is too long | `maxTTL` |
-| `91807` | `ErrUnknownKey` | `PermissionDenied` | The approval key is not trusted | `keyId` |
-| `91808` | `ErrKeyRevoked` | `PermissionDenied` | The approval key is revoked | `keyId` |
-| `91809` | `ErrKeyNotAllowed` | `PermissionDenied` | The key may not sign this | `keyId`, `use` |
-| `91810` | `ErrAssertion` | `PermissionDenied` | The passkey assertion is invalid | `check` (`type`, `challenge`, `origin`, `crossOrigin`, `topOrigin`, `rpIdHash`, `userPresent`, `userVerified`, `attestedData`, `backupState`, `extensions`, `clientData`, `authenticatorData`) |
-| `91811` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` |
-| `91812` | `ErrReplay` | `PermissionDenied` | The approval was already used | |
-| `91813` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | `keyId` |
-| `91814` | `ErrFactor` | `PermissionDenied` | A second factor is missing or invalid | `factor`, `reason` |
-| `91815` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason`, `version` (when read) |
-| `91816` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` |
-| `91817` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` |
-| `91818` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not canonical JSON input | `reason` |
+| `91901` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`json`, `receipt`, `statement`, `webauthn`), `reason` |
+| `91902` | `ErrUnsupportedSuite` | `InvalidArgument` | The approval suite is not supported | |
+| `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` |
+| `91904` | `ErrExpired` | `PermissionDenied` | The approval has expired | |
+| `91905` | `ErrNotYetValid` | `PermissionDenied` | The approval is not valid yet | |
+| `91906` | `ErrTTLTooLong` | `PermissionDenied` | The approval's lifetime is too long | `maxTTL` |
+| `91907` | `ErrUnknownKey` | `PermissionDenied` | The approval key is not trusted | `keyId` |
+| `91908` | `ErrKeyRevoked` | `PermissionDenied` | The approval key is revoked | `keyId` |
+| `91909` | `ErrKeyNotAllowed` | `PermissionDenied` | The key may not sign this | `keyId`, `use` |
+| `91910` | `ErrAssertion` | `PermissionDenied` | The passkey assertion is invalid | `check` |
+| `91911` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` (when known) |
+| `91912` | `ErrReplay` | `PermissionDenied` | The approval was already used | (returned by the caller's record, defined here so every program uses one code) |
+| `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
+| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason`, `version` (when read) |
+| `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` |
+| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` |
+| `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` |
 
-`webauthn` returns `ErrAssertion` and `ErrSignature`; `jcs` returns `ErrMalformed` with
-`part`=`json`. No pair holds a signature, a key, a challenge, a nonce, arguments, evidence or a
-setting's value. A key ID is named (it is an identifier the manifest publishes).
+`jcs` returns `ErrMalformed` with `part=json`, except `Decode` and `ArgsHash`, whose input is the
+caller's arguments: `ErrInvalidArgs`. `webauthn` returns `ErrAssertion`, `ErrSignature` and
+`ErrInvalidCall`. No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence
+or a setting's value. A key ID is named (the manifest publishes it). The root package imports `jcs`
+and `webauthn`, so the codes are defined once in `approvals/internal/codes` and exposed as variables
+of the same value by `approvals` (all of them), `jcs` (`ErrMalformed`, `ErrInvalidArgs`) and
+`webauthn` (`ErrAssertion`, `ErrSignature`, `ErrInvalidCall`); `fault.Is` matches either name.
 
 ## Tests
 
 Under `tests/units/approvals` (packages `jcs`, `webauthn`, `approvals`), standard `testing`, `-race`.
-Keys are generated in the tests (`ecdsa.GenerateKey` from a seeded reader is not stable across Go
-versions, so tests generate fresh keys and sign; the fixed vectors below are the only fixed keys).
-A test helper in the units module (not the package: the package never signs) builds authenticator
-data, client data and the signature, like an authenticator would.
+Fixed private keys come from `ecdsa.ParseRawPrivateKey` on constant test scalars (marked as test
+keys, never used anywhere else), so vectors and fuzz seeds are stable. A helper in the units module
+(never in the package: the package never signs) builds authenticator data, client data and the
+signature as an authenticator would.
 
 **Known vectors:**
-- RFC 8785: §3.2.2's example, §3.2.3's sorting example, and every line of Appendix B (number
-  serialization), copied from the RFC text into the test with its section.
+- RFC 8785: §3.2.2's and §3.2.3's examples where they hold only integers and strings (their
+  non-integer numbers become refusal tests), the string-escaping rules of §3.2.2.2, the UTF-16 sort
+  of §3.2.3 (including a name outside the BMP ordered against one in U+E000–U+FFFF), and Appendix B's
+  lines as refusals except the integers within range.
 - WebAuthn L3 §16.2 (ES256, no attestation): the authentication's `authenticatorData`,
-  `clientDataJSON` and `signature` verify with the public key from the registration's
-  `attestationObject` (x, y copied as hex), challenge and RP ID `example.org`, origin
-  `https://example.org`, `RequireUV=false` (its flags are `0x19`: UP, BE, BS, no UV); with
-  `RequireUV=true` it fails with `check=userVerified`. §16.4 (`crossOrigin: true`) fails with
-  `check=crossOrigin`, §16.5 (`topOrigin`) with `check=topOrigin`.
-- One approval vector generated once and committed (statement, challenge hex), so a change to the
-  statement encoding or the domain tag breaks a test.
+  `clientDataJSON` and `signature` verify with the public key in the registration's
+  `attestationObject` (x and y copied as hex), challenge as given, RP ID `example.org`, origin
+  `https://example.org`, `RequireUV=false` (flags `0x19`: UP, BE, BS; no UV). With `RequireUV=true`
+  it fails with `check=userVerified`. §16.4 (`crossOrigin: true`) fails with `check=crossOrigin`,
+  §16.5 with `check=topOrigin`.
+- `testdata/vectors.json`, generated once and committed: arguments → canonical bytes → `ArgsHash`;
+  a statement → `Bytes` → `Challenge`; a manifest body → digest. A change to any encoding or domain tag
+  breaks it; the app's TypeScript port is tested against the same file.
 
-**Negative cases** (each its own test, each asserting the fault code and pair): replay (nonce used);
-receipt for another proposal; arguments changed (one byte, one key reordered must still pass, a
-number `1.0` vs `1` under the default policy refused); evidence changed; job version changed;
-deployment changed; expired; not yet valid; TTL above the maximum; origin not listed; RP ID
-different; UP off; UV off; AT set; BS without BE; trailing bytes without ED; counter equal and lower
-(both-zero accepted); manifest version equal and lower; manifest `previous` wrong; manifest signed by
-one admin; by a key added in that same version; by a revoked admin; by an `approve`-only key; key
-revoked; revoked key reactivated; key's public key changed; key removed; duplicate key ID; duplicate
-public key; fewer than 2 active admins; non-canonical body; genesis digest wrong; unknown suite; and
-**Host's credential alone**: (a) a well-formed WebAuthn envelope signed by a key not in the manifest
-(`ErrUnknownKey`), (b) by a key listed with use `admin` only (`ErrKeyNotAllowed`), (c) a plain ECDSA
-signature over the challenge with no authenticator data (`ErrMalformed`), (d) a forged envelope with
-UV set by Host's key listed under an approver's ID (`ErrSignature`).
+**Negative cases**, each its own test asserting the code and pair: receipt for another proposal, Host,
+capability, job version, deployment; arguments changed (one byte; a reordered member must still pass;
+`1.0` for `1` refused; a case-colliding member refused); evidence changed; Atta's nonce differs;
+expired; not yet valid; TTL above the maximum; `expiresAt <= issuedAt`; origin not listed; RP ID
+different; UP off; UV off; AT set; BS without BE; trailing bytes without ED; ED without bytes; counter
+equal and lower (`CheckCounter`; both zero accepted); replay (two `Verify` of one receipt return the
+same `Nonce`, and a mutated, still-valid `(r, n−s)` signature returns the same `Nonce` too); manifest
+version equal and lower; `previous` wrong; one admin signature under a threshold of 2; a signature by
+a key added in that same version, by a revoked admin, by an `approve`-only key; key revoked; revoked
+key reactivated; key's public key changed; key removed; duplicate key ID; duplicate public key; a
+public key reused under a new ID; threshold above the active admins; non-canonical body; genesis
+digest wrong; unknown suite; a `factors` member; and **Host's credential alone**: (a) a well-formed
+WebAuthn envelope signed by a key not in the manifest (`ErrUnknownKey`); (b) by a key listed with
+`admin` only (`ErrKeyNotAllowed`); (c) a bare ECDSA signature over the challenge with no
+authenticator data (`ErrMalformed`); (d) a forged envelope with UV set, signed by Host's key, under an
+approver's key ID (`ErrSignature`).
 
-**Fuzzing:** `FuzzReader` (strict reader: never panics; accepted documents round-trip through
-`Canonicalize` to a fixed point), `FuzzCanonicalize`, `FuzzParseReceipt`, `FuzzClientData`,
-`FuzzAuthenticatorData`, `FuzzManifest`, `FuzzVerify` (random bytes as the receipt never approve).
-Seeds in `testdata/fuzz` so `just check` runs them; each target is also run with `-fuzz` for at least
-2 minutes before the review, and the durations recorded in the handoff.
+**Fuzzing:** `FuzzParse` (never panics; an accepted document's canonical form is a fixed point and
+parses again), `FuzzCanonicalize`, `FuzzParseReceipt`, `FuzzClientData`, `FuzzAuthenticatorData`,
+`FuzzManifest`, and `FuzzVerify`, seeded with a valid receipt: a mutated receipt that still verifies
+must have the same statement, key ID and WebAuthn bytes as one of the seeds (canonical inputs have one
+encoding). Seeds in `testdata/fuzz` so `just check` runs them; each target also runs with `-fuzz` for
+at least 2 minutes before the final review, and the durations go in the handoff.
 
-**Blind tests:** after the build, per `CLAUDE.md`: an Opus agent with only `go doc -all`,
-`docs/ERRORS.md` and `docs/CONVENTIONS.md` writes `blind_test.go`.
+**Blind tests:** after the build, per `CLAUDE.md`.
 
 ## Benchmarks
 
-`tests/bench/approvals`: `Verify` of a valid receipt (expected: dominated by one P-256 verification,
-tens of µs), `Canonicalize` of 1 KiB of arguments, `Manifest.Next` with 2 signatures and 50 keys.
+`tests/bench/approvals`: `Verify` of a valid receipt (one P-256 verification dominates: tens of µs),
+`Canonicalize` of 4 KiB of arguments, `Next` with 2 signatures over 50 keys.
 
 ## Security review (for Enmanuel, before the pilot)
 
-1. The statement binds every field of the action; nothing the executor uses is outside it.
+1. The statement binds every field the executor uses, including the Host; nothing the executor runs is
+   outside it.
 2. `ArgsHash` and `EvidenceHash` are computed by the verifier from what will be executed, never read
-   from the receipt.
-3. Domain separation: approval and manifest challenges cannot collide (prefix and `type`).
-4. The strict reader: duplicates, case, UTF-8, surrogates, depth, size, numbers. Compare with
-   RFC 8785 and RFC 7493.
-5. `Canonicalize` against RFC 8785's appendices; issuer and verifier share the code.
-6. WebAuthn §7.2 steps: each one implemented or justified as the app's (list in `webauthn/doc.go`).
+   from the receipt; the executor decodes the arguments with `jcs.Decode` from the bytes `Verify`
+   accepted.
+3. Domain separation: four distinct tags (args, evidence, approval, manifest) plus `type`.
+4. The strict reader: duplicates, case collisions, UTF-8, surrogates, control characters, depth, size,
+   integers only. Compare with RFC 8259, RFC 7493 and RFC 8785.
+5. The canonical form against RFC 8785; issuer and verifier share the code; the app's port shares the
+   vectors.
+6. WebAuthn §7.2: each step implemented or listed as the app's in `webauthn/doc.go`.
 7. Origins exact, RP ID per deployment, both from configuration.
-8. UV required always; UP required; AT clear; ED handling.
-9. `ecdsa.VerifyASN1` on P-256 only; the point is checked on the curve when the manifest is read.
-10. Replay: the nonce set and counters are the caller's; Atta and Host record before acting.
-11. The manifest: genesis pinned by digest; chain by `previous`; signers from the previous version;
-    ≥2 distinct admin keys; removal, reactivation and key change refused.
-12. Login-challenge confusion (risk 1) and stale manifests (risk 2): accepted or mitigated.
-13. Faults and logs carry no secret, key, challenge, signature, argument or evidence.
+8. UV and UP required; AT clear; ED handling; BS without BE.
+9. `ecdsa.VerifyASN1` on P-256; the point checked on the curve when the manifest is read.
+10. Replay: each caller's atomic record of the nonce (until `NonceRetention`) and counter, before
+    acting; never keyed on signature bytes.
+11. The manifest: genesis pinned out of band; chain by `previous`; signers from the signing set;
+    threshold in the signed body, ≥ 2; removal, reactivation, key change and key reuse refused; Host
+    replays its chain at start.
+12. Residual risks 1 (login confusion), 2 (what the person sees), 3 (`issuedAt`), 9 (forks), 10
+    (genesis): accepted or mitigated.
+13. Faults and logs carry no secret, key, challenge, nonce, signature, argument or evidence.
 14. Fuzzing durations and findings.
-15. Time: the verifier's clock, its own maximum TTL, the skew bound.
+15. Time: the verifier's own clock, maximum TTL and skew bound.
 
 ## Open for the founder
 
 1. Login-challenge confusion: accepted risk (default), or a separate RP ID / credentials for approvals.
-2. Numbers in arguments: integers within ±(2^53-1) only (default), or anything RFC 8785 accepts.
-3. Approvals inside a cross-origin iframe (`crossOrigin`, `topOrigin`): refused (default).
-4. Signature counter that does not increase: refused (default), or reported only.
-5. The second factor: where and which; v1 has the extension point and requires none.
-6. "No roles": keys carry uses (`approve`, `admin`), not roles; whether admins may also approve.
+2. What the person sees: the app must recompute the challenge from what it displays; a TypeScript
+   port of the canonical form and the statement is needed before the pilot (not in this package).
+3. Numbers in arguments: canonical integers within ±(2^53-1) only (default); no floats.
+4. Approvals inside a cross-origin iframe: refused (default).
+5. "No roles": keys carry uses (`approve`, `admin`); whether one key may hold both (default: allowed).
+6. Android native origins (`android:apk-key-hash:`) accepted when configured (default: allowed by
+   syntax, only if listed).
 7. `http://localhost` origins for development: refused (default).
-8. The raw key format: a 65-byte uncompressed point (default), or also SPKI DER.
-9. Manifest signatures: 2 admin signatures by default (`AdminSignatures`), configurable upward.
-10. Maximum TTL: 5 minutes by default, at most 15; clock skew 30 seconds, at most 2 minutes.
-11. Module number 918.
+8. The second factor: where and which; v1 reserves `factors` and the suite, and refuses both.
+9. The raw key format: a 65-byte uncompressed point (default), or also SPKI DER.
+10. Maximum TTL 5 minutes by default, at most 15; clock skew 30 seconds, at most 2 minutes.
+11. One Host per approval (the statement names the Host); a deployment with several Hosts gets one
+    approval per Host.
+12. A signature counter that does not increase is refused (default), or only reported.
+13. Module number 919.
