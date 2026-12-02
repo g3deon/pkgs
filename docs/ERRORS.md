@@ -220,7 +220,48 @@ To be filled.
 
 ### 914 objectstore
 
-To be filled.
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91401` | `ErrInvalidKey` | `InvalidArgument` | Invalid object key | `argument` (`key` or `prefix`), `reason`: the first rule broken, in this order `Empty`, `Too long`, `Invalid UTF-8`, `Control character`, `Backslash`, `Leading slash`, `Trailing slash`, `Empty segment`, `Dot segment`, `Segment too long`; a driver adds `Segment too long for a directory` (`local`) and `Refused by the store` (`s3`); never the key |
+| `91402` | `ErrInvalidContentType` | `InvalidArgument` | Invalid content type | `reason`: `Too long`, `Not printable ASCII`, `Not a media type`; never the value |
+| `91403` | `ErrNotFound` | `NotFound` | Object not found | `key` |
+| `91404` | `ErrKeyConflict` | `FailedPrecondition` | The key is a parent or a child of another key | `key` (`memory` and `local`; `s3` does not check) |
+| `91405` | `ErrBodyRead` | `InvalidArgument` | Cannot read the content to store | `key`; wraps the reader's error |
+| `91406` | `ErrCanceled` | `Canceled` | The object store call was canceled | `op`, `key` or `prefix`; wraps the context's error |
+| `91407` | `ErrTimeout` | `DeadlineExceeded` | The object store call timed out | `op`, `key` or `prefix`; wraps the context's error |
+| `91408` | `ErrUnavailable` | `Unavailable` | The object store is unavailable | `op`, `key` or `prefix`; `errorCode` and `status` when the server answered (`s3`); wraps |
+| `91409` | `ErrAccessDenied` | `Internal` | The object store refused access | `op`, `key` or `prefix`; `errorCode` and `status` when the server answered (`s3`); wraps |
+| `91410` | `ErrStorage` | `Internal` | Object store failure | `op`, `key` or `prefix`; `reason` (`local`: `Not an object file`, `Corrupt object file`, `Closed`) or `errorCode` and `status` when the server answered (`s3`); wraps |
+| `91411` | `ErrInvalidConfig` | `InvalidArgument` | Invalid object store setting | `setting` (the Go field's name: `Root`, `Endpoint`, `Region`, `Bucket`, `AccessKeyID`, `SecretAccessKey`, `PartSizeMiB`, `Concurrency`), `reason`: `Empty`, `Not a URL`, `Not http or https`, `Has credentials`, `Has a path`, `Not a region`, `Not a bucket name`, `Too long`, `Not printable ASCII`, `Sealed text`, `below the minimum`, `above the maximum`, `Part size times concurrency above 256 MiB`; never the value |
+| `91412` | `ErrOpen` | `Internal` | Cannot open the object store | `local`: `root`, `reason` (`Does not exist`, `Not a directory`, `Not writable`, `Temporary directory is not a directory`; absent for any other failure); `s3`: `bucket`, `host`; wraps the cause |
+
+`op` is `Put`, `Get`, `Stat`, `Delete`, `List`, `Read` (a failed `Read` of the reader `Get` returned) or
+`Open` (the failures inside `ErrOpen`, which name neither `key` nor `prefix`). `key` names what a call
+on one object was about and `prefix` what a `List` was about. A valid key appears in pairs because
+debugging needs it, so a key never holds personal data: use IDs. A key or prefix that fails validation
+never appears, nor does a refused content type.
+
+The `s3` pair is named `errorCode`, not `code`, because `fault` reserves `code` (with `message`,
+`metadata` and `cause`) for its own number and would store the pair as `!code`. It is the server's code,
+and absent when the answer had none or was not an S3 error document (the cause is then a fixed text,
+never the body, which a proxy's page may fill with request headers). The answer to a `HEAD` request
+(`Stat`, and `Open`'s check of the bucket) has no body, so it carries `status` and no `errorCode`, its
+cause is a fixed text (a `Stat`'s 404 included, whose fault is `ErrNotFound` with the fixed cause), and
+it is mapped by status alone. `host` of `ErrOpen` is the endpoint's host (and port) only.
+
+`91401`-`91405` can come from a client's input and may reach it as they are. `91406` and `91407` come
+from the caller's own context. `91411` and `91412` stop startup and never reach a client. `91408`,
+`91409` and `91410` are the program's and reach clients as `Unavailable` (10) or `Internal` (12).
+`ErrAccessDenied` is `Internal` on purpose: refused credentials are the program's misconfiguration,
+never a client's 403.
+
+What never appears in a pair, an error's text or a log line: a secret (`SecretAccessKey`), the access
+key ID, object contents, a content type that was refused, a key or prefix that was refused, a
+setting's value.
+
+One call picks its fault in this order: its arguments (the key or prefix, then the content type), then
+the context (`ErrCanceled` or `ErrTimeout`, wrapping the context's own error), then, in a `Put`, the
+body (`ErrBodyRead`, wrapping the reader's error), and only then the store's own faults.
 
 ### 915 autoenv
 

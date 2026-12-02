@@ -1,0 +1,6 @@
+go.g3deon.com/pkgs/fault v0.1.0 h1:VEgBfYIuOofEkLYnuZaxilUVafItiveYsOKxymQfYrA=
+go.g3deon.com/pkgs/fault v0.1.0/go.mod h1:KTB/+9K63JbJWNl80FaZXvMce+5YYP0atntgAVe0YoE=
+go.g3deon.com/pkgs/objectstore v0.1.0 h1:N7OQWmCaM3vWmb6L3eMjqVq8/KjCvANEHSXre5nuIqU=
+go.g3deon.com/pkgs/objectstore v0.1.0/go.mod h1:9ko1Y6Mtbf4cWsGEp7M3SCFvJSC6wgWswE6tdC3clP4=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
