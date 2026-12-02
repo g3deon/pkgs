@@ -182,7 +182,7 @@ func TestCanonicalize_Shapes(t *testing.T) {
 		{"top-level integer", ` 7 `, `7`},
 		{"empty containers", `[[],{},[{}]]`, `[[],{},[{}]]`},
 		{"escaped and raw spellings meet", `{"~u00e9":"` + eAcute + `"}`, "{\"" + eAcute + "\":\"" + eAcute + "\"}"},
-		{"name equal after unescaping keeps one spelling", `{"b":1,"a":2}`, `{"a":2,"b":1}`},
+		{"name equal after unescaping keeps one spelling", `{"b":1,"~u0061":2}`, `{"a":2,"b":1}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -61,7 +61,8 @@ const (
 // challenge, RP ID or origins) is ErrInvalidCall, not a refusal of the person's assertion.
 func VerifyAssertion(a Assertion, pub *ecdsa.PublicKey, o Options) (Result, error) {
 	switch {
-	case pub == nil || pub.Curve != elliptic.P256():
+	// A key with a nil coordinate would panic inside crypto/ecdsa; it is a call bug like a nil key.
+	case pub == nil || pub.Curve != elliptic.P256() || pub.X == nil || pub.Y == nil:
 		return Result{}, fault.New(ErrInvalidCall, "argument", "pub")
 	case len(o.Challenge) == 0:
 		return Result{}, fault.New(ErrInvalidCall, "argument", "Challenge")

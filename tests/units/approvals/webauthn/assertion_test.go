@@ -456,6 +456,8 @@ func TestVerifyAssertion_InvalidCall(t *testing.T) {
 		{"nil key", nil, opts(testChallenge)},
 		{"key on P-384", &p384.PublicKey, opts(testChallenge)},
 		{"key with no curve", &ecdsa.PublicKey{X: big.NewInt(1), Y: big.NewInt(2)}, opts(testChallenge)},
+		{"key with nil coordinates", &ecdsa.PublicKey{Curve: elliptic.P256()}, opts(testChallenge)},
+		{"key with a nil Y", &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1)}, opts(testChallenge)},
 		{"no challenge", &key.PublicKey, webauthn.Options{RPID: rpID, Origins: []string{origin}}},
 		{"no RP ID", &key.PublicKey, webauthn.Options{Challenge: testChallenge, Origins: []string{origin}}},
 		{"no origins", &key.PublicKey, webauthn.Options{Challenge: testChallenge, RPID: rpID}},

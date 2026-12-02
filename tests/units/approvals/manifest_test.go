@@ -706,3 +706,26 @@ func mustGetBody(env []byte) string {
 	i := strings.Index(s, `"body":"`) + len(`"body":"`)
 	return s[i : i+40]
 }
+
+// Version lower: from a version 3 head, a version 2 naming the head's digest is refused, though its
+// version is greater than the genesis's and it names a real digest.
+func TestNext_VersionLower(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	g := genesisKeys()
+	m2, err := w.m.Next(w.v, fixture.Envelope(nextBody(w.m, 2, 2, g...), sign12...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m3, err := m2.Next(w.v, fixture.Envelope(nextBody(m2, 3, 2, g...), sign12...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{3, 2, 1} {
+		_, err = m3.Next(w.v, fixture.Envelope(nextBody(m3, version, 2, g...), sign12...))
+		wantManifest(t, err, "Version not greater", uint64(version))
+	}
+	if _, err = m3.Next(w.v, fixture.Envelope(nextBody(m3, 4, 2, g...), sign12...)); err != nil {
+		t.Errorf("version 4 error = %v, want accepted", err)
+	}
+}
