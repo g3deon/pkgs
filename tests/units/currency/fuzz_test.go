@@ -1,9 +1,12 @@
 package currency_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"math"
 	"math/big"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -294,6 +297,146 @@ func FuzzAmountUnmarshalJSON(f *testing.F) {
 		var back currency.Amount
 		if err := back.UnmarshalJSON(wire); err != nil || back != got {
 			t.Fatalf("UnmarshalJSON(%s) = %v, %v, want %v", wire, back, err, got)
+		}
+	})
+}
+
+// referenceUnmarshalJSON is Amount.UnmarshalJSON as it was before its fast path: a null check, a
+// validity check, an inner decoder that refuses unknown members, and the two presence checks. The
+// method must answer exactly as this does, whatever path it takes. It is written with the public API
+// only, and its two faults are the ones the method returns.
+func referenceUnmarshalJSON(b []byte, a *currency.Amount) error {
+	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		return nil
+	}
+	if !json.Valid(b) {
+		return json.Unmarshal(b, new(any))
+	}
+	// Named as the method's own type, because encoding/json's type errors print the struct's name.
+	type amountJSON struct {
+		AmountMinor *int64             `json:"amountMinor"`
+		Currency    *currency.Currency `json:"currency"`
+	}
+	var in amountJSON
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return err
+	}
+	switch {
+	case in.AmountMinor == nil:
+		return fault.New(currency.ErrInvalidAmount, "reason", "Missing amountMinor")
+	case in.Currency == nil:
+		return fault.New(currency.ErrInvalidAmount, "reason", "Missing currency")
+	}
+	got, err := currency.NewAmount(*in.AmountMinor, *in.Currency)
+	if err != nil {
+		return err
+	}
+	*a = got
+	return nil
+}
+
+// sameError reports whether two errors are the same answer: both nil, or the same text, the same fault
+// code and the same kind of encoding/json error with the same field.
+func sameError(a, b error) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	// The reference lives in package currency_test, and a type error prints the type's package.
+	text := func(err error) string { return strings.ReplaceAll(err.Error(), "currency_test.", "currency.") }
+	if text(a) != text(b) || fault.CodeOf(a) != fault.CodeOf(b) {
+		return false
+	}
+	var ta, tb *json.UnmarshalTypeError
+	if errors.As(a, &ta) != errors.As(b, &tb) {
+		return false
+	}
+	return ta == nil || (ta.Field == tb.Field && ta.Value == tb.Value && ta.Offset == tb.Offset)
+}
+
+// jsonBodySeeds are the canonical bodies and every way of leaving the canonical shape that the fast
+// path must hand to the slow one.
+var jsonBodySeeds = []string{
+	``, `null`, ` null `, `{}`, `{"amountMinor":150025,"currency":"DOP"}`, `{"currency":"DOP","amountMinor":150025}`,
+	" \t\r\n{ \"amountMinor\" \t:\r\n150025 , \"currency\"\n: \"DOP\" }\n ", `{"amountMinor":5,"currency":"dop"}`,
+	`{"amountMinor":9223372036854775807,"currency":"USD"}`, `{"amountMinor":-9223372036854775808,"currency":"USD"}`,
+	`{"amountMinor":9223372036854775808,"currency":"USD"}`, `{"amountMinor":-9223372036854775809,"currency":"USD"}`,
+	`{"amountMinor":9007199254740993,"currency":"DOP"}`, `{"amountMinor":-9007199254740993,"currency":"DOP"}`,
+	`{"amountMinor":-0,"currency":"DOP"}`, `{"amountMinor":0,"currency":"DOP"}`, `{"amountMinor":007,"currency":"DOP"}`,
+	`{"amountMinor":-,"currency":"DOP"}`, `{"amountMinor":+5,"currency":"DOP"}`, `{"amountMinor":1.0,"currency":"DOP"}`,
+	`{"amountMinor":1e3,"currency":"DOP"}`, `{"amountMinor":1E3,"currency":"DOP"}`, `{"amountMinor":"5","currency":"DOP"}`,
+	`{"amountMinor":5,"currency":"D\u004fP"}`, `{"amountMinor":5,"currency":"DO\\P"}`, `{"amountMinor":5,"currency":"D\"P"}`,
+	`{"amountMinor":5,"currency":"DOP\n"}`, "{\"amountMinor\":5,\"currency\":\"D\x00P\"}", `{"amountMinor":5,"currency":"XYZ"}`,
+	`{"amountMinor":5,"currency":""}`, `{"amountMinor":5,"currency":214}`, `{"amountMinor":5,"currency":null}`,
+	`{"amountMinor":null,"currency":"DOP"}`, `{"amountMinor":5}`, `{"currency":"DOP"}`,
+	`{"amountMinor":1,"amountMinor":2}`, `{"currency":"DOP","currency":"USD"}`,
+	`{"amountMinor":1,"amountMinor":2,"currency":"DOP"}`, `{"amountMinor":1,"currency":"DOP","currency":"USD"}`,
+	`{"AMOUNTMINOR":5,"CURRENCY":"DOP"}`, `{"amountminor":5,"currency":"DOP"}`, `{"amount\u004dinor":5,"currency":"DOP"}`,
+	`{"amountMinor":5,"currency":"DOP","x":1}`, `{"amountMinor":5,"x":1}`, `{"x":1,"amountMinor":5,"currency":"DOP"}`,
+	`{"amountMinor":5,"currency":"DOP"} x`, `{"amountMinor":5,"currency":"DOP"}{}`, `{"amountMinor":5,"currency":"DOP"`,
+	`{"amountMinor":5,"currency":"DOP",}`, `{"amountMinor":5 "currency":"DOP"}`, `{"amountMinor":5,,"currency":"DOP"}`,
+	`{amountMinor:5,"currency":"DOP"}`, `[1]`, `"x"`, `1`, `[]`, `true`, `{"amountMinor":5,"currency":"DOP"}}`,
+	"\v{\"amountMinor\":5,\"currency\":\"DOP\"}", "{\"amountMinor\":5,\"currency\":\"DOP\"}\x00",
+	"{\"amountMinor\":5,\"currency\":\"D\xc3\x96P\"}", `{"amountMinor":5,"currency":"DOP"}  `,
+}
+
+// FuzzAmountUnmarshalJSONFastPath compares the method with referenceUnmarshalJSON for every input: the
+// same Amount, the same error text, the same fault code and the same encoding/json error. The fast path
+// that reads the canonical body by hand must never answer differently from the slow one, whichever it
+// takes, and a failure must leave the Amount as it was.
+func FuzzAmountUnmarshalJSONFastPath(f *testing.F) {
+	for _, seed := range jsonBodySeeds {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, give []byte) {
+		preset := amount(t, 7, currency.USD)
+		got, want := preset, preset
+		gotErr, wantErr := got.UnmarshalJSON(give), referenceUnmarshalJSON(give, &want)
+		if got != want || !sameError(gotErr, wantErr) {
+			t.Fatalf("UnmarshalJSON(%.60q) = %v, %v; the slow path gives %v, %v", give, got, gotErr, want, wantErr)
+		}
+	})
+}
+
+// FuzzAmountUnmarshalJSONCanonical builds a canonical body from its parts, in either order and with
+// JSON whitespace between the tokens: it must read as exactly the Amount that NewAmount builds, and as
+// the reference does.
+func FuzzAmountUnmarshalJSONCanonical(f *testing.F) {
+	for _, seed := range []struct {
+		m     int64
+		i     uint16
+		order bool
+		ws    uint8
+	}{
+		{150025, 0, false, 0}, {0, 3, true, 1}, {math.MaxInt64, 7, false, 2}, {math.MinInt64, 9, true, 3},
+		{9007199254740993, 4, false, 4}, {-9007199254740993, 5, true, 5}, {-1, 6, false, 255},
+	} {
+		f.Add(seed.m, seed.i, seed.order, seed.ws)
+	}
+	all := everyCurrency()
+	spaces := [4]string{"", " ", "\t\n", "\r \t"}
+	f.Fuzz(func(t *testing.T, m int64, i uint16, order bool, ws uint8) {
+		c := all[int(i)%len(all)]
+		sp := func(k uint) string { return spaces[(ws>>(2*(k%4)))&3] }
+		minor := sp(0) + `"amountMinor"` + sp(1) + ":" + sp(2) + strconv.FormatInt(m, 10) + sp(3)
+		cur := sp(1) + `"currency"` + sp(2) + ":" + sp(3) + `"` + c.Code() + `"` + sp(0)
+		if ws&1 == 1 { // the lowercase spelling, which Parse reads as the same currency
+			cur = strings.ToLower(cur)
+		}
+		first, second := minor, cur
+		if order {
+			first, second = cur, minor
+		}
+		body := sp(2) + "{" + first + "," + second + "}" + sp(1)
+		want := amount(t, m, c)
+		var got currency.Amount
+		if err := got.UnmarshalJSON([]byte(body)); err != nil || got != want {
+			t.Fatalf("UnmarshalJSON(%q) = %v, %v, want %v", body, got, err, want)
+		}
+		ref := currency.Amount{}
+		if err := referenceUnmarshalJSON([]byte(body), &ref); err != nil || ref != want {
+			t.Fatalf("the reference read %q as %v, %v, want %v", body, ref, err, want)
 		}
 	})
 }

@@ -66,8 +66,9 @@ var (
 	sinkInt64  int64
 )
 
-// Split is not here: it allocates its slice, which the design exempts, as do String, MarshalJSON,
-// UnmarshalJSON and every failure that builds a fault. The same rule as above applies: no t.Parallel.
+// Split is not here: it allocates its slice, which the design exempts, as do String, MarshalJSON and
+// every failure that builds a fault. UnmarshalJSON allocates only off its fast path, the canonical
+// body read by hand, which is what is measured here. The same rule as above applies: no t.Parallel.
 func TestAllocs_Amount(t *testing.T) {
 	a, err := currency.NewAmount(150025, currency.DOP)
 	if err != nil {
@@ -82,6 +83,9 @@ func TestAllocs_Amount(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 0, 32)
+	body := []byte(`{"amountMinor":150025,"currency":"DOP"}`)
+	spaced := []byte(" {\n\t\"currency\" : \"dop\" ,\r\"amountMinor\" : -9223372036854775808 } \n")
+	var target currency.Amount
 	tests := []struct {
 		name string
 		run  func()
@@ -97,6 +101,8 @@ func TestAllocs_Amount(t *testing.T) {
 		{"Compare", func() { sinkInt, sinkErr = a.Compare(b) }},
 		{"ParseAmount", func() { sinkAmount, sinkErr = currency.ParseAmount("1500.25", currency.DOP) }},
 		{"ParseAmount negative", func() { sinkAmount, sinkErr = currency.ParseAmount("-92233720368547758.08", currency.DOP) }},
+		{"UnmarshalJSON canonical body", func() { sinkErr = target.UnmarshalJSON(body) }},
+		{"UnmarshalJSON canonical body, either order, spaced", func() { sinkErr = target.UnmarshalJSON(spaced) }},
 		{"AppendMajor", func() { sinkBytes, sinkBool = a.AppendMajor(buf[:0]) }},
 		{"AppendMajor MinInt64", func() { sinkBytes, sinkBool = lowest.AppendMajor(buf[:0]) }},
 	}

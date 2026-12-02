@@ -187,6 +187,14 @@ type amountJSON struct {
 // null is a no-op, which is encoding/json's convention for a type that is called on it: *a is
 // unchanged, a new struct's field stays the zero Amount, and the domain refuses it as missing.
 func (a *Amount) UnmarshalJSON(b []byte) error {
+	// The canonical body, which is nearly every body, is read by hand: the inner decoder below costs
+	// about 400 ns and 10 allocations, and this about 20 ns and none. Anything else, every refusal
+	// included, falls through to the decoder unchanged, so every error still comes from encoding/json
+	// or from the checks below, with its type, its field path and its text.
+	if got, ok := readCanonicalAmount(b); ok {
+		*a = got
+		return nil
+	}
 	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
 		return nil
 	}
@@ -209,4 +217,135 @@ func (a *Amount) UnmarshalJSON(b []byte) error {
 	}
 	*a = Amount{minor: *in.AmountMinor, cur: *in.Currency}
 	return nil
+}
+
+// readCanonicalAmount reads exactly what MarshalJSON writes, and nothing else: an object whose only
+// members are "amountMinor" and "currency", spelled so and each once, in either order; the first an
+// integer in int64 (an optional "-", then 0 or digits with no leading zero, no fraction and no
+// exponent); the second a string of printable ASCII with no escape that Parse accepts; JSON whitespace
+// between the tokens and after the last. It reports false for everything else, so a refusal is never
+// decided here: the caller hands the whole input to the decoder, which says why.
+func readCanonicalAmount(b []byte) (Amount, bool) {
+	var (
+		minor        int64
+		cur          Currency
+		seenM, seenC bool
+		isMinor, ok  bool
+		i            = skipSpace(b, 0)
+	)
+	if i >= len(b) || b[i] != '{' {
+		return Amount{}, false
+	}
+	i++
+	for n := 0; n < 2; n++ {
+		if i = skipSpace(b, i); i >= len(b) || b[i] != '"' {
+			return Amount{}, false
+		}
+		i++
+		switch {
+		case hasPrefixAt(b, i, `amountMinor"`) && !seenM:
+			isMinor, i, seenM = true, i+len(`amountMinor"`), true
+		case hasPrefixAt(b, i, `currency"`) && !seenC:
+			isMinor, i, seenC = false, i+len(`currency"`), true
+		default:
+			return Amount{}, false
+		}
+		if i = skipSpace(b, i); i >= len(b) || b[i] != ':' {
+			return Amount{}, false
+		}
+		i = skipSpace(b, i+1)
+		if isMinor {
+			minor, i, ok = readInt64(b, i)
+		} else {
+			cur, i, ok = readCurrency(b, i)
+		}
+		if !ok {
+			return Amount{}, false
+		}
+		i = skipSpace(b, i)
+		want := byte(',')
+		if n == 1 {
+			want = '}'
+		}
+		if i >= len(b) || b[i] != want {
+			return Amount{}, false
+		}
+		i++
+	}
+	if skipSpace(b, i) != len(b) {
+		return Amount{}, false
+	}
+	return Amount{minor: minor, cur: cur}, true
+}
+
+// skipSpace is the index of the first byte at or after i that is not JSON whitespace.
+func skipSpace(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+func hasPrefixAt(b []byte, i int, prefix string) bool {
+	return len(b)-i >= len(prefix) && string(b[i:i+len(prefix)]) == prefix
+}
+
+// readInt64 reads a JSON integer at b[i] that fits an int64, and the index after it. Anything the
+// decoder might read differently, such as a fraction, an exponent, a leading zero or an overflow, is
+// false. The magnitude is a uint64 so that math.MinInt64 reads.
+func readInt64(b []byte, i int) (int64, int, bool) {
+	neg := i < len(b) && b[i] == '-'
+	if neg {
+		i++
+	}
+	start := i
+	limit := uint64(math.MaxInt64)
+	if neg {
+		limit++
+	}
+	var mag uint64
+	for ; i < len(b) && isDigit(b[i]); i++ {
+		d := uint64(b[i] - '0')
+		if mag > (limit-d)/10 {
+			return 0, 0, false
+		}
+		mag = mag*10 + d
+	}
+	if i == start || (b[start] == '0' && i-start > 1) {
+		return 0, 0, false
+	}
+	// A '.', 'e' or 'E' after the digits makes it another kind of number; any other byte is for the
+	// caller to judge (whitespace, ',' or '}') or to refuse.
+	if i < len(b) && (b[i] == '.' || b[i] == 'e' || b[i] == 'E') {
+		return 0, 0, false
+	}
+	if neg {
+		return int64(-mag), i, true
+	}
+	return int64(mag), i, true
+}
+
+// readCurrency reads a JSON string at b[i] of printable ASCII with no escape that Parse accepts, and
+// the index after its closing quote. An escape, a control or non-ASCII byte, or a text Parse refuses
+// is false.
+func readCurrency(b []byte, i int) (Currency, int, bool) {
+	if i >= len(b) || b[i] != '"' {
+		return 0, 0, false
+	}
+	start := i + 1
+	end := start
+	for end < len(b) && b[end] != '"' {
+		if c := b[end]; c == '\\' || c < 0x20 || c > 0x7e {
+			return 0, 0, false
+		}
+		end++
+	}
+	if end >= len(b) {
+		return 0, 0, false
+	}
+	cur, err := parse(b[start:end])
+	if err != nil {
+		return 0, 0, false
+	}
+	return cur, end + 1, true
 }
