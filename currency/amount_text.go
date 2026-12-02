@@ -195,7 +195,9 @@ func (a *Amount) UnmarshalJSON(b []byte) error {
 		*a = got
 		return nil
 	}
-	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+	// JSON whitespace only: bytes.TrimSpace would also read \v, \f, U+0085 and U+00A0 as space, and a
+	// direct call with such bytes would be a no-op instead of a syntax error.
+	if i := skipSpace(b, 0); hasPrefixAt(b, i, "null") && skipSpace(b, i+len("null")) == len(b) {
 		return nil
 	}
 	// encoding/json hands over one whole value, but a direct call may not, and a Decoder would stop

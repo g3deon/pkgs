@@ -300,6 +300,29 @@ func TestAmount_JSON_Unmarshal(t *testing.T) {
 		}
 	})
 
+	// A direct call can pass bytes that encoding/json never would. null is only null with JSON
+	// whitespace (space, tab, newline, carriage return) around it: bytes.TrimSpace would also trim \v,
+	// \f, U+0085 and U+00A0, and a malformed body would read as a no-op.
+	t.Run("null is recognised with JSON whitespace only", func(t *testing.T) {
+		t.Parallel()
+		preset := amount(t, 7, currency.USD)
+		for _, give := range []string{"\vnull", "\fnull", "null\v", "null\f", "\u00a0null", "null\u00a0", "\u0085null", "nul", "nullx", "null null"} {
+			got := preset
+			if err := got.UnmarshalJSON([]byte(give)); err == nil {
+				t.Errorf("UnmarshalJSON(%q) error = nil, want a syntax error", give)
+			}
+			if got != preset {
+				t.Errorf("UnmarshalJSON(%q) = %v after a failure, want %v, unchanged", give, got, preset)
+			}
+		}
+		for _, give := range []string{"null", " null", "null ", " \t\n\rnull \t\n\r"} {
+			got := preset
+			if err := got.UnmarshalJSON([]byte(give)); err != nil || got != preset {
+				t.Errorf("UnmarshalJSON(%q) = %v, %v, want %v, nil", give, got, err, preset)
+			}
+		}
+	})
+
 	t.Run("a wrong type is encoding/json's own error with the field path", func(t *testing.T) {
 		t.Parallel()
 		tests := []struct {

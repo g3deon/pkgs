@@ -306,7 +306,8 @@ func FuzzAmountUnmarshalJSON(f *testing.F) {
 // method must answer exactly as this does, whatever path it takes. It is written with the public API
 // only, and its two faults are the ones the method returns.
 func referenceUnmarshalJSON(b []byte, a *currency.Amount) error {
-	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+	// bytes.TrimSpace would also trim \v, \f, U+0085 and U+00A0, which are not JSON whitespace.
+	if bytes.Equal(bytes.Trim(b, " \t\n\r"), []byte("null")) {
 		return nil
 	}
 	if !json.Valid(b) {
@@ -358,7 +359,7 @@ func sameError(a, b error) bool {
 // jsonBodySeeds are the canonical bodies and every way of leaving the canonical shape that the fast
 // path must hand to the slow one.
 var jsonBodySeeds = []string{
-	``, `null`, ` null `, `{}`, `{"amountMinor":150025,"currency":"DOP"}`, `{"currency":"DOP","amountMinor":150025}`,
+	``, `null`, ` null `, "\vnull", "\fnull", "null\v", "\u00a0null", "\u0085null", " \t\n\rnull \t\n\r", "nul", "nullx", `{}`, `{"amountMinor":150025,"currency":"DOP"}`, `{"currency":"DOP","amountMinor":150025}`,
 	" \t\r\n{ \"amountMinor\" \t:\r\n150025 , \"currency\"\n: \"DOP\" }\n ", `{"amountMinor":5,"currency":"dop"}`,
 	`{"amountMinor":9223372036854775807,"currency":"USD"}`, `{"amountMinor":-9223372036854775808,"currency":"USD"}`,
 	`{"amountMinor":9223372036854775808,"currency":"USD"}`, `{"amountMinor":-9223372036854775809,"currency":"USD"}`,
