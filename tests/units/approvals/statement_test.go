@@ -244,23 +244,23 @@ func TestStatement_Boundaries(t *testing.T) {
 
 func TestArgsHash(t *testing.T) {
 	t.Parallel()
-	a, err := approvals.ArgsHash([]byte(`{"b":2,"a":{"y":1,"x":[true,null]}}`))
+	a, err := approvals.ArgsHash([]byte(`{"b":2,"a":{"y":1,"x":[true,false]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	reordered, err := approvals.ArgsHash([]byte(" {\"a\" : {\"x\":[true,null],\"y\":1},\n\"b\":2} "))
+	reordered, err := approvals.ArgsHash([]byte(" {\"a\" : {\"x\":[true,false],\"y\":1},\n\"b\":2} "))
 	if err != nil || reordered != a {
 		t.Errorf("a reordered, re-spaced document hashes differently: %x vs %x (%v)", reordered, a, err)
 	}
-	changed, err := approvals.ArgsHash([]byte(`{"b":3,"a":{"y":1,"x":[true,null]}}`))
+	changed, err := approvals.ArgsHash([]byte(`{"b":3,"a":{"y":1,"x":[true,false]}}`))
 	if err != nil || changed == a {
 		t.Errorf("a changed value hashes the same (%v)", err)
 	}
-	renamed, err := approvals.ArgsHash([]byte(`{"b":2,"a":{"y":1,"z":[true,null]}}`))
+	renamed, err := approvals.ArgsHash([]byte(`{"b":2,"a":{"y":1,"z":[true,false]}}`))
 	if err != nil || renamed == a {
 		t.Errorf("a changed name hashes the same (%v)", err)
 	}
-	want := sha256.Sum256([]byte(`g3deon.approvals.v1.args` + "\x00" + `{"a":{"x":[true,null],"y":1},"b":2}`))
+	want := sha256.Sum256([]byte(`g3deon.approvals.v1.args` + "\x00" + `{"a":{"x":[true,false],"y":1},"b":2}`))
 	if a != want {
 		t.Errorf("ArgsHash = %x, want %x", a, want)
 	}
@@ -283,6 +283,7 @@ func TestArgsHash_Refusals(t *testing.T) {
 		{"not JSON", []byte(`name=Ana`), "Syntax"},
 		{"BOM", []byte("\xef\xbb\xbf{}"), "Byte order mark"},
 		{"over 256 KiB", over, "Too long"},
+		{"null: jcs.Decode refuses it, so the executor could not run it", []byte(`{"a":[1,null]}`), "Null"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

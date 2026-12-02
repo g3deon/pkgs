@@ -46,7 +46,7 @@
 // (ErrInvalidCall, with the reasons "Array target" and "Map key not a string"), and null anywhere in
 // the document (ErrInvalidArgs, reason "Null"), and it fills a fresh value that it copies into the
 // caller's only on success. CanonicalizeArgs is Canonicalize for the caller's own arguments: the same
-// rules, with ErrInvalidArgs. Decode and CanonicalizeArgs return ErrInvalidArgs with the parser's
+// rules, with ErrInvalidArgs, and null refused as Decode refuses it. Decode and CanonicalizeArgs return ErrInvalidArgs with the parser's
 // reason, and Decode "Not decodable" when a document does not fit the target; encoding/json's text is
 // never used, because it quotes the document.
 //

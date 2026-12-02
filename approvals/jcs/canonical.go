@@ -23,11 +23,16 @@ func Canonicalize(doc []byte, maxBytes int) ([]byte, error) {
 }
 
 // CanonicalizeArgs is Canonicalize for the caller's own arguments: the same rules, but a refusal is
-// ErrInvalidArgs, because the arguments are the caller's to fix, not a received document.
+// ErrInvalidArgs, because the arguments are the caller's to fix, not a received document. It also
+// refuses null anywhere (reason "Null"), as Decode does: arguments the executor could not decode must
+// never be approved.
 func CanonicalizeArgs(doc []byte, maxBytes int) ([]byte, error) {
 	v, reason := parse(doc, maxBytes)
 	if reason != "" {
 		return nil, fault.New(ErrInvalidArgs, "reason", reason)
+	}
+	if hasNull(v) {
+		return nil, fault.New(ErrInvalidArgs, "reason", reasonNull)
 	}
 	return v.appendCanonical(make([]byte, 0, len(doc))), nil
 }

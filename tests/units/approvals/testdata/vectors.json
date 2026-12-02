@@ -17,9 +17,9 @@
       "argsHashHex": "8e6eddc5d6e9c8413d0f495c90e3329de6467e1fb05220fb5e846ae86d83a7b8"
     },
     {
-      "args": "[\"z\",{\"y\":null,\"x\":true},-5,0,9007199254740991]",
-      "canonical": "[\"z\",{\"x\":true,\"y\":null},-5,0,9007199254740991]",
-      "argsHashHex": "1512ac881c0ae855aac0d1db9b4c63da8daa23f66ce041de3f9ccf8ffc434549"
+      "args": "[\"z\",{\"y\":false,\"x\":true},-5,0,9007199254740991]",
+      "canonical": "[\"z\",{\"x\":true,\"y\":false},-5,0,9007199254740991]",
+      "argsHashHex": "bb9cf38135fc2c955fff165339b528b00d748b51bc76fae1dc5d8dd82f05a297"
     },
     {
       "args": "{\"text\":\"\\u00e9\\ud83d\\ude00 line\\n tab\\t quote\\u0022 back\\u005c slash\\/ nul\\u0000 del\\u007f\"}",
@@ -73,14 +73,14 @@
       "host": "h",
       "proposal": "p",
       "capability": "c",
-      "argsHash": "FRKsiBwK6FWqwNHbm0xj2o2qI_Zs4EHeP5zPj_xDRUk",
+      "argsHash": "u5zzgTX8LJVf_xZTObUosA10i1G8dvrh3F2N2C8Fopc",
       "evidenceHash": "t44CBfCwH4bRKrqWZxwXDNAs9XTagmFIyahWFjrKnp8",
       "jobVersion": "1",
       "nonce": "_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gA",
       "issuedAt": 0,
       "expiresAt": 9007199254740991,
-      "bytes": "{\"argsHash\":\"FRKsiBwK6FWqwNHbm0xj2o2qI_Zs4EHeP5zPj_xDRUk\",\"capability\":\"c\",\"deployment\":\"d\",\"evidenceHash\":\"t44CBfCwH4bRKrqWZxwXDNAs9XTagmFIyahWFjrKnp8\",\"expiresAt\":9007199254740991,\"host\":\"h\",\"issuedAt\":0,\"jobVersion\":\"1\",\"nonce\":\"_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gA\",\"proposal\":\"p\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
-      "challengeHex": "353d432ddc75e1b4a25ecf37b2cb6907c3b9632436f008447005313387e97b4b"
+      "bytes": "{\"argsHash\":\"u5zzgTX8LJVf_xZTObUosA10i1G8dvrh3F2N2C8Fopc\",\"capability\":\"c\",\"deployment\":\"d\",\"evidenceHash\":\"t44CBfCwH4bRKrqWZxwXDNAs9XTagmFIyahWFjrKnp8\",\"expiresAt\":9007199254740991,\"host\":\"h\",\"issuedAt\":0,\"jobVersion\":\"1\",\"nonce\":\"_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gA\",\"proposal\":\"p\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "a2a63b98298fa369a2a8c6cb572534463fb7d6506e142101198e08e70c658e0f"
     }
   ],
   "manifests": [

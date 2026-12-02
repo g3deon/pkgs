@@ -2,6 +2,7 @@ package jcs
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"reflect"
 
@@ -28,7 +29,8 @@ const (
 //
 //   - a Go array (a fixed-size [N]T anywhere in the target, through pointers, structs, slices and
 //     maps) is refused, because encoding/json drops the elements that do not fit and zeroes the ones
-//     that are missing; use a slice;
+//     that are missing; use a slice. A type with its own UnmarshalJSON or UnmarshalText (uuid.UUID)
+//     is not looked into: its decoder reads it, and is its author's to make faithful;
 //   - a map whose key kind is not a string is refused;
 //   - null anywhere in the document is refused (ErrInvalidArgs, reason "Null"), because encoding/json
 //     leaves a non-pointer field unchanged on null, so a value preset in the target would be run
@@ -78,6 +80,11 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 		return ""
 	}
 	seen[t] = true
+	// A type with its own decoder (uuid.UUID is a [16]byte with UnmarshalText) is read by that
+	// decoder, not by encoding/json's array rule: it is its author's to read faithfully.
+	if pt := reflect.PointerTo(t); pt.Implements(jsonUnmarshaler) || pt.Implements(textUnmarshaler) {
+		return ""
+	}
 	switch t.Kind() {
 	case reflect.Array:
 		return reasonArrayTarget
@@ -101,6 +108,11 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	}
 	return ""
 }
+
+var (
+	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
 
 // hasNull reports whether a null is anywhere in v. Parse bounds the depth, so the recursion is short.
 func hasNull(v Value) bool {

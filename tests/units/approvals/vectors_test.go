@@ -68,7 +68,7 @@ var vectorArgs = []string{
 	`{"b":2,"a":1}`,
 	`{"contactId":"c_42","patch":{"name":"Ana","email":"ana@example.org"}}`,
 	`{"amountMinor":12345,"currency":"USD"}`,
-	`["z",{"y":null,"x":true},-5,0,9007199254740991]`,
+	`["z",{"y":false,"x":true},-5,0,9007199254740991]`,
 	`{"text":"~u00e9~ud83d~ude00 line~n tab~t quote~u0022 back~u005c slash\/ nul~u0000 del~u007f"}`,
 	`{"~u20ac":"Euro Sign","~r":"Carriage Return","~ufb33":"Hebrew","1":"One","~ud83d~ude00":"Emoji","~u0080":"Control","~u00f6":"Latin"}`,
 	` { "k" : [ ] , "e" : { } , "s" : "" } `,

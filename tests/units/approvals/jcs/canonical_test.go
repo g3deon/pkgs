@@ -2,6 +2,7 @@ package jcs_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -419,6 +420,22 @@ func TestDecode(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a type with its own text decoder is not refused as an array", func(t *testing.T) {
+		t.Parallel()
+		var v struct {
+			ID textID `json:"id"`
+		}
+		if err := jcs.Decode([]byte(`{"id":"ab"}`), maxBytes, &v); err != nil || v.ID != (textID{'a', 'b'}) {
+			t.Errorf("Decode = %v, %v; want [a b], nil", v.ID, err)
+		}
+	})
+	t.Run("CanonicalizeArgs refuses null like Decode", func(t *testing.T) {
+		t.Parallel()
+		_, err := jcs.CanonicalizeArgs([]byte(`{"a":null}`), maxBytes)
+		if !fault.Is(err, jcs.ErrInvalidArgs) || !strings.HasSuffix(err.Error(), " reason=Null") {
+			t.Errorf("CanonicalizeArgs error = %v, want ErrInvalidArgs, Null", err)
+		}
+	})
 	t.Run("a refused document leaves the target untouched", func(t *testing.T) {
 		t.Parallel()
 		type target struct {
@@ -463,4 +480,15 @@ func wantTargetFault(t *testing.T, err error, reason string) {
 	if want := " argument=v reason=" + reason; !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("error = %q, want it to end with %q", err, want)
 	}
+}
+
+// textID is a fixed-size array with its own text decoder, like uuid.UUID.
+type textID [2]byte
+
+func (id *textID) UnmarshalText(b []byte) error {
+	if len(b) != 2 {
+		return errors.New("textID: want two bytes")
+	}
+	copy(id[:], b)
+	return nil
 }
