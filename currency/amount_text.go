@@ -14,9 +14,10 @@ import (
 // padded ("1500.2" is 150020 minor units). There is no float and no rounding, because a float cannot
 // hold 0.1 and a rounding rule is the domain's, so a text with more digits than the currency has is
 // refused. There is no exponent, no "+", no space and no grouping. The text is read by hand, once, with
-// no strconv and no regexp: the first problem found, reading from the left, is the one reported, and
-// a number that no longer fits in an int64 stops the read at that digit, so a 1 MiB text of nines is
-// not read to its end.
+// no strconv and no regexp. A bad shape beats too many decimals, so "1.234x" is not a number at all.
+// The range is the exception: it is judged as the digits arrive, and the read stops at the first digit
+// that overflows, so a 1 MiB text of nines is not read to its end and "99999999999999999999x" is "Out
+// of range".
 //
 // An invalid c is ErrInvalidValue: the currency is the program's to supply. A currency without minor
 // units (XAU, a withdrawn code) is ErrInvalidAmount, "No minor units", because there is no decimal
@@ -177,10 +178,11 @@ type amountJSON struct {
 //
 // A type error, an unknown member and a syntax error are encoding/json's own errors, returned as they
 // are: httpserver names the field from them (the outer decoder prefixes its path, as in
-// "premium.amountMinor"), and an error built here would lose it. The inner decoder reads the integer as an int64, so nothing
-// passes through a float64 and a number above 2^53 is exact. Unknown members are refused, as a typo in
-// a member name would otherwise read as "missing". Member names match in any case, as encoding/json
-// does for every body. A failure of Currency's own (90301) passes through unwrapped.
+// "premium.amountMinor"), and an error built here would lose it. The inner decoder reads the integer
+// as an int64, so nothing passes through a float64 and a number above 2^53 is exact. Unknown members
+// are refused, as a typo in a member name would otherwise read as "missing". Member names match in any
+// case, as encoding/json does for every body. A repeated member: the last one wins, as encoding/json
+// does. A failure of Currency's own (90301) passes through unwrapped.
 //
 // null is a no-op, which is encoding/json's convention for a type that is called on it: *a is
 // unchanged, a new struct's field stays the zero Amount, and the domain refuses it as missing.
