@@ -12,7 +12,8 @@ parallel branches; the text to paste is below, verbatim. As of `origin/main` at 
 still says "To be filled." under `### 903 currency`, `justfile` has no `currency-` recipe, and
 `CLAUDE.md` still has round 1's row 20 and no `currency` State line. Round 1's handoff was never
 applied, so this document replaces it: paste only this one. `main` has moved since `449ed44` (the
-`kvstore`, `messaging`, `notify` and `objectstore` handoffs were applied to all four shared files), so paste by merging into what is there, not
+`kvstore`, `messaging`, `notify` and `objectstore` handoffs changed README.md, docs/ERRORS.md,
+docs/progress.svg, CLAUDE.md and justfile, not each of them every file), so paste by merging into what is there, not
 by replacing a file.
 
 Designs: `docs/superpowers/specs/2026-12-01-currency-design.md` (round 1) and
@@ -21,7 +22,7 @@ Designs: `docs/superpowers/specs/2026-12-01-currency-design.md` (round 1) and
 
 ## 1. README.md: a row in the packages table
 
-Under the last package row (`objectstore/local` on `origin/main` at `745c722`, `ids` on this branch), in the same format:
+Under the last package row (`objectstore/s3` on `origin/main` at `745c722`, `ids` on this branch), in the same format:
 
 ```markdown
 | `currency` | ISO 4217 currencies as a database stores them, and amounts in minor units: numeric code in the column, alphabetic code on the wire |
@@ -34,10 +35,14 @@ handoffs. It reads, on `origin/main` at `745c722` (line 362):
 Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); the first fourteen are at `v0.1.0` today and `ids` gets its tag when it is merged.
 ```
 
-With `currency` it should read:
+That count is already stale on `main`: as of `745c722`, origin holds 24 `v0.1.0` tags (the first
+fourteen plus `kvstore`, `kvstore/redis`, `messaging`, `messaging/rabbitmq`, `notify`,
+`notify/email`, `notify/whatsapp`, `objectstore`, `objectstore/local` and `objectstore/s3`), and
+`ids` is still untagged. Recount the tags when pasting (`git ls-remote --tags origin`) rather than
+copying a number; with `currency` added to the untagged list it reads, as of `745c722`:
 
 ```markdown
-Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); the first fourteen are at `v0.1.0` today, and `ids` and `currency` get their tags when they are merged.
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); twenty-four are at `v0.1.0` today, and `ids` and `currency` get their tags when they are merged.
 ```
 
 Other packages built in parallel may change the same sentence: when merging, join the lists (add
@@ -350,7 +355,8 @@ under `-race`, and found the package's `init` does only the three `fault.Define`
 
 **Blind round (round 1).** An Opus tester that saw only `go doc -all` of `currency` and `fault`,
 `docs/ERRORS.md` and `docs/CONVENTIONS.md` wrote `tests/units/currency/blind_test.go`: 23
-`TestBlind*` and 3 `FuzzBlind*` functions, 426 cases with subtests and seeds. All passed on the
+`TestBlind*` and 3 `FuzzBlind*` functions, 426 cases with subtests and seeds (430 after `226de2a`
+in round 2). All passed on the
 first run, so no fixer was needed. One gap it named: the documentation says which codes are funds
 only through `IsFund`, so the blind tests cannot check that a valid non-fund code answers `false`
 (the unit tests do, from the XML).
@@ -382,7 +388,12 @@ and 7 `FuzzBlindAmt*`), 481 cases with subtests and seeds. All passed on the fir
 needed, and only the test file changed (`e3f36f2`). Blind totals with round 1's 26 functions (430
 cases): 74 functions, 911 cases.
 
-Final review: to be completed by the orchestrator.
+Final review: a full Opus review of `449ed44..HEAD` (row above, fixed in `2aae7ea` and `56bcd90`),
+then a closing Opus review that verified those fixes, every count and SHA in this handoff, the
+903 text against `faults.go`, and a clean merge with `origin/main` at `745c722`. It found no code
+defect and 4 minor wording issues in this handoff (the last README row is `objectstore/s3`; which
+shared files each handoff touched; the stale tag count in README's Install sentence; 426 against
+430 round-1 blind cases), all fixed in the commit that adds this paragraph. `just check` exits 0.
 
 ## Test counts
 
