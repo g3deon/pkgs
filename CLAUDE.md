@@ -112,7 +112,8 @@ implementation shares (`Process`, `PrepareMessage`, `Validate`, `Resolve`, fault
 queue (founder, 2026-12-01): `Subscription.RetryDelays` is that queue's backoff and its number of attempts;
 empty takes `Config.RetryDelays`; `Concurrency` and `HandlerTimeout` stay the broker's. Queues are created
 only by `Subscribe`: the driver declares its topology there (quorum queues: the work queue, `.dlq`, one
-`.retry.<delay>` queue per distinct delay; it adds bindings and never removes anything) and needs RabbitMQ
+`.retry.<step>` queue per step of the delays, `orders.retry.1`, `.2`...; it adds bindings and never removes
+anything, and a step whose delay changed is refused as `ErrTopology`) and needs RabbitMQ
 4.3 or later, tested on `rabbitmq:4.3.4-alpine`: from 4.3 a requeueing nack does not count toward the
 delivery limit, which `Close` relies on. Integration tests: `just integration-rabbitmq` (a throwaway broker
 in Docker; without `RABBITMQ_TEST_URL` the module skips). Built by Sonnet agents, reviewed by Opus (task

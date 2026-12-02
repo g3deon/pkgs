@@ -112,11 +112,21 @@ func open(t *testing.T, mutate func(*rabbitmq.Config), logger *slog.Logger) test
 	return testBroker{Broker: b, exchange: cfg.Exchange}
 }
 
-// deleteQueues deletes queue, its dead-letter queue and the two delay queues of the default test
-// delays, and any delay queue the test names, when the test ends.
-func deleteQueues(t *testing.T, queue string, delayQueues ...string) {
+// retryQueues are the names a queue's delay queues may have: a step is 1 to 10 (messaging.Config allows
+// at most ten delays), and deleting one that was never declared is not an error in AMQP.
+func retryQueues(queue string) []string {
+	names := make([]string, 0, 10)
+	for step := 1; step <= 10; step++ {
+		names = append(names, fmt.Sprintf("%s.retry.%d", queue, step))
+	}
+	return names
+}
+
+// deleteQueues deletes queue, its dead-letter queue and every delay queue it may have, plus any other
+// queue the test names, when the test ends.
+func deleteQueues(t *testing.T, queue string, others ...string) {
 	t.Helper()
-	names := append([]string{queue, queue + ".dlq", queue + ".retry.100ms", queue + ".retry.200ms"}, delayQueues...)
+	names := append(append([]string{queue, queue + ".dlq"}, retryQueues(queue)...), others...)
 	t.Cleanup(func() {
 		ch, err := admin.Channel()
 		if err != nil {

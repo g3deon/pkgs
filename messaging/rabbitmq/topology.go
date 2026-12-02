@@ -3,7 +3,6 @@ package rabbitmq
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -23,33 +22,14 @@ const unlimitedDeliveries = -1
 // deadLetterQueue is the name of queue's dead-letter queue.
 func deadLetterQueue(queue string) string { return queue + ".dlq" }
 
-// retryQueue is the name of queue's delay queue for d: "<queue>.retry.<n>s" when d is a whole number
-// of seconds, "<queue>.retry.<n>ms" otherwise. messaging.Config.Resolve and Subscription.Validate guarantee whole milliseconds.
-func retryQueue(queue string, d time.Duration) string {
-	if d%time.Second == 0 {
-		return fmt.Sprintf("%s.retry.%ds", queue, d/time.Second)
-	}
-	return fmt.Sprintf("%s.retry.%dms", queue, d.Milliseconds())
-}
-
-// distinctDelays is the delays without repeats, in order of first appearance: one delay queue each.
-func distinctDelays(delays []time.Duration) []time.Duration {
-	var out []time.Duration
-	for _, d := range delays {
-		seen := false
-		for _, o := range out {
-			seen = seen || o == d
-		}
-		if !seen {
-			out = append(out, d)
-		}
-	}
-	return out
-}
+// retryQueue is the name of queue's delay queue for retry number step (1 is the wait after the first
+// attempt failed): "<queue>.retry.<step>". The step names it and not the delay, so a name is always a plain
+// number and never carries a unit; the delay is the queue's x-message-ttl.
+func retryQueue(queue string, step int) string { return fmt.Sprintf("%s.retry.%d", queue, step) }
 
 // declareTopology declares, idempotently and in the spec's order, the exchange, the subscription's
-// dead-letter queue, a delay queue per distinct delay of its RetryDelays (which Subscribe has already
-// resolved to the effective ones, its own or the broker's), the queue itself and a binding per topic.
+// dead-letter queue, a delay queue per step of its RetryDelays (which Subscribe has already resolved to
+// the effective ones, its own or the broker's), the queue itself and a binding per topic.
 // It uses a channel of its own:
 // the broker closes a channel on a refused declaration, so one that failed is thrown away and never
 // the publishing or consuming channel. A refusal by the broker (a queue that exists with other
@@ -80,8 +60,8 @@ func (b *Broker) declareTopology(conn *amqp.Connection, sub messaging.Subscripti
 	if err := declare(deadLetterQueue(queue), amqp.Table{"x-delivery-limit": int32(unlimitedDeliveries)}); err != nil {
 		return err
 	}
-	for _, d := range distinctDelays(sub.RetryDelays) {
-		err := declare(retryQueue(queue, d), amqp.Table{
+	for i, d := range sub.RetryDelays {
+		err := declare(retryQueue(queue, i+1), amqp.Table{
 			"x-message-ttl":             int32(d.Milliseconds()),
 			"x-dead-letter-exchange":    "",
 			"x-dead-letter-routing-key": queue,

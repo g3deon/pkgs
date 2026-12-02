@@ -77,7 +77,7 @@
 //	queue           arguments
 //	--------------  -----------------------------------------------------------------------------
 //	q.dlq           x-queue-type=quorum, x-delivery-limit=-1 (unlimited)
-//	q.retry.<delay> x-queue-type=quorum, x-message-ttl=<ms>, x-dead-letter-exchange="",
+//	q.retry.<step>  x-queue-type=quorum, x-message-ttl=<ms>, x-dead-letter-exchange="",
 //	                x-dead-letter-routing-key=q, x-dead-letter-strategy=at-least-once,
 //	                x-overflow=reject-publish
 //	q               x-queue-type=quorum, x-dead-letter-exchange="",
@@ -86,16 +86,20 @@
 // q.dlq has no delivery limit, so an operator who reads dead letters with a get and a reject with
 // requeue any number of times never has the broker drop a parked message.
 //
-// There is one delay queue per distinct delay of the subscription's own RetryDelays, or of the
-// broker's when the subscription has none, named q.retry.<n>s for a whole number of seconds and
-// q.retry.<n>ms otherwise (q.retry.1s, q.retry.600s, q.retry.100ms). Retries are per queue, so two
-// subscriptions on one broker with different delays each declare their own delay queues, and a queue
-// that sets none declares the broker's. Subscribe resolves the effective delays once, so every
-// declaration of the topology (Subscribe's, a move that found its queue gone, the consumer keeper's and
-// the reconnection's) declares the same ones. Changing a queue's delays between deployments only adds
-// delay queues: the driver never removes topology, so the old ones stay until an operator deletes them,
-// and a message already waiting in an old one still flows back to q when its TTL expires, since the
-// delay queue's dead-letter route is q itself.
+// There is one delay queue per step of the subscription's own RetryDelays, or of the broker's when the
+// subscription has none, named q.retry.<step> with the step counted from 1: the wait after the first
+// attempt failed is q.retry.1, after the second q.retry.2. The name carries no unit; the delay is the
+// queue's x-message-ttl. Retries are per queue, so two subscriptions on one broker with different delays
+// each declare their own delay queues, and a queue that sets none declares the broker's. Subscribe
+// resolves the effective delays once, so every declaration of the topology (Subscribe's, a move that
+// found its queue gone, the consumer keeper's and the reconnection's) declares the same ones.
+//
+// Changing a queue's delays between deployments: more steps only add delay queues, and fewer leave the
+// last ones unused, because the driver never removes topology. A step whose delay changed is another
+// matter: RabbitMQ refuses to redeclare q.retry.<step> with a different TTL, so Subscribe returns
+// ErrTopology (reason "topology conflict") naming that queue. An operator deletes the queue once it has
+// drained (a message waiting in it still flows back to q when its TTL expires, since its dead-letter
+// route is q itself) and Subscribe is called again.
 //
 // # On the wire
 //
@@ -137,7 +141,8 @@
 // same answer). While the broker is disconnected Subscribe waits for the next connection, as Publish
 // does. The driver adds bindings and never removes
 // them: dropping a topic from the code leaves its binding until an operator removes it, and changing
-// a queue's delays leaves the old delay queues, which empty themselves, until an operator deletes them.
+// a queue's delays leaves the unused delay queues, which empty themselves, until an operator deletes them
+// (a step whose delay changed is refused, as the topology section says).
 //
 // # Deliveries and acknowledgements
 //
@@ -146,7 +151,7 @@
 //
 //   - Ack: the delivery is acknowledged.
 //   - Retry and DeadLetter: the message is moved, then the delivery is acknowledged. A move is a
-//     publish through the default exchange to the delay queue (q.retry.<delay>) or q.dlq, mandatory,
+//     publish through the default exchange to the delay queue (q.retry.<step>) or q.dlq, mandatory,
 //     persistent, in confirm mode on a channel of the subscription's own. It counts only when the
 //     broker confirmed it and did not return it as unroutable. Otherwise (the queue was deleted) the
 //     driver declares the subscription's topology again and tries once more; if that fails too, the

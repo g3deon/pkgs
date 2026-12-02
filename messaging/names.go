@@ -1,6 +1,6 @@
 package messaging
 
-// maxNameBytes leaves room for the ".retry.<delay>" suffix of a delay queue under AMQP's 255 bytes.
+// maxNameBytes leaves room for the ".retry.<step>" suffix of a delay queue under AMQP's 255 bytes.
 const maxNameBytes = 200
 
 // The reasons of a refused name, shared by messages and subscriptions.

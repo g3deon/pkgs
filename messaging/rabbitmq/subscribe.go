@@ -38,7 +38,7 @@ type consumer struct {
 	canceled chan string
 }
 
-// Subscribe declares the queue, its dead-letter queue, a delay queue per distinct delay of the
+// Subscribe declares the queue, its dead-letter queue, a delay queue per step of the
 // subscription's RetryDelays (the broker's when it has none) and a binding per topic, as the package
 // documentation's topology table says, and starts Concurrency workers that run until Close. ctx bounds
 // the declaration: ending it afterwards changes nothing.
@@ -467,7 +467,8 @@ func (s *subscription) handle(d amqp.Delivery) {
 	case messaging.Ack:
 		s.ack(d, msg)
 	case messaging.Retry:
-		key := retryQueue(s.sub.Queue, out.Delay)
+		// Process numbered the copy one past the attempt that failed, and that attempt is the step.
+		key := retryQueue(s.sub.Queue, out.Message.Attempt-1)
 		if s.moved(d, msg, key, out) {
 			b.logger.LogAttrs(context.Background(), slog.LevelWarn, "messaging.message.retried",
 				slog.String("queue", s.sub.Queue), slog.String("topic", msg.Topic), slog.String("messageID", msg.ID),

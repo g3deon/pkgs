@@ -221,7 +221,7 @@ func TestRetry_DeletedDelayQueue(t *testing.T) {
 		return nil
 	})
 	// Subscribe declared the delay queue; with it gone, the move is confirmed but returned unrouted.
-	if _, err := adminChannel(t).QueueDelete(queue+".retry.100ms", false, false, false); err != nil {
+	if _, err := adminChannel(t).QueueDelete(queue+".retry.1", false, false, false); err != nil {
 		t.Fatalf("delete the delay queue: %v", err)
 	}
 
@@ -234,7 +234,7 @@ func TestRetry_DeletedDelayQueue(t *testing.T) {
 	if msgs[1].ID != "id-1" || msgs[1].Attempt != 2 {
 		t.Errorf("second delivery = ID %q attempt %d, want id-1 attempt 2: the retry was lost or came back as a redelivery", msgs[1].ID, msgs[1].Attempt)
 	}
-	if _, err := adminChannel(t).QueueDeclarePassive(queue+".retry.100ms", true, false, false, false, nil); err != nil {
+	if _, err := adminChannel(t).QueueDeclarePassive(queue+".retry.1", true, false, false, false, nil); err != nil {
 		t.Errorf("the delay queue was not declared again: %v", err)
 	}
 }

@@ -91,7 +91,7 @@ queue. `messaging` holds the contract, the rules every implementation shares (`P
 loop, publisher confirms always on). Retries are configured per queue (founder, 2026-12-01):
 `Subscription.RetryDelays` is that queue's backoff and its number of attempts; empty takes
 `Config.RetryDelays`; `Concurrency` and `HandlerTimeout` stay the broker's. The driver declares its
-topology on `Subscribe` (quorum queues: the work queue, `.dlq`, one `.retry.<delay>` queue per distinct
+topology on `Subscribe` (quorum queues: the work queue, `.dlq`, one `.retry.<step>` queue per step
 delay; it adds bindings and never removes anything) and needs RabbitMQ 4.3 or later, tested on
 `rabbitmq:4.3.4-alpine`: from 4.3 a requeueing nack does not count toward the delivery limit, which
 `Close` relies on. Integration tests: `just integration-rabbitmq` (a throwaway broker in Docker).
@@ -216,7 +216,7 @@ To repeat it after an API change, regenerate the four headers with `go doc -all`
 
 ## 8. Open for the founder (design numbering; each built on its default)
 
-1. **Retry wait:** a delay queue per backoff step (`<queue>.retry.<delay>`, per-queue TTL, back to the work
+1. **Retry wait:** a delay queue per backoff step (`<queue>.retry.<step>`, per-queue TTL, back to the work
    queue through the default exchange), attempt in header `x-messaging-attempt`.
 2. **Publisher confirms:** always on, not configurable.
 3. **Publish with no queue bound:** accepted and dropped by the broker, `Publish` returns nil (the other
@@ -230,8 +230,9 @@ To repeat it after an API change, regenerate the four headers with `go doc -all`
    attempts. Retries cannot be turned off: `Permanent` skips them.
 7a. **Retries per queue: ruled by the founder, 2026-12-01.** `Subscription.RetryDelays` (1 to 10 items,
    1 ms to 24 h, whole milliseconds); empty takes `Config.RetryDelays`. `Concurrency` and `HandlerTimeout`
-   stay per broker. Queues are created only by `Subscribe`. Changing a queue's delays adds delay queues and
-   removes none.
+   stay per broker. Queues are created only by `Subscribe`. Delay queues are named by step, `<queue>.retry.1`, `.2`...
+   (founder, 2026-12-01: no unit in the name). Changing a queue's delays adds queues and removes none; a step whose
+   delay changed is refused as `ErrTopology` until the operator deletes that queue.
 8. **Errors that skip the retries:** `Permanent(err)` and any outermost fault of kind `InvalidArgument`.
 9. **Shutdown:** the context given to `Close` is the only bound; at the deadline handlers are canceled and
    `Close` returns `ErrShutdownTimeout`.

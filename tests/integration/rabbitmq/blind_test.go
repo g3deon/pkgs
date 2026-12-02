@@ -64,21 +64,10 @@ func blindNewNames() blindNames {
 	return blindNames{exchange: "blind-" + h + ".events", queue: "blind" + h + ".svc", topic: "blind" + h + ".happened"}
 }
 
-func blindDelayName(d time.Duration) string {
-	if d%time.Second == 0 {
-		return fmt.Sprintf("%ds", d/time.Second)
-	}
-	return fmt.Sprintf("%dms", d/time.Millisecond)
-}
-
 func blindQueuesOf(queue string, delays []time.Duration) []string {
 	out := []string{queue, queue + ".dlq"}
-	seen := map[time.Duration]bool{}
-	for _, d := range delays {
-		if !seen[d] {
-			seen[d] = true
-			out = append(out, queue+".retry."+blindDelayName(d))
-		}
+	for step := range delays {
+		out = append(out, fmt.Sprintf("%s.retry.%d", queue, step+1))
 	}
 	return out
 }
@@ -679,7 +668,7 @@ func TestBlindRabbitTopology(t *testing.T) {
 	if err := b.Subscribe(ctx, messaging.Subscription{Queue: names.queue, Topics: []string{names.topic, names.topic + "2"}, Handler: blindNop}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	wantNames := []string{names.queue, names.queue + ".dlq", names.queue + ".retry.100ms", names.queue + ".retry.2s", names.queue + ".retry.1500ms"}
+	wantNames := []string{names.queue, names.queue + ".dlq", names.queue + ".retry.1", names.queue + ".retry.2", names.queue + ".retry.3", names.queue + ".retry.4"}
 	if fmt.Sprint(queues) != fmt.Sprint(wantNames) {
 		t.Fatalf("test bug: %v", queues)
 	}
@@ -689,9 +678,10 @@ func TestBlindRabbitTopology(t *testing.T) {
 		args amqp.Table
 	}{
 		{names.queue + ".dlq", amqp.Table{"x-queue-type": "quorum", "x-delivery-limit": int64(-1)}},
-		{names.queue + ".retry.100ms", amqp.Table{"x-queue-type": "quorum", "x-message-ttl": int64(100), "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue, "x-dead-letter-strategy": "at-least-once", "x-overflow": "reject-publish"}},
-		{names.queue + ".retry.1500ms", amqp.Table{"x-queue-type": "quorum", "x-message-ttl": int64(1500), "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue, "x-dead-letter-strategy": "at-least-once", "x-overflow": "reject-publish"}},
-		{names.queue + ".retry.2s", amqp.Table{"x-queue-type": "quorum", "x-message-ttl": int64(2000), "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue, "x-dead-letter-strategy": "at-least-once", "x-overflow": "reject-publish"}},
+		{names.queue + ".retry.1", amqp.Table{"x-queue-type": "quorum", "x-message-ttl": int64(100), "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue, "x-dead-letter-strategy": "at-least-once", "x-overflow": "reject-publish"}},
+		{names.queue + ".retry.3", amqp.Table{"x-queue-type": "quorum", "x-message-ttl": int64(1500), "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue, "x-dead-letter-strategy": "at-least-once", "x-overflow": "reject-publish"}},
+		{names.queue + ".retry.2", amqp.Table{"x-queue-type": "quorum", "x-message-ttl": int64(2000), "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue, "x-dead-letter-strategy": "at-least-once", "x-overflow": "reject-publish"}},
+		{names.queue + ".retry.4", amqp.Table{"x-queue-type": "quorum", "x-message-ttl": int64(100), "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue, "x-dead-letter-strategy": "at-least-once", "x-overflow": "reject-publish"}},
 		{names.queue, amqp.Table{"x-queue-type": "quorum", "x-dead-letter-exchange": "", "x-dead-letter-routing-key": names.queue + ".dlq", "x-delivery-limit": int64(20)}},
 	}
 	for _, tt := range tests {
@@ -710,7 +700,7 @@ func TestBlindRabbitTopology(t *testing.T) {
 		})
 	}
 	t.Run("no other delay queue", func(t *testing.T) {
-		for _, extra := range []string{names.queue + ".retry.0s", names.queue + ".retry.1s", names.queue + ".retry.2000ms", names.queue + ".retry.100ms.dlq"} {
+		for _, extra := range []string{names.queue + ".retry.0", names.queue + ".retry.5", names.queue + ".retry.100ms", names.queue + ".retry.1s", names.queue + ".retry.1.dlq"} {
 			ch := blindChannel(t, conn)
 			if _, err := ch.QueueDeclarePassive(extra, true, false, false, false, nil); err == nil {
 				t.Errorf("unexpected queue %s", extra)

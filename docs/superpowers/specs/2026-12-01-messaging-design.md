@@ -8,7 +8,7 @@ Each point has the lead engineer's default, and the build goes ahead on it. A di
 the task named in brackets.
 
 1. **How a failed message waits before its next attempt.** Default: **the driver copies the message
-   into a delay queue per backoff step, `<queue>.retry.<delay>`. Each delay queue has a per-queue TTL
+   into a delay queue per backoff step, `<queue>.retry.<step>` (1, 2, 3...). Each delay queue has a per-queue TTL
    and dead-letters back to the work queue through the default exchange. The attempt number travels in
    a header of the package's own, `x-messaging-attempt`.** The alternatives are worse:
    - `nack` plus a dead-letter exchange cannot pick the step's delay or carry the attempt and error code.
@@ -85,9 +85,13 @@ the task named in brackets.
    (`Subscription.Validate` refuses it with `ErrInvalidSubscription`, `field` `RetryDelays` and the
    reasons the setting has). Queues are still created only by `Subscribe`; there is no separate
    `Declare`. `Concurrency` and `HandlerTimeout` stay the broker's: only retries are per queue. In
-   RabbitMQ a queue declares one delay queue per distinct delay of its own list, and changing a queue's
-   delays between deployments only adds delay queues (topology is never removed); a message already
-   waiting in an old one still flows back to the work queue. [Tasks 2, 5, 6]
+   RabbitMQ a queue declares one delay queue per step of its own list, named `<queue>.retry.<step>`
+   (founder, 2026-12-01: no unit in the name). A single `<queue>.retry` with a TTL per message was probed on
+   4.3.4 and rejected: a message waiting 10 s at the head held back one that waited 300 ms behind it, so
+   a backoff needs a queue per step. A longer list only adds delay queues (topology is never removed); a
+   step whose delay changed is refused by the broker as `ErrTopology` until an operator deletes that
+   queue once drained; a message already waiting in a delay queue still flows back to the work queue.
+   [Tasks 2, 5, 6]
 8. **Errors that skip the retries.** Default: **`messaging.Permanent(err)`, and any error whose
    outermost fault has kind `InvalidArgument`, go straight to the dead-letter queue.** This is already
    written in `g3deon-architecture` (errors.md, events.md). Every other kind is retried, including
@@ -99,8 +103,8 @@ the task named in brackets.
    When the context ends, handlers' contexts are canceled. A message whose handler then fails is
    requeued, not retried and not counted. `Close` returns `ErrShutdownTimeout`. [Tasks 4, 6]
 10. **Who declares the topology.** Default: **the driver declares what it uses.** `Open` declares the
-    exchange. `Subscribe` declares the work queue, its dead-letter queue, one delay queue per distinct
-    delay and the bindings, all idempotently. A queue declared earlier with other arguments fails with
+    exchange. `Subscribe` declares the work queue, its dead-letter queue, one delay queue per step
+    of its delays and the bindings, all idempotently. A queue declared earlier with other arguments fails with
     `ErrTopology`. The driver adds bindings and never removes them: dropping a topic from code leaves
     its binding until an operator removes it. Infrastructure-as-code would need the names and arguments
     below kept in two places. [Task 6]
@@ -380,7 +384,7 @@ start is a panic, as with `database.New`. `Subscription.Validate` refuses a nil 
 ### Names and limits (`PrepareMessage`, `Subscription.Validate`, `Config.Resolve`)
 
 - **Names.** A topic, a queue and the exchange are dot-separated segments of `[A-Za-z0-9_-]+`, at
-  most 200 bytes. This leaves room for the `.retry.<delay>` suffix under AMQP's 255.
+  most 200 bytes. This leaves room for the `.retry.<step>` suffix under AMQP's 255.
   - There are no wildcards: `*` and `#` are refused. Memory matches exact names, so RabbitMQ's patterns
     would be a behavior only one implementation had. A wildcard is the character anywhere in the name,
     also inside a segment (`order.*x`, `or#der.paid`), not only a segment that is just `*` or `#`: a
@@ -571,14 +575,17 @@ at-least-once dead-lettering.
 | Name | Arguments | Why |
 |---|---|---|
 | `q.dlq` | `x-queue-type=quorum`, `x-delivery-limit=-1` | Parked messages; no TTL, an operator empties it. No delivery limit (probed on 4.3.4, 2026-12-01: a quorum queue accepts -1, and a message rejected with requeue 30 times stays; with 20 it is gone), so an operator who reads dead letters with get and reject-requeue never has one dropped at the 21st |
-| `q.retry.<delay>` (one per distinct delay of the subscription's effective delays, its own `RetryDelays` or else the broker's; `<delay>` as `<n>s` when a whole number of seconds, else `<n>ms`: `q.retry.1s`, `q.retry.600s`, `q.retry.100ms`) | `x-queue-type=quorum`, `x-message-ttl=<ms>`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish` | Expiry sends the message back to `q` alone, through the default exchange. At-least-once dead-lettering needs `reject-publish`, or it falls back to at-most-once (RabbitMQ's quorum-queue guide) |
+| `q.retry.<step>` (one per step of the subscription's effective delays, its own `RetryDelays` or else the broker's; the step counts from 1: `q.retry.1` is the wait after the first attempt failed; the delay is the TTL, not part of the name) | `x-queue-type=quorum`, `x-message-ttl=<ms>`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q`, `x-dead-letter-strategy=at-least-once`, `x-overflow=reject-publish` | Expiry sends the message back to `q` alone, through the default exchange. At-least-once dead-lettering needs `reject-publish`, or it falls back to at-most-once (RabbitMQ's quorum-queue guide) |
 | `q` | `x-queue-type=quorum`, `x-dead-letter-exchange=""`, `x-dead-letter-routing-key=q.dlq`, `x-delivery-limit=20` | A message redelivered 20 times without an ack (crash loops) goes to `q.dlq` with the broker's `x-death`, not dropped. 20 is RabbitMQ 4's default, set explicitly so the behavior does not depend on the server's |
 
 The bindings are `q` to `Exchange`, with each topic as the routing key. Changing a queue's delays (its
-own `RetryDelays`, or the broker's when it has none) only adds delay queues: topology is never removed,
-so the old ones stay until an operator deletes them, and a message already waiting in one still flows
-back to `q` when its TTL expires, since its dead-letter route is `q` and not the subscription's current
-list. Two queues on one broker with different delays each get their own delay queues. The effective
+own `RetryDelays`, or the broker's when it has none): more steps only add delay queues and fewer leave
+the last ones unused, since topology is never removed. A step whose delay changed is refused by the
+broker (it will not redeclare `q.retry.<step>` with another TTL), so `Subscribe` returns `ErrTopology`
+naming that queue with the reason `topology conflict`; an operator deletes the queue once it has
+drained (a message already waiting in it still flows back to `q` when its TTL expires, since its
+dead-letter route is `q`) and `Subscribe` is called again. Two queues on one broker with different
+delays each get their own delay queues. The effective
 delays are resolved once at `Subscribe`, so every redeclaration (a move that found its queue gone, the
 keeper's, the reconnection's) declares the same ones. A queue
 redeclared with other arguments fails with `ErrTopology`, naming the queue and wrapping the fixed reason
@@ -591,7 +598,7 @@ text, which may name the user: the reasons are "topology conflict", "access refu
 - **Publish.** The message goes to `Exchange` with routing key = `Topic`, `DeliveryMode` persistent,
   `MessageId` = `ID`, and headers = the caller's (string values) plus `x-messaging-topic`. It is not
   mandatory.
-- **A move.** A retry or a dead letter goes to the default exchange, with routing key `q.retry.<delay>`
+- **A move.** A retry or a dead letter goes to the default exchange, with routing key `q.retry.<step>`
   or `q.dlq`. It is mandatory and persistent, with `x-messaging-attempt` and, for a dead letter, the
   three dead-letter headers. A dead-lettered message's routing key and exchange are those of the queue
   it came from, which is why the topic travels in a header.

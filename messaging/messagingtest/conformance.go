@@ -353,7 +353,7 @@ func testRetryStaysInItsQueue(c *conf) {
 // makes 2 attempts where the base settings give 3, after its own delay.
 func testSubscriptionRetryDelays(c *conf) {
 	queue, topic := c.n.queue("ownbackoff"), c.n.topic("fail")
-	// Not one of the base delays, so a broker that declares a delay queue per delay needs its own.
+	// Not one of the base delays, so a broker that keeps a delay queue per step has to build this queue's own.
 	own := 150 * time.Millisecond
 	var p probe
 	c.subscribeSub(messaging.Subscription{

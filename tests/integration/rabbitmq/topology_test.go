@@ -37,7 +37,7 @@ func quorumDeclare(ch *amqp.Channel, name string, args amqp.Table) error {
 
 func TestTopology_NamesAndArguments(t *testing.T) {
 	const queue = "topo.names"
-	deleteQueues(t, queue, queue+".retry.1s")
+	deleteQueues(t, queue)
 	b := open(t, func(c *rabbitmq.Config) {
 		c.RetryDelays = []time.Duration{100 * time.Millisecond, time.Second, time.Second}
 	}, nil)
@@ -57,8 +57,9 @@ func TestTopology_NamesAndArguments(t *testing.T) {
 		args amqp.Table
 	}{
 		{queue + ".dlq", amqp.Table{"x-delivery-limit": int32(-1)}},
-		{queue + ".retry.100ms", retry(100, queue)},
-		{queue + ".retry.1s", retry(1000, queue)},
+		{queue + ".retry.1", retry(100, queue)},
+		{queue + ".retry.2", retry(1000, queue)},
+		{queue + ".retry.3", retry(1000, queue)}, // the same delay twice is still a queue per step
 		{queue, amqp.Table{
 			"x-dead-letter-exchange":    "",
 			"x-dead-letter-routing-key": queue + ".dlq",
@@ -72,9 +73,9 @@ func TestTopology_NamesAndArguments(t *testing.T) {
 		}
 	}
 
-	// One delay queue per distinct delay: the second 1s did not make another.
-	if _, err := adminChannel(t).QueueDeclarePassive(queue+".retry.1s", true, false, false, false, nil); err != nil {
-		t.Errorf("passive declare of %s.retry.1s: %v", queue, err)
+	// One delay queue per step, no more: three delays made three.
+	if queueExists(t, queue+".retry.4") {
+		t.Errorf("queue %s.retry.4 exists, want only the three steps", queue)
 	}
 }
 
@@ -105,8 +106,8 @@ func TestTopology_SubscriptionRetryDelays(t *testing.T) {
 		other    = "topo.otherdelays"
 		fallback = "topo.defaultdelays"
 	)
-	deleteQueues(t, own, own+".retry.500ms", own+".retry.2s")
-	deleteQueues(t, other, other+".retry.3s")
+	deleteQueues(t, own)
+	deleteQueues(t, other)
 	deleteQueues(t, fallback)
 	// The broker's default is 100ms and 200ms (testConfig).
 	b := open(t, nil, nil)
@@ -133,11 +134,12 @@ func TestTopology_SubscriptionRetryDelays(t *testing.T) {
 		ms   int32
 		to   string
 	}{
-		{own + ".retry.500ms", 500, own},
-		{own + ".retry.2s", 2000, own}, // listed twice, declared once
-		{other + ".retry.3s", 3000, other},
-		{fallback + ".retry.100ms", 100, fallback},
-		{fallback + ".retry.200ms", 200, fallback},
+		{own + ".retry.1", 500, own},
+		{own + ".retry.2", 2000, own},
+		{own + ".retry.3", 2000, own},
+		{other + ".retry.1", 3000, other},
+		{fallback + ".retry.1", 100, fallback},
+		{fallback + ".retry.2", 200, fallback},
 	}
 	for _, tt := range declared {
 		if err := quorumDeclare(adminChannel(t), tt.name, delayQueueArgs(tt.ms, tt.to)); err != nil {
@@ -147,11 +149,7 @@ func TestTopology_SubscriptionRetryDelays(t *testing.T) {
 
 	// Nothing the subscription did not ask for: neither the broker's default under a queue that has its
 	// own, nor another queue's delays.
-	absent := []string{
-		own + ".retry.100ms", own + ".retry.200ms", own + ".retry.3s",
-		other + ".retry.100ms", other + ".retry.200ms", other + ".retry.500ms", other + ".retry.2s",
-		fallback + ".retry.3s",
-	}
+	absent := []string{own + ".retry.4", other + ".retry.2", fallback + ".retry.3"}
 	for _, name := range absent {
 		if queueExists(t, name) {
 			t.Errorf("queue %s exists, want it undeclared", name)
@@ -191,17 +189,69 @@ func TestTopology_Conflict(t *testing.T) {
 	subscribeOK(t, b, "topo.conflict2", "topo.created")
 }
 
+// A delay queue is named by its step and not by its delay: "<queue>.retry.<step>" from 1, with the
+// delay in its TTL and no unit in the name.
 func TestTopology_RetryNames(t *testing.T) {
 	const queue = "topo.retrynames"
-	deleteQueues(t, queue, queue+".retry.2500ms", queue+".retry.600s")
+	deleteQueues(t, queue)
 	b := open(t, func(c *rabbitmq.Config) {
 		c.RetryDelays = []time.Duration{2500 * time.Millisecond, 600 * time.Second}
 	}, nil)
 	subscribeOK(t, b, queue, "topo.created")
 
-	for _, name := range []string{queue + ".retry.2500ms", queue + ".retry.600s"} {
-		if _, err := adminChannel(t).QueueDeclarePassive(name, true, false, false, false, nil); err != nil {
-			t.Errorf("passive declare of %s: %v", name, err)
+	for _, tt := range []struct {
+		name string
+		ms   int32
+	}{{queue + ".retry.1", 2500}, {queue + ".retry.2", 600000}} {
+		// A declare of an existing queue succeeds only when every argument matches, so it proves the TTL.
+		if err := quorumDeclare(adminChannel(t), tt.name, delayQueueArgs(tt.ms, queue)); err != nil {
+			t.Errorf("redeclaring %s with a TTL of %d ms: %v", tt.name, tt.ms, err)
 		}
+	}
+	for _, old := range []string{queue + ".retry.2500ms", queue + ".retry.600s"} {
+		if queueExists(t, old) {
+			t.Errorf("queue %s exists: a delay queue is named by step, with no unit", old)
+		}
+	}
+}
+
+// Changing a queue's delays between deployments: a longer list only adds delay queues, but a step whose
+// delay changed is refused as a topology conflict naming that queue, with the fixed reason, and the
+// queues already declared are untouched.
+func TestTopology_ChangedDelays(t *testing.T) {
+	const queue = "topo.changed"
+	deleteQueues(t, queue)
+	subscribe := func(delays ...time.Duration) error {
+		b := open(t, nil, nil)
+		ctx, cancel := context.WithTimeout(t.Context(), callTimeout)
+		defer cancel()
+		return b.Subscribe(ctx, messaging.Subscription{
+			Queue: queue, Topics: []string{"topo.created"}, Handler: nothing, RetryDelays: delays,
+		})
+	}
+	if err := subscribe(time.Second, 2*time.Second); err != nil {
+		t.Fatalf("first Subscribe() error = %v", err)
+	}
+	// Another step added: fine, and the first two are the same.
+	if err := subscribe(time.Second, 2*time.Second, 3*time.Second); err != nil {
+		t.Fatalf("Subscribe() with a step added: %v", err)
+	}
+	if !queueExists(t, queue+".retry.3") {
+		t.Errorf("queue %s.retry.3 does not exist after a step was added", queue)
+	}
+	// A step with another delay.
+	err := subscribe(time.Second, 5*time.Second)
+	if !fault.Is(err, messaging.ErrTopology) {
+		t.Fatalf("Subscribe() with a changed delay error = %v, want ErrTopology", err)
+	}
+	if want := "queue=" + queue + ".retry.2"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want the pair %s", err, want)
+	}
+	if !strings.Contains(err.Error(), "topology conflict") {
+		t.Errorf("error = %q, want the fixed reason \"topology conflict\"", err)
+	}
+	// A shorter list is fine: the last step is just unused.
+	if err := subscribe(time.Second); err != nil {
+		t.Errorf("Subscribe() with a step removed: %v", err)
 	}
 }

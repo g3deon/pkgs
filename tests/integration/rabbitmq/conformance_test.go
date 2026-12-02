@@ -5,12 +5,10 @@ package rabbitmq_test
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -26,7 +24,6 @@ type harness struct {
 
 	mu      sync.Mutex
 	queues  []string                       // every queue name Subscribe was called with, to delete them
-	delays  []time.Duration                // every subscription's own RetryDelays, whose delay queues go too
 	letters map[string][]messaging.Message // by work queue
 }
 
@@ -35,7 +32,6 @@ type harness struct {
 func (h *harness) Subscribe(ctx context.Context, sub messaging.Subscription) error {
 	h.mu.Lock()
 	h.queues = append(h.queues, sub.Queue)
-	h.delays = append(h.delays, sub.RetryDelays...)
 	h.mu.Unlock()
 	if err := h.testBroker.Subscribe(ctx, sub); err != nil {
 		return err
@@ -113,7 +109,7 @@ func TestConformance(t *testing.T) {
 		h := &harness{t: t, letters: make(map[string][]messaging.Message)}
 		// Cleanups run last to first: this one, registered before open's, runs after the broker is
 		// closed and its exchange deleted.
-		t.Cleanup(func() { h.deleteQueues(cfg.RetryDelays) })
+		t.Cleanup(func() { h.deleteQueues() })
 		h.testBroker = open(t, func(c *rabbitmq.Config) { c.Config = cfg }, nil)
 		return messagingtest.Harness{Broker: h, DeadLetters: h.deadLetters}
 	})
@@ -122,7 +118,7 @@ func TestConformance(t *testing.T) {
 // deleteQueues deletes every queue the harness subscribed, with its dead-letter queue and its delay
 // queues. Deleting a queue that does not exist is not an error in AMQP, so a subscription that failed
 // before declaring it needs no special case.
-func (h *harness) deleteQueues(delays []time.Duration) {
+func (h *harness) deleteQueues() {
 	ch, err := admin.Channel()
 	if err != nil {
 		h.t.Errorf("cleanup: admin channel: %v", err)
@@ -135,10 +131,7 @@ func (h *harness) deleteQueues(delays []time.Duration) {
 		if queue == "" {
 			continue // a subscription refused for its empty queue declared nothing
 		}
-		names := []string{queue, queue + ".dlq"}
-		for _, d := range append(slices.Clone(delays), h.delays...) {
-			names = append(names, retryQueueName(queue, d))
-		}
+		names := append([]string{queue, queue + ".dlq"}, retryQueues(queue)...)
 		for _, name := range names {
 			if _, err := ch.QueueDelete(name, false, false, false); err != nil {
 				h.t.Errorf("cleanup: delete queue %s: %v", name, err)
@@ -146,13 +139,4 @@ func (h *harness) deleteQueues(delays []time.Duration) {
 			}
 		}
 	}
-}
-
-// retryQueueName is the delay queue's name as the spec's topology table writes it: whole seconds as
-// <n>s, any other delay as <n>ms.
-func retryQueueName(queue string, d time.Duration) string {
-	if d%time.Second == 0 {
-		return fmt.Sprintf("%s.retry.%ds", queue, d/time.Second)
-	}
-	return fmt.Sprintf("%s.retry.%dms", queue, d/time.Millisecond)
 }

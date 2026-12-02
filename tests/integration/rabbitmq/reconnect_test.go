@@ -286,7 +286,7 @@ func TestReconnect_InFlightFailedNotMoved(t *testing.T) {
 	if logs.has(eventRetried) {
 		t.Error("a retry was logged for a delivery whose channel was closed")
 	}
-	for _, name := range []string{queue, queue + ".retry.100ms", queue + ".retry.200ms"} {
+	for _, name := range []string{queue, queue + ".retry.1", queue + ".retry.2"} {
 		if messages, _, ok := queueState(t, name); !ok || messages != 0 {
 			t.Errorf("%s holds %d messages (exists %v), want 0: a copy of the failed delivery was made", name, messages, ok)
 		}
@@ -503,7 +503,7 @@ func TestReconnect_MovesDuringDrops(t *testing.T) {
 		return len(succeeded) == total
 	})
 	waitFor(t, "the queues to drain", func() bool {
-		for _, name := range []string{queue, queue + ".retry.100ms", queue + ".retry.200ms"} {
+		for _, name := range []string{queue, queue + ".retry.1", queue + ".retry.2"} {
 			if messages, _, ok := queueState(t, name); !ok || messages != 0 {
 				return false
 			}
@@ -818,8 +818,8 @@ func TestReconnect_DropDuringMove(t *testing.T) {
 		permanent bool
 		forwarded bool
 	}{
-		{name: "retry heard", queue: "rc.mvretryheard", suffix: ".retry.100ms", forwarded: true},
-		{name: "retry unheard", queue: "rc.mvretrylost", suffix: ".retry.100ms"},
+		{name: "retry heard", queue: "rc.mvretryheard", suffix: ".retry.1", forwarded: true},
+		{name: "retry unheard", queue: "rc.mvretrylost", suffix: ".retry.1"},
 		{name: "dead letter heard", queue: "rc.mvdlqheard", suffix: ".dlq", permanent: true, forwarded: true},
 		{name: "dead letter unheard", queue: "rc.mvdlqlost", suffix: ".dlq", permanent: true},
 	} {

@@ -76,7 +76,7 @@ func cleanupExample(exchange string) {
 		return
 	}
 	defer ch.Close()
-	for _, name := range []string{"orders.markPaid", "orders.markPaid.dlq", "orders.markPaid.retry.1s", "orders.markPaid.retry.10s", "orders.markPaid.retry.60s", "orders.markPaid.retry.600s"} {
+	for _, name := range []string{"orders.markPaid", "orders.markPaid.dlq", "orders.markPaid.retry.1", "orders.markPaid.retry.2", "orders.markPaid.retry.3", "orders.markPaid.retry.4"} {
 		if _, err := ch.QueueDelete(name, false, false, false); err != nil {
 			fmt.Fprintln(os.Stderr, "example cleanup:", err)
 			return

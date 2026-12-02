@@ -72,7 +72,7 @@ func deleteFromBroker(b *testing.B, url, exchange, queue string) {
 		b.Errorf("cleanup: channel: %v", err)
 		return
 	}
-	for _, name := range []string{queue, queue + ".dlq", fmt.Sprintf("%s.retry.%ds", queue, retryDelay/time.Second)} {
+	for _, name := range []string{queue, queue + ".dlq", queue + ".retry.1"} {
 		if _, err := ch.QueueDelete(name, false, false, false); err != nil {
 			b.Errorf("cleanup: delete queue %s: %v", name, err)
 			return
