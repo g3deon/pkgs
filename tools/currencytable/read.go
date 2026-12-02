@@ -84,86 +84,45 @@ func cleanName(s string) string {
 	return strings.TrimSpace(strings.ReplaceAll(s, "\u00a0", " "))
 }
 
-// previousTable is what a generated file said: which code held each numeric code and which
-// constants it declared.
+// previousTable is what a generated file said: which code held each numeric code. It comes from the
+// constants, which every layout of the table declares, one per row, so one reader serves the flat
+// layout of round 1 and the compact one alike.
 type previousTable struct {
-	codes     map[int]string // numeric code -> alphabetic code, from infos
-	constants map[string]int // constant name -> numeric code
+	codes map[int]string // numeric code -> alphabetic code
 }
 
-// readPrevious reads the table.go being replaced, with go/parser: the keys and the code field of
-// `infos`, and the constants of type Currency.
+// readPrevious reads the table.go being replaced, with go/parser: the constants of type Currency.
 func readPrevious(src []byte) (previousTable, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), "table.go", src, 0)
 	if err != nil {
 		return previousTable{}, fmt.Errorf("previous table: %w", err)
 	}
-	prev := previousTable{codes: map[int]string{}, constants: map[string]int{}}
+	prev := previousTable{codes: map[int]string{}}
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
-		if !ok {
+		if !ok || gen.Tok != token.CONST {
 			continue
 		}
 		for _, spec := range gen.Specs {
 			vs, ok := spec.(*ast.ValueSpec)
-			if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+			if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 || !isIdent(vs.Type, "Currency") {
 				continue
 			}
-			switch {
-			case gen.Tok == token.CONST && isIdent(vs.Type, "Currency"):
-				n, err := intLiteral(vs.Values[0])
-				if err != nil {
-					return previousTable{}, fmt.Errorf("previous table: constant %s: %w", vs.Names[0].Name, err)
-				}
-				prev.constants[vs.Names[0].Name] = n
-			case gen.Tok == token.VAR && vs.Names[0].Name == "infos":
-				if err := readPreviousInfos(prev.codes, vs.Values[0]); err != nil {
-					return previousTable{}, err
-				}
+			name := vs.Names[0].Name
+			n, err := intLiteral(vs.Values[0])
+			if err != nil {
+				return previousTable{}, fmt.Errorf("previous table: constant %s: %w", name, err)
 			}
+			if other, ok := prev.codes[n]; ok {
+				return previousTable{}, fmt.Errorf("previous table: constants %s and %s share numeric code %d", other, name, n)
+			}
+			prev.codes[n] = name
 		}
 	}
 	if len(prev.codes) == 0 {
-		return previousTable{}, fmt.Errorf("previous table: no infos entries, so it is not a generated table")
+		return previousTable{}, fmt.Errorf("previous table: no Currency constants, so it is not a generated table")
 	}
 	return prev, nil
-}
-
-func readPreviousInfos(into map[int]string, value ast.Expr) error {
-	lit, ok := value.(*ast.CompositeLit)
-	if !ok {
-		return fmt.Errorf("previous table: infos is not a composite literal")
-	}
-	for _, el := range lit.Elts {
-		kv, ok := el.(*ast.KeyValueExpr)
-		if !ok {
-			return fmt.Errorf("previous table: an infos element has no numeric key")
-		}
-		n, err := intLiteral(kv.Key)
-		if err != nil {
-			return fmt.Errorf("previous table: infos key: %w", err)
-		}
-		fields, ok := kv.Value.(*ast.CompositeLit)
-		if !ok {
-			return fmt.Errorf("previous table: infos[%d] is not a composite literal", n)
-		}
-		for _, f := range fields.Elts {
-			fkv, ok := f.(*ast.KeyValueExpr)
-			if !ok || !isIdent(fkv.Key, "code") {
-				continue
-			}
-			s, ok := fkv.Value.(*ast.BasicLit)
-			if !ok || s.Kind != token.STRING {
-				return fmt.Errorf("previous table: infos[%d] code is not a string", n)
-			}
-			code, err := strconv.Unquote(s.Value)
-			if err != nil {
-				return fmt.Errorf("previous table: infos[%d] code: %w", n, err)
-			}
-			into[n] = code
-		}
-	}
-	return nil
 }
 
 func isIdent(e ast.Expr, name string) bool {

@@ -46,6 +46,9 @@ func Generate(one, three io.Reader, previous []byte, allow []string) ([]byte, er
 		return nil, err
 	}
 	all := append(current, withdrawn...)
+	if n := prefixCount(all); n > maxPrefixes {
+		return nil, fmt.Errorf("the codes use %d distinct two-letter prefixes, more than the %d that byPrefix's uint8 blocks can number", n, maxPrefixes)
+	}
 
 	if previous != nil {
 		prev, err := readPrevious(previous)
@@ -229,9 +232,8 @@ func isDigits(s string) bool {
 // guard refuses what would make a stored row unreadable or break a program that names a constant.
 func guard(prev previousTable, now []currency, allow []string) error {
 	byNumber := map[int]string{}
-	codes := map[string]bool{}
 	for _, c := range now {
-		byNumber[c.number], codes[c.code] = c.code, true
+		byNumber[c.number] = c.code
 	}
 
 	problems := map[string][]string{} // code -> why
@@ -241,13 +243,6 @@ func guard(prev previousTable, now []currency, allow []string) error {
 			problems[code] = append(problems[code], fmt.Sprintf("numeric code %03d is no longer assigned", number))
 		case holder != code:
 			problems[code] = append(problems[code], fmt.Sprintf("numeric code %03d now belongs to %s", number, holder))
-		}
-	}
-	// A backstop for a previous file this generator did not write: one of its own always declares
-	// exactly the constants of its infos, so the loop above has already named these codes.
-	for name := range prev.constants {
-		if !codes[name] {
-			problems[name] = append(problems[name], "its constant would be removed")
 		}
 	}
 	for _, code := range allow {

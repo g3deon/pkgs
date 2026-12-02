@@ -268,525 +268,920 @@ const (
 	ZWR Currency = 935 // Zimbabwe Dollar // withdrawn
 )
 
-// infos holds each currency by numeric code. A numeric code is written as decimal: Go reads 048 as
-// octal.
-var infos = [1000]info{
-	4:   {code: "AFA", name: "Afghani", minor: -1, withdrawn: true},
-	8:   {code: "ALL", name: "Lek", minor: 2},
-	12:  {code: "DZD", name: "Algerian Dinar", minor: 2},
-	20:  {code: "ADP", name: "Andorran Peseta", minor: -1, withdrawn: true},
-	24:  {code: "AON", name: "New Kwanza", minor: -1, withdrawn: true},
-	31:  {code: "AZM", name: "Azerbaijanian Manat", minor: -1, withdrawn: true},
-	32:  {code: "ARS", name: "Argentine Peso", minor: 2},
-	36:  {code: "AUD", name: "Australian Dollar", minor: 2},
-	40:  {code: "ATS", name: "Schilling", minor: -1, withdrawn: true},
-	44:  {code: "BSD", name: "Bahamian Dollar", minor: 2},
-	48:  {code: "BHD", name: "Bahraini Dinar", minor: 3},
-	50:  {code: "BDT", name: "Taka", minor: 2},
-	51:  {code: "AMD", name: "Armenian Dram", minor: 2},
-	52:  {code: "BBD", name: "Barbados Dollar", minor: 2},
-	56:  {code: "BEF", name: "Belgian Franc", minor: -1, withdrawn: true},
-	60:  {code: "BMD", name: "Bermudian Dollar", minor: 2},
-	64:  {code: "BTN", name: "Ngultrum", minor: 2},
-	68:  {code: "BOB", name: "Boliviano", minor: 2},
-	70:  {code: "BAD", name: "Dinar", minor: -1, withdrawn: true},
-	72:  {code: "BWP", name: "Pula", minor: 2},
-	76:  {code: "BRE", name: "Cruzeiro", minor: -1, withdrawn: true},
-	84:  {code: "BZD", name: "Belize Dollar", minor: 2},
-	90:  {code: "SBD", name: "Solomon Islands Dollar", minor: 2},
-	96:  {code: "BND", name: "Brunei Dollar", minor: 2},
-	100: {code: "BGL", name: "Lev", minor: -1, withdrawn: true},
-	104: {code: "MMK", name: "Kyat", minor: 2},
-	108: {code: "BIF", name: "Burundi Franc", minor: 0},
-	112: {code: "BYB", name: "Belarusian Ruble", minor: -1, withdrawn: true},
-	116: {code: "KHR", name: "Riel", minor: 2},
-	124: {code: "CAD", name: "Canadian Dollar", minor: 2},
-	132: {code: "CVE", name: "Cabo Verde Escudo", minor: 2},
-	136: {code: "KYD", name: "Cayman Islands Dollar", minor: 2},
-	144: {code: "LKR", name: "Sri Lanka Rupee", minor: 2},
-	152: {code: "CLP", name: "Chilean Peso", minor: 0},
-	156: {code: "CNY", name: "Yuan Renminbi", minor: 2},
-	170: {code: "COP", name: "Colombian Peso", minor: 2},
-	174: {code: "KMF", name: "Comorian Franc", minor: 0},
-	180: {code: "ZRN", name: "New Zaire", minor: -1, withdrawn: true},
-	188: {code: "CRC", name: "Costa Rican Colon", minor: 2},
-	191: {code: "HRK", name: "Kuna", minor: -1, withdrawn: true},
-	192: {code: "CUP", name: "Cuban Peso", minor: 2},
-	196: {code: "CYP", name: "Cyprus Pound", minor: -1, withdrawn: true},
-	200: {code: "CSK", name: "Koruna", minor: -1, withdrawn: true},
-	203: {code: "CZK", name: "Czech Koruna", minor: 2},
-	208: {code: "DKK", name: "Danish Krone", minor: 2},
-	214: {code: "DOP", name: "Dominican Peso", minor: 2},
-	218: {code: "ECS", name: "Sucre", minor: -1, withdrawn: true},
-	222: {code: "SVC", name: "El Salvador Colon", minor: 2},
-	226: {code: "GQE", name: "Ekwele", minor: -1, withdrawn: true},
-	230: {code: "ETB", name: "Ethiopian Birr", minor: 2},
-	232: {code: "ERN", name: "Nakfa", minor: 2},
-	233: {code: "EEK", name: "Kroon", minor: -1, withdrawn: true},
-	238: {code: "FKP", name: "Falkland Islands Pound", minor: 2},
-	242: {code: "FJD", name: "Fiji Dollar", minor: 2},
-	246: {code: "FIM", name: "Markka", minor: -1, withdrawn: true},
-	250: {code: "FRF", name: "French Franc", minor: -1, withdrawn: true},
-	262: {code: "DJF", name: "Djibouti Franc", minor: 0},
-	268: {code: "GEK", name: "Georgian Coupon", minor: -1, withdrawn: true},
-	270: {code: "GMD", name: "Dalasi", minor: 2},
-	276: {code: "DEM", name: "Deutsche Mark", minor: -1, withdrawn: true},
-	278: {code: "DDM", name: "Mark der DDR", minor: -1, withdrawn: true},
-	288: {code: "GHC", name: "Cedi", minor: -1, withdrawn: true},
-	292: {code: "GIP", name: "Gibraltar Pound", minor: 2},
-	300: {code: "GRD", name: "Drachma", minor: -1, withdrawn: true},
-	320: {code: "GTQ", name: "Quetzal", minor: 2},
-	324: {code: "GNF", name: "Guinean Franc", minor: 0},
-	328: {code: "GYD", name: "Guyana Dollar", minor: 2},
-	332: {code: "HTG", name: "Gourde", minor: 2},
-	340: {code: "HNL", name: "Lempira", minor: 2},
-	344: {code: "HKD", name: "Hong Kong Dollar", minor: 2},
-	348: {code: "HUF", name: "Forint", minor: 2},
-	352: {code: "ISK", name: "Iceland Krona", minor: 0},
-	356: {code: "INR", name: "Indian Rupee", minor: 2},
-	360: {code: "IDR", name: "Rupiah", minor: 2},
-	364: {code: "IRR", name: "Iranian Rial", minor: 2},
-	368: {code: "IQD", name: "Iraqi Dinar", minor: 3},
-	372: {code: "IEP", name: "Irish Pound", minor: -1, withdrawn: true},
-	376: {code: "ILS", name: "New Israeli Sheqel", minor: 2},
-	380: {code: "ITL", name: "Italian Lira", minor: -1, withdrawn: true},
-	388: {code: "JMD", name: "Jamaican Dollar", minor: 2},
-	392: {code: "JPY", name: "Yen", minor: 0},
-	396: {code: "XAD", name: "Arab Accounting Dinar", minor: 2, fund: true},
-	398: {code: "KZT", name: "Tenge", minor: 2},
-	400: {code: "JOD", name: "Jordanian Dinar", minor: 3},
-	404: {code: "KES", name: "Kenyan Shilling", minor: 2},
-	408: {code: "KPW", name: "North Korean Won", minor: 2},
-	410: {code: "KRW", name: "Won", minor: 0},
-	414: {code: "KWD", name: "Kuwaiti Dinar", minor: 3},
-	417: {code: "KGS", name: "Som", minor: 2},
-	418: {code: "LAK", name: "Lao Kip", minor: 2},
-	422: {code: "LBP", name: "Lebanese Pound", minor: 2},
-	426: {code: "LSL", name: "Loti", minor: 2},
-	428: {code: "LVL", name: "Latvian Lats", minor: -1, withdrawn: true},
-	430: {code: "LRD", name: "Liberian Dollar", minor: 2},
-	434: {code: "LYD", name: "Libyan Dinar", minor: 3},
-	440: {code: "LTL", name: "Lithuanian Litas", minor: -1, withdrawn: true},
-	442: {code: "LUF", name: "Luxembourg Franc", minor: -1, withdrawn: true},
-	446: {code: "MOP", name: "Pataca", minor: 2},
-	450: {code: "MGF", name: "Malagasy Franc", minor: -1, withdrawn: true},
-	454: {code: "MWK", name: "Malawi Kwacha", minor: 2},
-	458: {code: "MYR", name: "Malaysian Ringgit", minor: 2},
-	462: {code: "MVR", name: "Rufiyaa", minor: 2},
-	466: {code: "MLF", name: "Mali Franc", minor: -1, withdrawn: true},
-	470: {code: "MTL", name: "Maltese Lira", minor: -1, withdrawn: true},
-	478: {code: "MRO", name: "Ouguiya", minor: -1, withdrawn: true},
-	480: {code: "MUR", name: "Mauritius Rupee", minor: 2},
-	484: {code: "MXN", name: "Mexican Peso", minor: 2},
-	496: {code: "MNT", name: "Tugrik", minor: 2},
-	498: {code: "MDL", name: "Moldovan Leu", minor: 2},
-	504: {code: "MAD", name: "Moroccan Dirham", minor: 2},
-	508: {code: "MZM", name: "Mozambique Metical", minor: -1, withdrawn: true},
-	512: {code: "OMR", name: "Rial Omani", minor: 3},
-	516: {code: "NAD", name: "Namibia Dollar", minor: 2},
-	524: {code: "NPR", name: "Nepalese Rupee", minor: 2},
-	528: {code: "NLG", name: "Netherlands Guilder", minor: -1, withdrawn: true},
-	532: {code: "XCG", name: "Caribbean Guilder", minor: 2},
-	533: {code: "AWG", name: "Aruban Florin", minor: 2},
-	548: {code: "VUV", name: "Vatu", minor: 0},
-	554: {code: "NZD", name: "New Zealand Dollar", minor: 2},
-	558: {code: "NIO", name: "Cordoba Oro", minor: 2},
-	566: {code: "NGN", name: "Naira", minor: 2},
-	578: {code: "NOK", name: "Norwegian Krone", minor: 2},
-	586: {code: "PKR", name: "Pakistan Rupee", minor: 2},
-	590: {code: "PAB", name: "Balboa", minor: 2},
-	598: {code: "PGK", name: "Kina", minor: 2},
-	600: {code: "PYG", name: "Guarani", minor: 0},
-	604: {code: "PEN", name: "Sol", minor: 2},
-	608: {code: "PHP", name: "Philippine Peso", minor: 2},
-	616: {code: "PLZ", name: "Zloty", minor: -1, withdrawn: true},
-	620: {code: "PTE", name: "Portuguese Escudo", minor: -1, withdrawn: true},
-	624: {code: "GWP", name: "Guinea-Bissau Peso", minor: -1, withdrawn: true},
-	626: {code: "TPE", name: "Timor Escudo", minor: -1, withdrawn: true},
-	634: {code: "QAR", name: "Qatari Rial", minor: 2},
-	642: {code: "ROL", name: "Old Leu", minor: -1, withdrawn: true},
-	643: {code: "RUB", name: "Russian Ruble", minor: 2},
-	646: {code: "RWF", name: "Rwanda Franc", minor: 0},
-	654: {code: "SHP", name: "Saint Helena Pound", minor: 2},
-	678: {code: "STD", name: "Dobra", minor: -1, withdrawn: true},
-	682: {code: "SAR", name: "Saudi Riyal", minor: 2},
-	690: {code: "SCR", name: "Seychelles Rupee", minor: 2},
-	694: {code: "SLL", name: "Leone", minor: -1, withdrawn: true},
-	702: {code: "SGD", name: "Singapore Dollar", minor: 2},
-	703: {code: "SKK", name: "Slovak Koruna", minor: -1, withdrawn: true},
-	704: {code: "VND", name: "Dong", minor: 0},
-	705: {code: "SIT", name: "Tolar", minor: -1, withdrawn: true},
-	706: {code: "SOS", name: "Somali Shilling", minor: 2},
-	710: {code: "ZAR", name: "Rand", minor: 2},
-	716: {code: "ZWD", name: "Zimbabwe Dollar", minor: -1, withdrawn: true},
-	720: {code: "YDD", name: "Yemeni Dinar", minor: -1, withdrawn: true},
-	724: {code: "ESP", name: "Spanish Peseta", minor: -1, withdrawn: true},
-	728: {code: "SSP", name: "South Sudanese Pound", minor: 2},
-	736: {code: "SDD", name: "Sudanese Dinar", minor: -1, withdrawn: true},
-	740: {code: "SRG", name: "Surinam Guilder", minor: -1, withdrawn: true},
-	748: {code: "SZL", name: "Lilangeni", minor: 2},
-	752: {code: "SEK", name: "Swedish Krona", minor: 2},
-	756: {code: "CHF", name: "Swiss Franc", minor: 2},
-	760: {code: "SYP", name: "Syrian Pound", minor: 2},
-	762: {code: "TJR", name: "Tajik Ruble", minor: -1, withdrawn: true},
-	764: {code: "THB", name: "Baht", minor: 2},
-	776: {code: "TOP", name: "Pa’anga", minor: 2},
-	780: {code: "TTD", name: "Trinidad and Tobago Dollar", minor: 2},
-	784: {code: "AED", name: "UAE Dirham", minor: 2},
-	788: {code: "TND", name: "Tunisian Dinar", minor: 3},
-	792: {code: "TRL", name: "Old Turkish Lira", minor: -1, withdrawn: true},
-	795: {code: "TMM", name: "Turkmenistan Manat", minor: -1, withdrawn: true},
-	800: {code: "UGX", name: "Uganda Shilling", minor: 0},
-	804: {code: "UAK", name: "Karbovanet", minor: -1, withdrawn: true},
-	807: {code: "MKD", name: "Denar", minor: 2},
-	810: {code: "RUR", name: "Russian Ruble", minor: -1, withdrawn: true},
-	818: {code: "EGP", name: "Egyptian Pound", minor: 2},
-	826: {code: "GBP", name: "Pound Sterling", minor: 2},
-	834: {code: "TZS", name: "Tanzanian Shilling", minor: 2},
-	840: {code: "USD", name: "US Dollar", minor: 2},
-	858: {code: "UYU", name: "Peso Uruguayo", minor: 2},
-	860: {code: "UZS", name: "Uzbekistan Sum", minor: 2},
-	862: {code: "VEB", name: "Bolivar", minor: -1, withdrawn: true},
-	882: {code: "WST", name: "Tala", minor: 2},
-	886: {code: "YER", name: "Yemeni Rial", minor: 2},
-	890: {code: "YUN", name: "Yugoslavian Dinar", minor: -1, withdrawn: true},
-	891: {code: "CSD", name: "Serbian Dinar", minor: -1, withdrawn: true},
-	894: {code: "ZMK", name: "Zambian Kwacha", minor: -1, withdrawn: true},
-	901: {code: "TWD", name: "New Taiwan Dollar", minor: 2},
-	924: {code: "ZWG", name: "Zimbabwe Gold", minor: 2},
-	925: {code: "SLE", name: "Leone", minor: 2},
-	926: {code: "VED", name: "Bolívar Soberano", minor: 2},
-	927: {code: "UYW", name: "Unidad Previsional", minor: 4, fund: true},
-	928: {code: "VES", name: "Bolívar Soberano", minor: 2},
-	929: {code: "MRU", name: "Ouguiya", minor: 2},
-	930: {code: "STN", name: "Dobra", minor: 2},
-	931: {code: "CUC", name: "Peso Convertible", minor: -1, withdrawn: true},
-	932: {code: "ZWL", name: "Zimbabwe Dollar", minor: -1, withdrawn: true},
-	933: {code: "BYN", name: "Belarusian Ruble", minor: 2},
-	934: {code: "TMT", name: "Turkmenistan New Manat", minor: 2},
-	935: {code: "ZWR", name: "Zimbabwe Dollar", minor: -1, withdrawn: true},
-	936: {code: "GHS", name: "Ghana Cedi", minor: 2},
-	937: {code: "VEF", name: "Bolívar", minor: -1, withdrawn: true},
-	938: {code: "SDG", name: "Sudanese Pound", minor: 2},
-	939: {code: "GHP", name: "Ghana Cedi", minor: -1, withdrawn: true},
-	940: {code: "UYI", name: "Uruguay Peso en Unidades Indexadas (UI)", minor: 0, fund: true},
-	941: {code: "RSD", name: "Serbian Dinar", minor: 2},
-	942: {code: "ZWN", name: "Zimbabwe Dollar (new)", minor: -1, withdrawn: true},
-	943: {code: "MZN", name: "Mozambique Metical", minor: 2},
-	944: {code: "AZN", name: "Azerbaijan Manat", minor: 2},
-	945: {code: "AYM", name: "Azerbaijan Manat", minor: -1, withdrawn: true},
-	946: {code: "RON", name: "Romanian Leu", minor: 2},
-	947: {code: "CHE", name: "WIR Euro", minor: 2, fund: true},
-	948: {code: "CHW", name: "WIR Franc", minor: 2, fund: true},
-	949: {code: "TRY", name: "Turkish Lira", minor: 2},
-	950: {code: "XAF", name: "CFA Franc BEAC", minor: 0},
-	951: {code: "XCD", name: "East Caribbean Dollar", minor: 2},
-	952: {code: "XOF", name: "CFA Franc BCEAO", minor: 0},
-	953: {code: "XPF", name: "CFP Franc", minor: 0},
-	954: {code: "XEU", name: "European Currency Unit (E.C.U)", minor: -1, withdrawn: true},
-	955: {code: "XBA", name: "Bond Markets Unit European Composite Unit (EURCO)", minor: -1},
-	956: {code: "XBB", name: "Bond Markets Unit European Monetary Unit (E.M.U.-6)", minor: -1},
-	957: {code: "XBC", name: "Bond Markets Unit European Unit of Account 9 (E.U.A.-9)", minor: -1},
-	958: {code: "XBD", name: "Bond Markets Unit European Unit of Account 17 (E.U.A.-17)", minor: -1},
-	959: {code: "XAU", name: "Gold", minor: -1},
-	960: {code: "XDR", name: "SDR (Special Drawing Right)", minor: -1},
-	961: {code: "XAG", name: "Silver", minor: -1},
-	962: {code: "XPT", name: "Platinum", minor: -1},
-	963: {code: "XTS", name: "Codes specifically reserved for testing purposes", minor: -1},
-	964: {code: "XPD", name: "Palladium", minor: -1},
-	965: {code: "XUA", name: "ADB Unit of Account", minor: -1},
-	967: {code: "ZMW", name: "Zambian Kwacha", minor: 2},
-	968: {code: "SRD", name: "Surinam Dollar", minor: 2},
-	969: {code: "MGA", name: "Malagasy Ariary", minor: 2},
-	970: {code: "COU", name: "Unidad de Valor Real", minor: 2, fund: true},
-	971: {code: "AFN", name: "Afghani", minor: 2},
-	972: {code: "TJS", name: "Somoni", minor: 2},
-	973: {code: "AOA", name: "Kwanza", minor: 2},
-	974: {code: "BYR", name: "Belarusian Ruble", minor: -1, withdrawn: true},
-	975: {code: "BGN", name: "Bulgarian Lev", minor: -1, withdrawn: true},
-	976: {code: "CDF", name: "Congolese Franc", minor: 2},
-	977: {code: "BAM", name: "Convertible Mark", minor: 2},
-	978: {code: "EUR", name: "Euro", minor: 2},
-	979: {code: "MXV", name: "Mexican Unidad de Inversion (UDI)", minor: 2, fund: true},
-	980: {code: "UAH", name: "Hryvnia", minor: 2},
-	981: {code: "GEL", name: "Lari", minor: 2},
-	982: {code: "AOR", name: "Kwanza Reajustado", minor: -1, withdrawn: true},
-	983: {code: "ECV", name: "Unidad de Valor Constante (UVC)", minor: -1, withdrawn: true},
-	984: {code: "BOV", name: "Mvdol", minor: 2, fund: true},
-	985: {code: "PLN", name: "Zloty", minor: 2},
-	986: {code: "BRL", name: "Brazilian Real", minor: 2},
-	987: {code: "BRR", name: "Cruzeiro Real", minor: -1, withdrawn: true},
-	988: {code: "LUL", name: "Luxembourg Financial Franc", minor: -1, withdrawn: true},
-	989: {code: "LUC", name: "Luxembourg Convertible Franc", minor: -1, withdrawn: true},
-	990: {code: "CLF", name: "Unidad de Fomento", minor: 4, fund: true},
-	991: {code: "ZAL", name: "Financial Rand", minor: -1, withdrawn: true},
-	992: {code: "BEL", name: "Financial Franc", minor: -1, withdrawn: true},
-	993: {code: "BEC", name: "Convertible Franc", minor: -1, withdrawn: true},
-	994: {code: "XSU", name: "Sucre", minor: -1},
-	995: {code: "ESB", name: "\"A\" Account (convertible Peseta Account)", minor: -1, withdrawn: true},
-	996: {code: "ESA", name: "Spanish Peseta", minor: -1, withdrawn: true},
-	997: {code: "USN", name: "US Dollar (Next day)", minor: 2, fund: true},
-	998: {code: "USS", name: "US Dollar (Same day)", minor: -1, withdrawn: true},
-	999: {code: "XXX", name: "The codes assigned for transactions where no currency is involved", minor: -1},
+// byNumeric holds the row of infos for each numeric code; 0 is no currency. A numeric code is written
+// as decimal: Go reads 048 as octal.
+var byNumeric = [1000]uint16{
+	4:   1,   // AFA
+	8:   2,   // ALL
+	12:  3,   // DZD
+	20:  4,   // ADP
+	24:  5,   // AON
+	31:  6,   // AZM
+	32:  7,   // ARS
+	36:  8,   // AUD
+	40:  9,   // ATS
+	44:  10,  // BSD
+	48:  11,  // BHD
+	50:  12,  // BDT
+	51:  13,  // AMD
+	52:  14,  // BBD
+	56:  15,  // BEF
+	60:  16,  // BMD
+	64:  17,  // BTN
+	68:  18,  // BOB
+	70:  19,  // BAD
+	72:  20,  // BWP
+	76:  21,  // BRE
+	84:  22,  // BZD
+	90:  23,  // SBD
+	96:  24,  // BND
+	100: 25,  // BGL
+	104: 26,  // MMK
+	108: 27,  // BIF
+	112: 28,  // BYB
+	116: 29,  // KHR
+	124: 30,  // CAD
+	132: 31,  // CVE
+	136: 32,  // KYD
+	144: 33,  // LKR
+	152: 34,  // CLP
+	156: 35,  // CNY
+	170: 36,  // COP
+	174: 37,  // KMF
+	180: 38,  // ZRN
+	188: 39,  // CRC
+	191: 40,  // HRK
+	192: 41,  // CUP
+	196: 42,  // CYP
+	200: 43,  // CSK
+	203: 44,  // CZK
+	208: 45,  // DKK
+	214: 46,  // DOP
+	218: 47,  // ECS
+	222: 48,  // SVC
+	226: 49,  // GQE
+	230: 50,  // ETB
+	232: 51,  // ERN
+	233: 52,  // EEK
+	238: 53,  // FKP
+	242: 54,  // FJD
+	246: 55,  // FIM
+	250: 56,  // FRF
+	262: 57,  // DJF
+	268: 58,  // GEK
+	270: 59,  // GMD
+	276: 60,  // DEM
+	278: 61,  // DDM
+	288: 62,  // GHC
+	292: 63,  // GIP
+	300: 64,  // GRD
+	320: 65,  // GTQ
+	324: 66,  // GNF
+	328: 67,  // GYD
+	332: 68,  // HTG
+	340: 69,  // HNL
+	344: 70,  // HKD
+	348: 71,  // HUF
+	352: 72,  // ISK
+	356: 73,  // INR
+	360: 74,  // IDR
+	364: 75,  // IRR
+	368: 76,  // IQD
+	372: 77,  // IEP
+	376: 78,  // ILS
+	380: 79,  // ITL
+	388: 80,  // JMD
+	392: 81,  // JPY
+	396: 82,  // XAD
+	398: 83,  // KZT
+	400: 84,  // JOD
+	404: 85,  // KES
+	408: 86,  // KPW
+	410: 87,  // KRW
+	414: 88,  // KWD
+	417: 89,  // KGS
+	418: 90,  // LAK
+	422: 91,  // LBP
+	426: 92,  // LSL
+	428: 93,  // LVL
+	430: 94,  // LRD
+	434: 95,  // LYD
+	440: 96,  // LTL
+	442: 97,  // LUF
+	446: 98,  // MOP
+	450: 99,  // MGF
+	454: 100, // MWK
+	458: 101, // MYR
+	462: 102, // MVR
+	466: 103, // MLF
+	470: 104, // MTL
+	478: 105, // MRO
+	480: 106, // MUR
+	484: 107, // MXN
+	496: 108, // MNT
+	498: 109, // MDL
+	504: 110, // MAD
+	508: 111, // MZM
+	512: 112, // OMR
+	516: 113, // NAD
+	524: 114, // NPR
+	528: 115, // NLG
+	532: 116, // XCG
+	533: 117, // AWG
+	548: 118, // VUV
+	554: 119, // NZD
+	558: 120, // NIO
+	566: 121, // NGN
+	578: 122, // NOK
+	586: 123, // PKR
+	590: 124, // PAB
+	598: 125, // PGK
+	600: 126, // PYG
+	604: 127, // PEN
+	608: 128, // PHP
+	616: 129, // PLZ
+	620: 130, // PTE
+	624: 131, // GWP
+	626: 132, // TPE
+	634: 133, // QAR
+	642: 134, // ROL
+	643: 135, // RUB
+	646: 136, // RWF
+	654: 137, // SHP
+	678: 138, // STD
+	682: 139, // SAR
+	690: 140, // SCR
+	694: 141, // SLL
+	702: 142, // SGD
+	703: 143, // SKK
+	704: 144, // VND
+	705: 145, // SIT
+	706: 146, // SOS
+	710: 147, // ZAR
+	716: 148, // ZWD
+	720: 149, // YDD
+	724: 150, // ESP
+	728: 151, // SSP
+	736: 152, // SDD
+	740: 153, // SRG
+	748: 154, // SZL
+	752: 155, // SEK
+	756: 156, // CHF
+	760: 157, // SYP
+	762: 158, // TJR
+	764: 159, // THB
+	776: 160, // TOP
+	780: 161, // TTD
+	784: 162, // AED
+	788: 163, // TND
+	792: 164, // TRL
+	795: 165, // TMM
+	800: 166, // UGX
+	804: 167, // UAK
+	807: 168, // MKD
+	810: 169, // RUR
+	818: 170, // EGP
+	826: 171, // GBP
+	834: 172, // TZS
+	840: 173, // USD
+	858: 174, // UYU
+	860: 175, // UZS
+	862: 176, // VEB
+	882: 177, // WST
+	886: 178, // YER
+	890: 179, // YUN
+	891: 180, // CSD
+	894: 181, // ZMK
+	901: 182, // TWD
+	924: 183, // ZWG
+	925: 184, // SLE
+	926: 185, // VED
+	927: 186, // UYW
+	928: 187, // VES
+	929: 188, // MRU
+	930: 189, // STN
+	931: 190, // CUC
+	932: 191, // ZWL
+	933: 192, // BYN
+	934: 193, // TMT
+	935: 194, // ZWR
+	936: 195, // GHS
+	937: 196, // VEF
+	938: 197, // SDG
+	939: 198, // GHP
+	940: 199, // UYI
+	941: 200, // RSD
+	942: 201, // ZWN
+	943: 202, // MZN
+	944: 203, // AZN
+	945: 204, // AYM
+	946: 205, // RON
+	947: 206, // CHE
+	948: 207, // CHW
+	949: 208, // TRY
+	950: 209, // XAF
+	951: 210, // XCD
+	952: 211, // XOF
+	953: 212, // XPF
+	954: 213, // XEU
+	955: 214, // XBA
+	956: 215, // XBB
+	957: 216, // XBC
+	958: 217, // XBD
+	959: 218, // XAU
+	960: 219, // XDR
+	961: 220, // XAG
+	962: 221, // XPT
+	963: 222, // XTS
+	964: 223, // XPD
+	965: 224, // XUA
+	967: 225, // ZMW
+	968: 226, // SRD
+	969: 227, // MGA
+	970: 228, // COU
+	971: 229, // AFN
+	972: 230, // TJS
+	973: 231, // AOA
+	974: 232, // BYR
+	975: 233, // BGN
+	976: 234, // CDF
+	977: 235, // BAM
+	978: 236, // EUR
+	979: 237, // MXV
+	980: 238, // UAH
+	981: 239, // GEL
+	982: 240, // AOR
+	983: 241, // ECV
+	984: 242, // BOV
+	985: 243, // PLN
+	986: 244, // BRL
+	987: 245, // BRR
+	988: 246, // LUL
+	989: 247, // LUC
+	990: 248, // CLF
+	991: 249, // ZAL
+	992: 250, // BEL
+	993: 251, // BEC
+	994: 252, // XSU
+	995: 253, // ESB
+	996: 254, // ESA
+	997: 255, // USN
+	998: 256, // USS
+	999: 257, // XXX
 }
 
-// byAlpha holds the numeric code of each alphabetic code, at (a-'A')*676 + (b-'A')*26 + (c-'A').
-var byAlpha = [17576]uint16{
-	93:    20,  // ADP
-	107:   784, // AED
-	130:   4,   // AFA
-	143:   971, // AFN
-	297:   8,   // ALL
-	315:   51,  // AMD
-	364:   973, // AOA
-	377:   24,  // AON
-	381:   982, // AOR
-	460:   32,  // ARS
-	512:   40,  // ATS
-	523:   36,  // AUD
-	578:   533, // AWG
-	636:   945, // AYM
-	662:   31,  // AZM
-	663:   944, // AZN
-	679:   70,  // BAD
-	688:   977, // BAM
-	705:   52,  // BBD
-	773:   50,  // BDT
-	782:   993, // BEC
-	785:   56,  // BEF
-	791:   992, // BEL
-	843:   100, // BGL
-	845:   975, // BGN
-	861:   48,  // BHD
-	889:   108, // BIF
-	991:   60,  // BMD
-	1017:  96,  // BND
-	1041:  68,  // BOB
-	1061:  984, // BOV
-	1122:  76,  // BRE
-	1129:  986, // BRL
-	1135:  987, // BRR
-	1147:  44,  // BSD
-	1183:  64,  // BTN
-	1263:  72,  // BWP
-	1301:  112, // BYB
-	1313:  933, // BYN
-	1317:  974, // BYR
-	1329:  84,  // BZD
-	1355:  124, // CAD
-	1435:  976, // CDF
-	1538:  947, // CHE
-	1539:  756, // CHF
-	1556:  948, // CHW
-	1643:  990, // CLF
-	1653:  152, // CLP
-	1714:  156, // CNY
-	1731:  170, // COP
-	1736:  970, // COU
-	1796:  188, // CRC
-	1823:  891, // CSD
-	1830:  200, // CSK
-	1874:  931, // CUC
-	1887:  192, // CUP
-	1902:  132, // CVE
-	1991:  196, // CYP
-	2012:  203, // CZK
-	2118:  278, // DDM
-	2144:  276, // DEM
-	2267:  262, // DJF
-	2298:  208, // DKK
-	2407:  214, // DOP
-	2681:  12,  // DZD
-	2774:  218, // ECS
-	2777:  983, // ECV
-	2818:  233, // EEK
-	2875:  818, // EGP
-	3159:  232, // ERN
-	3172:  996, // ESA
-	3173:  995, // ESB
-	3187:  724, // ESP
-	3199:  230, // ETB
-	3241:  978, // EUR
-	3600:  246, // FIM
-	3617:  242, // FJD
-	3655:  238, // FKP
-	3827:  250, // FRF
-	4097:  826, // GBP
-	4170:  268, // GEK
-	4171:  981, // GEL
-	4240:  288, // GHC
-	4253:  939, // GHP
-	4256:  936, // GHS
-	4279:  292, // GIP
-	4371:  270, // GMD
-	4399:  324, // GNF
-	4476:  226, // GQE
-	4501:  300, // GRD
-	4566:  320, // GTQ
-	4643:  624, // GWP
-	4683:  328, // GYD
-	4995:  344, // HKD
-	5081:  340, // HNL
-	5184:  191, // HRK
-	5232:  332, // HTG
-	5257:  348, // HUF
-	5503:  360, // IDR
-	5527:  372, // IEP
-	5712:  376, // ILS
-	5763:  356, // INR
-	5827:  368, // IQD
-	5867:  364, // IRR
-	5886:  352, // ISK
-	5913:  380, // ITL
-	6399:  388, // JMD
-	6451:  400, // JOD
-	6498:  392, // JPY
-	6882:  404, // KES
-	6934:  417, // KGS
-	6959:  116, // KHR
-	7077:  174, // KMF
-	7172:  408, // KPW
-	7224:  410, // KRW
-	7335:  414, // KWD
-	7387:  136, // KYD
-	7429:  398, // KZT
-	7446:  418, // LAK
-	7477:  422, // LBP
-	7713:  144, // LKR
-	7881:  430, // LRD
-	7915:  426, // LSL
-	7941:  440, // LTL
-	7958:  989, // LUC
-	7961:  442, // LUF
-	7967:  988, // LUL
-	7993:  428, // LVL
-	8063:  434, // LYD
-	8115:  504, // MAD
-	8201:  498, // MDL
-	8268:  969, // MGA
-	8273:  450, // MGF
-	8375:  807, // MKD
-	8403:  466, // MLF
-	8434:  104, // MMK
-	8469:  496, // MNT
-	8491:  446, // MOP
-	8568:  478, // MRO
-	8574:  929, // MRU
-	8617:  470, // MTL
-	8649:  480, // MUR
-	8675:  462, // MVR
-	8694:  454, // MWK
-	8723:  484, // MXN
-	8731:  979, // MXV
-	8753:  458, // MYR
-	8774:  508, // MZM
-	8775:  943, // MZN
-	8791:  516, // NAD
-	8957:  566, // NGN
-	9010:  558, // NIO
-	9080:  528, // NLG
-	9162:  578, // NOK
-	9195:  524, // NPR
-	9441:  554, // NZD
-	9793:  512, // OMR
-	10141: 590, // PAB
-	10257: 604, // PEN
-	10306: 598, // PGK
-	10337: 608, // PHP
-	10417: 586, // PKR
-	10439: 985, // PLN
-	10451: 616, // PLZ
-	10638: 620, // PTE
-	10770: 600, // PYG
-	10833: 634, // QAR
-	11867: 642, // ROL
-	11869: 946, // RON
-	11963: 941, // RSD
-	12013: 643, // RUB
-	12029: 810, // RUR
-	12069: 646, // RWF
-	12185: 682, // SAR
-	12197: 90,  // SBD
-	12237: 690, // SCR
-	12249: 736, // SDD
-	12252: 938, // SDG
-	12282: 752, // SEK
-	12327: 702, // SGD
-	12365: 654, // SHP
-	12395: 705, // SIT
-	12438: 703, // SKK
-	12458: 925, // SLE
-	12465: 694, // SLL
-	12550: 706, // SOS
-	12613: 968, // SRD
-	12616: 740, // SRG
-	12651: 728, // SSP
-	12665: 678, // STD
-	12675: 930, // STN
-	12716: 222, // SVC
-	12807: 760, // SYP
-	12829: 748, // SZL
-	13027: 764, // THB
-	13095: 762, // TJR
-	13096: 972, // TJS
-	13168: 795, // TMM
-	13175: 934, // TMT
-	13185: 788, // TND
-	13223: 776, // TOP
-	13238: 626, // TPE
-	13297: 792, // TRL
-	13310: 949, // TRY
-	13341: 780, // TTD
-	13419: 901, // TWD
-	13512: 834, // TZS
-	13527: 980, // UAH
-	13530: 804, // UAK
-	13699: 800, // UGX
-	13991: 840, // USD
-	14001: 997, // USN
-	14006: 998, // USS
-	14152: 940, // UYI
-	14164: 858, // UYU
-	14166: 927, // UYW
-	14188: 860, // UZS
-	14301: 862, // VEB
-	14303: 926, // VED
-	14305: 937, // VEF
-	14318: 928, // VES
-	14537: 704, // VND
-	14737: 548, // VUV
-	15359: 882, // WST
-	15551: 396, // XAD
-	15553: 950, // XAF
-	15554: 961, // XAG
-	15568: 959, // XAU
-	15574: 955, // XBA
-	15575: 956, // XBB
-	15576: 957, // XBC
-	15577: 958, // XBD
-	15603: 951, // XCD
-	15606: 532, // XCG
-	15643: 960, // XDR
-	15672: 954, // XEU
-	15917: 952, // XOF
-	15941: 964, // XPD
-	15943: 953, // XPF
-	15957: 962, // XPT
-	16036: 994, // XSU
-	16060: 963, // XTS
-	16068: 965, // XUA
-	16169: 999, // XXX
-	16305: 720, // YDD
-	16345: 886, // YER
-	16757: 890, // YUN
-	16911: 991, // ZAL
-	16917: 710, // ZAR
-	17222: 894, // ZMK
-	17234: 967, // ZMW
-	17355: 180, // ZRN
-	17475: 716, // ZWD
-	17478: 924, // ZWG
-	17483: 932, // ZWL
-	17485: 942, // ZWN
-	17489: 935, // ZWR
+// infos holds one row per currency, sorted by numeric code; row 0 is empty.
+var infos = [258]info{
+	1:   {code: "AFA", name: "Afghani", minor: -1, withdrawn: true},                                          // 4
+	2:   {code: "ALL", name: "Lek", minor: 2},                                                                // 8
+	3:   {code: "DZD", name: "Algerian Dinar", minor: 2},                                                     // 12
+	4:   {code: "ADP", name: "Andorran Peseta", minor: -1, withdrawn: true},                                  // 20
+	5:   {code: "AON", name: "New Kwanza", minor: -1, withdrawn: true},                                       // 24
+	6:   {code: "AZM", name: "Azerbaijanian Manat", minor: -1, withdrawn: true},                              // 31
+	7:   {code: "ARS", name: "Argentine Peso", minor: 2},                                                     // 32
+	8:   {code: "AUD", name: "Australian Dollar", minor: 2},                                                  // 36
+	9:   {code: "ATS", name: "Schilling", minor: -1, withdrawn: true},                                        // 40
+	10:  {code: "BSD", name: "Bahamian Dollar", minor: 2},                                                    // 44
+	11:  {code: "BHD", name: "Bahraini Dinar", minor: 3},                                                     // 48
+	12:  {code: "BDT", name: "Taka", minor: 2},                                                               // 50
+	13:  {code: "AMD", name: "Armenian Dram", minor: 2},                                                      // 51
+	14:  {code: "BBD", name: "Barbados Dollar", minor: 2},                                                    // 52
+	15:  {code: "BEF", name: "Belgian Franc", minor: -1, withdrawn: true},                                    // 56
+	16:  {code: "BMD", name: "Bermudian Dollar", minor: 2},                                                   // 60
+	17:  {code: "BTN", name: "Ngultrum", minor: 2},                                                           // 64
+	18:  {code: "BOB", name: "Boliviano", minor: 2},                                                          // 68
+	19:  {code: "BAD", name: "Dinar", minor: -1, withdrawn: true},                                            // 70
+	20:  {code: "BWP", name: "Pula", minor: 2},                                                               // 72
+	21:  {code: "BRE", name: "Cruzeiro", minor: -1, withdrawn: true},                                         // 76
+	22:  {code: "BZD", name: "Belize Dollar", minor: 2},                                                      // 84
+	23:  {code: "SBD", name: "Solomon Islands Dollar", minor: 2},                                             // 90
+	24:  {code: "BND", name: "Brunei Dollar", minor: 2},                                                      // 96
+	25:  {code: "BGL", name: "Lev", minor: -1, withdrawn: true},                                              // 100
+	26:  {code: "MMK", name: "Kyat", minor: 2},                                                               // 104
+	27:  {code: "BIF", name: "Burundi Franc", minor: 0},                                                      // 108
+	28:  {code: "BYB", name: "Belarusian Ruble", minor: -1, withdrawn: true},                                 // 112
+	29:  {code: "KHR", name: "Riel", minor: 2},                                                               // 116
+	30:  {code: "CAD", name: "Canadian Dollar", minor: 2},                                                    // 124
+	31:  {code: "CVE", name: "Cabo Verde Escudo", minor: 2},                                                  // 132
+	32:  {code: "KYD", name: "Cayman Islands Dollar", minor: 2},                                              // 136
+	33:  {code: "LKR", name: "Sri Lanka Rupee", minor: 2},                                                    // 144
+	34:  {code: "CLP", name: "Chilean Peso", minor: 0},                                                       // 152
+	35:  {code: "CNY", name: "Yuan Renminbi", minor: 2},                                                      // 156
+	36:  {code: "COP", name: "Colombian Peso", minor: 2},                                                     // 170
+	37:  {code: "KMF", name: "Comorian Franc", minor: 0},                                                     // 174
+	38:  {code: "ZRN", name: "New Zaire", minor: -1, withdrawn: true},                                        // 180
+	39:  {code: "CRC", name: "Costa Rican Colon", minor: 2},                                                  // 188
+	40:  {code: "HRK", name: "Kuna", minor: -1, withdrawn: true},                                             // 191
+	41:  {code: "CUP", name: "Cuban Peso", minor: 2},                                                         // 192
+	42:  {code: "CYP", name: "Cyprus Pound", minor: -1, withdrawn: true},                                     // 196
+	43:  {code: "CSK", name: "Koruna", minor: -1, withdrawn: true},                                           // 200
+	44:  {code: "CZK", name: "Czech Koruna", minor: 2},                                                       // 203
+	45:  {code: "DKK", name: "Danish Krone", minor: 2},                                                       // 208
+	46:  {code: "DOP", name: "Dominican Peso", minor: 2},                                                     // 214
+	47:  {code: "ECS", name: "Sucre", minor: -1, withdrawn: true},                                            // 218
+	48:  {code: "SVC", name: "El Salvador Colon", minor: 2},                                                  // 222
+	49:  {code: "GQE", name: "Ekwele", minor: -1, withdrawn: true},                                           // 226
+	50:  {code: "ETB", name: "Ethiopian Birr", minor: 2},                                                     // 230
+	51:  {code: "ERN", name: "Nakfa", minor: 2},                                                              // 232
+	52:  {code: "EEK", name: "Kroon", minor: -1, withdrawn: true},                                            // 233
+	53:  {code: "FKP", name: "Falkland Islands Pound", minor: 2},                                             // 238
+	54:  {code: "FJD", name: "Fiji Dollar", minor: 2},                                                        // 242
+	55:  {code: "FIM", name: "Markka", minor: -1, withdrawn: true},                                           // 246
+	56:  {code: "FRF", name: "French Franc", minor: -1, withdrawn: true},                                     // 250
+	57:  {code: "DJF", name: "Djibouti Franc", minor: 0},                                                     // 262
+	58:  {code: "GEK", name: "Georgian Coupon", minor: -1, withdrawn: true},                                  // 268
+	59:  {code: "GMD", name: "Dalasi", minor: 2},                                                             // 270
+	60:  {code: "DEM", name: "Deutsche Mark", minor: -1, withdrawn: true},                                    // 276
+	61:  {code: "DDM", name: "Mark der DDR", minor: -1, withdrawn: true},                                     // 278
+	62:  {code: "GHC", name: "Cedi", minor: -1, withdrawn: true},                                             // 288
+	63:  {code: "GIP", name: "Gibraltar Pound", minor: 2},                                                    // 292
+	64:  {code: "GRD", name: "Drachma", minor: -1, withdrawn: true},                                          // 300
+	65:  {code: "GTQ", name: "Quetzal", minor: 2},                                                            // 320
+	66:  {code: "GNF", name: "Guinean Franc", minor: 0},                                                      // 324
+	67:  {code: "GYD", name: "Guyana Dollar", minor: 2},                                                      // 328
+	68:  {code: "HTG", name: "Gourde", minor: 2},                                                             // 332
+	69:  {code: "HNL", name: "Lempira", minor: 2},                                                            // 340
+	70:  {code: "HKD", name: "Hong Kong Dollar", minor: 2},                                                   // 344
+	71:  {code: "HUF", name: "Forint", minor: 2},                                                             // 348
+	72:  {code: "ISK", name: "Iceland Krona", minor: 0},                                                      // 352
+	73:  {code: "INR", name: "Indian Rupee", minor: 2},                                                       // 356
+	74:  {code: "IDR", name: "Rupiah", minor: 2},                                                             // 360
+	75:  {code: "IRR", name: "Iranian Rial", minor: 2},                                                       // 364
+	76:  {code: "IQD", name: "Iraqi Dinar", minor: 3},                                                        // 368
+	77:  {code: "IEP", name: "Irish Pound", minor: -1, withdrawn: true},                                      // 372
+	78:  {code: "ILS", name: "New Israeli Sheqel", minor: 2},                                                 // 376
+	79:  {code: "ITL", name: "Italian Lira", minor: -1, withdrawn: true},                                     // 380
+	80:  {code: "JMD", name: "Jamaican Dollar", minor: 2},                                                    // 388
+	81:  {code: "JPY", name: "Yen", minor: 0},                                                                // 392
+	82:  {code: "XAD", name: "Arab Accounting Dinar", minor: 2, fund: true},                                  // 396
+	83:  {code: "KZT", name: "Tenge", minor: 2},                                                              // 398
+	84:  {code: "JOD", name: "Jordanian Dinar", minor: 3},                                                    // 400
+	85:  {code: "KES", name: "Kenyan Shilling", minor: 2},                                                    // 404
+	86:  {code: "KPW", name: "North Korean Won", minor: 2},                                                   // 408
+	87:  {code: "KRW", name: "Won", minor: 0},                                                                // 410
+	88:  {code: "KWD", name: "Kuwaiti Dinar", minor: 3},                                                      // 414
+	89:  {code: "KGS", name: "Som", minor: 2},                                                                // 417
+	90:  {code: "LAK", name: "Lao Kip", minor: 2},                                                            // 418
+	91:  {code: "LBP", name: "Lebanese Pound", minor: 2},                                                     // 422
+	92:  {code: "LSL", name: "Loti", minor: 2},                                                               // 426
+	93:  {code: "LVL", name: "Latvian Lats", minor: -1, withdrawn: true},                                     // 428
+	94:  {code: "LRD", name: "Liberian Dollar", minor: 2},                                                    // 430
+	95:  {code: "LYD", name: "Libyan Dinar", minor: 3},                                                       // 434
+	96:  {code: "LTL", name: "Lithuanian Litas", minor: -1, withdrawn: true},                                 // 440
+	97:  {code: "LUF", name: "Luxembourg Franc", minor: -1, withdrawn: true},                                 // 442
+	98:  {code: "MOP", name: "Pataca", minor: 2},                                                             // 446
+	99:  {code: "MGF", name: "Malagasy Franc", minor: -1, withdrawn: true},                                   // 450
+	100: {code: "MWK", name: "Malawi Kwacha", minor: 2},                                                      // 454
+	101: {code: "MYR", name: "Malaysian Ringgit", minor: 2},                                                  // 458
+	102: {code: "MVR", name: "Rufiyaa", minor: 2},                                                            // 462
+	103: {code: "MLF", name: "Mali Franc", minor: -1, withdrawn: true},                                       // 466
+	104: {code: "MTL", name: "Maltese Lira", minor: -1, withdrawn: true},                                     // 470
+	105: {code: "MRO", name: "Ouguiya", minor: -1, withdrawn: true},                                          // 478
+	106: {code: "MUR", name: "Mauritius Rupee", minor: 2},                                                    // 480
+	107: {code: "MXN", name: "Mexican Peso", minor: 2},                                                       // 484
+	108: {code: "MNT", name: "Tugrik", minor: 2},                                                             // 496
+	109: {code: "MDL", name: "Moldovan Leu", minor: 2},                                                       // 498
+	110: {code: "MAD", name: "Moroccan Dirham", minor: 2},                                                    // 504
+	111: {code: "MZM", name: "Mozambique Metical", minor: -1, withdrawn: true},                               // 508
+	112: {code: "OMR", name: "Rial Omani", minor: 3},                                                         // 512
+	113: {code: "NAD", name: "Namibia Dollar", minor: 2},                                                     // 516
+	114: {code: "NPR", name: "Nepalese Rupee", minor: 2},                                                     // 524
+	115: {code: "NLG", name: "Netherlands Guilder", minor: -1, withdrawn: true},                              // 528
+	116: {code: "XCG", name: "Caribbean Guilder", minor: 2},                                                  // 532
+	117: {code: "AWG", name: "Aruban Florin", minor: 2},                                                      // 533
+	118: {code: "VUV", name: "Vatu", minor: 0},                                                               // 548
+	119: {code: "NZD", name: "New Zealand Dollar", minor: 2},                                                 // 554
+	120: {code: "NIO", name: "Cordoba Oro", minor: 2},                                                        // 558
+	121: {code: "NGN", name: "Naira", minor: 2},                                                              // 566
+	122: {code: "NOK", name: "Norwegian Krone", minor: 2},                                                    // 578
+	123: {code: "PKR", name: "Pakistan Rupee", minor: 2},                                                     // 586
+	124: {code: "PAB", name: "Balboa", minor: 2},                                                             // 590
+	125: {code: "PGK", name: "Kina", minor: 2},                                                               // 598
+	126: {code: "PYG", name: "Guarani", minor: 0},                                                            // 600
+	127: {code: "PEN", name: "Sol", minor: 2},                                                                // 604
+	128: {code: "PHP", name: "Philippine Peso", minor: 2},                                                    // 608
+	129: {code: "PLZ", name: "Zloty", minor: -1, withdrawn: true},                                            // 616
+	130: {code: "PTE", name: "Portuguese Escudo", minor: -1, withdrawn: true},                                // 620
+	131: {code: "GWP", name: "Guinea-Bissau Peso", minor: -1, withdrawn: true},                               // 624
+	132: {code: "TPE", name: "Timor Escudo", minor: -1, withdrawn: true},                                     // 626
+	133: {code: "QAR", name: "Qatari Rial", minor: 2},                                                        // 634
+	134: {code: "ROL", name: "Old Leu", minor: -1, withdrawn: true},                                          // 642
+	135: {code: "RUB", name: "Russian Ruble", minor: 2},                                                      // 643
+	136: {code: "RWF", name: "Rwanda Franc", minor: 0},                                                       // 646
+	137: {code: "SHP", name: "Saint Helena Pound", minor: 2},                                                 // 654
+	138: {code: "STD", name: "Dobra", minor: -1, withdrawn: true},                                            // 678
+	139: {code: "SAR", name: "Saudi Riyal", minor: 2},                                                        // 682
+	140: {code: "SCR", name: "Seychelles Rupee", minor: 2},                                                   // 690
+	141: {code: "SLL", name: "Leone", minor: -1, withdrawn: true},                                            // 694
+	142: {code: "SGD", name: "Singapore Dollar", minor: 2},                                                   // 702
+	143: {code: "SKK", name: "Slovak Koruna", minor: -1, withdrawn: true},                                    // 703
+	144: {code: "VND", name: "Dong", minor: 0},                                                               // 704
+	145: {code: "SIT", name: "Tolar", minor: -1, withdrawn: true},                                            // 705
+	146: {code: "SOS", name: "Somali Shilling", minor: 2},                                                    // 706
+	147: {code: "ZAR", name: "Rand", minor: 2},                                                               // 710
+	148: {code: "ZWD", name: "Zimbabwe Dollar", minor: -1, withdrawn: true},                                  // 716
+	149: {code: "YDD", name: "Yemeni Dinar", minor: -1, withdrawn: true},                                     // 720
+	150: {code: "ESP", name: "Spanish Peseta", minor: -1, withdrawn: true},                                   // 724
+	151: {code: "SSP", name: "South Sudanese Pound", minor: 2},                                               // 728
+	152: {code: "SDD", name: "Sudanese Dinar", minor: -1, withdrawn: true},                                   // 736
+	153: {code: "SRG", name: "Surinam Guilder", minor: -1, withdrawn: true},                                  // 740
+	154: {code: "SZL", name: "Lilangeni", minor: 2},                                                          // 748
+	155: {code: "SEK", name: "Swedish Krona", minor: 2},                                                      // 752
+	156: {code: "CHF", name: "Swiss Franc", minor: 2},                                                        // 756
+	157: {code: "SYP", name: "Syrian Pound", minor: 2},                                                       // 760
+	158: {code: "TJR", name: "Tajik Ruble", minor: -1, withdrawn: true},                                      // 762
+	159: {code: "THB", name: "Baht", minor: 2},                                                               // 764
+	160: {code: "TOP", name: "Pa’anga", minor: 2},                                                            // 776
+	161: {code: "TTD", name: "Trinidad and Tobago Dollar", minor: 2},                                         // 780
+	162: {code: "AED", name: "UAE Dirham", minor: 2},                                                         // 784
+	163: {code: "TND", name: "Tunisian Dinar", minor: 3},                                                     // 788
+	164: {code: "TRL", name: "Old Turkish Lira", minor: -1, withdrawn: true},                                 // 792
+	165: {code: "TMM", name: "Turkmenistan Manat", minor: -1, withdrawn: true},                               // 795
+	166: {code: "UGX", name: "Uganda Shilling", minor: 0},                                                    // 800
+	167: {code: "UAK", name: "Karbovanet", minor: -1, withdrawn: true},                                       // 804
+	168: {code: "MKD", name: "Denar", minor: 2},                                                              // 807
+	169: {code: "RUR", name: "Russian Ruble", minor: -1, withdrawn: true},                                    // 810
+	170: {code: "EGP", name: "Egyptian Pound", minor: 2},                                                     // 818
+	171: {code: "GBP", name: "Pound Sterling", minor: 2},                                                     // 826
+	172: {code: "TZS", name: "Tanzanian Shilling", minor: 2},                                                 // 834
+	173: {code: "USD", name: "US Dollar", minor: 2},                                                          // 840
+	174: {code: "UYU", name: "Peso Uruguayo", minor: 2},                                                      // 858
+	175: {code: "UZS", name: "Uzbekistan Sum", minor: 2},                                                     // 860
+	176: {code: "VEB", name: "Bolivar", minor: -1, withdrawn: true},                                          // 862
+	177: {code: "WST", name: "Tala", minor: 2},                                                               // 882
+	178: {code: "YER", name: "Yemeni Rial", minor: 2},                                                        // 886
+	179: {code: "YUN", name: "Yugoslavian Dinar", minor: -1, withdrawn: true},                                // 890
+	180: {code: "CSD", name: "Serbian Dinar", minor: -1, withdrawn: true},                                    // 891
+	181: {code: "ZMK", name: "Zambian Kwacha", minor: -1, withdrawn: true},                                   // 894
+	182: {code: "TWD", name: "New Taiwan Dollar", minor: 2},                                                  // 901
+	183: {code: "ZWG", name: "Zimbabwe Gold", minor: 2},                                                      // 924
+	184: {code: "SLE", name: "Leone", minor: 2},                                                              // 925
+	185: {code: "VED", name: "Bolívar Soberano", minor: 2},                                                   // 926
+	186: {code: "UYW", name: "Unidad Previsional", minor: 4, fund: true},                                     // 927
+	187: {code: "VES", name: "Bolívar Soberano", minor: 2},                                                   // 928
+	188: {code: "MRU", name: "Ouguiya", minor: 2},                                                            // 929
+	189: {code: "STN", name: "Dobra", minor: 2},                                                              // 930
+	190: {code: "CUC", name: "Peso Convertible", minor: -1, withdrawn: true},                                 // 931
+	191: {code: "ZWL", name: "Zimbabwe Dollar", minor: -1, withdrawn: true},                                  // 932
+	192: {code: "BYN", name: "Belarusian Ruble", minor: 2},                                                   // 933
+	193: {code: "TMT", name: "Turkmenistan New Manat", minor: 2},                                             // 934
+	194: {code: "ZWR", name: "Zimbabwe Dollar", minor: -1, withdrawn: true},                                  // 935
+	195: {code: "GHS", name: "Ghana Cedi", minor: 2},                                                         // 936
+	196: {code: "VEF", name: "Bolívar", minor: -1, withdrawn: true},                                          // 937
+	197: {code: "SDG", name: "Sudanese Pound", minor: 2},                                                     // 938
+	198: {code: "GHP", name: "Ghana Cedi", minor: -1, withdrawn: true},                                       // 939
+	199: {code: "UYI", name: "Uruguay Peso en Unidades Indexadas (UI)", minor: 0, fund: true},                // 940
+	200: {code: "RSD", name: "Serbian Dinar", minor: 2},                                                      // 941
+	201: {code: "ZWN", name: "Zimbabwe Dollar (new)", minor: -1, withdrawn: true},                            // 942
+	202: {code: "MZN", name: "Mozambique Metical", minor: 2},                                                 // 943
+	203: {code: "AZN", name: "Azerbaijan Manat", minor: 2},                                                   // 944
+	204: {code: "AYM", name: "Azerbaijan Manat", minor: -1, withdrawn: true},                                 // 945
+	205: {code: "RON", name: "Romanian Leu", minor: 2},                                                       // 946
+	206: {code: "CHE", name: "WIR Euro", minor: 2, fund: true},                                               // 947
+	207: {code: "CHW", name: "WIR Franc", minor: 2, fund: true},                                              // 948
+	208: {code: "TRY", name: "Turkish Lira", minor: 2},                                                       // 949
+	209: {code: "XAF", name: "CFA Franc BEAC", minor: 0},                                                     // 950
+	210: {code: "XCD", name: "East Caribbean Dollar", minor: 2},                                              // 951
+	211: {code: "XOF", name: "CFA Franc BCEAO", minor: 0},                                                    // 952
+	212: {code: "XPF", name: "CFP Franc", minor: 0},                                                          // 953
+	213: {code: "XEU", name: "European Currency Unit (E.C.U)", minor: -1, withdrawn: true},                   // 954
+	214: {code: "XBA", name: "Bond Markets Unit European Composite Unit (EURCO)", minor: -1},                 // 955
+	215: {code: "XBB", name: "Bond Markets Unit European Monetary Unit (E.M.U.-6)", minor: -1},               // 956
+	216: {code: "XBC", name: "Bond Markets Unit European Unit of Account 9 (E.U.A.-9)", minor: -1},           // 957
+	217: {code: "XBD", name: "Bond Markets Unit European Unit of Account 17 (E.U.A.-17)", minor: -1},         // 958
+	218: {code: "XAU", name: "Gold", minor: -1},                                                              // 959
+	219: {code: "XDR", name: "SDR (Special Drawing Right)", minor: -1},                                       // 960
+	220: {code: "XAG", name: "Silver", minor: -1},                                                            // 961
+	221: {code: "XPT", name: "Platinum", minor: -1},                                                          // 962
+	222: {code: "XTS", name: "Codes specifically reserved for testing purposes", minor: -1},                  // 963
+	223: {code: "XPD", name: "Palladium", minor: -1},                                                         // 964
+	224: {code: "XUA", name: "ADB Unit of Account", minor: -1},                                               // 965
+	225: {code: "ZMW", name: "Zambian Kwacha", minor: 2},                                                     // 967
+	226: {code: "SRD", name: "Surinam Dollar", minor: 2},                                                     // 968
+	227: {code: "MGA", name: "Malagasy Ariary", minor: 2},                                                    // 969
+	228: {code: "COU", name: "Unidad de Valor Real", minor: 2, fund: true},                                   // 970
+	229: {code: "AFN", name: "Afghani", minor: 2},                                                            // 971
+	230: {code: "TJS", name: "Somoni", minor: 2},                                                             // 972
+	231: {code: "AOA", name: "Kwanza", minor: 2},                                                             // 973
+	232: {code: "BYR", name: "Belarusian Ruble", minor: -1, withdrawn: true},                                 // 974
+	233: {code: "BGN", name: "Bulgarian Lev", minor: -1, withdrawn: true},                                    // 975
+	234: {code: "CDF", name: "Congolese Franc", minor: 2},                                                    // 976
+	235: {code: "BAM", name: "Convertible Mark", minor: 2},                                                   // 977
+	236: {code: "EUR", name: "Euro", minor: 2},                                                               // 978
+	237: {code: "MXV", name: "Mexican Unidad de Inversion (UDI)", minor: 2, fund: true},                      // 979
+	238: {code: "UAH", name: "Hryvnia", minor: 2},                                                            // 980
+	239: {code: "GEL", name: "Lari", minor: 2},                                                               // 981
+	240: {code: "AOR", name: "Kwanza Reajustado", minor: -1, withdrawn: true},                                // 982
+	241: {code: "ECV", name: "Unidad de Valor Constante (UVC)", minor: -1, withdrawn: true},                  // 983
+	242: {code: "BOV", name: "Mvdol", minor: 2, fund: true},                                                  // 984
+	243: {code: "PLN", name: "Zloty", minor: 2},                                                              // 985
+	244: {code: "BRL", name: "Brazilian Real", minor: 2},                                                     // 986
+	245: {code: "BRR", name: "Cruzeiro Real", minor: -1, withdrawn: true},                                    // 987
+	246: {code: "LUL", name: "Luxembourg Financial Franc", minor: -1, withdrawn: true},                       // 988
+	247: {code: "LUC", name: "Luxembourg Convertible Franc", minor: -1, withdrawn: true},                     // 989
+	248: {code: "CLF", name: "Unidad de Fomento", minor: 4, fund: true},                                      // 990
+	249: {code: "ZAL", name: "Financial Rand", minor: -1, withdrawn: true},                                   // 991
+	250: {code: "BEL", name: "Financial Franc", minor: -1, withdrawn: true},                                  // 992
+	251: {code: "BEC", name: "Convertible Franc", minor: -1, withdrawn: true},                                // 993
+	252: {code: "XSU", name: "Sucre", minor: -1},                                                             // 994
+	253: {code: "ESB", name: "\"A\" Account (convertible Peseta Account)", minor: -1, withdrawn: true},       // 995
+	254: {code: "ESA", name: "Spanish Peseta", minor: -1, withdrawn: true},                                   // 996
+	255: {code: "USN", name: "US Dollar (Next day)", minor: 2, fund: true},                                   // 997
+	256: {code: "USS", name: "US Dollar (Same day)", minor: -1, withdrawn: true},                             // 998
+	257: {code: "XXX", name: "The codes assigned for transactions where no currency is involved", minor: -1}, // 999
+}
+
+// byPrefix holds the block of byAlpha for each first two letters, at (a-'A')*26 + (b-'A'); 0 is no code.
+var byPrefix = [676]uint8{
+	3:   1,   // AD
+	4:   2,   // AE
+	5:   3,   // AF
+	11:  4,   // AL
+	12:  5,   // AM
+	14:  6,   // AO
+	17:  7,   // AR
+	19:  8,   // AT
+	20:  9,   // AU
+	22:  10,  // AW
+	24:  11,  // AY
+	25:  12,  // AZ
+	26:  13,  // BA
+	27:  14,  // BB
+	29:  15,  // BD
+	30:  16,  // BE
+	32:  17,  // BG
+	33:  18,  // BH
+	34:  19,  // BI
+	38:  20,  // BM
+	39:  21,  // BN
+	40:  22,  // BO
+	43:  23,  // BR
+	44:  24,  // BS
+	45:  25,  // BT
+	48:  26,  // BW
+	50:  27,  // BY
+	51:  28,  // BZ
+	52:  29,  // CA
+	55:  30,  // CD
+	59:  31,  // CH
+	63:  32,  // CL
+	65:  33,  // CN
+	66:  34,  // CO
+	69:  35,  // CR
+	70:  36,  // CS
+	72:  37,  // CU
+	73:  38,  // CV
+	76:  39,  // CY
+	77:  40,  // CZ
+	81:  41,  // DD
+	82:  42,  // DE
+	87:  43,  // DJ
+	88:  44,  // DK
+	92:  45,  // DO
+	103: 46,  // DZ
+	106: 47,  // EC
+	108: 48,  // EE
+	110: 49,  // EG
+	121: 50,  // ER
+	122: 51,  // ES
+	123: 52,  // ET
+	124: 53,  // EU
+	138: 54,  // FI
+	139: 55,  // FJ
+	140: 56,  // FK
+	147: 57,  // FR
+	157: 58,  // GB
+	160: 59,  // GE
+	163: 60,  // GH
+	164: 61,  // GI
+	168: 62,  // GM
+	169: 63,  // GN
+	172: 64,  // GQ
+	173: 65,  // GR
+	175: 66,  // GT
+	178: 67,  // GW
+	180: 68,  // GY
+	192: 69,  // HK
+	195: 70,  // HN
+	199: 71,  // HR
+	201: 72,  // HT
+	202: 73,  // HU
+	211: 74,  // ID
+	212: 75,  // IE
+	219: 76,  // IL
+	221: 77,  // IN
+	224: 78,  // IQ
+	225: 79,  // IR
+	226: 80,  // IS
+	227: 81,  // IT
+	246: 82,  // JM
+	248: 83,  // JO
+	249: 84,  // JP
+	264: 85,  // KE
+	266: 86,  // KG
+	267: 87,  // KH
+	272: 88,  // KM
+	275: 89,  // KP
+	277: 90,  // KR
+	282: 91,  // KW
+	284: 92,  // KY
+	285: 93,  // KZ
+	286: 94,  // LA
+	287: 95,  // LB
+	296: 96,  // LK
+	303: 97,  // LR
+	304: 98,  // LS
+	305: 99,  // LT
+	306: 100, // LU
+	307: 101, // LV
+	310: 102, // LY
+	312: 103, // MA
+	315: 104, // MD
+	318: 105, // MG
+	322: 106, // MK
+	323: 107, // ML
+	324: 108, // MM
+	325: 109, // MN
+	326: 110, // MO
+	329: 111, // MR
+	331: 112, // MT
+	332: 113, // MU
+	333: 114, // MV
+	334: 115, // MW
+	335: 116, // MX
+	336: 117, // MY
+	337: 118, // MZ
+	338: 119, // NA
+	344: 120, // NG
+	346: 121, // NI
+	349: 122, // NL
+	352: 123, // NO
+	353: 124, // NP
+	363: 125, // NZ
+	376: 126, // OM
+	390: 127, // PA
+	394: 128, // PE
+	396: 129, // PG
+	397: 130, // PH
+	400: 131, // PK
+	401: 132, // PL
+	409: 133, // PT
+	414: 134, // PY
+	416: 135, // QA
+	456: 136, // RO
+	460: 137, // RS
+	462: 138, // RU
+	464: 139, // RW
+	468: 140, // SA
+	469: 141, // SB
+	470: 142, // SC
+	471: 143, // SD
+	472: 144, // SE
+	474: 145, // SG
+	475: 146, // SH
+	476: 147, // SI
+	478: 148, // SK
+	479: 149, // SL
+	482: 150, // SO
+	485: 151, // SR
+	486: 152, // SS
+	487: 153, // ST
+	489: 154, // SV
+	492: 155, // SY
+	493: 156, // SZ
+	501: 157, // TH
+	503: 158, // TJ
+	506: 159, // TM
+	507: 160, // TN
+	508: 161, // TO
+	509: 162, // TP
+	511: 163, // TR
+	513: 164, // TT
+	516: 165, // TW
+	519: 166, // TZ
+	520: 167, // UA
+	526: 168, // UG
+	538: 169, // US
+	544: 170, // UY
+	545: 171, // UZ
+	550: 172, // VE
+	559: 173, // VN
+	566: 174, // VU
+	590: 175, // WS
+	598: 176, // XA
+	599: 177, // XB
+	600: 178, // XC
+	601: 179, // XD
+	602: 180, // XE
+	612: 181, // XO
+	613: 182, // XP
+	616: 183, // XS
+	617: 184, // XT
+	618: 185, // XU
+	621: 186, // XX
+	627: 187, // YD
+	628: 188, // YE
+	644: 189, // YU
+	650: 190, // ZA
+	662: 191, // ZM
+	667: 192, // ZR
+	672: 193, // ZW
+}
+
+// byAlpha holds the numeric code of each alphabetic code, at [block][c-'A']; block 0 is empty, so a
+// prefix no code uses reads zeros.
+var byAlpha = [194][26]uint16{
+	1:   {15: 20},                                    // AD
+	2:   {3: 784},                                    // AE
+	3:   {0: 4, 13: 971},                             // AF
+	4:   {11: 8},                                     // AL
+	5:   {3: 51},                                     // AM
+	6:   {0: 973, 13: 24, 17: 982},                   // AO
+	7:   {18: 32},                                    // AR
+	8:   {18: 40},                                    // AT
+	9:   {3: 36},                                     // AU
+	10:  {6: 533},                                    // AW
+	11:  {12: 945},                                   // AY
+	12:  {12: 31, 13: 944},                           // AZ
+	13:  {3: 70, 12: 977},                            // BA
+	14:  {3: 52},                                     // BB
+	15:  {19: 50},                                    // BD
+	16:  {2: 993, 5: 56, 11: 992},                    // BE
+	17:  {11: 100, 13: 975},                          // BG
+	18:  {3: 48},                                     // BH
+	19:  {5: 108},                                    // BI
+	20:  {3: 60},                                     // BM
+	21:  {3: 96},                                     // BN
+	22:  {1: 68, 21: 984},                            // BO
+	23:  {4: 76, 11: 986, 17: 987},                   // BR
+	24:  {3: 44},                                     // BS
+	25:  {13: 64},                                    // BT
+	26:  {15: 72},                                    // BW
+	27:  {1: 112, 13: 933, 17: 974},                  // BY
+	28:  {3: 84},                                     // BZ
+	29:  {3: 124},                                    // CA
+	30:  {5: 976},                                    // CD
+	31:  {4: 947, 5: 756, 22: 948},                   // CH
+	32:  {5: 990, 15: 152},                           // CL
+	33:  {24: 156},                                   // CN
+	34:  {15: 170, 20: 970},                          // CO
+	35:  {2: 188},                                    // CR
+	36:  {3: 891, 10: 200},                           // CS
+	37:  {2: 931, 15: 192},                           // CU
+	38:  {4: 132},                                    // CV
+	39:  {15: 196},                                   // CY
+	40:  {10: 203},                                   // CZ
+	41:  {12: 278},                                   // DD
+	42:  {12: 276},                                   // DE
+	43:  {5: 262},                                    // DJ
+	44:  {10: 208},                                   // DK
+	45:  {15: 214},                                   // DO
+	46:  {3: 12},                                     // DZ
+	47:  {18: 218, 21: 983},                          // EC
+	48:  {10: 233},                                   // EE
+	49:  {15: 818},                                   // EG
+	50:  {13: 232},                                   // ER
+	51:  {0: 996, 1: 995, 15: 724},                   // ES
+	52:  {1: 230},                                    // ET
+	53:  {17: 978},                                   // EU
+	54:  {12: 246},                                   // FI
+	55:  {3: 242},                                    // FJ
+	56:  {15: 238},                                   // FK
+	57:  {5: 250},                                    // FR
+	58:  {15: 826},                                   // GB
+	59:  {10: 268, 11: 981},                          // GE
+	60:  {2: 288, 15: 939, 18: 936},                  // GH
+	61:  {15: 292},                                   // GI
+	62:  {3: 270},                                    // GM
+	63:  {5: 324},                                    // GN
+	64:  {4: 226},                                    // GQ
+	65:  {3: 300},                                    // GR
+	66:  {16: 320},                                   // GT
+	67:  {15: 624},                                   // GW
+	68:  {3: 328},                                    // GY
+	69:  {3: 344},                                    // HK
+	70:  {11: 340},                                   // HN
+	71:  {10: 191},                                   // HR
+	72:  {6: 332},                                    // HT
+	73:  {5: 348},                                    // HU
+	74:  {17: 360},                                   // ID
+	75:  {15: 372},                                   // IE
+	76:  {18: 376},                                   // IL
+	77:  {17: 356},                                   // IN
+	78:  {3: 368},                                    // IQ
+	79:  {17: 364},                                   // IR
+	80:  {10: 352},                                   // IS
+	81:  {11: 380},                                   // IT
+	82:  {3: 388},                                    // JM
+	83:  {3: 400},                                    // JO
+	84:  {24: 392},                                   // JP
+	85:  {18: 404},                                   // KE
+	86:  {18: 417},                                   // KG
+	87:  {17: 116},                                   // KH
+	88:  {5: 174},                                    // KM
+	89:  {22: 408},                                   // KP
+	90:  {22: 410},                                   // KR
+	91:  {3: 414},                                    // KW
+	92:  {3: 136},                                    // KY
+	93:  {19: 398},                                   // KZ
+	94:  {10: 418},                                   // LA
+	95:  {15: 422},                                   // LB
+	96:  {17: 144},                                   // LK
+	97:  {3: 430},                                    // LR
+	98:  {11: 426},                                   // LS
+	99:  {11: 440},                                   // LT
+	100: {2: 989, 5: 442, 11: 988},                   // LU
+	101: {11: 428},                                   // LV
+	102: {3: 434},                                    // LY
+	103: {3: 504},                                    // MA
+	104: {11: 498},                                   // MD
+	105: {0: 969, 5: 450},                            // MG
+	106: {3: 807},                                    // MK
+	107: {5: 466},                                    // ML
+	108: {10: 104},                                   // MM
+	109: {19: 496},                                   // MN
+	110: {15: 446},                                   // MO
+	111: {14: 478, 20: 929},                          // MR
+	112: {11: 470},                                   // MT
+	113: {17: 480},                                   // MU
+	114: {17: 462},                                   // MV
+	115: {10: 454},                                   // MW
+	116: {13: 484, 21: 979},                          // MX
+	117: {17: 458},                                   // MY
+	118: {12: 508, 13: 943},                          // MZ
+	119: {3: 516},                                    // NA
+	120: {13: 566},                                   // NG
+	121: {14: 558},                                   // NI
+	122: {6: 528},                                    // NL
+	123: {10: 578},                                   // NO
+	124: {17: 524},                                   // NP
+	125: {3: 554},                                    // NZ
+	126: {17: 512},                                   // OM
+	127: {1: 590},                                    // PA
+	128: {13: 604},                                   // PE
+	129: {10: 598},                                   // PG
+	130: {15: 608},                                   // PH
+	131: {17: 586},                                   // PK
+	132: {13: 985, 25: 616},                          // PL
+	133: {4: 620},                                    // PT
+	134: {6: 600},                                    // PY
+	135: {17: 634},                                   // QA
+	136: {11: 642, 13: 946},                          // RO
+	137: {3: 941},                                    // RS
+	138: {1: 643, 17: 810},                           // RU
+	139: {5: 646},                                    // RW
+	140: {17: 682},                                   // SA
+	141: {3: 90},                                     // SB
+	142: {17: 690},                                   // SC
+	143: {3: 736, 6: 938},                            // SD
+	144: {10: 752},                                   // SE
+	145: {3: 702},                                    // SG
+	146: {15: 654},                                   // SH
+	147: {19: 705},                                   // SI
+	148: {10: 703},                                   // SK
+	149: {4: 925, 11: 694},                           // SL
+	150: {18: 706},                                   // SO
+	151: {3: 968, 6: 740},                            // SR
+	152: {15: 728},                                   // SS
+	153: {3: 678, 13: 930},                           // ST
+	154: {2: 222},                                    // SV
+	155: {15: 760},                                   // SY
+	156: {11: 748},                                   // SZ
+	157: {1: 764},                                    // TH
+	158: {17: 762, 18: 972},                          // TJ
+	159: {12: 795, 19: 934},                          // TM
+	160: {3: 788},                                    // TN
+	161: {15: 776},                                   // TO
+	162: {4: 626},                                    // TP
+	163: {11: 792, 24: 949},                          // TR
+	164: {3: 780},                                    // TT
+	165: {3: 901},                                    // TW
+	166: {18: 834},                                   // TZ
+	167: {7: 980, 10: 804},                           // UA
+	168: {23: 800},                                   // UG
+	169: {3: 840, 13: 997, 18: 998},                  // US
+	170: {8: 940, 20: 858, 22: 927},                  // UY
+	171: {18: 860},                                   // UZ
+	172: {1: 862, 3: 926, 5: 937, 18: 928},           // VE
+	173: {3: 704},                                    // VN
+	174: {21: 548},                                   // VU
+	175: {19: 882},                                   // WS
+	176: {3: 396, 5: 950, 6: 961, 20: 959},           // XA
+	177: {0: 955, 1: 956, 2: 957, 3: 958},            // XB
+	178: {3: 951, 6: 532},                            // XC
+	179: {17: 960},                                   // XD
+	180: {20: 954},                                   // XE
+	181: {5: 952},                                    // XO
+	182: {3: 964, 5: 953, 19: 962},                   // XP
+	183: {20: 994},                                   // XS
+	184: {18: 963},                                   // XT
+	185: {0: 965},                                    // XU
+	186: {23: 999},                                   // XX
+	187: {3: 720},                                    // YD
+	188: {17: 886},                                   // YE
+	189: {13: 890},                                   // YU
+	190: {11: 991, 17: 710},                          // ZA
+	191: {10: 894, 22: 967},                          // ZM
+	192: {13: 180},                                   // ZR
+	193: {3: 716, 6: 924, 11: 932, 13: 942, 17: 935}, // ZW
 }

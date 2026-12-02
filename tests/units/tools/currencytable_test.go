@@ -52,8 +52,10 @@ func ctCommitted(t *testing.T, previous []byte) []byte {
 	return out
 }
 
-// ctRow is one entry of the generated `infos` array, read back from the source.
+// ctRow is one row of the generated `infos` array, read back from the source. numeric is found
+// through byNumeric, because the row's own key is its position, not its numeric code.
 type ctRow struct {
+	index                   int
 	numeric                 int
 	code, name              string
 	minor                   int
@@ -64,10 +66,16 @@ type ctRow struct {
 // ctParsed is a generated file read with go/parser, never with regexps.
 type ctParsed struct {
 	header    string
-	constants map[string]ctConst // by code
-	infos     []ctRow            // in source order
-	byAlpha   map[int]int        // packed index -> numeric code, in source order below
-	alphaKeys []int
+	constants map[string]ctConst  // by code
+	infos     []ctRow             // in source order, row 0 is not written
+	infosLen  int                 // the declared length of infos
+	byNumeric map[int]int         // numeric code -> row
+	numKeys   []int               // byNumeric's keys, in source order
+	byPrefix  map[int]int         // (a-'A')*26 + (b-'A') -> block
+	preKeys   []int               // byPrefix's keys, in source order
+	byAlpha   map[int]map[int]int // block -> c-'A' -> numeric code
+	blockKeys []int               // byAlpha's keys, in source order
+	alphaLen  int                 // the declared length of byAlpha
 	dates     map[string]string
 }
 
@@ -75,6 +83,37 @@ type ctConst struct {
 	numeric   int
 	comment   string
 	withdrawn bool
+}
+
+// ctAs is a type assertion that stops the test with a message instead of a panic, so a file in the
+// wrong layout is reported once, and the other tests still run.
+func ctAs[T any](t *testing.T, e any, what string) T {
+	t.Helper()
+	v, ok := e.(T)
+	if !ok {
+		t.Fatalf("the generated source has the wrong shape: %s is %T", what, e)
+	}
+	return v
+}
+
+// ctArray is a variable's composite literal and the length its array type declares.
+func ctArray(t *testing.T, vs *ast.ValueSpec) (*ast.CompositeLit, int) {
+	t.Helper()
+	name := vs.Names[0].Name
+	lit := ctAs[*ast.CompositeLit](t, vs.Values[0], name)
+	arr := ctAs[*ast.ArrayType](t, lit.Type, name+"'s type")
+	return lit, ctInt(t, arr.Len)
+}
+
+// ctKeyed reads a literal of `key: value` elements into its keys, in source order.
+func ctKeyed(t *testing.T, lit *ast.CompositeLit, what string) (keys []int, values []ast.Expr) {
+	t.Helper()
+	for _, el := range lit.Elts {
+		kv := ctAs[*ast.KeyValueExpr](t, el, what+" element")
+		keys = append(keys, ctInt(t, kv.Key))
+		values = append(values, kv.Value)
+	}
+	return keys, values
 }
 
 func ctParse(t *testing.T, src []byte) ctParsed {
@@ -86,13 +125,16 @@ func ctParse(t *testing.T, src []byte) ctParsed {
 	}
 	p := ctParsed{
 		constants: map[string]ctConst{},
-		byAlpha:   map[int]int{},
+		byNumeric: map[int]int{},
+		byPrefix:  map[int]int{},
+		byAlpha:   map[int]map[int]int{},
 		dates:     map[string]string{},
 	}
 	p.header = strings.SplitN(string(src), "\n", 2)[0]
 	if file.Name.Name != "currency" {
 		t.Errorf("package = %q, want currency", file.Name.Name)
 	}
+	seen := map[string]bool{}
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok {
@@ -114,13 +156,23 @@ func ctParse(t *testing.T, src []byte) ctParsed {
 			case gen.Tok == token.CONST:
 				s, _ := strconv.Unquote(vs.Values[0].(*ast.BasicLit).Value)
 				p.dates[vs.Names[0].Name] = s
+			case gen.Tok == token.VAR && vs.Names[0].Name == "byNumeric":
+				lit, _ := ctArray(t, vs)
+				keys, values := ctKeyed(t, lit, "byNumeric")
+				p.numKeys = keys
+				for i, k := range keys {
+					p.byNumeric[k] = ctInt(t, values[i])
+				}
+				seen["byNumeric"] = true
 			case gen.Tok == token.VAR && vs.Names[0].Name == "infos":
-				for _, el := range vs.Values[0].(*ast.CompositeLit).Elts {
-					kv := el.(*ast.KeyValueExpr)
-					row := ctRow{numeric: ctInt(t, kv.Key)}
-					for _, f := range kv.Value.(*ast.CompositeLit).Elts {
-						fkv := f.(*ast.KeyValueExpr)
-						switch fkv.Key.(*ast.Ident).Name {
+				lit, n := ctArray(t, vs)
+				p.infosLen = n
+				keys, values := ctKeyed(t, lit, "infos")
+				for i, v := range values {
+					row := ctRow{index: keys[i]}
+					for _, f := range ctAs[*ast.CompositeLit](t, v, "an infos row").Elts {
+						fkv := ctAs[*ast.KeyValueExpr](t, f, "an infos field")
+						switch ctAs[*ast.Ident](t, fkv.Key, "an infos field name").Name {
 						case "code":
 							row.code, _ = strconv.Unquote(fkv.Value.(*ast.BasicLit).Value)
 						case "name":
@@ -135,15 +187,44 @@ func ctParse(t *testing.T, src []byte) ctParsed {
 					}
 					p.infos = append(p.infos, row)
 				}
-			case gen.Tok == token.VAR && vs.Names[0].Name == "byAlpha":
-				for _, el := range vs.Values[0].(*ast.CompositeLit).Elts {
-					kv := el.(*ast.KeyValueExpr)
-					k := ctInt(t, kv.Key)
-					p.byAlpha[k] = ctInt(t, kv.Value)
-					p.alphaKeys = append(p.alphaKeys, k)
+				seen["infos"] = true
+			case gen.Tok == token.VAR && vs.Names[0].Name == "byPrefix":
+				lit, _ := ctArray(t, vs)
+				keys, values := ctKeyed(t, lit, "byPrefix")
+				p.preKeys = keys
+				for i, k := range keys {
+					p.byPrefix[k] = ctInt(t, values[i])
 				}
+				seen["byPrefix"] = true
+			case gen.Tok == token.VAR && vs.Names[0].Name == "byAlpha":
+				lit, n := ctArray(t, vs)
+				p.alphaLen = n
+				keys, values := ctKeyed(t, lit, "byAlpha")
+				p.blockKeys = keys
+				for i, k := range keys {
+					inner := map[int]int{}
+					innerKeys, innerValues := ctKeyed(t, ctAs[*ast.CompositeLit](t, values[i], "a byAlpha block"), "a byAlpha block")
+					for j, ik := range innerKeys {
+						inner[ik] = ctInt(t, innerValues[j])
+					}
+					p.byAlpha[k] = inner
+				}
+				seen["byAlpha"] = true
 			}
 		}
+	}
+	for _, name := range []string{"byNumeric", "infos", "byPrefix", "byAlpha"} {
+		if !seen[name] {
+			t.Fatalf("the generated source declares no %s", name)
+		}
+	}
+	// A row's numeric code is the key that points at it.
+	numericOf := map[int]int{}
+	for numeric, row := range p.byNumeric {
+		numericOf[row] = numeric
+	}
+	for i := range p.infos {
+		p.infos[i].numeric = numericOf[p.infos[i].index]
 	}
 	return p
 }
@@ -224,9 +305,14 @@ func TestGenerate_CommittedListsCounts(t *testing.T) {
 		{"constants", len(p.constants), 257},
 		{"constants without // withdrawn", len(p.constants) - withdrawn, 178},
 		{"constants with // withdrawn", withdrawn, 79},
-		{"infos", len(p.infos), 257},
+		{"rows written in infos", len(p.infos), 257},
+		{"length of infos, with row 0", p.infosLen, 258},
+		{"entries of byNumeric", len(p.byNumeric), 257},
 		{"fund: true", funds, 10},
 		{"list-one entries with minor: -1", noMinor, 13},
+		{"prefixes in byPrefix", len(p.byPrefix), 193},
+		{"blocks written in byAlpha", len(p.byAlpha), 193},
+		{"length of byAlpha, with block 0", p.alphaLen, 194},
 	} {
 		if tt.got != tt.want {
 			t.Errorf("%s = %d, want %d", tt.name, tt.got, tt.want)
@@ -246,19 +332,58 @@ func TestGenerate_Shape(t *testing.T) {
 	if p.dates["listOnePublished"] != "2026-09-17" || p.dates["listThreePublished"] != "2026-01-01" {
 		t.Errorf("dates = %v", p.dates)
 	}
+
+	// The rows run from 1, in numeric-code order; row 0 is never written.
+	for i, r := range p.infos {
+		if r.index != i+1 {
+			t.Fatalf("infos[%d] is written at row %d, want rows 1, 2, 3...", i, r.index)
+		}
+	}
 	if !slices.IsSortedFunc(p.infos, func(a, b ctRow) int { return a.numeric - b.numeric }) {
 		t.Error("infos are not sorted by numeric code")
 	}
-	if !slices.IsSorted(p.alphaKeys) {
-		t.Error("byAlpha is not sorted by index")
+	if !slices.IsSorted(p.numKeys) || !slices.IsSorted(p.preKeys) || !slices.IsSorted(p.blockKeys) {
+		t.Error("an index is not written in key order")
 	}
-	if len(p.byAlpha) != len(p.infos) {
-		t.Errorf("byAlpha has %d entries, infos %d", len(p.byAlpha), len(p.infos))
+
+	// byNumeric maps each numeric code to its own row, rows 1 to 257, each once.
+	var rows []int
+	for _, k := range p.numKeys {
+		rows = append(rows, p.byNumeric[k])
 	}
-	// The two arrays and the constants must say the same thing.
+	if want := ctRange(1, 257); !slices.Equal(rows, want) {
+		t.Errorf("byNumeric holds rows %v, want %v in numeric order", rows, want)
+	}
+
+	// byPrefix numbers the blocks 1 to 193 in prefix order, each once, and byAlpha writes each.
+	var blocks []int
+	for _, k := range p.preKeys {
+		blocks = append(blocks, p.byPrefix[k])
+	}
+	if want := ctRange(1, 193); !slices.Equal(blocks, want) {
+		t.Errorf("byPrefix holds blocks %v, want %v in prefix order", blocks, want)
+	}
+	if want := ctRange(1, 193); !slices.Equal(p.blockKeys, want) {
+		t.Errorf("byAlpha writes blocks %v, want %v", p.blockKeys, want)
+	}
+
+	// The four arrays and the constants must say the same thing.
+	entries := 0
+	for _, inner := range p.byAlpha {
+		entries += len(inner)
+	}
+	if entries != len(p.infos) {
+		t.Errorf("byAlpha has %d entries, infos %d rows", entries, len(p.infos))
+	}
 	for _, r := range p.infos {
-		if got := p.byAlpha[ctPack(r.code)]; got != r.numeric {
-			t.Errorf("byAlpha[%s] = %d, want %d", r.code, got, r.numeric)
+		prefix := int(r.code[0]-'A')*26 + int(r.code[1]-'A')
+		block, ok := p.byPrefix[prefix]
+		if !ok {
+			t.Errorf("byPrefix has no block for %s", r.code)
+			continue
+		}
+		if got := p.byAlpha[block][int(r.code[2]-'A')]; got != r.numeric {
+			t.Errorf("byAlpha[byPrefix[%s]][%c] = %d, want %d", r.code[:2], r.code[2], got, r.numeric)
 		}
 		c, ok := p.constants[r.code]
 		if !ok || c.numeric != r.numeric {
@@ -266,6 +391,9 @@ func TestGenerate_Shape(t *testing.T) {
 		}
 		if c.withdrawn != r.withdrawn {
 			t.Errorf("%s: constant says withdrawn=%v, infos says %v", r.code, c.withdrawn, r.withdrawn)
+		}
+		if row := p.byNumeric[c.numeric]; row < 1 || row > len(p.infos) || p.infos[row-1].code != r.code {
+			t.Errorf("byNumeric[%d] = %d, which is not the row of %s", c.numeric, row, r.code)
 		}
 	}
 	// Numeric codes are written as decimal: Go reads 048 as octal.
@@ -277,8 +405,13 @@ func TestGenerate_Shape(t *testing.T) {
 	}
 }
 
-func ctPack(code string) int {
-	return int(code[0]-'A')*676 + int(code[1]-'A')*26 + int(code[2]-'A')
+// ctRange is the integers from first to last.
+func ctRange(first, last int) []int {
+	var r []int
+	for i := first; i <= last; i++ {
+		r = append(r, i)
+	}
+	return r
 }
 
 func TestGenerate_Rules(t *testing.T) {
@@ -678,8 +811,103 @@ func TestGenerate_PreviousGuard(t *testing.T) {
 	t.Run("a previous file that is not a table is refused", func(t *testing.T) {
 		t.Parallel()
 		out, err := ctGenerate(t, ctOne("2026-09-17", usd), ctThree(ctDate), []byte("package currency\n"))
+		if err == nil || !strings.Contains(err.Error(), "not a generated table") {
+			t.Fatalf("got %v, output:\n%s\nwant an error saying it is not a generated table", err, out)
+		}
+	})
+}
+
+func TestGenerate_PreviousFlatLayout(t *testing.T) {
+	t.Parallel()
+	// previous-flat.go.txt is round 1's layout (infos [1000]info, byAlpha [17576]uint16), written by
+	// that generator from DOP and USD. The guard reads the constants, which every layout declares.
+	flat := []byte(ctFixture(t, "previous-flat.go.txt"))
+	usd := ctEntry{name: "A", code: "USD", number: "840", minor: "2"}
+	dop := ctEntry{name: "A", code: "DOP", number: "214", minor: "2"}
+
+	t.Run("the same lists are accepted, and give the new layout", func(t *testing.T) {
+		t.Parallel()
+		out, err := ctGenerate(t, ctOne("2026-09-17", usd, dop), ctThree(ctDate), flat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := ctParse(t, out)
+		if len(p.infos) != 2 || p.infosLen != 3 || len(p.byNumeric) != 2 {
+			t.Errorf("rows = %d, infos length = %d, byNumeric entries = %d; want 2, 3, 2", len(p.infos), p.infosLen, len(p.byNumeric))
+		}
+	})
+	t.Run("lists that drop a code of the flat table are refused, naming it", func(t *testing.T) {
+		t.Parallel()
+		out, err := ctGenerate(t, ctOne("2026-12-17", usd), ctThree(ctDate), flat)
 		if err == nil {
 			t.Fatalf("got no error, output:\n%s", out)
+		}
+		if !strings.Contains(err.Error(), "DOP") {
+			t.Errorf("error %q does not name DOP", err)
+		}
+		if out != nil {
+			t.Errorf("a refusal returned %d bytes", len(out))
+		}
+	})
+	t.Run("with that code allowed, they are accepted", func(t *testing.T) {
+		t.Parallel()
+		out, err := ctGenerate(t, ctOne("2026-12-17", usd), ctThree(ctDate), flat, "DOP")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := ctParse(t, out).constants["DOP"]; ok {
+			t.Error("constant DOP is still there")
+		}
+	})
+	t.Run("a code that moves to another numeric code is refused", func(t *testing.T) {
+		t.Parallel()
+		moved := ctEntry{name: "A", code: "DOP", number: "215", minor: "2"}
+		_, err := ctGenerate(t, ctOne("2026-12-17", usd, moved), ctThree(ctDate), flat)
+		if err == nil || !strings.Contains(err.Error(), "DOP") {
+			t.Fatalf("got %v, want an error naming DOP", err)
+		}
+	})
+}
+
+// ctPrefixes is a list one of n currencies whose codes have n distinct first two letters: AAA, ABA,
+// ACA... with numeric codes 001 to n.
+func ctPrefixes(n int) string {
+	var entries []ctEntry
+	for i := 1; i <= n; i++ {
+		code := string([]byte{'A' + byte((i-1)/26), 'A' + byte((i-1)%26), 'A'})
+		entries = append(entries, ctEntry{name: "A", code: code, number: fmt.Sprintf("%03d", i), minor: "2"})
+	}
+	return ctOne("2026-09-17", entries...)
+}
+
+func TestGenerate_TooManyPrefixes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("256 prefixes are refused, with the count", func(t *testing.T) {
+		t.Parallel()
+		out, err := ctGenerate(t, ctPrefixes(256), ctThree(ctDate), nil)
+		if err == nil {
+			t.Fatalf("got no error, output of %d bytes", len(out))
+		}
+		if !strings.Contains(err.Error(), "256 distinct") {
+			t.Errorf("error %q does not name the 256 prefixes", err)
+		}
+		if out != nil {
+			t.Errorf("a refusal returned %d bytes", len(out))
+		}
+	})
+	t.Run("255 prefixes are accepted: the last block is 255", func(t *testing.T) {
+		t.Parallel()
+		out, err := ctGenerate(t, ctPrefixes(255), ctThree(ctDate), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := ctParse(t, out)
+		if p.alphaLen != 256 || len(p.byAlpha) != 255 || !slices.Contains(p.blockKeys, 255) {
+			t.Errorf("byAlpha length = %d with %d blocks, want 256 with block 255 written", p.alphaLen, len(p.byAlpha))
+		}
+		if len(p.byPrefix) != 255 {
+			t.Errorf("byPrefix has %d prefixes, want 255", len(p.byPrefix))
 		}
 	})
 }

@@ -12,7 +12,7 @@ import (
 type Currency uint16
 
 // info is one row of the generated table. minor is -1 when ISO gives no minor units; an empty code
-// is a numeric code nobody holds.
+// is the empty row 0, which a numeric code nobody holds reads.
 type info struct {
 	code, name string
 	minor      int8
@@ -35,7 +35,8 @@ func parse[T ~string | ~[]byte](code T) (Currency, error) {
 	if len(code) != 3 || !upper(code[0]) || !upper(code[1]) || !upper(code[2]) {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Not three uppercase letters")
 	}
-	numeric := byAlpha[int(code[0]-'A')*676+int(code[1]-'A')*26+int(code[2]-'A')]
+	// A prefix no code uses reads block 0, which is all zeros, so a miss needs no extra branch.
+	numeric := byAlpha[byPrefix[int(code[0]-'A')*26+int(code[1]-'A')]][code[2]-'A']
 	if numeric == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Not assigned")
 	}
@@ -50,20 +51,21 @@ func FromNumeric(code int) (Currency, error) {
 	if code < 1 || code > 999 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Out of range", "numericCode", code)
 	}
-	if infos[code].code == "" {
+	if byNumeric[code] == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Not assigned", "numericCode", code)
 	}
 	return Currency(code), nil
 }
 
 // info is the table's row of c, or row 0 for a value outside the table. Row 0 is always empty (the
-// generator refuses numeric code 000, which is the zero Currency), so every accessor answers its
-// zero value instead of indexing out of range, and a pointer saves copying the 40-byte row.
+// generator never writes it, and it refuses numeric code 000, the zero Currency, so byNumeric[0] is
+// 0 too), so every accessor answers its zero value instead of indexing out of range, and a pointer
+// saves copying the 40-byte row.
 func (c Currency) info() *info {
-	if c >= Currency(len(infos)) {
+	if c >= Currency(len(byNumeric)) {
 		return &infos[0]
 	}
-	return &infos[c]
+	return &infos[byNumeric[c]]
 }
 
 // Valid reports whether c names a currency in the table; the zero Currency does not.

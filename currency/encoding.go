@@ -101,7 +101,7 @@ func fromStored(n int64) (Currency, error) {
 	if n < 1 || n > 999 {
 		return 0, fault.New(ErrInvalidStored, "reason", "Out of range", "numericCode", n)
 	}
-	if infos[n].code == "" {
+	if byNumeric[n] == 0 {
 		return 0, fault.New(ErrInvalidStored, "reason", "Not assigned", "numericCode", n)
 	}
 	return Currency(n), nil
