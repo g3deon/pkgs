@@ -303,6 +303,24 @@
    "valid": false,
    "error": "invalid_permission",
    "reason": "Segment must start with a letter"
+  },
+  {
+   "text": "a.b:c.d",
+   "valid": false,
+   "error": "invalid_permission",
+   "reason": "Invalid character"
+  },
+  {
+   "text": "atta.x:jobs.retry.all",
+   "valid": false,
+   "error": "invalid_permission",
+   "reason": "Invalid character"
+  },
+  {
+   "text": ".:a.b",
+   "valid": false,
+   "error": "invalid_permission",
+   "reason": "Invalid character"
   }
  ],
  "grant": [

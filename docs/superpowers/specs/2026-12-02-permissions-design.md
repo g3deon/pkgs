@@ -94,7 +94,7 @@ resource   = [A-Za-z0-9_-]{1,64}
 3. any byte outside `a-z 0-9 _ . :`: `Invalid character` (the whole text is scanned first, so
    capitals, `*`, spaces and non-ASCII all land here);
 4. no `:`: `No service`; more than one: `Too many colons`;
-5. the service segment (rules in 7);
+5. the service, as a lone segment (below): a `.` in it is `Invalid character`;
 6. the part after `:` split on `.`: fewer than 2 pieces `Too few segments`, more than 3
    `Too many segments`;
 7. each segment left to right (service, domain, action, scope): empty `Empty segment`, over 31
