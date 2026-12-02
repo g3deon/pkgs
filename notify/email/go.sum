@@ -1,2 +1,4 @@
 go.g3deon.com/pkgs/fault v0.1.0 h1:VEgBfYIuOofEkLYnuZaxilUVafItiveYsOKxymQfYrA=
 go.g3deon.com/pkgs/fault v0.1.0/go.mod h1:KTB/+9K63JbJWNl80FaZXvMce+5YYP0atntgAVe0YoE=
+go.g3deon.com/pkgs/notify v0.1.0 h1:ToEQ4OiYgQe9vUqr+9j70HZENiFFaAbcBI2z1fnCOxg=
+go.g3deon.com/pkgs/notify v0.1.0/go.mod h1:DJjlFKJpIJNw6B6j+/bFLOw0fHw0uyg7wK4MV812yfQ=
