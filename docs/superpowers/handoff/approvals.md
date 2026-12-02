@@ -28,7 +28,12 @@ packages:
 
 Fix round 1 commits (after the first build below): `27d6f3d` manifest, receipt, config and verify
 fixes; `e65f7c1` `jcs` (`Decode`, noncharacters); `16e6897` docs and the UV and empty-argument tests;
-plus the handoff commit.
+`2aa1645` (`ArgsHash` refuses null, `Decode` reads types with their own decoder); plus the handoff commits.
+
+Fix round 2 commits (task list `.superpowers/approvals/fix-round-2.md`): `a1b9ce1` manifest version step and
+genesis binding (items 1, 5); `ff8bb3f` `jcs.Decode` target refusals (items 2, 3); `3f32cfa` zero hashes and
+config (items 4, 6); `1e55108` docs, the design's "Changes after review" and the `Approval.Nonce` copy
+(items 7 to 10); plus the handoff commit.
 
 Commits of the first build (after the design and plan, `a7f70af` and `402f2f6`): `3f77845` module and
 faults; `b4becb5` jcs; `a8f01cf` webauthn; `f866281` statement and vectors; `878738a` config, receipt,
@@ -40,34 +45,43 @@ example and benchmarks; `6f1d9fb` nil-coordinate key fix and more tests; `3b46c7
 
 2026-12-02, Go 1.26.0, Apple M5, all under `-race -count=1`.
 
-Test counts as of fix round 1 (the first build had 59 and 22 functions; the blind tests came after it):
-(functions are top-level `Test*`, `Example*` and `Fuzz*`; "with subtests" counts every
-`--- PASS` line, fuzz seeds included):
+Test counts as of fix round 2, from `go test -race -count=1 -v` (the first build had 59 and 22 functions;
+the blind tests came after it): (functions are top-level `Test*`, `Example*` and `Fuzz*`; "with subtests"
+counts every `--- PASS` line, fuzz seeds included):
 
 | Package | Functions | With subtests |
 |---|---|---|
-| `tests/units/approvals` (approvals) | 102 (38 of them blind tests) | 534 |
-| `tests/units/approvals/jcs` | 23 | 276 |
+| `tests/units/approvals` (approvals) | 105 (38 of them blind tests) | 564 |
+| `tests/units/approvals/jcs` | 23 | 283 |
 | `tests/units/approvals/webauthn` | 12 | 127 |
 | `tests/units/approvals/internal/authn` | 4 | 4 |
 | `tests/units/approvals/internal/fixture` | 3 | 3 |
 
 `go test -race -count=1 ./...` passes in `approvals` (no test files there), `tests/units/approvals` and
 `tests/bench/approvals` (vet only for the benchmark module, as `just check` does; its three
-benchmarks ran once to see them work). `just check`: see "just check" below.
+benchmarks ran once to see them work), after fix round 2 as well. `just check`: see "just check" below
+(not rerun after round 2: only the three `approvals` modules were run, with gofmt, vet and `-race`).
 
-Fuzzing after fix round 1, each target `-fuzztime=1m`, one at a time, 10 workers, whole output kept, no
-finding and no file added under `testdata/fuzz`:
+Fuzzing after fix round 2 (on the final code, commit `1e55108`), each target `-fuzztime 2m`, one at a time
+from a bash script (`go test -run '^$' -fuzz '^<Name>$' -fuzztime 2m <pkg>`, 10 workers, the whole output of each
+target kept in its own file and its exit status recorded, nothing piped through `tail`). Every target exited 0
+(`PASS`), no `FAIL` line in any log, and no file appeared under `testdata/fuzz` (`git status` clean apart from
+the handoff). Execs are the last `fuzz: elapsed` line of each log (the 1-minute rows of fix round 1 are
+replaced):
 
-| Target | Package | Execs |
-|---|---|---|
-| `FuzzParseReceipt` | `approvals` | 20,599,081 |
-| `FuzzVerify` | `approvals` | 15,834,833 |
-| `FuzzManifest` | `approvals` | 11,390,386 |
-| `FuzzParse` | `jcs` | 22,802,960 |
-| `FuzzCanonicalize` | `jcs` | 14,555,764 |
-| `FuzzClientData` | `webauthn` | 5,833,316 |
-| `FuzzAuthenticatorData` | `webauthn` | 5,446,426 |
+| Target | Package | Duration | Execs | Findings |
+|---|---|---|---|---|
+| `FuzzParseReceipt` | `approvals` | 2m1s | 34,457,406 | none |
+| `FuzzVerify` | `approvals` | 2m1s | 29,636,584 | none |
+| `FuzzManifest` | `approvals` | 2m1s | 20,648,294 | none |
+| `FuzzParse` | `jcs` | 2m0s | 48,739,112 | none |
+| `FuzzCanonicalize` | `jcs` | 2m0s | 35,699,436 | none |
+| `FuzzClientData` | `webauthn` | 2m1s | 15,900,437 | none |
+| `FuzzAuthenticatorData` | `webauthn` | 2m0s | 15,390,387 | none |
+
+The seeds and invariants of the targets needed no change for round 2: `FuzzParseReceipt` checks that an
+accepted statement has canonical `Bytes` (so the reader and `Statement.Bytes` agree on zero hashes),
+`FuzzManifest` accepts only the version 2 and genesis digests it was seeded with.
 
 The lead's own run of `FuzzParseReceipt` on the pre-fix code: 10 minutes, 29.6 M execs, no finding.
 
@@ -89,9 +103,11 @@ output had been piped through `tail -3`, so the message was lost, and no file ap
 execs) and this round's 1-minute run all passed: it is explained as machine load (the machine's load
 average was in the dozens from other sessions), unreproduced. No corpus entry was added to the branch.
 
-Benchmarks (`tests/bench/approvals`, one smoke run of 100 iterations, not the `-count 5` of
-`just bench-readme`): `Verify` 46 µs, 16.6 KB, 148 allocs; `Canonicalize4KiB` 62 µs (53.7 MB/s), 82 KB,
-721 allocs; `Next` with 2 signatures over 50 keys 319 µs, 436 KB, 3,066 allocs.
+Benchmarks (`tests/bench/approvals`, one smoke run of 100 iterations after fix round 2, not the `-count 5` of
+`just bench-readme`): `Verify` 122 µs, 16.6 KB, 149 allocs (one more than before: the `Approval.Nonce`
+copy); `Canonicalize4KiB` 60 µs (55.6 MB/s), 82 KB, 721 allocs; `Next` with 2 signatures over 50 keys 305 µs,
+324 KB, 1,952 allocs. A smoke run on a machine that has just stopped fuzzing: the times are not comparable
+with the first build's (46 µs, 62 µs, 319 µs), only the allocations are.
 
 Mutation check (by hand, during the build): about twenty one-line mutants of `Verify`, the manifest
 rules, `webauthn`, `jcs` and `config` were applied one at a time; every one was killed by a test after
@@ -171,7 +187,7 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91901` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`json`, `receipt`, `statement`, `webauthn`), `reason` (a closed list, see `approvals/doc.go` and `jcs/doc.go`, `Noncharacter` among the reader's); never a piece of the input |
+| `91901` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`json`, `receipt`, `statement`, `webauthn`), `reason` (a closed list, see `approvals/doc.go` and `jcs/doc.go`: `Noncharacter` among the reader's, and `Zero hash` for an `argsHash` or `evidenceHash` of 32 zero bytes); never a piece of the input |
 | `91902` | `ErrUnsupportedSuite` | `InvalidArgument` | The approval suite is not supported | |
 | `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` (`deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`, `nonce`) |
 | `91904` | `ErrExpired` | `PermissionDenied` | The approval has expired | |
@@ -184,10 +200,10 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 | `91911` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` (from `Verify`; `webauthn` alone does not know it) |
 | `91912` | `ErrReplay` | `PermissionDenied` | The approval was already used | none; never returned by this package: the caller's record of consumed nonces returns it |
 | `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
-| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
-| `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Too many`, `Invalid origin`, `Negative`, `Above the maximum`); never the value |
-| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument`; `reason` (`Array target`, `Map key not a string`) from `jcs.Decode` for a target it cannot read faithfully |
-| `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`, or `Null` and `Not decodable` from `jcs.Decode`) |
+| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Version jump too large` is the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
+| `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
+| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.EvidenceHash`, `Statement.ArgsHash`, `Statement.EvidenceHash`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Inexact number target`, `String option target`, `Number target`) from `jcs.Decode` for a target it cannot read faithfully |
+| `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` from `jcs.Decode`) |
 
 No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence or a setting's value;
 a key ID is named only when the manifest lists it (never for `ErrUnknownKey`). `jcs` returns `91901` (`part=json`) and `91917`;
@@ -204,7 +220,7 @@ Nothing: `just check` already runs every module with a `go.mod`, the benchmark m
 **"State":** add one line (the founder's tag decision decides "Merged; tagged" or "not tagged yet"):
 
 ```markdown
-`approvals` (21, 2026-12-02; design in `docs/superpowers/specs/2026-12-02-approvals-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by a Sonnet agent, fuzzed (seven targets, 2 minutes each, then 1 minute each after the first review round), blind-tested (38 tests) and fixed after an Opus review; **not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
+`approvals` (21, 2026-12-02; design in `docs/superpowers/specs/2026-12-02-approvals-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by a Sonnet agent, fuzzed (seven targets, 2 minutes each, again after each of two review rounds), blind-tested (38 tests) and fixed after two Opus review rounds; **not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
 ```
 
 **The packages table:** add a row (the number is the lead's: 21 here, after `currency` 20):
@@ -276,6 +292,55 @@ they asserted: `TestBlindVerifyKeys` no longer expects `keyId=` on `ErrUnknownKe
 and `TestBlindManifestVersionPair` pins the body it opens (item 3: the pin is now checked before the body
 rules, so an unpinned body is `Genesis digest mismatch`). All other blind tests pass unchanged.
 
+## Fix round 2 (after the second Opus review)
+
+Task list and rulings: `.superpowers/approvals/fix-round-2.md`. Each FIX was written test-first (the new
+test seen failing for the right reason, then the fix). What each item became:
+
+1. `Next` refuses a successor more than 1000 above the head (`Version jump too large`, new in the closed
+   list, with the `version` pair; judged after `Version not greater` and before `Previous mismatch`).
+   Tests: +1000 accepted and +1001 refused from version 1 and from a later head, and a version 2^53-1 from
+   version 1 refused. Documented with the reason (a version at the ceiling would forbid every later
+   revocation).
+2. `jcs.Decode` refuses a `float32`, `complex64` or `complex128` anywhere in the target
+   (`argument=v reason=Inexact number target`); `{"F":16777217}` into a `float32` field is refused, float64
+   stays.
+3. It also refuses a struct field with the `,string` option (`String option target`; every field with the
+   option, whatever its kind, and `json:"-,string"` too, which names a field called `-`) and a `json.Number`
+   target (`Number target`, matched by exact type: an `any` still receives `json.Number`). `[]byte` fields are
+   documented as one reading (standard base64 of the hashed text).
+4. A zero `Expected.EvidenceHash` is `ErrInvalidCall` (**`argument=want.EvidenceHash`**, see the questions) in
+   step 1, before the receipt is read; `Statement.Bytes` refuses a zero `ArgsHash` or `EvidenceHash`
+   (`Statement.ArgsHash`, `Statement.EvidenceHash`); `ParseReceipt` refuses either as `ErrMalformed` part
+   `statement` reason `Zero hash` (after the length check). This reverses round 1's item 13 for
+   `EvidenceHash`; the doc comment of `Expected.EvidenceHash` and the package doc are fixed.
+5. A `Manifest` records the genesis digest of the verifier that opened it (set in the body rules, so a
+   result of `OpenGenesis` and of `Next` both carry it); `Verify` refuses another genesis as `ErrInvalidCall`
+   `argument=trust`, `Next` as `argument=m`. A second verifier of the same `Config` (the replay at start) is
+   unaffected.
+6. `NewVerifier` refuses a well-formed RP ID of one label and an https origin host of one label as `Single
+   label` (a malformed name keeps its old reason; the port is judged before the label count), and a `MaxTTL`
+   under 10 seconds as **`Below the minimum`** (0 still takes the default; negative stays `Negative`).
+7. `OpenGenesis` and `Next` document the envelope cost (a 512 KiB envelope parsed, up to about 40 times its
+   size in transient memory, before any signature is checked; the caller bounds size and concurrency);
+   `doc.go` says the body is at most about 384 KiB (512 KiB x 3/4, less the signatures) in the layout, the
+   limits and the manifest sections. The 40x figure is the lead's, not measured here.
+8. `Next` documents that it keeps no state and must not be called twice on one predecessor with different
+   successors; the design's residual risk 9 says the same.
+9. `ArgsHash` and the fault list of `doc.go` say `Null` is refused by `ArgsHash` and `CanonicalizeArgs` too;
+   `Approval.Nonce` is now a **copy** (`slices.Clone`) of `Statement.Nonce` (tested), one more small allocation
+   per `Verify`.
+10. The design is brought in line (five tags, Unicode simple folding, noncharacters, threshold cap 16, version
+    step, dropped pairs, null, `Decode`'s refusals, `MaxTTL` minimum, single label, genesis binding, zero
+    hashes) in the edited sentences and a "Changes after review" section at its end; "Open for the founder" is
+    unchanged (`git diff` shows no changed line in it; item 10 there still says "Maximum TTL 5 minutes by
+    default, at most 15", the minimum is in "Changes after review").
+
+Blind tests edited (the only edit to `blind_test.go` in this round): `TestBlindNewVerifierRefusals` asserted
+that `https://localhost` is an acceptable origin ("a lone ASCII host"); item 6 reverses that, so it now
+asserts `ErrInvalidConfig reason=Single label` for it (the `:8443` origin it was paired with stays valid).
+`TestBlindVerifyCallBugs`'s zero-`EvidenceHash` case accepts `ErrInvalidCall` or `ErrMismatch` and needed no edit.
+
 ## Deviations from the design and plan, and why
 
 Method:
@@ -314,6 +379,11 @@ Rules stricter than the design (each: "when in doubt, refuse"):
   in the document, and it does not merge into a preset `*v`. `jcs.Value.Canonical` is a new exported
   method. The reader also refuses noncharacters (RFC 7493 section 2.1), which fails closed a client data
   that carries one.
+- Fix round 2: `Verify`'s zero-`EvidenceHash` argument is `want.EvidenceHash` (the ruling wrote
+  `EvidenceHash`; step 1's other arguments are `want.Host`... so this follows them), and the config reason for
+  a `MaxTTL` under 10 seconds is `Below the minimum` (the ruling wrote lower case; the list's `Above the
+  maximum` is capitalized).
+- Fix round 2: `Approval.Nonce` is copied (the ruling allowed either that or documenting the sharing).
 - `ErrTTLTooLong` has **no** `maxTTL` pair (the design's table lists one; the hard rule that no pair holds a
   setting's value wins).
 - `Verify` returns `ErrInvalidCall` for a nil verifier, a zero `now`, and a `trust` manifest of another
@@ -344,13 +414,20 @@ Tests:
    `doc.go` and tests)?
 5. `FuzzParseReceipt`'s unexplained failed run: the lead's 10-minute rerun was clean (see Fuzzing); anything
    more?
-6. `jcs.Decode` refuses `null`, but `ArgsHash` accepts arguments that contain one (the canonical form keeps
-   it). An action whose arguments hold a `null` would be approved and then refused by the executor.
-   Fail-closed, but the person has already approved: should `ArgsHash` (and so `Verify`) refuse `null`
-   too, so Atta finds out before the person signs? Not done: the ruling named `Decode` only.
-7. `jcs.Decode` also refuses any Go array, even one inside a type with its own `UnmarshalJSON` or
-   `UnmarshalText` (`uuid.UUID` is `[16]byte`): the stricter reading of the ruling, since the walk does
-   not stop at a custom decoder. Use a slice or a string field for those.
+6. (Resolved in `2aa1645`: `ArgsHash` and `CanonicalizeArgs` refuse `null` like `Decode`.)
+7. (Resolved in `2aa1645`: `Decode` does not look inside a type with its own `UnmarshalJSON` or
+   `UnmarshalText`, such as `uuid.UUID`; its own decoder reads it and is its author's to make faithful. The
+   new float32, `,string` and `json.Number` refusals are checked before that shortcut only for a
+   `json.Number` target itself; a `,string` tag on a field is refused whatever the field's type.)
+8. Fix round 2, item 4: the argument of the zero-`EvidenceHash` refusal is `want.EvidenceHash`, not the
+   ruling's `EvidenceHash`, to match `want.Host` and the others. Say if the bare name was meant.
+9. Fix round 2, item 6: the new `MaxTTL` reason is `Below the minimum` (the ruling's `below the minimum`,
+   capitalized like the rest of the list).
+10. Fix round 2, item 6: `localhost` is no longer an RP ID or an origin host, so a developer needs a
+    two-label name (`app.localhost`, a hosts entry); the design already refused `http://localhost`. Intended?
+11. Fix round 2, item 3: `,string` is refused on every field that carries it, including kinds where
+    `encoding/json` ignores it (a `[]string` field, say), the stricter reading; and complex kinds are refused
+    although `encoding/json` cannot decode into them at all (they would fail as `Not decodable`).
 
 ## Open for the founder
 
