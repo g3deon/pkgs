@@ -6,5 +6,3 @@ require (
 	go.g3deon.com/pkgs/fault v0.1.0
 	go.g3deon.com/pkgs/notify v0.1.0
 )
-
-replace go.g3deon.com/pkgs/notify => ..
