@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -72,6 +73,14 @@ func TestText(t *testing.T) {
 		}
 	})
 
+	t.Run("UnmarshalText folds lowercase to uppercase", func(t *testing.T) {
+		t.Parallel()
+		var got currency.Currency
+		if err := got.UnmarshalText([]byte("usd")); err != nil || got != currency.USD {
+			t.Errorf("UnmarshalText(\"usd\") = %v, %v, want USD", got, err)
+		}
+	})
+
 	t.Run("UnmarshalText refuses what Parse refuses and keeps the value", func(t *testing.T) {
 		t.Parallel()
 		tests := []struct {
@@ -80,10 +89,9 @@ func TestText(t *testing.T) {
 			wantText string
 		}{
 			{"empty", "", "90301 Unknown currency reason=Empty"},
-			{"lowercase", "usd", "90301 Unknown currency reason=Not three uppercase letters"},
-			{"leading space", " USD", "90301 Unknown currency reason=Not three uppercase letters"},
-			{"non-ASCII", "ÜSD", "90301 Unknown currency reason=Not three uppercase letters"},
-			{"one MiB", strings.Repeat("U", 1<<20), "90301 Unknown currency reason=Not three uppercase letters"},
+			{"leading space", " USD", "90301 Unknown currency reason=Not three letters"},
+			{"non-ASCII", "ÜSD", "90301 Unknown currency reason=Not three letters"},
+			{"one MiB", strings.Repeat("U", 1<<20), "90301 Unknown currency reason=Not three letters"},
 			{"not assigned", "AAA", "90301 Unknown currency reason=Not assigned"},
 		}
 		for _, tt := range tests {
@@ -158,12 +166,35 @@ func TestJSON(t *testing.T) {
 	t.Run("a text that is not a code is a fault, unwrapped", func(t *testing.T) {
 		t.Parallel()
 		var got body
-		err := json.Unmarshal([]byte(`{"currency":"dop"}`), &got)
+		err := json.Unmarshal([]byte(`{"currency":"d0p"}`), &got)
 		if !fault.Is(err, currency.ErrUnknownCurrency) {
 			t.Fatalf("err = %v, want ErrUnknownCurrency", err)
 		}
 		if errors.As(err, new(*json.UnmarshalTypeError)) {
 			t.Errorf("err = %v, a json type error, want the fault as it is", err)
+		}
+	})
+
+	t.Run("lowercase reads as the currency", func(t *testing.T) {
+		t.Parallel()
+		var got body
+		if err := json.Unmarshal([]byte(`{"currency":"dop"}`), &got); err != nil || got.C != currency.DOP {
+			t.Errorf("Unmarshal = %v, %v, want DOP and a nil error", got.C, err)
+		}
+	})
+
+	t.Run("a lowercase map key reads as the currency and is written in uppercase", func(t *testing.T) {
+		t.Parallel()
+		var m map[currency.Currency]int
+		if err := json.Unmarshal([]byte(`{"dop":1}`), &m); err != nil {
+			t.Fatalf("Unmarshal error = %v", err)
+		}
+		if got := fmt.Sprint(m); got != "map[DOP:1]" {
+			t.Errorf("Unmarshal = %s, want map[DOP:1]", got)
+		}
+		back, err := json.Marshal(m)
+		if err != nil || string(back) != `{"DOP":1}` {
+			t.Errorf("Marshal = %s, %v, want {\"DOP\":1}", back, err)
 		}
 	})
 
@@ -389,7 +420,7 @@ func TestEncoding_NeverHoldTheText(t *testing.T) {
 		give string
 	}{
 		{"a secret", "s3cr3t"},
-		{"lowercase code", "usd"},
+		{"digit in a code", "us1"},
 		{"leading space", " USD"},
 		{"non-ASCII", "ÜSD"},
 		{"digits and a letter", "21x"},

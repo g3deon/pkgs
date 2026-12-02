@@ -27,9 +27,9 @@ func (c Currency) MarshalText() ([]byte, error) {
 	return c.AppendText(nil)
 }
 
-// UnmarshalText is Parse over bytes, which are never copied into a string. encoding/json calls it
-// only for a string, so a JSON number is refused as a type error, and *c keeps its value when the
-// text is refused.
+// UnmarshalText is Parse over bytes, which are never copied into a string, so any case is read and
+// the currency is written back in uppercase. encoding/json calls it only for a string, so a JSON
+// number is refused as a type error, and *c keeps its value when the text is refused.
 func (c *Currency) UnmarshalText(b []byte) error {
 	parsed, err := parse(b)
 	if err != nil {
@@ -101,7 +101,7 @@ func fromStored(n int64) (Currency, error) {
 	if n < 1 || n > 999 {
 		return 0, fault.New(ErrInvalidStored, "reason", "Out of range", "numericCode", n)
 	}
-	if infos[n].code == "" {
+	if byNumeric[n] == 0 {
 		return 0, fault.New(ErrInvalidStored, "reason", "Not assigned", "numericCode", n)
 	}
 	return Currency(n), nil

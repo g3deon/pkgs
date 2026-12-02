@@ -1,10 +1,26 @@
 # currency: design
 
-Status: Proposed 2026-12-01; built on the defaults below, pending the founder's approval.
+Status: Founder's rulings 2026-12-01 recorded; round 2 (Amount, lowercase, compact tables) proposed,
+built on the defaults below.
 
-## Open for the founder
+## Founder's rulings (2026-12-01)
 
-The build proceeds on each default; changing one changes only what its item names.
+The founder ruled on the five items below on 2026-12-01. Round 2's design records them, with
+round 2's own open items: `docs/superpowers/specs/2026-12-01-currency-amount-design.md`.
+
+1. Amounts: **(b)**. An `Amount` type (`int64` minor units plus a `Currency`) is in this package
+   now, before `v0.1.0` is tagged, with faults from `90304`.
+2. Withdrawn currencies: **(a)**, unchanged.
+3. Minor units of a withdrawn currency: **(a)**, none, unchanged.
+4. Case in `Parse`: **(b)**. Lowercase is accepted, and so is mixed case (round 2's call): any three
+   ASCII letters, folded to uppercase. Text written is always uppercase.
+5. A reassigned numeric code: **(a)**, ISO's current holder (532 is XCG), unchanged.
+
+The founder also asked for the tables to be compacted to about 45 KB, with no API change, if a hit
+costs less than 1 ns more. Round 2 has the layout and the rule.
+
+The text below is round 1's design. Where round 2 changed it, the change is marked "(round 2)".
+The options as they were put to the founder:
 
 1. **Identity only, or amounts too.** Prima's `New(minor, numericCode)` returned a go-money
    `*money.Money`, and prima's code calls `Add`, `Split`, `Compare`, `IsZero` and `Amount` on it,
@@ -67,7 +83,8 @@ the minor units to read an amount kept as an integer. Every project built this o
 - A table update that never makes a stored row unreadable (default of item 2).
 
 **Non-goals:**
-- Amounts (item 1).
+- Amounts (item 1). (round 2) The founder ruled them in: `Amount` is designed in
+  `2026-12-01-currency-amount-design.md`.
 - Formatting for display: symbols, separators and locales belong to the frontend.
 - Exchange rates.
 - Countries.
@@ -95,7 +112,7 @@ type Currency uint16
 //   const ( ...; DOP Currency = 214; ...; USD Currency = 840; ... )
 
 // Parse reads an alphabetic code: exactly three ASCII uppercase letters that name a currency in the
-// table. Anything else is ErrUnknownCurrency.
+// table. Anything else is ErrUnknownCurrency. (round 2: any three ASCII letters, folded to uppercase.)
 func Parse(code string) (Currency, error)
 
 // FromNumeric reads a numeric code, 1 to 999, that names a currency in the table; anything else is
@@ -141,7 +158,8 @@ func (c *Currency) Scan(src any) error          // int64, or []byte/string of 1-
 - **Map keys** work as text, in both directions: `map[currency.Currency]int` marshals to
   `{"DOP":1}`.
 - **`Parse` is strict** (item 4): length 3, bytes `A`-`Z` only. No spaces, no lowercase, no
-  non-ASCII.
+  non-ASCII. (round 2) The founder ruled that lowercase is accepted: length 3, bytes `A`-`Z` or
+  `a`-`z`, folded to uppercase; still no spaces and no non-ASCII. See round 2's "Lowercase codes".
 - **`Scan`** accepts these:
   - an `int64`, which is what SQLite, Turso and PostgreSQL return for an `INTEGER` column;
   - a `[]byte` or `string` of 1 to 3 ASCII digits, which is what a text protocol returns.
@@ -230,6 +248,9 @@ What the lists hold, read by a script on 2026-12-01:
 - **`table.go` holds the following**, all unexported apart from the constants:
   - the two publication dates;
   - one exported constant per code;
+  - (round 2) The two arrays below are round 1's layout. Round 2 replaces them with a dense table
+    (`byNumeric`, `infos [258]info`, `byPrefix`, `byAlpha [194][26]uint16`, 23,084 bytes instead of
+    75,152), if it passes the rule in round 2's "Compact tables".
   - `var infos [1000]info`, indexed by numeric code. `info` is declared by hand in
     `currency/currency.go` as `struct{ code, name string; minor int8; fund, withdrawn bool }`, with
     minor `-1` for none. An entry with `code == ""` is not assigned.
@@ -238,7 +259,8 @@ What the lists hold, read by a script on 2026-12-01:
 
   Both arrays are dense: a hit is one bounds check and one load, no hashing, no scan, no map. They
   take about 40 KiB (`infos`) and 34 KiB (`byAlpha`) in every binary that imports the package; a
-  switch on a packed key or a binary search would save that space at some speed.
+  switch on a packed key or a binary search would save that space at some speed. (round 2: the
+  founder asked for about 45 KB; see round 2's "Compact tables".)
 - **Two tests keep data and code together:**
   - `tests/units/tools` regenerates from the committed XML and compares the result byte for byte
     with the committed `currency/table.go`, which catches a hand edit and a generator change made
@@ -288,18 +310,22 @@ What the lists hold, read by a script on 2026-12-01:
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `90301` | `ErrUnknownCurrency` | `InvalidArgument` | Unknown currency | `reason`: `Empty`, `Not three uppercase letters`, `Out of range`, `Not assigned`; `numericCode` (from `FromNumeric` only, the number given); never the text given |
+| `90301` | `ErrUnknownCurrency` | `InvalidArgument` | Unknown currency | `reason`: `Empty`, `Not three uppercase letters` (round 2: `Not three letters`), `Out of range`, `Not assigned`; `numericCode` (from `FromNumeric` only, the number given); never the text given |
 | `90302` | `ErrInvalidValue` | `Internal` | The currency value is not a known currency | `numericCode` (`0` for the zero value) |
 | `90303` | `ErrInvalidStored` | `Internal` | The stored currency is invalid | `reason`: `NULL`, `Not an integer`, `Out of range`, `Not assigned`, `Unsupported type`; `numericCode` (with `Out of range` and `Not assigned`); `type` (with `Unsupported type`, as `%T` gives it) |
 
 `90301` keeps prima's number, kind and message, and reaches clients as it is. It comes from:
 
-- `Parse` and `UnmarshalText`: `Empty`, `Not three uppercase letters`, `Not assigned`;
+- `Parse` and `UnmarshalText`: `Empty`, `Not three uppercase letters` (round 2: `Not three letters`),
+  `Not assigned`;
 - `FromNumeric`: `Out of range` (below 1 or above 999), `Not assigned`.
 
 `90302` is a program bug: encoding a zero or unassigned value. `90303` is a row the table does not
 know. Both are of kind `Internal` and reach a client as `12`. Prima used `90301` for a bad row too;
 splitting them keeps a corrupt row from being answered as the client's `400`.
+
+(round 2) `90304`-`90306` belong to `Amount`, and `90302` gains sources there. The table is in
+round 2's "Faults (module 903, continued)".
 
 ## Library: the benchmark
 
@@ -634,6 +660,9 @@ docs/superpowers/handoff/currency.md  what the founder adds after merging
 ```
 
 No integration module (no server), no fx or OpenTelemetry module (nothing to wire).
+
+(round 2) Round 2 adds `currency/amount.go` and `currency/amount_text.go`, and changes others. Its
+"Files" section lists them.
 
 ## Calls made by the lead engineer
 

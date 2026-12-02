@@ -12,7 +12,7 @@ import (
 type Currency uint16
 
 // info is one row of the generated table. minor is -1 when ISO gives no minor units; an empty code
-// is a numeric code nobody holds.
+// is the empty row 0, which a numeric code nobody holds reads.
 type info struct {
 	code, name string
 	minor      int8
@@ -20,9 +20,10 @@ type info struct {
 	withdrawn  bool
 }
 
-// Parse reads an alphabetic code: exactly three ASCII uppercase letters that name a currency in the
-// table, so one currency has one spelling in keys and logs. Anything else is ErrUnknownCurrency, and
-// the error never holds the text given.
+// Parse reads an alphabetic code: three ASCII letters in any case, folded to uppercase, so one
+// currency has one spelling in what is written ("usd" and "Usd" read as USD, which Code writes as
+// "USD"). The letters must name a currency in the table. Anything else is ErrUnknownCurrency, and the
+// error never holds the text given.
 func Parse(code string) (Currency, error) { return parse(code) }
 
 // parse is Parse over a string or bytes, so UnmarshalText reads its bytes in place. Converting them
@@ -32,10 +33,18 @@ func parse[T ~string | ~[]byte](code T) (Currency, error) {
 	if len(code) == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Empty")
 	}
-	if len(code) != 3 || !upper(code[0]) || !upper(code[1]) || !upper(code[2]) {
-		return 0, fault.New(ErrUnknownCurrency, "reason", "Not three uppercase letters")
+	if len(code) != 3 {
+		return 0, fault.New(ErrUnknownCurrency, "reason", "Not three letters")
 	}
-	numeric := byAlpha[int(code[0]-'A')*676+int(code[1]-'A')*26+int(code[2]-'A')]
+	// Clearing bit 5 maps A-Z and a-z onto A-Z and nothing else onto it: a backtick becomes @, a left
+	// brace becomes [, and a byte of a multi-byte character (the Kelvin sign, the long s) stays above
+	// 0x7F or leaves the range. unicode and strings.EqualFold would fold those two to K and S.
+	a, b, c := code[0]&^0x20, code[1]&^0x20, code[2]&^0x20
+	if !upper(a) || !upper(b) || !upper(c) {
+		return 0, fault.New(ErrUnknownCurrency, "reason", "Not three letters")
+	}
+	// A prefix no code uses reads block 0, which is all zeros, so a miss needs no extra branch.
+	numeric := byAlpha[byPrefix[int(a-'A')*26+int(b-'A')]][c-'A']
 	if numeric == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Not assigned")
 	}
@@ -50,20 +59,21 @@ func FromNumeric(code int) (Currency, error) {
 	if code < 1 || code > 999 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Out of range", "numericCode", code)
 	}
-	if infos[code].code == "" {
+	if byNumeric[code] == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Not assigned", "numericCode", code)
 	}
 	return Currency(code), nil
 }
 
 // info is the table's row of c, or row 0 for a value outside the table. Row 0 is always empty (the
-// generator refuses numeric code 000, which is the zero Currency), so every accessor answers its
-// zero value instead of indexing out of range, and a pointer saves copying the 40-byte row.
+// generator never writes it, and it refuses numeric code 000, the zero Currency, so byNumeric[0] is
+// 0 too), so every accessor answers its zero value instead of indexing out of range, and a pointer
+// saves copying the 40-byte row.
 func (c Currency) info() *info {
-	if c >= Currency(len(infos)) {
+	if c >= Currency(len(byNumeric)) {
 		return &infos[0]
 	}
-	return &infos[c]
+	return &infos[byNumeric[c]]
 }
 
 // Valid reports whether c names a currency in the table; the zero Currency does not.
