@@ -502,7 +502,8 @@ for pkgs, `[]*money.Money` made with `money.New` for go-money.
 
 - **Date and machine.** 2026-12-01, Apple M5 (10 cores), macOS (Darwin 27.0.0), Go 1.26.0 darwin/arm64.
   Today's layout is `449ed44`, copied to a directory outside the worktree; the new one is layout (a)
-  as committed in `5183c6a`. The copy of `449ed44` passed `TestGates` before the pairs ran.
+  as committed in `5183c6a`. The copy of `449ed44` passed `TestGates` before the pairs ran (the eight lines the run printed are in
+  `gates-old.txt`; the full output was not kept).
 - **Sizes** (ELF build, `GOOS=linux GOARCH=arm64`, `go tool nm -size`; macOS over-reports because it
   measures the gap to the next symbol): `byNumeric` 2,000, `infos` 10,320, `byPrefix` 676, `byAlpha`
   10,088, so 23,084 bytes against 75,152.
@@ -516,7 +517,10 @@ for pkgs, `[]*money.Money` made with `money.New` for go-money.
   notes, and runs the pair. A process that starts during a pair is not seen, and pairs 7 and 13 were
   set aside for `database.test` that appeared just before. The decisions were made by the script
   from `ps` alone, before any number was read. Raw output and the notes: `.superpowers/currency/ab/`
-  (ignored).
+  (ignored), with the two scripts that ran: `run-v1-pairs-1-4.sh` is the first loop, rewritten from
+  the text the session wrote because the file itself was overwritten (it is `run-v2-pairs-5-on.sh`
+  without the wait and the start variables), and `run-v2-pairs-5-on.sh` is the file that ran pairs 5
+  to 15.
 - **Every pair** (`ns/op`, `-count 1`; difference is new − today):
 
 | Pair | Order | Decision | NumericHit today | NumericHit new | difference | AlphaHit today | AlphaHit new | difference |
