@@ -1,0 +1,46 @@
+// Package jcs is the strict JSON reader of the approvals module, the canonical form of RFC 8785
+// restricted to integers, and the strict decoder an executor uses. Every JSON the module reads goes
+// through Parse, never through encoding/json's struct decoding, which accepts duplicate names (the
+// last wins), matches names without regard to case, replaces invalid UTF-8 and reads numbers as
+// float64.
+//
+// Parse follows the grammar of RFC 8259 and the I-JSON subset of RFC 7493, and refuses, each with
+// ErrMalformed (part=json) and one fixed reason (a reason never quotes the document):
+//
+//   - "Too long": more bytes than the caller's limit, checked before anything else;
+//   - "Byte order mark": a leading U+FEFF (the client-data reader strips one itself first);
+//   - "Syntax": the grammar is broken, an escape is unknown or short, the document is empty;
+//   - "Trailing text": anything but whitespace after the value;
+//   - "Invalid UTF-8": an overlong form, an encoded surrogate, a value above U+10FFFF, a stray
+//     continuation byte or a truncated sequence;
+//   - "Lone surrogate": a backslash-u escape of a surrogate that is not half of a valid pair;
+//   - "Control character": U+0000 to U+001F unescaped in a string;
+//   - "Duplicate name": two members of one object with equal names, after unescaping;
+//   - "Case-colliding name": two members whose names differ only under Unicode simple case folding,
+//     the match encoding/json makes between a name and a struct field (bytes.EqualFold): "amount"
+//     and "Amount", but also "k" and the Kelvin sign, "s" and the long s. An executor that matches
+//     names without regard to case could otherwise read a member the canonical form ordered
+//     differently. The design asked for ASCII folding; this is the stricter reading that closes the
+//     two-readings gap for non-ASCII names too;
+//   - "Not an integer": a number that is not -?(0|[1-9][0-9]*): a fraction, an exponent, -0, a
+//     leading zero;
+//   - "Number out of range": an integer beyond plus or minus (2^53-1);
+//   - "Too deep": containers nested more than 32 deep (32 is accepted).
+//
+// Whitespace between tokens (space, tab, line feed, carriage return) is accepted and dropped by
+// Canonicalize.
+//
+// Canonicalize writes RFC 8785's form: members sorted recursively by their names' UTF-16 code units
+// (§3.2.3, which is not byte order: U+1F600 sorts before U+FB33), array order kept, no whitespace,
+// strings escaped as §3.2.2.2 says (the five short escapes, other controls as lowercase
+// backslash-u00xx, quote and backslash escaped, everything else as it is, DEL and the slash included)
+// and integers in decimal. Every number the reader accepts is an integer, so ECMAScript's float
+// serialization (§3.2.2.3) is not needed and not written.
+//
+// Decode reads a document into a value only after Parse accepts it, with encoding/json's Decoder set
+// to UseNumber and DisallowUnknownFields; an executor decodes the arguments it runs with it, from the
+// bytes the verifier accepted, so both read the same values. CanonicalizeArgs is Canonicalize for the
+// caller's own arguments: the same rules, with ErrInvalidArgs. Decode and CanonicalizeArgs return
+// ErrInvalidArgs with the parser's reason, or "Not decodable" when a document does not fit the target;
+// encoding/json's text is never used, because it quotes the document.
+package jcs
