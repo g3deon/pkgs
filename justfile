@@ -138,8 +138,19 @@ bench-readme:
         mod=${mod%/}
         [ -f "$mod/go.mod" ] || continue
         echo "== $mod" >&2
+        # Only the packages that define a Benchmark: a package with none (currency's baseline is
+        # measured by TestMemory) prints only its ok line, and benchtable refuses that as a table
+        # that was never measured. One whose benchmarks all skip (PostgreSQL without a server) is
+        # still run, so benchtable's refusal of it stands.
         # stderr too: a build error is printed there. A module that fails does not stop the others.
-        (cd "$mod" && go test -run '^$' -bench . -benchmem -count 5 ./...) >> "$raw" 2>&1 || failed="$failed $mod"
+        (
+            cd "$mod"
+            pkgs=$(go list -f '{{{{.ImportPath}}|{{{{.Dir}}' ./... | while IFS='|' read -r path dir; do
+                grep -qs '^func Benchmark' "$dir"/*_test.go && echo "$path"
+            done)
+            [ -n "$pkgs" ] || { echo "$mod: no package defines a Benchmark"; exit 1; }
+            go test -run '^$' -bench . -benchmem -count 5 $pkgs
+        ) >> "$raw" 2>&1 || failed="$failed $mod"
     done
     if [ -n "$failed" ]; then
         echo "bench-readme: failed:$failed (see $raw); README.md is untouched" >&2
