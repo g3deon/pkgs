@@ -26,6 +26,8 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `snowflake` | 64-bit time-sortable IDs, unique across nodes |
 | `password` | Argon2id password hashes, with a cap on how many run at once |
 | `ids` | Lists of IDs that arrive as text (`?ids=12,7,99`): strict, capped, repeats dropped |
+| `kvstore` | Short-lived shared values that always expire (revocations, rate-limit counters, idempotency markers), in memory for tests |
+| `kvstore/redis` | The Redis or Valkey store, on valkey-go; a counter's expiry is atomic on the server |
 
 ## Tests
 
