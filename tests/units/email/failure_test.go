@@ -214,7 +214,7 @@ func TestSendEmail_CertificateFailures(t *testing.T) {
 		wantReason string
 	}{
 		{name: "unknown authority", cert: testCert, wantReason: "unknown authority"},
-		{name: "unknown authority with names in the certificate", host: "localhost", cert: leakyCert, wantReason: "unknown authority"},
+		{name: "unknown authority with names in the certificate", host: "localhost", cert: leakyLocalCert, wantReason: "unknown authority"},
 		{name: "name mismatch with an address", cert: leakyCert, trust: true, wantReason: "certificate name mismatch"},
 		{name: "name mismatch with leaking names", host: "localhost", cert: leakyCert, trust: true, wantReason: "certificate name mismatch"},
 		{name: "expired", cert: expiredCert, trust: true, wantReason: "certificate invalid"},

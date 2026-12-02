@@ -66,6 +66,15 @@ var leakyCert = makeCert(func(c *x509.Certificate) {
 	c.IPAddresses = nil
 })
 
+// leakyLocalCert carries leakyCert's markers but is also valid for localhost, so an untrusted copy
+// fails on its authority alone. With leakyCert both checks fail, and which one is reported depends on
+// the verifier: macOS's own reports the authority, Go's (Linux) checks the host name first.
+var leakyLocalCert = makeCert(func(c *x509.Certificate) {
+	c.Subject.CommonName = leakUser
+	c.DNSNames = []string{"localhost", leakRcpt, leakUser + "\nrefused by the fake", leakPass}
+	c.IPAddresses = nil
+})
+
 // expiredCert is valid for the host and has expired, so only its dates are wrong.
 var expiredCert = makeCert(func(c *x509.Certificate) {
 	c.NotBefore = time.Now().Add(-48 * time.Hour)
