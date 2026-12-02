@@ -815,6 +815,20 @@ func TestGenerate_PreviousGuard(t *testing.T) {
 			t.Fatalf("got %v, output:\n%s\nwant an error saying it is not a generated table", err, out)
 		}
 	})
+
+	// The guard reads the constants alone, so two of them on one numeric code would hide a code
+	// from it: the file is refused instead.
+	t.Run("a previous file with two constants on one numeric code is refused", func(t *testing.T) {
+		t.Parallel()
+		previous := []byte("package currency\n\nconst (\n\tDOP Currency = 214\n\tXYZ Currency = 214\n)\n")
+		out, err := ctGenerate(t, ctOne("2026-09-17", usd), ctThree(ctDate), previous)
+		if err == nil || !strings.Contains(err.Error(), "share numeric code") {
+			t.Fatalf("got %v, output:\n%s\nwant an error saying two constants share a numeric code", err, out)
+		}
+		if out != nil {
+			t.Errorf("a refusal returned %d bytes", len(out))
+		}
+	})
 }
 
 func TestGenerate_PreviousFlatLayout(t *testing.T) {
