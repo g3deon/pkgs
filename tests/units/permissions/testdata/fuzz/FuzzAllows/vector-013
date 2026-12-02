@@ -1,0 +1,5 @@
+go test fuzz v1
+string("[\n    \"atta:agents.edit.all\"\n   ]")
+string("atta:agents.edit.teams")
+string("12")
+string("")

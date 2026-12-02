@@ -1,0 +1,5 @@
+go test fuzz v1
+string("[\n    {\n     \"permission\": \"atta:agents.edit.selected\",\n     \"resources\": [\n      \"12\",\n      \"7\"\n     ]\n    }\n   ]")
+string("atta:agents.edit.teams")
+string("12")
+string("")

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("godeye:agents.read.selected")
