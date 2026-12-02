@@ -23,10 +23,12 @@ var (
 func TestAllocs_Hits(t *testing.T) {
 	const (
 		giveCode    = "DOP"
+		giveLower   = "dop"
 		giveNumeric = 214
 	)
 	c := currency.DOP
 	giveText := []byte(giveCode)
+	giveLowerText := []byte(giveLower)
 	buf := make([]byte, 0, 8)
 	var target currency.Currency
 	tests := []struct {
@@ -34,6 +36,7 @@ func TestAllocs_Hits(t *testing.T) {
 		run  func()
 	}{
 		{"Parse", func() { sinkCurrency, sinkErr = currency.Parse(giveCode) }},
+		{"Parse lowercase", func() { sinkCurrency, sinkErr = currency.Parse(giveLower) }},
 		{"FromNumeric", func() { sinkCurrency, sinkErr = currency.FromNumeric(giveNumeric) }},
 		{"Valid", func() { sinkBool = c.Valid() }},
 		{"Numeric", func() { sinkInt = c.Numeric() }},
@@ -44,6 +47,7 @@ func TestAllocs_Hits(t *testing.T) {
 		{"IsFund", func() { sinkBool = c.IsFund() }},
 		{"Withdrawn", func() { sinkBool = c.Withdrawn() }},
 		{"UnmarshalText", func() { sinkErr = target.UnmarshalText(giveText) }},
+		{"UnmarshalText lowercase", func() { sinkErr = target.UnmarshalText(giveLowerText) }},
 		{"Scan int64", func() { sinkErr = target.Scan(int64(giveNumeric)) }},
 		{"AppendText", func() { sinkBytes, sinkErr = c.AppendText(buf[:0]) }},
 	}

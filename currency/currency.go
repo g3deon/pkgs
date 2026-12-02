@@ -20,9 +20,10 @@ type info struct {
 	withdrawn  bool
 }
 
-// Parse reads an alphabetic code: exactly three ASCII uppercase letters that name a currency in the
-// table, so one currency has one spelling in keys and logs. Anything else is ErrUnknownCurrency, and
-// the error never holds the text given.
+// Parse reads an alphabetic code: three ASCII letters in any case, folded to uppercase, so one
+// currency has one spelling in what is written ("usd" and "Usd" read as USD, which Code writes as
+// "USD"). The letters must name a currency in the table. Anything else is ErrUnknownCurrency, and the
+// error never holds the text given.
 func Parse(code string) (Currency, error) { return parse(code) }
 
 // parse is Parse over a string or bytes, so UnmarshalText reads its bytes in place. Converting them
@@ -32,11 +33,18 @@ func parse[T ~string | ~[]byte](code T) (Currency, error) {
 	if len(code) == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Empty")
 	}
-	if len(code) != 3 || !upper(code[0]) || !upper(code[1]) || !upper(code[2]) {
-		return 0, fault.New(ErrUnknownCurrency, "reason", "Not three uppercase letters")
+	if len(code) != 3 {
+		return 0, fault.New(ErrUnknownCurrency, "reason", "Not three letters")
+	}
+	// Clearing bit 5 maps A-Z and a-z onto A-Z and nothing else onto it: a backtick becomes @, a left
+	// brace becomes [, and a byte of a multi-byte character (the Kelvin sign, the long s) stays above
+	// 0x7F or leaves the range. unicode and strings.EqualFold would fold those two to K and S.
+	a, b, c := code[0]&^0x20, code[1]&^0x20, code[2]&^0x20
+	if !upper(a) || !upper(b) || !upper(c) {
+		return 0, fault.New(ErrUnknownCurrency, "reason", "Not three letters")
 	}
 	// A prefix no code uses reads block 0, which is all zeros, so a miss needs no extra branch.
-	numeric := byAlpha[byPrefix[int(code[0]-'A')*26+int(code[1]-'A')]][code[2]-'A']
+	numeric := byAlpha[byPrefix[int(a-'A')*26+int(b-'A')]][c-'A']
 	if numeric == 0 {
 		return 0, fault.New(ErrUnknownCurrency, "reason", "Not assigned")
 	}

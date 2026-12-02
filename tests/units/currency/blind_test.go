@@ -334,7 +334,7 @@ func blindReason(err error, reasons ...string) string {
 }
 
 var blindStoredReasons = []string{"NULL", "Not an integer", "Out of range", "Not assigned", "Unsupported type"}
-var blindUnknownReasons = []string{"Empty", "Not three uppercase letters", "Out of range", "Not assigned"}
+var blindUnknownReasons = []string{"Empty", "Not three letters", "Out of range", "Not assigned"}
 
 func TestBlindDocTableIsConsistent(t *testing.T) {
 	t.Parallel()
@@ -412,14 +412,18 @@ func TestBlindDocExample(t *testing.T) {
 	}{currency.USD})
 	fmt.Fprintln(&out, string(body))
 
-	_, err = currency.Parse("usd")
+	c, _ = currency.Parse("usd")
+	fmt.Fprintln(&out, c)
+
+	_, err = currency.Parse("US")
 	fmt.Fprintln(&out, err)
 
 	want := "214 Dominican Peso <nil>\n" +
 		"2 true\n" +
 		"JPY 0 true\n" +
 		"{\"currency\":\"USD\"}\n" +
-		"90301 Unknown currency reason=Not three uppercase letters\n"
+		"USD\n" +
+		"90301 Unknown currency reason=Not three letters\n"
 	if got := out.String(); got != want {
 		t.Errorf("example output:\n%s\nwant:\n%s", got, want)
 	}
@@ -682,22 +686,22 @@ func TestBlindParse(t *testing.T) {
 		{"withdrawn ADP still reads", "ADP", false, "", currency.ADP},
 		{"XCG holds 532", "XCG", false, "", currency.XCG},
 		{"empty", "", true, "Empty", 0},
-		{"lowercase", "usd", true, "Not three uppercase letters", 0},
-		{"mixed case", "Usd", true, "Not three uppercase letters", 0},
-		{"two letters", "US", true, "Not three uppercase letters", 0},
-		{"one letter", "U", true, "Not three uppercase letters", 0},
-		{"four letters", "USDD", true, "Not three uppercase letters", 0},
-		{"leading space", " USD", true, "Not three uppercase letters", 0},
-		{"trailing space", "USD ", true, "Not three uppercase letters", 0},
-		{"trailing newline", "USD\n", true, "Not three uppercase letters", 0},
-		{"digit", "U5D", true, "Not three uppercase letters", 0},
-		{"numeric text", "214", true, "Not three uppercase letters", 0},
-		{"non-ASCII uppercase", "ÜSD", true, "Not three uppercase letters", 0},
-		{"three non-ASCII bytes", "\xc3\x9cS", true, "Not three uppercase letters", 0},
-		{"NUL byte", "US\x00", true, "Not three uppercase letters", 0},
-		{"punctuation", "US-", true, "Not three uppercase letters", 0},
-		{"letter after Z", "US[", true, "Not three uppercase letters", 0},
-		{"letter before A", "US@", true, "Not three uppercase letters", 0},
+		{"lowercase", "usd", false, "", currency.USD},
+		{"mixed case", "Usd", false, "", currency.USD},
+		{"two letters", "US", true, "Not three letters", 0},
+		{"one letter", "U", true, "Not three letters", 0},
+		{"four letters", "USDD", true, "Not three letters", 0},
+		{"leading space", " USD", true, "Not three letters", 0},
+		{"trailing space", "USD ", true, "Not three letters", 0},
+		{"trailing newline", "USD\n", true, "Not three letters", 0},
+		{"digit", "U5D", true, "Not three letters", 0},
+		{"numeric text", "214", true, "Not three letters", 0},
+		{"non-ASCII uppercase", "ÜSD", true, "Not three letters", 0},
+		{"three non-ASCII bytes", "\xc3\x9cS", true, "Not three letters", 0},
+		{"NUL byte", "US\x00", true, "Not three letters", 0},
+		{"punctuation", "US-", true, "Not three letters", 0},
+		{"letter after Z", "US[", true, "Not three letters", 0},
+		{"letter before A", "US@", true, "Not three letters", 0},
 		{"not assigned", "QQQ", true, "Not assigned", 0},
 		{"ANG gave 532 away", "ANG", true, "Not assigned", 0},
 		{"AAA", "AAA", true, "Not assigned", 0},
@@ -781,9 +785,8 @@ func TestBlindParseExhaustive(t *testing.T) {
 				}
 				if inTable {
 					lower := strings.ToLower(s)
-					if _, err := currency.Parse(lower); err == nil ||
-						err.Error() != blindUnknownPrefix+" reason=Not three uppercase letters" {
-						t.Errorf("Parse(%q) error = %v, want Not three uppercase letters", lower, err)
+					if got, err := currency.Parse(lower); err != nil || got != e.c {
+						t.Errorf("Parse(%q) = %v, %v, want %v, as Parse(%q) gave", lower, got, err, e.c, s)
 					}
 				}
 			}
@@ -974,8 +977,8 @@ func TestBlindUnmarshalText(t *testing.T) {
 		{"withdrawn", []byte("ADP"), "", currency.ADP},
 		{"nil", nil, "Empty", 0},
 		{"empty", []byte{}, "Empty", 0},
-		{"lowercase", []byte("usd"), "Not three uppercase letters", 0},
-		{"quoted", []byte(`"USD"`), "Not three uppercase letters", 0},
+		{"lowercase", []byte("usd"), "", currency.USD},
+		{"quoted", []byte(`"USD"`), "Not three letters", 0},
 		{"not assigned", []byte("QQQ"), "Not assigned", 0},
 	}
 	for _, tt := range tests {
@@ -1052,14 +1055,14 @@ func TestBlindJSON(t *testing.T) {
 	t.Run("unmarshal refused text keeps value", func(t *testing.T) {
 		t.Parallel()
 		d := blindDoc{currency.EUR}
-		err := json.Unmarshal([]byte(`{"currency":"usd"}`), &d)
+		err := json.Unmarshal([]byte(`{"currency":"us1"}`), &d)
 		if err == nil {
-			t.Fatal("Unmarshal of \"usd\" = nil error")
+			t.Fatal("Unmarshal of \"us1\" = nil error")
 		}
 		if !fault.Is(err, currency.ErrUnknownCurrency) {
 			t.Errorf("error %v does not hold 90301", err)
 		}
-		if strings.Contains(err.Error(), "usd") {
+		if strings.Contains(err.Error(), "us1") {
 			t.Errorf("error %q holds the text given", err)
 		}
 		if d.Currency != currency.EUR {
@@ -1114,8 +1117,9 @@ func TestBlindJSON(t *testing.T) {
 		if _, err := json.Marshal(map[currency.Currency]int{0: 1}); err == nil {
 			t.Error("Marshal of a map with the zero key = nil error")
 		}
-		if err := json.Unmarshal([]byte(`{"dop":1}`), &m); err == nil {
-			t.Error("Unmarshal of a map with key \"dop\" = nil error")
+		m = nil
+		if err := json.Unmarshal([]byte(`{"dop":1}`), &m); err != nil || m[currency.DOP] != 1 || len(m) != 1 {
+			t.Errorf("Unmarshal of a map with key \"dop\" = %v, %v, want map[DOP:1]", m, err)
 		}
 	})
 }
@@ -1368,7 +1372,7 @@ func FuzzBlindParse(f *testing.F) {
 		f.Add(s)
 	}
 	allowed := map[string]bool{}
-	for _, r := range []string{"Empty", "Not three uppercase letters", "Not assigned"} {
+	for _, r := range []string{"Empty", "Not three letters", "Not assigned"} {
 		allowed[blindUnknownPrefix+" reason="+r] = true
 	}
 	byCode := blindByCode()
@@ -1376,7 +1380,10 @@ func FuzzBlindParse(f *testing.F) {
 		c, err := currency.Parse(s)
 		e, inTable := byCode[s]
 		if err == nil {
-			if !inTable || c != e.c || c.Code() != s {
+			// An accepted text is three ASCII letters in any case, so ToUpper is plain ASCII folding.
+			up := strings.ToUpper(s)
+			e, inTable = byCode[up]
+			if !inTable || c != e.c || c.Code() != up {
 				t.Fatalf("Parse(%q) = %v, nil; not a code of the table", s, c)
 			}
 			return

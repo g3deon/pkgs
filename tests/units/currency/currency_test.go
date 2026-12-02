@@ -24,6 +24,10 @@ func TestParse_Valid(t *testing.T) {
 		{"no currency", "XXX", currency.XXX, 999, false},
 		{"withdrawn lev", "BGN", currency.BGN, 975, true},
 		{"last letters of the alphabet", "ZWG", currency.ZWG, 924, false},
+		{"lowercase", "usd", currency.USD, 840, false},
+		{"capitalized", "Usd", currency.USD, 840, false},
+		{"mixed case", "uSD", currency.USD, 840, false},
+		{"lowercase dominican peso", "dop", currency.DOP, 214, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -34,6 +38,9 @@ func TestParse_Valid(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("Parse(%q) = %v, want %v", tt.giveCode, got, tt.want)
+			}
+			if got.Code() != strings.ToUpper(tt.giveCode) {
+				t.Errorf("Parse(%q).Code() = %q, want it in uppercase", tt.giveCode, got.Code())
 			}
 			if got.Numeric() != tt.wantNumeric {
 				t.Errorf("Parse(%q).Numeric() = %d, want %d", tt.giveCode, got.Numeric(), tt.wantNumeric)
@@ -49,7 +56,7 @@ func TestParse_Invalid(t *testing.T) {
 	t.Parallel()
 	const (
 		wantEmpty   = "90301 Unknown currency reason=Empty"
-		wantShape   = "90301 Unknown currency reason=Not three uppercase letters"
+		wantShape   = "90301 Unknown currency reason=Not three letters"
 		wantUnknown = "90301 Unknown currency reason=Not assigned"
 	)
 	tests := []struct {
@@ -58,8 +65,6 @@ func TestParse_Invalid(t *testing.T) {
 		wantText string
 	}{
 		{"empty", "", wantEmpty},
-		{"lowercase", "usd", wantShape},
-		{"mixed case", "Usd", wantShape},
 		{"leading space", " USD", wantShape},
 		{"trailing space", "USD ", wantShape},
 		{"two letters", "US", wantShape},
@@ -70,9 +75,18 @@ func TestParse_Invalid(t *testing.T) {
 		{"byte before A last", "AA@", wantShape},
 		{"byte after Z first", "[AA", wantShape},
 		{"byte after Z last", "ZZ[", wantShape},
-		{"lowercase last", "ZZz", wantShape},
+		{"lowercase last, in no list", "ZZz", wantUnknown},
 		{"backtick first", "`AA", wantShape},
 		{"all before A", "@@@", wantShape},
+		{"backtick second", "`SD", wantShape},
+		{"left brace first", "{SD", wantShape},
+		{"backtick middle", "U`D", wantShape},
+		{"left brace last", "US{", wantShape},
+		{"at sign first", "@SD", wantShape},
+		{"left bracket last", "US[", wantShape},
+		{"Kelvin sign", "\u212a", wantShape},
+		{"long s then letter", "\u017fD", wantShape},
+		{"NUL after lowercase", "us\x00", wantShape},
 		{"one MiB after a valid code", "USD" + strings.Repeat("D", 1<<20), wantShape},
 		{"three letters in no list", "AAA", wantUnknown},
 		{"code with no numeric code", "ANG", wantUnknown},

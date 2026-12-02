@@ -6,8 +6,8 @@
 //
 // The zero Currency is no currency: numeric code 0 is never assigned, and Valid is false. A required
 // currency a program forgot to set therefore fails to encode instead of writing 0 or "". Parse
-// accepts exactly three ASCII uppercase letters, and a value outside the table prints as
-// "Currency(<n>)".
+// accepts exactly three ASCII letters in any case and folds them to uppercase, so one currency has
+// one spelling in what is written, and a value outside the table prints as "Currency(<n>)".
 //
 // The table is generated, never edited, from the ISO 4217 maintenance agency's published XML: every
 // code of list one (current, published 2026-09-17), plus the withdrawn codes of list three
@@ -28,14 +28,15 @@
 //
 //	| Code    | Var                  | Kind            | Message                                    | Pairs |
 //	|---------|----------------------|-----------------|--------------------------------------------|-------|
-//	| `90301` | `ErrUnknownCurrency` | `InvalidArgument` | Unknown currency                         | `reason`: `Empty`, `Not three uppercase letters`, `Out of range`, `Not assigned`; `numericCode` (from `FromNumeric` only) |
+//	| `90301` | `ErrUnknownCurrency` | `InvalidArgument` | Unknown currency                         | `reason`: `Empty`, `Not three letters`, `Out of range`, `Not assigned`; `numericCode` (from `FromNumeric` only) |
 //	| `90302` | `ErrInvalidValue`    | `Internal`      | The currency value is not a known currency | `numericCode` (`0` for the zero value) |
 //	| `90303` | `ErrInvalidStored`   | `Internal`      | The stored currency is invalid             | `reason`: `NULL`, `Not an integer`, `Out of range`, `Not assigned`, `Unsupported type`; `numericCode` (with `Out of range` and `Not assigned`); `type` (with `Unsupported type`) |
 //
 // # Usage
 //
 // A request carries the alphabetic code, a column holds the numeric one, and the table answers the
-// rest. A code that is not exactly three uppercase letters is refused, and the fault holds no text.
+// rest. A code is three ASCII letters in any case, and anything else is refused, with a fault that
+// holds no text.
 //
 //	c, err := currency.Parse("DOP")
 //	minor, ok := c.MinorUnits()
@@ -51,14 +52,18 @@
 //	}{currency.USD})
 //	fmt.Println(string(body))
 //
-//	_, err = currency.Parse("usd")
+//	c, _ = currency.Parse("usd")
+//	fmt.Println(c)
+//
+//	_, err = currency.Parse("US")
 //	fmt.Println(err)
 //	// Output:
 //	// 214 Dominican Peso <nil>
 //	// 2 true
 //	// JPY 0 true
 //	// {"currency":"USD"}
-//	// 90301 Unknown currency reason=Not three uppercase letters
+//	// USD
+//	// 90301 Unknown currency reason=Not three letters
 //
 // Runnable examples: tests/units/currency/example_test.go.
 package currency

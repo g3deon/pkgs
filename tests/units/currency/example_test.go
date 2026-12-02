@@ -23,14 +23,18 @@ func Example() {
 	}{currency.USD})
 	fmt.Println(string(body))
 
-	_, err = currency.Parse("usd")
+	c, _ = currency.Parse("usd")
+	fmt.Println(c)
+
+	_, err = currency.Parse("US")
 	fmt.Println(err)
 	// Output:
 	// 214 Dominican Peso <nil>
 	// 2 true
 	// JPY 0 true
 	// {"currency":"USD"}
-	// 90301 Unknown currency reason=Not three uppercase letters
+	// USD
+	// 90301 Unknown currency reason=Not three letters
 }
 
 func ExampleCurrency_Withdrawn() {

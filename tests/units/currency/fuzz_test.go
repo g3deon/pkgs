@@ -1,6 +1,7 @@
 package currency_test
 
 import (
+	"strings"
 	"testing"
 
 	"go.g3deon.com/pkgs/currency"
@@ -11,6 +12,7 @@ func FuzzParse(f *testing.F) {
 	for _, seed := range []string{
 		"", "DOP", "USD", "BGN", "ZWG", "AAA", "ANG", "usd", " USD", "USD ", "US", "USDD", "ÜSD", "U1D",
 		"@AA", "AA@", "[AA", "ZZ[", "ZZz", "`AA", "@@@", "ZZZ", "\x00\x00\x00", "\xff\xff\xff",
+		"\u212a", "\u017fD", "``A", "{{{",
 	} {
 		f.Add(seed)
 	}
@@ -26,12 +28,16 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("Parse(%q) accepted a text of length %d", give, len(give))
 		}
 		for i := 0; i < len(give); i++ {
-			if give[i] < 'A' || give[i] > 'Z' {
-				t.Fatalf("Parse(%q) accepted the byte %q", give, give[i])
+			if b := give[i]; (b < 'A' || b > 'Z') && (b < 'a' || b > 'z') {
+				t.Fatalf("Parse(%q) accepted the byte %q", give, b)
 			}
 		}
-		if got.Code() != give || !got.Valid() {
-			t.Fatalf("Parse(%q) = %v with code %q, want the same code and a valid currency", give, got, got.Code())
+		// Every byte is ASCII by now, so ToUpper is plain ASCII folding here.
+		if got.Code() != strings.ToUpper(give) || !got.Valid() {
+			t.Fatalf("Parse(%q) = %v with code %q, want the code in uppercase and a valid currency", give, got, got.Code())
+		}
+		if lower, err := currency.Parse(strings.ToLower(give)); err != nil || lower != got {
+			t.Fatalf("Parse(%q) = %v, %v, want %v, as Parse(%q) gave", strings.ToLower(give), lower, err, got, give)
 		}
 	})
 }
