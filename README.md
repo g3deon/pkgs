@@ -26,6 +26,13 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `snowflake` | 64-bit time-sortable IDs, unique across nodes |
 | `password` | Argon2id password hashes, with a cap on how many run at once |
 | `ids` | Lists of IDs that arrive as text (`?ids=12,7,99`): strict, capped, repeats dropped |
+| `kvstore` | Short-lived shared values that always expire (revocations, rate-limit counters, idempotency markers), in memory for tests |
+| `kvstore/redis` | The Redis or Valkey store, on valkey-go; a counter's expiry is atomic on the server |
+| `messaging` | Publishing and consuming events: at least once, retries with backoff, a dead-letter queue; in memory or on RabbitMQ |
+| `messaging/rabbitmq` | The RabbitMQ (AMQP 0-9-1) broker, 4.3 or later |
+| `notify` | A message to a person: the email and WhatsApp-template ports, shared validation, a recorder for tests |
+| `notify/email` | Email over SMTP submission (any server: Postfix, SES, Mailgun, Gmail…), TLS required |
+| `notify/whatsapp` | WhatsApp template messages through Meta's Cloud API |
 
 ## Tests
 
@@ -38,7 +45,7 @@ One cell per test, one box per package: green passes, grey is pending, red fails
 Every package has a benchmark module under [tests/bench](tests/bench); `just bench-readme` runs them
 all and redraws the tables below (the raw output is [docs/bench/raw.txt](docs/bench/raw.txt)). Where
 a package chose its library by benchmark, both candidates are shown (`sqlite/mattn`,
-`httpserver/fiber`...). PostgreSQL's run against a local server in Docker.
+`httpserver/fiber`...). PostgreSQL's and RabbitMQ's run against a local server in Docker.
 
 <!-- bench:start -->
 Measured on Apple M5, darwin/arm64, go1.26.0, 2026-11-30, median of 5 runs.

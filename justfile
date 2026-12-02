@@ -71,7 +71,9 @@ bench pkg:
 # The raw output is kept in docs/bench/raw.txt. The README changes only if every module ran and the
 # tool accepted the output. The cgo modules (those whose go.mod names sqlite) are skipped without a C
 # compiler, as in check, and PostgreSQL's without POSTGRES_TEST_URL, where all its benchmarks skip
-# and print nothing. Leave the machine idle meanwhile.
+# and print nothing. Redis and Valkey likewise without REDIS_TEST_URL / VALKEY_TEST_URL, and RabbitMQ
+# without RABBITMQ_TEST_URL (messaging's memory rows alone would reach the README). Leave the
+# machine idle meanwhile.
 # Redraw the benchmark tables in README.md, between its bench markers (five runs of every module under tests/bench, minutes).
 bench-readme:
     #!/usr/bin/env bash
@@ -83,12 +85,15 @@ bench-readme:
         echo "bench-readme: needs cgo for SQLite (CGO_ENABLED=0); README.md is untouched" >&2
         exit 1
     fi
+    containers=""
+    table=""
+    trap '[ -z "$containers" ] || docker rm -f $containers >/dev/null 2>&1; [ -z "$table" ] || rm -f "$table"' EXIT
     if [ -z "${POSTGRES_TEST_URL:-}" ]; then
         # As integration-postgres: a throwaway server in Docker. Through Docker's network on macOS,
         # so PostgreSQL's times are not comparable with SQLite's and Turso's local files.
         name="pkgs-postgres-bench-$$"
         docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 postgres:18.7-alpine >/dev/null
-        trap 'docker rm -f "$name" >/dev/null; rm -f "${table:-}"' EXIT
+        containers="$containers $name"
         for _ in $(seq 1 60); do
             docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres && break
             sleep 1
@@ -96,6 +101,34 @@ bench-readme:
         docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres
         port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
         export POSTGRES_TEST_URL="postgres://postgres:test@127.0.0.1:${port}/postgres?sslmode=disable"
+    fi
+    # kvstore's candidates and driver: a package whose servers are all missing prints no benchmark,
+    # and benchtable refuses it.
+    if [ -z "${REDIS_TEST_URL:-}" ]; then
+        r="pkgs-redis-bench-$$"
+        docker run -d --rm --name "$r" -p 127.0.0.1::6379 redis:8.12.0-alpine >/dev/null
+        containers="$containers $r"
+        for _ in $(seq 1 60); do docker exec "$r" redis-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
+        docker exec "$r" redis-cli ping >/dev/null
+        export REDIS_TEST_URL="redis://127.0.0.1:$(docker port "$r" 6379/tcp | head -1 | sed 's/.*://')/0"
+    fi
+    if [ -z "${VALKEY_TEST_URL:-}" ]; then
+        v="pkgs-valkey-bench-$$"
+        docker run -d --rm --name "$v" -p 127.0.0.1::6379 valkey/valkey:9.2.1-alpine >/dev/null
+        containers="$containers $v"
+        for _ in $(seq 1 60); do docker exec "$v" valkey-cli ping >/dev/null 2>&1 && break; sleep 0.5; done
+        docker exec "$v" valkey-cli ping >/dev/null
+        export VALKEY_TEST_URL="redis://127.0.0.1:$(docker port "$v" 6379/tcp | head -1 | sed 's/.*://')/0"
+    fi
+    # messaging's RabbitMQ rows; as integration-rabbitmq. Through Docker's network on macOS, so
+    # their times are not comparable with the memory rows' either.
+    if [ -z "${RABBITMQ_TEST_URL:-}" ]; then
+        q="pkgs-rabbitmq-bench-$$"
+        docker run -d --rm --name "$q" -e RABBITMQ_DEFAULT_USER=test -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1::5672 rabbitmq:4.3.4-alpine >/dev/null
+        containers="$containers $q"
+        for _ in $(seq 1 60); do docker logs "$q" 2>&1 | grep -q 'Server startup complete' && break; sleep 1; done
+        docker exec "$q" rabbitmq-diagnostics -q check_port_connectivity >/dev/null
+        export RABBITMQ_TEST_URL="amqp://test:test@127.0.0.1:$(docker port "$q" 5672/tcp | head -1 | sed 's/.*://')/"
     fi
     mkdir -p docs/bench
     raw=docs/bench/raw.txt
@@ -112,9 +145,8 @@ bench-readme:
         echo "bench-readme: failed:$failed (see $raw); README.md is untouched" >&2
         exit 1
     fi
-    # The EXIT trap above (when it started a server) removes the table too.
+    # The EXIT trap above removes the containers it started and the table.
     table=$(mktemp)
-    [ -n "${name:-}" ] || trap 'rm -f "$table"' EXIT
     (cd tools && go run ./cmd/benchtable -go "$(go env GOVERSION)" -date "$(date +%F)") < "$raw" > "$table"
     {{just_executable()}} _bench-splice README.md "$table"
 
@@ -144,7 +176,7 @@ _bench-splice $README $TABLE="":
     ' "$README" > "$out"
     cat "$out" > "$README"
 
-# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL).
+# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; Redis/Valkey only with REDIS_TEST_URL or VALKEY_TEST_URL; RabbitMQ only with RABBITMQ_TEST_URL).
 integration:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -154,6 +186,16 @@ integration:
             tests/integration/postgres)
                 if [ -z "${POSTGRES_TEST_URL:-}" ]; then
                     echo "   skipped: needs PostgreSQL (just integration-postgres starts one)"
+                    continue
+                fi ;;
+            tests/integration/redis)
+                if [ -z "${REDIS_TEST_URL:-}" ] && [ -z "${VALKEY_TEST_URL:-}" ]; then
+                    echo "   skipped: needs Redis or Valkey (just integration-redis starts both)"
+                    continue
+                fi ;;
+            tests/integration/rabbitmq)
+                if [ -z "${RABBITMQ_TEST_URL:-}" ]; then
+                    echo "   skipped: needs RabbitMQ (just integration-rabbitmq starts one)"
                     continue
                 fi ;;
         esac
@@ -176,3 +218,43 @@ integration-postgres version="18.7-alpine":
     port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
     export POSTGRES_TEST_URL="postgres://postgres:test@127.0.0.1:${port}/postgres?sslmode=disable"
     cd tests/integration/postgres && go test -race -count=1 -tags integration ./...
+
+# Run the RabbitMQ integration tests against a throwaway broker in Docker (version: an image tag; flags: extra go test flags, e.g. -count=5).
+[positional-arguments]
+integration-rabbitmq version="4.3.4-alpine" *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # $1 is the version and the rest are go test's flags, passed on as they came ("-run 'A|B'" needs it).
+    shift
+    name="pkgs-rabbitmq-test-$$"
+    docker run -d --rm --name "$name" -e RABBITMQ_DEFAULT_USER=test -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1::5672 "rabbitmq:{{version}}" >/dev/null
+    trap 'docker rm -f "$name" >/dev/null' EXIT
+    # Wait on the log, not the CLI: a CLI run before the server's first start completes made the
+    # container exit (seen 2026-12-01 on 4.3.4).
+    for _ in $(seq 1 60); do
+        docker logs "$name" 2>&1 | grep -q 'Server startup complete' && break
+        sleep 1
+    done
+    docker exec "$name" rabbitmq-diagnostics -q check_port_connectivity >/dev/null
+    port=$(docker port "$name" 5672/tcp | head -1 | sed 's/.*://')
+    export RABBITMQ_TEST_URL="amqp://test:test@127.0.0.1:${port}/"
+    cd tests/integration/rabbitmq && go test -race -count=1 -tags integration "$@" ./...
+
+# Run kvstore's driver tests against a throwaway Redis and a throwaway Valkey in Docker.
+integration-redis redis="8.12.0-alpine" valkey="9.2.1-alpine":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    r="pkgs-redis-test-$$"
+    v="pkgs-valkey-test-$$"
+    trap 'docker rm -f "$r" "$v" >/dev/null 2>&1 || true' EXIT
+    docker run -d --rm --name "$r" -p 127.0.0.1::6379 "redis:{{redis}}" >/dev/null
+    docker run -d --rm --name "$v" -p 127.0.0.1::6379 "valkey/valkey:{{valkey}}" >/dev/null
+    for _ in $(seq 1 60); do
+        docker exec "$r" redis-cli ping >/dev/null 2>&1 && docker exec "$v" valkey-cli ping >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    docker exec "$r" redis-cli ping >/dev/null
+    docker exec "$v" valkey-cli ping >/dev/null
+    export REDIS_TEST_URL="redis://127.0.0.1:$(docker port "$r" 6379/tcp | head -1 | sed 's/.*://')/0"
+    export VALKEY_TEST_URL="redis://127.0.0.1:$(docker port "$v" 6379/tcp | head -1 | sed 's/.*://')/0"
+    cd tests/integration/redis && go test -race -count=5 -tags integration ./...

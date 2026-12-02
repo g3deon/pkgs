@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ISO_4217 Pblshd="2026-01-01">
+	<HstrcCcyTbl>
+		<HstrcCcyNtry>
+			<CtryNm>TEST</CtryNm>
+			<CcyNm>Test A</CcyNm>
+			<Ccy>QQA</Ccy>
+			<CcyNbr>900</CcyNbr>
+			<WthdrwlDt>1990-07 to 1990-09</WthdrwlDt>
+		</HstrcCcyNtry>
+		<HstrcCcyNtry>
+			<CtryNm>TEST</CtryNm>
+			<CcyNm>Test B</CcyNm>
+			<Ccy>QQB</Ccy>
+			<CcyNbr>900</CcyNbr>
+			<WthdrwlDt>1990-08</WthdrwlDt>
+		</HstrcCcyNtry>
+	</HstrcCcyTbl>
+</ISO_4217>
