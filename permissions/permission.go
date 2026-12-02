@@ -32,6 +32,9 @@ type Permission struct {
 // lands here), No service, Too many colons, the service segment, Too few segments, Too many segments,
 // each segment from the left (Empty segment, Segment too long, Segment must start with a letter) and
 // last Reserved word. The fault never holds the text given.
+//
+// The service is checked as a lone segment before the pieces after the colon are counted, so a dot in
+// it (a.b:c.d) is Invalid character, not a text with a longer service.
 func Parse(text string) (Permission, error) {
 	p, reason := parsePermission(text)
 	if reason != "" {

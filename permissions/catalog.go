@@ -25,7 +25,8 @@ type Definition struct {
 }
 
 // Catalog is what one service says it understands: the permissions Com may assign. It is immutable
-// and its zero value declares nothing.
+// and its zero value declares nothing and has no service: Check refuses every grant as Other service
+// (a zero Grant as Zero grant), and CheckSet finds no grant of its own to check and returns nil.
 type Catalog struct {
 	service     string
 	definitions []Definition
@@ -43,7 +44,7 @@ type Catalog struct {
 //   - then each definition from the left: its name, its description, its scopes left to right.
 //   - a name is domain.action: Empty, Too long (over 63 bytes), Invalid character (outside a-z 0-9 _
 //     .), Not domain.action (not exactly two pieces), each segment's own reason, Reserved word (all as
-//     the domain or the action), Repeated name (the later occurrence's index);
+//     the domain or the action), Repeated name (the later occurrence's index, with the pair name, which is valid);
 //   - a description is 1 to 256 bytes with no control character (U+0000-U+001F, U+007F): Empty, Too
 //     long, Control character;
 //   - a scope is a lone segment, as the service is (all is allowed), and a repeat is Repeated scope.

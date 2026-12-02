@@ -322,8 +322,8 @@ func TestAllows_DoesNotAllocate(t *testing.T) {
 		{"permission":"atta:agents.edit.selected","resources":["12","7","100","abc"]}
 	]`)
 	tests := []struct {
-		name string
-		req  permissions.Requirement
+		name    string
+		giveReq permissions.Requirement
 	}{
 		{"unscoped hit", mustRequirement(t, "atta:jobs.retry", "")},
 		{"unscoped miss", mustRequirement(t, "atta:jobs.cancel", "")},
@@ -334,7 +334,7 @@ func TestAllows_DoesNotAllocate(t *testing.T) {
 		{"zero requirement", permissions.Requirement{}},
 	}
 	for _, tt := range tests {
-		if n := testing.AllocsPerRun(100, func() { permissions.Allows(set, tt.req) }); n != 0 {
+		if n := testing.AllocsPerRun(100, func() { permissions.Allows(set, tt.giveReq) }); n != 0 {
 			t.Errorf("Allows (%s) allocates %v times per call, want 0", tt.name, n)
 		}
 	}
@@ -344,7 +344,11 @@ func TestAllows_DoesNotAllocate(t *testing.T) {
 		}
 	}
 	var zero permissions.Set
-	if n := testing.AllocsPerRun(100, func() { permissions.Allows(zero, tests[0].req) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { permissions.Allows(zero, tests[0].giveReq) }); n != 0 {
 		t.Errorf("Allows on the zero Set allocates %v times per call, want 0", n)
 	}
 }
+
+// httpserver.Principal is interface{ Can(permission string) bool }: the module cannot import
+// httpserver (Fiber would come with it), so the method set is written here and checked at compile time.
+var _ interface{ Can(permission string) bool } = permissions.Set{}

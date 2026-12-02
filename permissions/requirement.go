@@ -65,7 +65,8 @@ func requirementOf(p Permission) Requirement {
 }
 
 // On returns a copy of the requirement for one resource, checked as NewRequirement checks it: on an
-// unscoped or scope-all requirement it is Resource without a scope or Resource with scope all.
+// unscoped or scope-all requirement it is Resource without a scope or Resource with scope all. On the
+// zero Requirement, which has no permission, it is ErrInvalidPermission with the reason Empty.
 func (r Requirement) On(resource string) (Requirement, error) {
 	if r.text == "" {
 		return Requirement{}, fault.New(ErrInvalidPermission, "reason", reasonEmpty)
