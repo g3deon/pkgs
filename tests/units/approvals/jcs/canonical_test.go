@@ -534,6 +534,13 @@ func TestDecode(t *testing.T) {
 		}
 		wantTargetFault(t, jcs.Decode([]byte(`{"amount":500}`), maxBytes, &i), "Promoted decoder")
 	})
+	t.Run("a map key type with its own text decoder is refused: two keys could become one", func(t *testing.T) {
+		t.Parallel()
+		var v struct {
+			M map[trimKey]int `json:"m"`
+		}
+		wantTargetFault(t, jcs.Decode([]byte(`{"m":{"k":1,"k ":2}}`), maxBytes, &v), "Map key decoder")
+	})
 	t.Run("CanonicalizeArgs refuses null like Decode", func(t *testing.T) {
 		t.Parallel()
 		_, err := jcs.CanonicalizeArgs([]byte(`{"a":null}`), maxBytes)
@@ -602,3 +609,11 @@ func (id *textID) UnmarshalText(b []byte) error {
 type lenientBase struct{}
 
 func (*lenientBase) UnmarshalJSON([]byte) error { return nil }
+
+// trimKey is a string map key whose text decoder trims spaces, so "k" and "k " read alike.
+type trimKey string
+
+func (k *trimKey) UnmarshalText(b []byte) error {
+	*k = trimKey(strings.TrimSpace(string(b)))
+	return nil
+}

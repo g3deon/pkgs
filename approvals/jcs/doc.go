@@ -42,17 +42,20 @@
 // Decode reads a document into a value only after Parse accepts it, with encoding/json's Decoder set
 // to UseNumber and DisallowUnknownFields; an executor decodes the arguments it runs with it, from the
 // bytes the verifier accepted, so both read the same values. It also refuses what encoding/json would
-// read differently from what was hashed: a target holding a Go array, a map keyed by a non-string, a
-// float32 or complex number (a float32 rounds an integer above 2^24; float64 is exact over every
-// integer the reader accepts), a struct field with the ",string" option or a json.Number
-// (ErrInvalidCall, argument v, with the reasons "Array target", "Map key not a string", "Inexact
-// number target", "String option target", "Number target" and "Promoted decoder": a struct embedding a type that has its own UnmarshalJSON or UnmarshalText), and null anywhere in the document
-// (ErrInvalidArgs, reason "Null"); a []byte field reads as standard base64, whose text is what was
-// hashed, so it has one reading. It fills a fresh value that it copies into the caller's only on
-// success. CanonicalizeArgs is Canonicalize for the caller's own arguments: the same
-// rules, with ErrInvalidArgs, and null refused as Decode refuses it. Decode and CanonicalizeArgs return ErrInvalidArgs with the parser's
-// reason, and Decode "Not decodable" when a document does not fit the target; encoding/json's text is
-// never used, because it quotes the document.
+// read differently from what was hashed (ErrInvalidCall, argument v, with a reason): a target holding
+// a Go array ("Array target"; a type with its own UnmarshalJSON or UnmarshalText, such as uuid.UUID,
+// is read by its decoder and not looked into), a map keyed by a non-string ("Map key not a string") or
+// by a type with its own UnmarshalText ("Map key decoder"), a float32 or complex number ("Inexact
+// number target": a float32 rounds an integer above 2^24; float64 is exact over every integer the
+// reader accepts), a struct field with the ",string" option ("String option target"), a json.Number
+// ("Number target"), and a struct embedding a type with its own decoder ("Promoted decoder"). It
+// refuses null anywhere in the document (ErrInvalidArgs, reason "Null"). A []byte field reads as
+// standard base64, whose text is what was hashed, so it has one reading. It fills a fresh value that
+// it copies into the caller's only on success. CanonicalizeArgs is Canonicalize for the caller's own
+// arguments: the same rules, with ErrInvalidArgs, and null refused as Decode refuses it. Decode and
+// CanonicalizeArgs return ErrInvalidArgs with the parser's reason, and Decode "Not decodable" when a
+// document does not fit the target; encoding/json's text is never used, because it quotes the
+// document.
 //
 // Value.Canonical is the canonical form of a value already parsed.
 //

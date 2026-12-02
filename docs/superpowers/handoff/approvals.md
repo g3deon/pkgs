@@ -360,6 +360,13 @@ A fresh Opus verified every item of both ruling files: each one fixed, documente
 
 `just check` (whole repository) exited 0 after fix round 2.
 
+A fourth Opus review of the lead's own commits (`2aa1645`, `e33362e`, `817d3ef`) found nothing blocking
+or important: the "Promoted decoder" refusal holds for every embedding it tried (value and pointer
+receivers, interfaces, two levels, generics, unexported, cancelling pairs). Its minor findings, fixed by
+the lead with a test seen failing first: a map key type with its own `UnmarshalText` could read two members
+as one key (`{"k":1,"k ":2}` → one entry), now refused (`Map key decoder`); `Decode`'s doc now lists the
+promoted-decoder rule and says a custom decoder that calls `encoding/json` itself loses every guarantee.
+
 ## Deviations from the design and plan, and why
 
 Method:

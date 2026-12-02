@@ -14,14 +14,15 @@ import (
 // The reasons of Decode that are not the parser's. A target the decoder cannot read faithfully is the
 // caller's bug (ErrInvalidCall, argument=v) and says why in its own "reason" pair.
 const (
-	reasonNotDecodable = "Not decodable"
-	reasonNull         = "Null"
-	reasonArrayTarget  = "Array target"
-	reasonMapKey       = "Map key not a string"
-	reasonInexact      = "Inexact number target"
-	reasonStringOption = "String option target"
-	reasonNumberTarget = "Number target"
-	reasonPromoted     = "Promoted decoder"
+	reasonNotDecodable  = "Not decodable"
+	reasonNull          = "Null"
+	reasonArrayTarget   = "Array target"
+	reasonMapKey        = "Map key not a string"
+	reasonInexact       = "Inexact number target"
+	reasonStringOption  = "String option target"
+	reasonNumberTarget  = "Number target"
+	reasonPromoted      = "Promoted decoder"
+	reasonMapKeyDecoder = "Map key decoder"
 )
 
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
@@ -35,8 +36,15 @@ const (
 //   - a Go array (a fixed-size [N]T anywhere in the target, through pointers, structs, slices and
 //     maps) is refused, because encoding/json drops the elements that do not fit and zeroes the ones
 //     that are missing; use a slice. A type with its own UnmarshalJSON or UnmarshalText (uuid.UUID)
-//     is not looked into: its decoder reads it, and is its author's to make faithful;
-//   - a map whose key kind is not a string is refused;
+//     is not looked into: its decoder reads it, and is its author's to make faithful. A custom
+//     decoder that calls encoding/json itself loses every guarantee listed here, unknown-field
+//     refusal included;
+//   - a map whose key kind is not a string is refused, and so is a key type with its own
+//     UnmarshalText ("Map key decoder"), which could read two members as one key;
+//   - a struct embedding a type with its own UnmarshalJSON or UnmarshalText, directly, through a
+//     pointer, an interface or a deeper embed, is refused ("Promoted decoder"): encoding/json would
+//     call the promoted decoder for the whole struct and leave the other fields zero. Name the field
+//     instead of embedding it;
 //   - a float32, complex64 or complex128 anywhere in the target is refused ("Inexact number target"):
 //     the reader accepts integers up to 2^53-1, which a float32 rounds (16777217 reads as 16777216);
 //     float64 is exact over the whole range and stays;
@@ -57,7 +65,7 @@ const (
 // decodable" when the document does not fit v. encoding/json's text is never used, because it quotes
 // the document. A v that is not a non-nil pointer, or whose type holds an array or a map keyed by a
 // non-string, a float32, a complex number, a ",string" field or a json.Number, is a bug in the
-// caller (ErrInvalidCall, argument=v, and a "reason" of "Array target", "Map key not a string",
+// caller (ErrInvalidCall, argument=v, and a "reason" of "Array target", "Map key not a string", "Map key decoder", "Promoted decoder",
 // "Inexact number target", "String option target" or "Number target").
 func Decode(doc []byte, maxBytes int, v any) error {
 	rv := reflect.ValueOf(v)
@@ -123,6 +131,11 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			return reasonMapKey
+		}
+		// encoding/json passes each key through the key type's own text decoder, which could read
+		// two members as one key ("k" and "k "), so the person approved two entries and one runs.
+		if hasDecoder(t.Key()) {
+			return reasonMapKeyDecoder
 		}
 		return checkTarget(t.Elem(), seen)
 	case reflect.Struct:

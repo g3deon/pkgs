@@ -205,10 +205,12 @@
 //     arguments, from ArgsHash and jcs.CanonicalizeArgs as well as jcs.Decode) or, from jcs.Decode
 //     alone, "Not decodable";
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
-//     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, Statement.<field> (package approvals), v
-//     (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn); jcs.Decode adds "reason"
-//     "Array target", "Map key not a string", "Inexact number target" (float32, complex), "Promoted decoder" (a struct embedding a type with its own decoder), "String
-//     option target" (a ",string" field) or "Number target" (json.Number).
+//     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, Statement.<field>
+//     (package approvals), v (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn);
+//     jcs.Decode adds "reason": "Array target", "Map key not a string", "Map key decoder" (a key
+//     type with its own UnmarshalText), "Inexact number target" (float32, complex), "Promoted
+//     decoder" (a struct embedding a type with its own decoder), "String option target" (a
+//     ",string" field) or "Number target" (json.Number).
 //
 // # Usage
 //
