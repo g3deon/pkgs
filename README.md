@@ -30,6 +30,9 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `kvstore/redis` | The Redis or Valkey store, on valkey-go; a counter's expiry is atomic on the server |
 | `messaging` | Publishing and consuming events: at least once, retries with backoff, a dead-letter queue; in memory or on RabbitMQ |
 | `messaging/rabbitmq` | The RabbitMQ (AMQP 0-9-1) broker, 4.3 or later |
+| `notify` | A message to a person: the email and WhatsApp-template ports, shared validation, a recorder for tests |
+| `notify/email` | Email over SMTP submission (any server: Postfix, SES, Mailgun, Gmail…), TLS required |
+| `notify/whatsapp` | WhatsApp template messages through Meta's Cloud API |
 
 ## Tests
 
