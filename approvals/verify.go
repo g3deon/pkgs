@@ -13,8 +13,8 @@ type Expected struct {
 	Host         string
 	Proposal     string
 	Capability   string
-	Args         []byte   // the arguments about to be executed, as JSON
-	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds
+	Args         []byte   // the arguments about to be executed, as JSON; empty is ErrInvalidArgs
+	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds; the zero value is ErrMismatch (field evidenceHash)
 	JobVersion   string
 	Nonce        []byte // optional: Atta sets the nonce it issued; Host leaves it nil
 }

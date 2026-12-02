@@ -131,7 +131,10 @@
 // Config.GenesisDigest 32 (43 characters). issuedAt and expiresAt are whole Unix seconds from 0 to
 // 2^53-1 (9007199254740991), with expiresAt after issuedAt; the lifetime is at most Config.MaxTTL.
 //
-// Config: MaxTTL 0 takes 5 minutes and may be at most 15 minutes; ClockSkew 0 takes 30 seconds and
+// Config: RPID and the host of an origin are lowercase DNS names of at most 253 bytes, each label 1 to
+// 63 bytes of a to z, 0 to 9 and hyphen, not starting or ending with a hyphen, with no scheme, port,
+// path or trailing dot, and a last label that is not all digits (an IP address is not accepted).
+// MaxTTL 0 takes 5 minutes and may be at most 15 minutes; ClockSkew 0 takes 30 seconds and
 // may be at most 2 minutes; 1 to 16 origins. An origin is "https://" and a lowercase DNS host with an
 // optional port of ASCII digits from 1 to 65535 (not 443, not with a leading zero), or an Android
 // origin "android:apk-key-hash:" followed by exactly 43 base64url characters (a 32-byte hash).
@@ -184,9 +187,10 @@
 //     "Invalid origin", "Negative" or "Above the maximum";
 //   - ErrInvalidArgs "reason" is the strict reader's own (as above), or from jcs.Decode "Null" and
 //     "Not decodable";
-//   - ErrInvalidCall "argument" names the argument (v, trust, now, m, want.Host, want.Proposal,
-//     want.Capability, want.JobVersion, Statement.<field>, and jcs.Decode's v); jcs.Decode adds
-//     "reason" "Array target" or "Map key not a string".
+//   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
+//     want.Proposal, want.Capability, want.JobVersion, Statement.<field> (package approvals), v
+//     (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn); jcs.Decode adds "reason"
+//     "Array target" or "Map key not a string".
 //
 // # Usage
 //

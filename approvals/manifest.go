@@ -172,8 +172,9 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 
 // Next accepts the manifest that follows m. Host keeps every manifest it accepted and, at start,
 // replays them from the genesis with OpenGenesis and Next; it never reopens a stored manifest alone.
-// Every signature must verify over the body's raw bytes, and at least m's threshold of m's active
-// admin keys must have signed, before the body is parsed: a sender with no admin key cannot make the
+// Every signature must be a WebAuthn assertion over the body's raw bytes (the manifest challenge)
+// with user verification, and at least m's threshold of m's active admin keys must have signed,
+// before the body is parsed: a sender with no admin key cannot make the
 // verifier parse a large body, and those refusals name no version, which is not read yet. Then the
 // version must be greater than m's (equal or lower is refused: anti-rollback), "previous" must be m's
 // digest, every key of m must still be listed with its ID, algorithm and public key, and a revoked
