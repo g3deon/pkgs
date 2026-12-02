@@ -1,6 +1,7 @@
 # notify: handoff to the founder
 
-Branch `feat/notify` (worktree `feat-notify-…`), not pushed, no PR, no tags. Built on 2026-12-01 as
+Branch `feat/notify` (worktree `feat-notify-…`), merged to `main` on 2026-12-01 at the founder's
+request (no PR) and tagged `v0.1.0` (see "Tags"). Built on 2026-12-01 as
 the founder's process asks: an Opus design and plan, Sonnet implementers with TDD, an Opus review of
 every task and six rounds of an Opus final review (the last says "No findings"), a blind round
 (three Opus testers that saw only `go doc -all`, `docs/ERRORS.md`, `docs/CONVENTIONS.md` and the
@@ -20,16 +21,21 @@ draft 912 section below; a fixer then fixed the code), and a benchmark module. `
 | tests | `tests/units/notify`, `tests/units/email`, `tests/units/whatsapp` | 41, 94 and 58 test and example functions (25, 33 and 23 of them blind); 501, 421 and 569 passing results counting subtests; no real send (an in-process SMTP server, `httptest` TLS servers) |
 | benchmarks | `tests/bench/notify` | 13 benchmarks of the package's own API against local servers; no gates |
 
-## Before tagging (the order matters)
+## Tags (done 2026-12-01, at the founder's request)
 
-1. Tag `notify/v0.1.0`.
-2. In `notify/email/go.mod` and `notify/whatsapp/go.mod`, delete `replace go.g3deon.com/pkgs/notify => ..`
-   (they already require `go.g3deon.com/pkgs/notify v0.1.0` and `fault v0.1.0`), run `go mod tidy`.
-3. Tag `notify/email/v0.1.0` and `notify/whatsapp/v0.1.0`.
+| Tag | Commit |
+|---|---|
+| `notify/v0.1.0` | `1298b3d` |
+| `notify/email/v0.1.0` | `9d7b835` |
+| `notify/whatsapp/v0.1.0` | `9d7b835` |
 
-The test and bench modules keep their `replace` lines, as every other one does.
+Done in the order the repository needs: `notify` first; then `replace go.g3deon.com/pkgs/notify => ..`
+was deleted from both drivers and `go mod tidy` run (commit `1653762`, they require `notify` and
+`fault` at `v0.1.0`); then the two drivers were tagged. All three resolve from an empty module
+(`go list -m go.g3deon.com/pkgs/<module>@v0.1.0`). The test and bench modules keep their `replace`
+lines, as every other one does. Nothing is left to tag.
 
-## What to add after merging
+## What is still to add to the shared files
 
 ### `README.md`: three rows in the package table (after `ids`)
 
@@ -41,13 +47,13 @@ The test and bench modules keep their `replace` lines, as every other one does.
 
 ### `docs/progress.svg`
 
-Run `just progress` after merging; it finds the three new unit modules by itself (no list to edit).
+Run `just progress` now that it is merged; it finds the three new unit modules by itself (no list to edit).
 Expected: every cell green, three new boxes (`notify`, `email`, `whatsapp`, as the tool names a test
 module by its directory).
 
 ### The README's benchmark tables
 
-Run `just bench-readme` after merging (it finds `tests/bench/notify` by itself; it needs the
+Run `just bench-readme` now that it is merged (it finds `tests/bench/notify` by itself; it needs the
 machine idle). For reference, `just bench notify` on this branch (Apple M5, darwin/arm64, go1.26.0,
 2026-12-01, median of 5 runs; loopback servers, so the send numbers are mostly the network stack):
 
@@ -105,7 +111,8 @@ parameter, a token, a password, a username, a remote reply or a response body.
   design in `docs/superpowers/specs/2026-12-01-notify-design.md`) is the core (ports, validation,
   `notifytest.Recorder`, faults of module 912) and two drivers, `notify/email` on `net/smtp` and
   `notify/whatsapp` on Meta's Cloud API (Graph `v27.0`), built on the defaults of the design's open
-  points; blind-tested and reviewed by Opus; not merged or tagged yet."
+  points; blind-tested and reviewed by Opus; merged to `main` and tagged `v0.1.0` (the three modules)
+  2026-12-01."
 
 ## Open for the founder (the build follows each default)
 
