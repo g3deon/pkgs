@@ -71,7 +71,8 @@ bench pkg:
 # The raw output is kept in docs/bench/raw.txt. The README changes only if every module ran and the
 # tool accepted the output. The cgo modules (those whose go.mod names sqlite) are skipped without a C
 # compiler, as in check, and PostgreSQL's without POSTGRES_TEST_URL, where all its benchmarks skip
-# and print nothing. Redis and Valkey likewise without REDIS_TEST_URL / VALKEY_TEST_URL. Leave the
+# and print nothing. Redis and Valkey likewise without REDIS_TEST_URL / VALKEY_TEST_URL, and RabbitMQ
+# without RABBITMQ_TEST_URL (messaging's memory rows alone would reach the README). Leave the
 # machine idle meanwhile.
 # Redraw the benchmark tables in README.md, between its bench markers (five runs of every module under tests/bench, minutes).
 bench-readme:
@@ -119,6 +120,16 @@ bench-readme:
         docker exec "$v" valkey-cli ping >/dev/null
         export VALKEY_TEST_URL="redis://127.0.0.1:$(docker port "$v" 6379/tcp | head -1 | sed 's/.*://')/0"
     fi
+    # messaging's RabbitMQ rows; as integration-rabbitmq. Through Docker's network on macOS, so
+    # their times are not comparable with the memory rows' either.
+    if [ -z "${RABBITMQ_TEST_URL:-}" ]; then
+        q="pkgs-rabbitmq-bench-$$"
+        docker run -d --rm --name "$q" -e RABBITMQ_DEFAULT_USER=test -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1::5672 rabbitmq:4.3.4-alpine >/dev/null
+        containers="$containers $q"
+        for _ in $(seq 1 60); do docker logs "$q" 2>&1 | grep -q 'Server startup complete' && break; sleep 1; done
+        docker exec "$q" rabbitmq-diagnostics -q check_port_connectivity >/dev/null
+        export RABBITMQ_TEST_URL="amqp://test:test@127.0.0.1:$(docker port "$q" 5672/tcp | head -1 | sed 's/.*://')/"
+    fi
     mkdir -p docs/bench
     raw=docs/bench/raw.txt
     : > "$raw"
@@ -165,7 +176,7 @@ _bench-splice $README $TABLE="":
     ' "$README" > "$out"
     cat "$out" > "$README"
 
-# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; Redis/Valkey only with REDIS_TEST_URL or VALKEY_TEST_URL).
+# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; Redis/Valkey only with REDIS_TEST_URL or VALKEY_TEST_URL; RabbitMQ only with RABBITMQ_TEST_URL).
 integration:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -180,6 +191,11 @@ integration:
             tests/integration/redis)
                 if [ -z "${REDIS_TEST_URL:-}" ] && [ -z "${VALKEY_TEST_URL:-}" ]; then
                     echo "   skipped: needs Redis or Valkey (just integration-redis starts both)"
+                    continue
+                fi ;;
+            tests/integration/rabbitmq)
+                if [ -z "${RABBITMQ_TEST_URL:-}" ]; then
+                    echo "   skipped: needs RabbitMQ (just integration-rabbitmq starts one)"
                     continue
                 fi ;;
         esac
