@@ -203,6 +203,27 @@ integration-postgres version="18.7-alpine":
     export POSTGRES_TEST_URL="postgres://postgres:test@127.0.0.1:${port}/postgres?sslmode=disable"
     cd tests/integration/postgres && go test -race -count=1 -tags integration ./...
 
+# Run the RabbitMQ integration tests against a throwaway broker in Docker (version: an image tag; flags: extra go test flags, e.g. -count=5).
+[positional-arguments]
+integration-rabbitmq version="4.3.4-alpine" *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # $1 is the version and the rest are go test's flags, passed on as they came ("-run 'A|B'" needs it).
+    shift
+    name="pkgs-rabbitmq-test-$$"
+    docker run -d --rm --name "$name" -e RABBITMQ_DEFAULT_USER=test -e RABBITMQ_DEFAULT_PASS=test -p 127.0.0.1::5672 "rabbitmq:{{version}}" >/dev/null
+    trap 'docker rm -f "$name" >/dev/null' EXIT
+    # Wait on the log, not the CLI: a CLI run before the server's first start completes made the
+    # container exit (seen 2026-12-01 on 4.3.4).
+    for _ in $(seq 1 60); do
+        docker logs "$name" 2>&1 | grep -q 'Server startup complete' && break
+        sleep 1
+    done
+    docker exec "$name" rabbitmq-diagnostics -q check_port_connectivity >/dev/null
+    port=$(docker port "$name" 5672/tcp | head -1 | sed 's/.*://')
+    export RABBITMQ_TEST_URL="amqp://test:test@127.0.0.1:${port}/"
+    cd tests/integration/rabbitmq && go test -race -count=1 -tags integration "$@" ./...
+
 # Run kvstore's driver tests against a throwaway Redis and a throwaway Valkey in Docker.
 integration-redis redis="8.12.0-alpine" valkey="9.2.1-alpine":
     #!/usr/bin/env bash
