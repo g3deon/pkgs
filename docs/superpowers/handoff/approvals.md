@@ -100,14 +100,18 @@ Fuzzing of the first build, each target `-fuzztime=2m`, one at a time, 10 worker
 The first `FuzzParseReceipt` run of the first build ended `FAIL / exit status 1` after the full 120 s; its
 output had been piped through `tail -3`, so the message was lost, and no file appeared in `testdata/fuzz`
 (a crasher would have been written there). Three reruns of 2 minutes, the lead's 10-minute run (29.6 M
-execs) and this round's 1-minute run all passed: it is explained as machine load (the machine's load
-average was in the dozens from other sessions), unreproduced. No corpus entry was added to the branch.
+execs), fix round 1's 1-minute run (20.6 M execs) and fix round 2's 2-minute run (34.5 M execs, table
+above) all passed: it is explained as machine load (the machine's load average was in the dozens from other
+sessions), unreproduced. No corpus entry was added to the branch.
 
 Benchmarks (`tests/bench/approvals`, one smoke run of 100 iterations after fix round 2, not the `-count 5` of
 `just bench-readme`): `Verify` 122 µs, 16.6 KB, 149 allocs (one more than before: the `Approval.Nonce`
 copy); `Canonicalize4KiB` 60 µs (55.6 MB/s), 82 KB, 721 allocs; `Next` with 2 signatures over 50 keys 305 µs,
-324 KB, 1,952 allocs. A smoke run on a machine that has just stopped fuzzing: the times are not comparable
-with the first build's (46 µs, 62 µs, 319 µs), only the allocations are.
+324 KB, 1,952 allocs. The times are not comparable with the first build's (46 µs, 62 µs, 319 µs): the machine
+was shared (load average 23 falling to 5 while a rerun of `Verify` and `Next` with `-benchtime 100x -count 5`
+ran: `Verify` 99, 74, 74, 61 and 58 µs, median 74 µs; `Next` 200 to 233 µs, median 208 µs, same bytes and
+allocations in every run). Only the allocations are a fair comparison; `just bench-readme` on an idle
+machine gives the real figures.
 
 Mutation check (by hand, during the build): about twenty one-line mutants of `Verify`, the manifest
 rules, `webauthn`, `jcs` and `config` were applied one at a time; every one was killed by a test after
@@ -220,7 +224,7 @@ Nothing: `just check` already runs every module with a `go.mod`, the benchmark m
 **"State":** add one line (the founder's tag decision decides "Merged; tagged" or "not tagged yet"):
 
 ```markdown
-`approvals` (21, 2026-12-02; design in `docs/superpowers/specs/2026-12-02-approvals-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by a Sonnet agent, fuzzed (seven targets, 2 minutes each, again after each of two review rounds), blind-tested (38 tests) and fixed after two Opus review rounds; **not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
+`approvals` (21, 2026-12-02; design in `docs/superpowers/specs/2026-12-02-approvals-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by a Sonnet agent, fuzzed (seven targets: 2 minutes each on the first build and again after the second review round, 1 minute each after the first), blind-tested (38 tests) and fixed after two Opus review rounds; **not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
 ```
 
 **The packages table:** add a row (the number is the lead's: 21 here, after `currency` 20):
@@ -323,8 +327,8 @@ test seen failing for the right reason, then the fix). What each item became:
    under 10 seconds as **`Below the minimum`** (0 still takes the default; negative stays `Negative`).
 7. `OpenGenesis` and `Next` document the envelope cost (a 512 KiB envelope parsed, up to about 40 times its
    size in transient memory, before any signature is checked; the caller bounds size and concurrency);
-   `doc.go` says the body is at most about 384 KiB (512 KiB x 3/4, less the signatures) in the layout, the
-   limits and the manifest sections. The 40x figure is the lead's, not measured here.
+   `doc.go` says the body is at most about 384 KiB (512 KiB x 3/4, less the signatures) in "The manifest" and
+   "Limits" (the two places that gave a body limit). The 40x figure is the lead's, not measured here.
 8. `Next` documents that it keeps no state and must not be called twice on one predecessor with different
    successors; the design's residual risk 9 says the same.
 9. `ArgsHash` and the fault list of `doc.go` say `Null` is refused by `ArgsHash` and `CanonicalizeArgs` too;
@@ -416,9 +420,10 @@ Tests:
    more?
 6. (Resolved in `2aa1645`: `ArgsHash` and `CanonicalizeArgs` refuse `null` like `Decode`.)
 7. (Resolved in `2aa1645`: `Decode` does not look inside a type with its own `UnmarshalJSON` or
-   `UnmarshalText`, such as `uuid.UUID`; its own decoder reads it and is its author's to make faithful. The
-   new float32, `,string` and `json.Number` refusals are checked before that shortcut only for a
-   `json.Number` target itself; a `,string` tag on a field is refused whatever the field's type.)
+   `UnmarshalText`, such as `uuid.UUID`; its own decoder reads it and is its author's to make faithful. Round 2
+   keeps that order: a type with its own decoder is skipped first, so a float32-kind type with its own
+   `UnmarshalJSON` is not refused; `json.Number` is refused because it has no decoder of its own. Only the
+   `,string` tag is judged before the field's type is walked, so it is refused whatever the field's type.)
 8. Fix round 2, item 4: the argument of the zero-`EvidenceHash` refusal is `want.EvidenceHash`, not the
    ruling's `EvidenceHash`, to match `want.Host` and the others. Say if the bare name was meant.
 9. Fix round 2, item 6: the new `MaxTTL` reason is `Below the minimum` (the ruling's `below the minimum`,
