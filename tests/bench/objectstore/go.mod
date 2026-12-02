@@ -9,6 +9,7 @@ require (
 	github.com/minio/minio-go/v7 v7.4.1
 	go.g3deon.com/pkgs/objectstore v0.0.0
 	go.g3deon.com/pkgs/objectstore/local v0.0.0
+	go.g3deon.com/pkgs/objectstore/s3 v0.0.0
 )
 
 require (
@@ -47,3 +48,5 @@ replace go.g3deon.com/pkgs/fault => ../../../fault
 replace go.g3deon.com/pkgs/objectstore => ../../../objectstore
 
 replace go.g3deon.com/pkgs/objectstore/local => ../../../objectstore/local
+
+replace go.g3deon.com/pkgs/objectstore/s3 => ../../../objectstore/s3
