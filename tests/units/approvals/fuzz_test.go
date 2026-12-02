@@ -7,6 +7,7 @@ import (
 	"go.g3deon.com/pkgs/approvals"
 	"go.g3deon.com/pkgs/approvals/jcs"
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/authn"
+	"go.g3deon.com/pkgs/tests/units/approvals/internal/fixture"
 )
 
 // receiptSeeds are valid receipts (signed at run time: Go 1.26 signatures are randomized), the twin
@@ -110,6 +111,41 @@ func FuzzVerify(f *testing.F) {
 		}
 		if a.KeyID != id.keyID || !bytes.Equal(a.Nonce, a.Statement.Nonce) {
 			t.Fatalf("Approval %+v disagrees with the receipt", a)
+		}
+	})
+}
+
+func FuzzManifest(f *testing.F) {
+	w := newWorld(f)
+	genesis := fixture.Envelope(w.body, sign12...)
+	body2 := nextBody(w.m, 2, 2, w.v2Keys()...)
+	v2 := fixture.Envelope(body2, sign12...)
+	twinSigs := []doc{
+		fixture.SignatureDoc("k_a1", fixture.Assert(adm1, fixture.ManifestChallenge(body2))),
+		fixture.SignatureDoc("k_a3", fixture.Assert(adm3, fixture.ManifestChallenge(body2))),
+	}
+	seeds := [][]byte{
+		genesis, v2, fixture.EnvelopeOf(body2, twinSigs...),
+		fixture.Envelope(body2, sign12[:1]...),
+		fixture.Envelope(w.body, sign12[:1]...),
+		fixture.Envelope([]byte(` {"version":1}`), sign12...),
+		[]byte(`{}`), nil,
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	genesisDigest, v2Digest := w.m.Digest(), fixture.BodyDigest(body2)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		// A fresh verifier each time: the Manifest values are immutable, and Next must not depend on state.
+		if m, err := w.v.OpenGenesis(b); err == nil {
+			if m.Version() != 1 || m.Digest() != genesisDigest {
+				t.Fatalf("OpenGenesis accepted another manifest: version %d digest %x", m.Version(), m.Digest())
+			}
+		}
+		if m, err := w.m.Next(w.v, b); err == nil {
+			if m.Version() != 2 || m.Digest() != v2Digest {
+				t.Fatalf("Next accepted another manifest: version %d digest %x", m.Version(), m.Digest())
+			}
 		}
 	})
 }

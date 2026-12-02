@@ -39,11 +39,13 @@ const (
 	testKey5 = "6666666666666666666666666666666666666666666666666666666666666666"
 	testKey6 = "7777777777777777777777777777777777777777777777777777777777777777"
 	testKey7 = "8888888888888888888888888888888888888888888888888888888888888888"
+	testKey8 = "9999999999999999999999999999999999999999999999999999999999999999"
+	testKey9 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
-var testKeys = [...]string{testKey0, testKey1, testKey2, testKey3, testKey4, testKey5, testKey6, testKey7}
+var testKeys = [...]string{testKey0, testKey1, testKey2, testKey3, testKey4, testKey5, testKey6, testKey7, testKey8, testKey9}
 
-// Key returns test key i (0 to 7), the same key every time.
+// Key returns test key i (0 to 9), the same key every time.
 func Key(i int) *ecdsa.PrivateKey {
 	raw, err := hex.DecodeString(testKeys[i])
 	if err != nil {
