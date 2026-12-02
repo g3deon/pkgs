@@ -339,7 +339,18 @@ The reason `Not three uppercase letters` becomes `Not three letters`.
       `USD`;
     - then `_, err = currency.Parse("US")` and `fmt.Println(err)`, giving
       `90301 Unknown currency reason=Not three letters`.
-  - `blind_test.go`. **Only these edits are permitted**, each because ruling 4 contradicts it:
+  - `blind_test.go`. **Permitted, as a category:** an assertion that ruling 4 contradicts. These
+    are assertions:
+    - that a text of three ASCII letters in another case is refused;
+    - that an accepted text is byte-equal to its `Code()`;
+    - that look a text up in a table keyed by the uppercase code;
+    - that name the old reason `Not three uppercase letters`.
+
+    The lines known today are these:
+    - `FuzzBlindParse` (around line 1366). Its seed `"usd"` is now accepted, but the body looks `s`
+      up as written and wants `c.Code() == s`. Look up the ASCII-uppercased `s` (by hand or
+      `strings.ToUpper`, as `s` was checked to be ASCII letters) and want `c.Code()` to equal it.
+      Its allowed reasons list (around line 1371) takes the new reason.
     - Cases that now succeed: the `"lowercase"` and `"mixed case"` rows of the `Parse` table (around
       line 685) move to the accepted side, as USD. The `strings.ToLower` loop (around line 783) now
       wants the same `Currency`. The `UnmarshalText` row `[]byte("usd")` (around line 977) wants
@@ -348,7 +359,8 @@ The reason `Not three uppercase letters` becomes `Not three letters`.
     - The reason literal `Not three uppercase letters` becomes `Not three letters` everywhere in the
       file, including `blindUnknownReasons`.
     - The copy of `doc.go`'s example output (around line 415) follows the new `Example`.
-    - No other line changes. A blind test that fails for another reason: stop and report.
+    - No other line changes. A blind test that fails for a reason outside the category: stop and
+      report.
 
 - [ ] **Step 2: Run them and see them fail:** `cd tests/units/currency && go test -race -count=1 ./...`.
   Expected: the new valid cases and the reason text fail.

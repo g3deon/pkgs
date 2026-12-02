@@ -82,31 +82,38 @@ The build proceeds on each default. Changing one changes only what its item name
    **Default: (a)**, if it passes the rule. If only `AlphaHit` fails the rule, the build falls back
    to (b). If `NumericHit` fails, it keeps today's layout. Either way the result is recorded (see
    "Compact tables").
-5. **Which operations.** Built: `Add`, `Sub`, `Compare`, `Sign`, `SameCurrency` and `Split`. Prima
-   calls none of the others (grepped, below).
+5. **Which operations.** Built: `Add`, `Sub`, `Compare`, `Sign`, `SameCurrency` and `Split`. Of
+   these, prima calls only `Add` (once) and `SameCurrency` (twice) on money, plus `Equals` (`==`
+   here). `Sub`, `Compare` and `Split` have no caller in prima today (grepped, below). They are in
+   because the brief asks for them and they are small.
    - (a) **These six.** `Neg`, `Abs`, `Mul` by an integer and `Allocate` by ratios can each be added
      later without breaking anything. Prima's tax and premium arithmetic uses `big.Rat` with its own
      rounding (`integrations/domain/amount.go`), which belongs to the domain.
    - (b) Also `Neg`, `Abs` and `Mul(n int64)`, all checked for overflow.
+   - (c) Without `Split` (and its panic), until a program needs it.
 
    **Default: (a).**
 
 ## What prima does with amounts
 
 Evidence for the API, read-only (`/Users/eliasrosario/Dev/prima/deployables/api/internal`, grepped
-2026-12-01, `_test.go` files excluded). The brief's counts are on the left. The design keeps
-`Split`, which the brief asks for, but prima does not call it today.
+2026-12-01, `_test.go` files excluded). The brief's counts are on the left, "Found" counts the calls
+on a go-money value, and "Raw" counts every match of the method's name.
 
-| go-money call | Brief | Found | Where |
-|---|---|---|---|
-| `Amount()` | 19 | 18 | DTOs, events, repositories, `list_quotes.go`'s sort |
-| `IsZero` | 15 | 0 on money | every `IsZero` found is on `time.Time` or a domain struct |
-| `Add` | 11 | 1 | `quotes/domain/quote.go:148`: premium + tax must equal total |
-| `Split` | 4 | 0 | |
-| `Compare` | 3 | 0 on money | `list_quotes.go` compares `Amount()` with `cmp.Compare` |
-| `SameCurrency` | 2 | 2 | `quote.go:234`, `quote_sql_repository.go:303` |
-| `Equals` | 1 | 1 | `quote.go:149` (and 3 integration tests) |
-| `Allocate`, `Multiply`, `Subtract`, `Display`, `AsMajorUnits`, `NewFromFloat` | — | 0 | |
+The brief's figures match the raw name counts. Those include `strings.Split`, `time.Time.IsZero`,
+atomic counters' `Add` and `cmp.Compare`, which are not money. The design keeps `Split`, which the
+brief asks for, though prima does not call it today.
+
+| go-money call | Brief | Found | Raw | Where |
+|---|---|---|---|---|
+| `Amount()` | 19 | 18 | 18 | DTOs, events, repositories, `list_quotes.go`'s sort |
+| `IsZero` | 15 | 0 | 19 | every `IsZero` found is on `time.Time` or a domain struct |
+| `Add` | 11 | 1 | 10 | `quotes/domain/quote.go:148`: premium + tax must equal total |
+| `Split` | 4 | 0 | 4 | all four are `strings.Split` |
+| `Compare` | 3 | 0 | 5 | `list_quotes.go` compares `Amount()` with `cmp.Compare` |
+| `SameCurrency` | 2 | 2 | 2 | `quote.go:234`, `quote_sql_repository.go:303` |
+| `Equals` | 1 | 1 | 1 | `quote.go:149` (and 3 integration tests) |
+| `Allocate`, `Multiply`, `Subtract`, `Display`, `AsMajorUnits`, `NewFromFloat` | — | 0 | | |
 
 - **Storage:** two columns. One is `<name>_minor INTEGER` and the other is `currency INTEGER`, the
   numeric code. Several amounts of one row share one currency column: a quote's `total_minor`,
@@ -332,12 +339,20 @@ currencies checks `c.Withdrawn()` or `c.MinorUnits()`.
 currency as `Currency` writes it.
 
 - **`MarshalJSON`** appends `{"amountMinor":`, the integer, `,"currency":"`, the code and `"}`
-  into one new slice (exempt: it must return one). The zero Amount is `ErrInvalidValue`, which
-  `encoding/json` wraps and `errors.Is` finds. An optional amount is `omitzero` (or a pointer).
+  into one new slice (exempt: it must return one).
+  - The zero Amount is `ErrInvalidValue`. `encoding/json` wraps it ("json: error calling
+    MarshalJSON for type …"), and `fault.Is` finds it through the wrapper (probed).
+  - An optional amount is `omitzero` (or a pointer). With `omitzero`, a DOP 0 field is written as
+    `{"amountMinor":0,"currency":"DOP"}` and an `Amount{}` field is left out, although `Amount` has
+    a `MarshalJSON` (probed).
 - **`UnmarshalJSON`** decodes with an inner `json.Decoder` with `DisallowUnknownFields`, into
   `struct{ AmountMinor *int64 \`json:"amountMinor"\`; Currency *Currency \`json:"currency"\` }`.
-  It sets `*a` only when both members are present and valid. Verified with Go 1.26.0 (probe,
-  2026-12-01):
+  It sets `*a` only when both members are present and valid. Every row of this table was probed
+  with Go 1.26.0 on 2026-12-01. The `Missing` rows were not: they are this package's own checks.
+  Two probes were run. The first used a stand-in type, for `null`, the type errors and their
+  `Field`, unknown members and case-insensitive names. The second used a stand-in `Amount` over the
+  real `currency.Currency`, for `90301` unwrapped through the inner decoder, the zero Amount's
+  marshal error, and `omitzero`:
 
   | Input | Result |
   |---|---|
