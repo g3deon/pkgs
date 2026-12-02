@@ -16,8 +16,9 @@ and of the integration modules that need no server (`tools/progress`, adapted fr
 are in `tests/units/tools`). A box is a package and holds all its tests: `pkgs` has no requirements
 file, so Atta's "area and requirement" became just the package (read from the founder's 2026-11-30
 "fewer subdivisions"), a call the founder may overturn. A package that ran no test (a build failure,
-a `TestMain` that stops) fails the recipe without touching the picture. PostgreSQL's integration
-module needs a server and is left out. Redraw the picture when a package is added or its tests
+a `TestMain` that stops) fails the recipe without touching the picture. PostgreSQL's and S3's
+integration modules need a server (PostgreSQL, MinIO) and are left out (`just integration-postgres`,
+`just integration-s3`). Redraw the picture when a package is added or its tests
 change.
 
 `.github/workflows/ci.yml` (badge "CI" in the README) runs `just check` on Linux for every push to
@@ -38,12 +39,21 @@ found three bugs: a key printable through `fmt`'s `%s` (`encryption`), a commit 
 package: `go doc -all` into `.superpowers/blind/`, a tester, then a fixer. The picture counts these
 tests like any other.
 
+`objectstore` (2026-12-01) went through it in four files, 125 tests: core and `memory` 28, `local` 38,
+`s3` offline 31 and `s3` on MinIO 28 (the last skip without `OBJECTSTORE_S3_TEST_URL`). They found:
+`Open` accepted a `Secret` built with `NewSecret` that held a sealed `enc:` text; the answers to HEAD
+requests (`Stat`, `Open`'s check of the bucket) carried codes minio-go invents; a prefix ending in `.`
+that MinIO refuses; `List`'s `Modified` kept milliseconds where `Get` and `Stat` give seconds; and docs
+that disagreed with the code (absolute symlinks in `local`, `%p` past `Secret`'s redaction, the retry
+rule). All fixed; one blind test (`ExpiredToken`) was edited to the documented rule (open item 19).
+
 ## State (2026-11-30)
 
 Fourteen modules are built, reviewed, merged and tagged `<module>/v0.1.0`: `fault`, `logger`,
 `encryption`, `autoenv`, `config`, `fieldmask`, `httpserver`, `database` (with `qb`),
 `database/sqlite`, `database/turso`, `database/postgres`, `telemetry`, `snowflake` and `password`;
-`messaging` and `messaging/rabbitmq` were tagged `v0.1.0` on 2026-12-01 (see below).
+`messaging` and `messaging/rabbitmq` were tagged `v0.1.0` on 2026-12-01, and `objectstore`,
+`objectstore/local` and `objectstore/s3` on 2026-12-02 (see below).
 Every package module requires its siblings at `v0.1.0` with no `replace`; the test modules keep
 theirs. The repository is `github.com/g3deon/pkgs`, public (founder, 2026-11-29), so `go get` needs
 no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and `go get
@@ -110,13 +120,31 @@ reviews and three final rounds) and blind-tested (67 tests, all passing). Merged
 `messaging/v0.1.0` and `messaging/rabbitmq/v0.1.0` 2026-12-01; the design's open points 2 to 18 stand on the
 lead engineer's defaults until the founder rules on them.
 
+`objectstore` (18, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-objectstore-design.md`, handoff
+in `docs/superpowers/handoff/objectstore.md`) is `Store` (`Put`, `Get`, `Stat`, `Delete`, `List`), one key
+rule and one content-type rule enforced the same in every driver, faults of module `914`, and three
+modules: `objectstore` (the port, `memory` and `objectstoretest`, the conformance suite every driver
+passes), `objectstore/local` (a directory, on `os.Root` and `golang.org/x/sys/unix`, one file per object
+with a 512-byte header; Linux and macOS) and `objectstore/s3` (any S3-compatible store, tested only on
+MinIO; AWS S3 and R2 are named as untested). The S3 library is `minio-go`, chosen by the memory gate of
+`tests/bench/objectstore`: the AWS SDK was faster (median score ratio 0.757 over three noisy runs) but
+its 64 MiB streaming `Put` peaked at 40.1 MiB of live heap against the 32 MiB gate, and a candidate that
+fails a gate loses whatever its score (the founder's call to overrule, item 14). The shipped
+small-object path sends a body of up to one part as one `PUT` (minio-go alone makes three requests and
+allocates 17 MiB even for 1 KiB); a larger one is a multipart upload that peaks at 16.4 MiB. MinIO for
+the tests is Chainguard's image pinned by digest (the official images are no longer published):
+`just integration-s3`, and `bench-readme` starts one. Built by Sonnet agents with TDD, reviewed by Opus
+(task reviews and five final rounds) and blind-tested. Merged to `main` and tagged `objectstore/v0.1.0`,
+`objectstore/local/v0.1.0` and `objectstore/s3/v0.1.0` 2026-12-02; the design's 19 open items stand on
+their defaults until the founder rules on them.
+
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
 package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
 older ones compare candidate libraries). `just bench-readme` runs them all, `-count 5`, saves the raw
 output to `docs/bench/raw.txt` and writes the medians between the README's `bench:start`/`bench:end`
 markers (`tools/benchtable`, tests in `tests/units/tools`). Run it with nothing else on the machine;
-it needs cgo, and when `POSTGRES_TEST_URL`, `REDIS_TEST_URL`, `VALKEY_TEST_URL` or `RABBITMQ_TEST_URL` is unset it
-starts a throwaway PostgreSQL, Redis, Valkey or RabbitMQ in Docker
+it needs cgo, and when `POSTGRES_TEST_URL`, `REDIS_TEST_URL`, `VALKEY_TEST_URL`, `RABBITMQ_TEST_URL` or
+`OBJECTSTORE_S3_TEST_URL` is unset it starts a throwaway PostgreSQL, Redis, Valkey, RabbitMQ or MinIO in Docker
 (Kiri on the founder's Mac: 2 CPUs, 4 GiB, so PostgreSQL's times are not comparable with the local
 files'). It stops without touching the README rather than drop a table. Redraw it when a package or
 a benchmark changes. The 2026-11-30 run put snowflake's `Next` at 1.18–1.20 × bwmarrin, over the
@@ -221,7 +249,7 @@ In the order proposed for building (a package comes after those it imports); the
 | 15 | `password` | Argon2id password hashes (OWASP's minimum profile by default, 19 MiB; a cap on simultaneous hashes; RFC 9106's profiles by configuration) | `golang.org/x/crypto` |
 | 16 | `kvstore` (+ `redis`) | Short-lived shared values: revocations, counters, markers; every value expires. Memory for tests, Redis or Valkey (one Lua script makes a counter's expiry atomic) | `valkey-go` (chosen by `tests/bench/kvstore`), `rueidis`, `go-redis` v9 |
 | 17 | `messaging` (+ `rabbitmq`) | Publishing and consuming events with retries and a dead-letter queue, whatever the broker. Memory for tests, RabbitMQ 4.3+ | `amqp091-go` v1.17.0 |
-| 18 | `objectstore` (+ `s3`, `local`) | Bytes under a key: any S3-compatible store, a local directory, memory | AWS SDK v2, `minio-go` |
+| 18 | `objectstore` (+ `local`, `s3`) | Bytes under a key: memory, a directory or any S3-compatible store (tested on MinIO), streaming both ways; one conformance suite every driver passes | `minio-go` (chosen by `tests/bench/objectstore`), AWS SDK v2 |
 | 19 | `notify` (+ `email`, `whatsapp`) | A message to a person: a WhatsApp template or an email | — |
 | 20 | `currency` | ISO 4217 currencies as a database stores them (numeric code) | standard library, `Rhymond/go-money` |
 
@@ -237,3 +265,26 @@ In the order proposed for building (a package comes after those it imports); the
   (`docs/superpowers/handoff/messaging.md`, section 8); two need the founder's hand: whether the
   integration module without a broker should fail like PostgreSQL's (13) and whether `bench-readme`
   starts a RabbitMQ (14, done in the `justfile`).
+- `objectstore`, items for the founder (design "Open for the founder"; the build follows each default):
+  1. keys `a` and `a/b`: refused by `memory` and `local`, not checked by `s3`;
+  2. a valid key appears in error pairs, so keys never hold personal data;
+  3. `local`'s files: one per object with a 512-byte header, so a static server cannot serve them;
+  4. left out of v1: copy, byte ranges, presigned URLs, conditional create, user metadata, folder
+     listing, `StartAfter`, a size cap per `Put`;
+  5. `s3` takes static keys only, no IAM roles;
+  6. plain `http://` endpoints are accepted;
+  7. an interrupted multipart upload may stay on the server (the doc asks for a lifecycle rule);
+  8. `PartSizeMiB` 8 and `Concurrency` 2, a large `Put` holds up to 24 MiB, their product is at most
+     256 MiB;
+  9. `memory` has no size limit;
+  10. MinIO for tests is Chainguard's image by digest;
+  11. `s3` is tested only on MinIO (AWS S3 and R2 named as untested);
+  12. settings are `OBJECTSTORE_S3_*` and `OBJECTSTORE_LOCAL_ROOT`, so one program cannot load two
+      buckets from the environment;
+  13. one units module with three packages, so the picture draws three boxes;
+  14. the S3 library: minio-go by the memory gate, the AWS SDK faster (0.757) but 8 MiB over the gate;
+  15. `local` depends on `golang.org/x/sys/unix`, so Linux and macOS only;
+  16. `s3`'s `List` skips objects whose keys the rules refuse (the console's `dir/` markers);
+  17. `Secret` is a struct around a pointer, not a string type, so a `Config` literal uses `NewSecret`;
+  18. `s3.Open` takes a context and `local.Open` does not; `Close` differs by driver;
+  19. `s3` retries minio-go's own list (`ExpiredToken` is tried 3 times), documented exactly.

@@ -72,7 +72,8 @@ bench pkg:
 # tool accepted the output. The cgo modules (those whose go.mod names sqlite) are skipped without a C
 # compiler, as in check, and PostgreSQL's without POSTGRES_TEST_URL, where all its benchmarks skip
 # and print nothing. Redis and Valkey likewise without REDIS_TEST_URL / VALKEY_TEST_URL, and RabbitMQ
-# without RABBITMQ_TEST_URL (messaging's memory rows alone would reach the README). Leave the
+# without RABBITMQ_TEST_URL (messaging's memory rows alone would reach the README), and MinIO without
+# OBJECTSTORE_S3_TEST_URL (objectstore's S3 benchmarks would print only a SKIP line). Leave the
 # machine idle meanwhile.
 # Redraw the benchmark tables in README.md, between its bench markers (five runs of every module under tests/bench, minutes).
 bench-readme:
@@ -129,6 +130,19 @@ bench-readme:
         for _ in $(seq 1 60); do docker logs "$q" 2>&1 | grep -q 'Server startup complete' && break; sleep 1; done
         docker exec "$q" rabbitmq-diagnostics -q check_port_connectivity >/dev/null
         export RABBITMQ_TEST_URL="amqp://test:test@127.0.0.1:$(docker port "$q" 5672/tcp | head -1 | sed 's/.*://')/"
+    fi
+    # objectstore's S3 candidates and driver; as integration-s3, a MinIO pinned by digest. Through
+    # Docker's network on macOS, so the S3 rows are comparable only with each other.
+    if [ -z "${OBJECTSTORE_S3_TEST_URL:-}" ]; then
+        m="pkgs-minio-bench-$$"
+        mpass=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+        docker run -d --rm --name "$m" -e MINIO_ROOT_USER=pkgsminio -e MINIO_ROOT_PASSWORD="$mpass" \
+            -p 127.0.0.1::9000 'cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4' server /data >/dev/null
+        containers="$containers $m"
+        mport=$(docker port "$m" 9000/tcp | head -1 | sed 's/.*://')
+        for _ in $(seq 1 60); do curl -sf -o /dev/null "http://127.0.0.1:${mport}/minio/health/ready" && break; sleep 1; done
+        curl -sf -o /dev/null "http://127.0.0.1:${mport}/minio/health/ready"
+        export OBJECTSTORE_S3_TEST_URL="http://pkgsminio:${mpass}@127.0.0.1:${mport}"
     fi
     mkdir -p docs/bench
     raw=docs/bench/raw.txt
@@ -187,7 +201,7 @@ _bench-splice $README $TABLE="":
     ' "$README" > "$out"
     cat "$out" > "$README"
 
-# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; Redis/Valkey only with REDIS_TEST_URL or VALKEY_TEST_URL; RabbitMQ only with RABBITMQ_TEST_URL).
+# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; Redis/Valkey only with REDIS_TEST_URL or VALKEY_TEST_URL; RabbitMQ only with RABBITMQ_TEST_URL; S3 only with OBJECTSTORE_S3_TEST_URL).
 integration:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -207,6 +221,11 @@ integration:
             tests/integration/rabbitmq)
                 if [ -z "${RABBITMQ_TEST_URL:-}" ]; then
                     echo "   skipped: needs RabbitMQ (just integration-rabbitmq starts one)"
+                    continue
+                fi ;;
+            tests/integration/s3)
+                if [ -z "${OBJECTSTORE_S3_TEST_URL:-}" ]; then
+                    echo "   skipped: needs MinIO (just integration-s3 starts one)"
                     continue
                 fi ;;
         esac
@@ -250,6 +269,26 @@ integration-rabbitmq version="4.3.4-alpine" *flags:
     port=$(docker port "$name" 5672/tcp | head -1 | sed 's/.*://')
     export RABBITMQ_TEST_URL="amqp://test:test@127.0.0.1:${port}/"
     cd tests/integration/rabbitmq && go test -race -count=1 -tags integration "$@" ./...
+
+# Run the S3 integration tests against a throwaway MinIO in Docker (an image pinned by digest: the official ones are no longer published).
+integration-s3:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image='cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4'
+    name="pkgs-minio-test-$$"
+    user=pkgsminio
+    pass=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+    docker run -d --rm --name "$name" -e MINIO_ROOT_USER="$user" -e MINIO_ROOT_PASSWORD="$pass" \
+        -p 127.0.0.1::9000 "$image" server /data >/dev/null
+    trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+    port=$(docker port "$name" 9000/tcp | head -1 | sed 's/.*://')
+    for _ in $(seq 1 60); do
+        curl -sf -o /dev/null "http://127.0.0.1:${port}/minio/health/ready" && break
+        sleep 1
+    done
+    curl -sf -o /dev/null "http://127.0.0.1:${port}/minio/health/ready"
+    export OBJECTSTORE_S3_TEST_URL="http://${user}:${pass}@127.0.0.1:${port}"
+    cd tests/integration/s3 && go test -race -count=1 -tags integration ./...
 
 # Run kvstore's driver tests against a throwaway Redis and a throwaway Valkey in Docker.
 integration-redis redis="8.12.0-alpine" valkey="9.2.1-alpine":
