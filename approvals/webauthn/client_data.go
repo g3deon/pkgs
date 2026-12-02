@@ -24,7 +24,9 @@ func checkClientData(cData []byte, o Options) string {
 	}
 	// §5.8.1: the client data "may be extended in the future", so unknown members are accepted (the
 	// reader keeps them); duplicate names, invalid UTF-8 and the rest of the strict reader's refusals
-	// are not: two readings of one client data would be two readings of what the person signed.
+	// are not: two readings of one client data would be two readings of what the person signed. The
+	// reader reads the whole document, unknown members included, so a future member holding a number
+	// that is not an integer (or anything else the reader refuses) fails closed as clientData.
 	c, err := jcs.Parse(body, maxClientData)
 	if err != nil || c.Kind() != jcs.KindObject {
 		return checkClientDataFailed

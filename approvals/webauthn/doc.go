@@ -39,11 +39,19 @@
 //     requested, and the relying party may ignore them;
 //   - updating the credential record (signCount, backupState, uvInitialized): the caller's.
 //
-// The reserved flag bits (RFU1 and RFU2) are not checked: §7.2 does not ask for it and a later
-// revision may give them a meaning.//
+// The reserved flag bits (RFU1 and RFU2) are ignored: §7.2 does not ask for them to be checked and a
+// later revision may give them a meaning.
+//
+// The client data is read by the strict reader, which accepts only integers, so a member a future
+// revision adds to the client data (§5.8.1 allows it) that holds a non-integer number, or a string
+// with a noncharacter, fails closed as a "clientData" refusal rather than being skipped. Members
+// the reader accepts and this package does not know are ignored.
+//
 // # Usage
 //
-// One assertion verified against the challenge, RP ID and origins the relying party expects; tests/units/approvals/webauthn/example_test.go holds this example as a test, with a test double for the authenticator.
+// One assertion verified against the challenge, RP ID and origins the relying party expects;
+// tests/units/approvals/webauthn/example_test.go holds this example as a test, with a test double for
+// the authenticator.
 //
 //	// The relying party issued this challenge; the person's authenticator signs it in the app's
 //	// WebAuthn ceremony (here a test double stands for the authenticator).

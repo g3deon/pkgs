@@ -629,3 +629,25 @@ func TestVerify_ErrorsNeverHoldTheSecrets(t *testing.T) {
 		}
 	}
 }
+
+// What an empty want.Args and a zero want.EvidenceHash do is documented in package approvals: empty
+// arguments are not JSON (ErrInvalidArgs, before the receipt is read); a zero EvidenceHash is only a
+// value, which no honest receipt carries, so it fails as the mismatch of the "evidenceHash" field.
+func TestVerify_EmptyArgsAndZeroEvidenceHash(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for name, args := range map[string][]byte{"nil": nil, "empty": {}, "blank": []byte("  ")} {
+		want := w.want()
+		want.Args = args
+		_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
+		if !fault.Is(err, approvals.ErrInvalidArgs) {
+			t.Errorf("%s Args: error = %v, want ErrInvalidArgs", name, err)
+		}
+	}
+	want := w.want()
+	want.EvidenceHash = [32]byte{}
+	_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
+	if !fault.Is(err, approvals.ErrMismatch) || !strings.HasSuffix(err.Error(), " field=evidenceHash") {
+		t.Errorf("zero EvidenceHash: error = %v, want ErrMismatch field=evidenceHash", err)
+	}
+}

@@ -22,11 +22,34 @@
 //
 // Statement.Bytes is the statement's canonical JSON and Statement.Challenge is
 // SHA-256("g3deon.approvals.v1.approval\x00" || Bytes): deterministic and effect-free, so Atta
-// issues it and Host rebuilds it from what it is about to execute. ArgsHash and EvidenceHash have
-// their own domain tags, as do the manifest's body digest and challenge, so no digest made for one
-// purpose is valid for another. Text fields are 1 to 128 bytes of ASCII 0x21 to 0x7E except quote
-// and backslash; byte fields are base64url without padding in its one canonical spelling; times are
-// whole Unix seconds.
+// issues it and Host rebuilds it from what it is about to execute. The members, in RFC 8785 order:
+//
+//	{"argsHash":"<b64url>","capability":"...","deployment":"...","evidenceHash":"<b64url>",
+//	 "expiresAt":<unix seconds>,"host":"...","issuedAt":<unix seconds>,"jobVersion":"...",
+//	 "nonce":"<b64url>","proposal":"...","suite":"webauthn-es256","type":"g3deon.approvals.approval"}
+//
+// A receipt is
+//
+//	{"statement":{...},"keyId":"k_9f2c",
+//	 "webauthn":{"authenticatorData":"<b64url>","clientDataJSON":"<b64url>","signature":"<b64url>"}}
+//
+// with every member required and none unknown (so the "factors" of a future second factor is refused
+// in v1).
+//
+// # Domain tags
+//
+// Every digest has its own tag, ending in a NUL byte, so no digest made for one purpose is valid for
+// another. The five tags, all of them:
+//
+//	g3deon.approvals.v1.args\x00           ArgsHash:       SHA-256(tag || canonical arguments)
+//	g3deon.approvals.v1.evidence\x00       EvidenceHash:   SHA-256(tag || the evidence bytes)
+//	g3deon.approvals.v1.approval\x00       the approval challenge: SHA-256(tag || Statement.Bytes)
+//	g3deon.approvals.v1.manifest-body\x00  the manifest body's digest, Manifest.Digest: SHA-256(tag || body)
+//	g3deon.approvals.v1.manifest\x00       the manifest challenge: SHA-256(tag || body)
+//
+// Besides the tags, two strings are fixed: the statement's "type" is "g3deon.approvals.approval" and
+// the manifest body's is "g3deon.approvals.manifest". The body in the last two lines is the exact
+// bytes the envelope's "body" member decodes to, never a re-encoding of them.
 //
 // # Verify and what the caller records
 //
@@ -39,13 +62,47 @@
 // Host keep their own set. The executor decodes the arguments it runs with jcs.Decode, from the
 // bytes it gave Verify, so verifier and executor read the same values.
 //
+// Expected.Args must be acceptable JSON: empty (or blank) arguments are ErrInvalidArgs, before the
+// receipt is read; an action with no arguments passes "{}". Expected.EvidenceHash is just a value: the
+// zero value is not an error and matches no honest receipt, so it fails as ErrMismatch with
+// field=evidenceHash.
+//
 // # The manifest
 //
 // OpenGenesis trusts version 1, whose body digest Config.GenesisDigest pins (set out of band by
 // whoever installs Host, never by Atta); Manifest.Next accepts each later version, signed by at
 // least the previous manifest's threshold (at least 2) of its active admin keys, with a strictly
 // greater version, "previous" naming the previous digest, no key removed, changed or reactivated.
-// Host keeps every manifest it accepted and replays them from the genesis at start.
+// Host keeps every manifest it accepted and replays them from the genesis at start. The genesis is
+// checked against the pin on its raw body bytes before anything in it is read; Next verifies every
+// signature, and that the threshold is met, before it reads the body, so a refusal for a signature
+// names no "version" (the body's version is not read yet). Every manifest signature, the genesis's and
+// each Next's, is a WebAuthn assertion over the manifest challenge with user verification required,
+// under Config's RPID and origins.
+//
+// A manifest is an envelope, at most 512 KiB:
+//
+//	{"body":"<b64url of the body bytes>",
+//	 "signatures":[{"keyId":"k_a1","webauthn":{"authenticatorData":"<b64url>",
+//	                "clientDataJSON":"<b64url>","signature":"<b64url>"}}, ...]}
+//
+// with 1 to 16 signatures, at most one per key ID, each a keyId and a webauthn object of the receipt's
+// shape and byte lengths. The body must be exactly the RFC 8785 canonical form of this document, so a
+// document has one signed form; members and key members are written in sorted order:
+//
+//	{"deployment":"mejia-prod",
+//	 "keys":[{"alg":"ES256","id":"k_a1","publicKey":"<b64url of 65 bytes>","status":"active",
+//	          "uses":["admin"]}, ...],
+//	 "previous":"<b64url of 32 bytes>","threshold":2,"type":"g3deon.approvals.manifest","version":1}
+//
+// "deployment" is Config.Deployment. "version" is an integer of at least 1. "previous" is the
+// previous manifest's Digest: absent in version 1 (a genesis with one is refused) and required after
+// it. Each key has "alg" "ES256" (the only one); "id" under the text rule; "publicKey", an
+// uncompressed P-256 point (0x04, X, Y: 65 bytes, base64url without padding); "status" "active" or
+// "revoked"; "uses", a non-empty array without repeats of "approve" (may sign approvals) and "admin"
+// (may sign manifests). Key IDs and public keys are each unique. "threshold" is an integer from 2 up
+// to the number of active admin keys and at most 16 (a manifest holds at most 16 signatures, so a
+// higher threshold could never be met).
 //
 // A refusal is ErrManifest whose "reason" pair is one of: "Too long", "Malformed JSON", "Not an
 // object", "Missing member", "Unknown member", "Invalid signatures", "Invalid signature encoding",
@@ -55,18 +112,82 @@
 // public key", "Invalid status", "Invalid uses", "Invalid previous", "Not genesis", "Previous not
 // allowed", "Genesis digest mismatch", "Version not greater", "Previous mismatch", "Key removed", "Key
 // changed", "Key reactivated", "Signer not admin", "Invalid signature" and "Below threshold"; the
-// "version" pair is added once the body's version has been read.
+// "version" pair is added once the body's version has been read (never for the envelope's reasons,
+// "Genesis digest mismatch", or a refusal of Next's signatures).
+//
+// # Limits
+//
+// Receipt: at most 16 KiB (16384 bytes) of JSON. Manifest (envelope and body each): at most 512 KiB
+// (524288 bytes), 1 to 1024 keys, 1 to 16 signatures, a threshold from 2 to 16. Arguments given to
+// ArgsHash: at most 256 KiB (262144 bytes). JSON nests at most 32 containers deep.
+//
+// Text (deployment, host, proposal, capability, jobVersion, suite, key IDs): 1 to 128 bytes, each byte
+// ASCII 0x21 to 0x7E (so no space or control) except the quote and the backslash. Byte fields are
+// base64url without padding in its one canonical spelling: a text that is not the canonical spelling
+// of some bytes (padding, "+" or "/", stray trailing bits, a line break) is "Invalid base64url" whatever
+// its length, and only a canonical text of the wrong size is "Wrong length". Lengths in bytes: argsHash
+// and evidenceHash 32; nonce 16 to 64; authenticatorData 37 to 1024; clientDataJSON 1 to 4096;
+// signature 8 to 72 (a DER ECDSA signature); a manifest's publicKey 65; its "previous" 32;
+// Config.GenesisDigest 32 (43 characters). issuedAt and expiresAt are whole Unix seconds from 0 to
+// 2^53-1 (9007199254740991), with expiresAt after issuedAt; the lifetime is at most Config.MaxTTL.
+//
+// Config: MaxTTL 0 takes 5 minutes and may be at most 15 minutes; ClockSkew 0 takes 30 seconds and
+// may be at most 2 minutes; 1 to 16 origins. An origin is "https://" and a lowercase DNS host with an
+// optional port of ASCII digits from 1 to 65535 (not 443, not with a leading zero), or an Android
+// origin "android:apk-key-hash:" followed by exactly 43 base64url characters (a 32-byte hash).
 //
 // # Faults
 //
 // Every failure is a fault of module 919, and none carries a signature, a public key, a challenge, a
-// nonce, arguments, evidence or the value of a setting; a key ID is named, because the manifest
-// publishes it. ErrMalformed has the pairs "part" (json, receipt, statement or webauthn) and
-// "reason", one of: "Not an object", "Missing member", "Unknown member", "Not a string", "Not an
-// integer", "Invalid text", "Invalid base64url", "Wrong length", "Wrong type", "Time out of range",
-// "Lifetime not positive" and "Invalid key ID", or the strict reader's own for part json.
-// NewVerifier's ErrInvalidConfig has the pairs "setting" and "reason" ("Required", "Invalid", "Not a
-// lowercase DNS name", "Too many", "Invalid origin", "Negative" or "Above the maximum").//
+// nonce, arguments, evidence or the value of a setting; a key ID is named only when the manifest
+// lists it (the key ID of a receipt for an unknown key is the sender's text and stays out). The
+// codes, with the pairs each carries:
+//
+//	91901 ErrMalformed         InvalidArgument  The approval receipt is malformed        part, reason
+//	91902 ErrUnsupportedSuite  InvalidArgument  The approval suite is not supported
+//	91903 ErrMismatch          PermissionDenied The approval is for another action       field
+//	91904 ErrExpired           PermissionDenied The approval has expired
+//	91905 ErrNotYetValid       PermissionDenied The approval is not valid yet
+//	91906 ErrTTLTooLong        PermissionDenied The approval's lifetime is too long
+//	91907 ErrUnknownKey        PermissionDenied The approval key is not trusted
+//	91908 ErrKeyRevoked        PermissionDenied The approval key is revoked              keyId
+//	91909 ErrKeyNotAllowed     PermissionDenied The key may not sign this                keyId, use
+//	91910 ErrAssertion         PermissionDenied The passkey assertion is invalid         check
+//	91911 ErrSignature         PermissionDenied The approval signature is invalid        keyId
+//	91912 ErrReplay            PermissionDenied The approval was already used
+//	91913 ErrCounter           PermissionDenied The passkey's signature counter did not increase
+//	91914 ErrManifest          PermissionDenied The key manifest is invalid              reason, version
+//	91915 ErrInvalidConfig     InvalidArgument  Invalid approvals setting                setting, reason
+//	91916 ErrInvalidCall       Internal         Invalid call to approvals                argument, reason
+//	91917 ErrInvalidArgs       InvalidArgument  The action's arguments are not acceptable JSON  reason
+//
+// ErrReplay is never returned by this package: the caller's record of consumed nonces returns it, and
+// it is defined here so every program uses one code. ErrTTLTooLong has no pair (the maximum is a
+// setting). ErrSignature has "keyId" when Verify raises it (the key is one the manifest lists). The
+// pairs' values are closed lists:
+//
+//   - ErrMalformed "part" is json, receipt, statement or webauthn, and "reason" one of: "Not an
+//     object", "Missing member", "Unknown member", "Not a string", "Not an integer", "Invalid text",
+//     "Invalid base64url", "Wrong length", "Wrong type", "Time out of range", "Lifetime not positive" and
+//     "Invalid key ID"; for part json, the strict reader's own (package jcs: "Too long", "Byte order
+//     mark", "Syntax", "Invalid UTF-8", "Lone surrogate", "Control character", "Noncharacter",
+//     "Duplicate name", "Case-colliding name", "Not an integer", "Number out of range", "Too deep",
+//     "Trailing text");
+//   - ErrMismatch "field" is deployment, host, proposal, capability, jobVersion, argsHash,
+//     evidenceHash or nonce;
+//   - ErrAssertion "check" is clientData, type, challenge, origin, topOrigin, crossOrigin,
+//     authenticatorData, rpIdHash, userPresent, userVerified, attestedData, backupState or extensions
+//     (package webauthn);
+//   - ErrManifest "reason" is the list in "The manifest" above;
+//   - ErrInvalidConfig "setting" is a field of Config (Deployment, RPID, Origins, GenesisDigest, MaxTTL,
+//     ClockSkew) and "reason" one of "Required", "Invalid", "Not a lowercase DNS name", "Too many",
+//     "Invalid origin", "Negative" or "Above the maximum";
+//   - ErrInvalidArgs "reason" is the strict reader's own (as above), or from jcs.Decode "Null" and
+//     "Not decodable";
+//   - ErrInvalidCall "argument" names the argument (v, trust, now, m, want.Host, want.Proposal,
+//     want.Capability, want.JobVersion, Statement.<field>, and jcs.Decode's v); jcs.Decode adds
+//     "reason" "Array target" or "Map key not a string".
+//
 // # Usage
 //
 // Host opens the manifest it pinned, Atta issues a statement and its challenge, the person's passkey

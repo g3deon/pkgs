@@ -842,3 +842,18 @@ func TestOpenGenesis_PinComesBeforeTheBody(t *testing.T) {
 		wantManifest(t, err, "Genesis digest mismatch", 0)
 	}
 }
+
+// Every manifest signature, the genesis's and each Next's, requires user verification.
+func TestNext_SignaturesRequireUserVerification(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	body := nextBody(w.m, 2, 2, genesisKeys()...)
+	sigs := make([]doc, 0, 2)
+	for _, s := range sign12 {
+		ad := authn.AuthData(fixture.RPID, authn.UP, 1) // UV off
+		cd := authn.ClientData("webauthn.get", fixture.ManifestChallenge(body), fixture.Origin, "")
+		sigs = append(sigs, fixture.SignatureDoc(s.ID, assertWith(s.Key, ad, cd)))
+	}
+	_, err := w.m.Next(w.v, fixture.EnvelopeOf(body, sigs...))
+	wantManifest(t, err, "Invalid signature", 0)
+}

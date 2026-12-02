@@ -51,7 +51,8 @@ type Receipt struct {
 // at most 16 KiB, through the strict reader, with every member required and unknown members refused
 // (so "factors", reserved for a second factor, is refused in v1). Byte fields are base64url without
 // padding in their one canonical spelling; authenticator data is 37 to 1024 bytes, client data 1 to
-// 4096, the signature 8 to 72; the statement follows Statement's rules, its suite excepted (an
+// 4096, the signature 8 to 72 (a text that is not the canonical spelling of some bytes is "Invalid
+// base64url", checked before its length, which is "Wrong length"); the statement follows Statement's rules, its suite excepted (an
 // unknown suite is Verify's ErrUnsupportedSuite). Every refusal is ErrMalformed with "part" (json,
 // receipt, statement or webauthn) and a "reason" from a closed list, never a piece of the input.
 func ParseReceipt(b []byte) (Receipt, error) {
