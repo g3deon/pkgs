@@ -1,5 +1,9 @@
 # messaging: handoff for the founder
 
+**Status 2026-12-01 (after merging):** sections 1 (both tags pushed), 2 (README), 3 (`docs/ERRORS.md`), 4 (`CLAUDE.md`)
+and 5 (`justfile`: the `integration` case and the RabbitMQ broker in `bench-readme`) are done on `main`. Still to do:
+`just progress` and `just bench-readme` (section 6), and the open points of section 8.
+
 Built on branch `feat/messaging` (2026-12-01): `messaging` (with `messaging/memory` and
 `messaging/messagingtest`) and `messaging/rabbitmq`. Design: `docs/superpowers/specs/2026-12-01-messaging-design.md`;
 plan: `docs/superpowers/plans/2026-12-01-messaging.md`. The branch does not touch `README.md`,
