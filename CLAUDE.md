@@ -118,7 +118,9 @@ anything, and a step whose delay changed is refused as `ErrTopology`) and needs 
 delivery limit, which `Close` relies on. Integration tests: `just integration-rabbitmq` (a throwaway broker
 in Docker; without `RABBITMQ_TEST_URL` the module skips). Built by Sonnet agents, reviewed by Opus (task
 reviews and three final rounds) and blind-tested (67 tests, all passing). Merged to `main` and tagged
-`messaging/v0.1.0` and `messaging/rabbitmq/v0.1.0` 2026-12-01; the design's open points 2 to 18 stand on the
+`messaging/v0.1.0` and `messaging/rabbitmq/v0.1.0` 2026-12-01, and `messaging/rabbitmq/v0.1.1` 2026-12-02
+after the founder asked for delay queues named by step (`orders.retry.1`, no unit in the name; v0.1.0 named
+them `orders.retry.10s`); the design's open points 2 to 18 stand on the
 lead engineer's defaults until the founder rules on them.
 
 `objectstore` (18, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-objectstore-design.md`, handoff
