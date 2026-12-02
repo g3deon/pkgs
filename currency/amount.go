@@ -4,8 +4,8 @@ import "go.g3deon.com/pkgs/fault"
 
 // Amount is a sum of money: a whole number of the currency's minor units (cents for DOP) and the
 // Currency. It is a 16-byte value. Two Amounts are equal with == when they hold the same minor units
-// in the same currency. The zero Amount has no currency: it is not valid, and every operation and
-// every encoder refuses it.
+// in the same currency. The zero Amount has no currency: it is not valid. Add, Sub, Compare and every
+// encoder refuse it, and Split gives n zero Amounts.
 //
 // The fields are unexported so that the only invalid Amount is the zero one: NewAmount, ParseAmount
 // and UnmarshalJSON never build one with an invalid currency. Every method then needs one check

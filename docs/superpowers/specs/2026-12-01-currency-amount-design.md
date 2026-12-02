@@ -217,8 +217,8 @@ var byAlpha = [194][26]uint16{...}
 ```go
 // Amount is a sum of money: a whole number of the currency's minor units (cents for DOP) and the
 // Currency. It is a 16-byte value. Two Amounts are equal with == when they hold the same minor units
-// in the same currency. The zero Amount has no currency: it is not valid, and every encoder and
-// every operation refuses it.
+// in the same currency. The zero Amount has no currency: it is not valid. Add, Sub, Compare and every
+// encoder refuse it, and Split gives n zero Amounts.
 type Amount struct {
 	minor int64
 	cur   Currency
