@@ -71,7 +71,7 @@ func ExampleAmount() {
 	}{sum})
 	fmt.Println(string(body))
 
-	hundred, _ := currency.NewAmount(10000, currency.DOP)
+	hundred, _ := currency.NewAmount(100, currency.DOP)
 	for _, part := range hundred.Split(3) {
 		fmt.Println(part)
 	}
@@ -83,9 +83,9 @@ func ExampleAmount() {
 	// Output:
 	// 1525.25 DOP
 	// {"total":{"amountMinor":152525,"currency":"DOP"}}
-	// 33.34 DOP
-	// 33.33 DOP
-	// 33.33 DOP
+	// 0.34 DOP
+	// 0.33 DOP
+	// 0.33 DOP
 	// 90304 The amounts are in different currencies currency=DOP otherCurrency=USD
 }
 

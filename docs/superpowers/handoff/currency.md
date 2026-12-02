@@ -7,8 +7,13 @@ with no minor units, 532 follows ISO), the compact tables (23,084 bytes of array
 `Amount` type with its JSON fast path, faults `90304`-`90306` and the renamed reason `Not three
 letters`. The branch touches none of the shared files (`README.md`, `docs/progress.svg`,
 `docs/bench/`, `docs/ERRORS.md`, `CLAUDE.md`, `justfile`) because other packages are built on
-parallel branches; the text to paste is below, verbatim. None of it was pasted after round 1's merge,
-so this document replaces round 1's: paste only this one.
+parallel branches; the text to paste is below, verbatim. As of `main` at `af7f2a8` (checked
+2026-12-02 with `git diff 449ed44 main`), none of `currency`'s text has been pasted: `docs/ERRORS.md`
+still says "To be filled." under `### 903 currency`, `justfile` has no `currency-` recipe, and
+`CLAUDE.md` still has round 1's row 20 and no `currency` State line. Round 1's handoff was never
+applied, so this document replaces it: paste only this one. `main` has moved since `449ed44` (the
+`kvstore` handoff was applied to all four shared files), so paste by merging into what is there, not
+by replacing a file.
 
 Designs: `docs/superpowers/specs/2026-12-01-currency-design.md` (round 1) and
 `docs/superpowers/specs/2026-12-01-currency-amount-design.md` (round 2, with its Results). Plans:
@@ -16,13 +21,14 @@ Designs: `docs/superpowers/specs/2026-12-01-currency-design.md` (round 1) and
 
 ## 1. README.md: a row in the packages table
 
-Under the `ids` row, in the same format:
+Under the last package row (`kvstore/redis` on `main` at `af7f2a8`, `ids` on this branch), in the same format:
 
 ```markdown
 | `currency` | ISO 4217 currencies as a database stores them, and amounts in minor units: numeric code in the column, alphabetic code on the wire |
 ```
 
-The sentence at the end of README's "Install" section is unchanged by round 2. It reads today:
+The sentence at the end of README's "Install" section is unchanged by round 2 and by `kvstore`'s
+handoff. It reads, on `main` at `af7f2a8`:
 
 ```markdown
 Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); the first fourteen are at `v0.1.0` today and `ids` gets its tag when it is merged.
@@ -336,7 +342,7 @@ fixed each finding. No blocker was found at any stage.
 | Final (whole branch) | 3 minor, all in documents: the design's file list; this handoff's State line and the README sentence | `c4f68d2` |
 | Second final review | 4 minor: the handoff's recipe comments (`just --list` shows only the last line); `TestBlindNoAllocationOnHit`'s post-loop check failed a subtest run alone; the update procedure lacked a step for the data tests; row 20's Candidates column named a decision | the test in `8b2d75f`; the three document findings in `2732abe` |
 | Third final review | 3 minor: the ISO publication dates in `doc.go` and in `TestGenerate_Shape` were not named by the update procedure, and `doc.go`'s had no test; "4 answers disagree" was 3 or 4 by the order of go-money's map; the second review's row named no commit for its document findings | the test in `2e4b651`; the documents in `b801963` |
-| Fourth final review | 1 minor: the count of 52 top-level functions included the 3 examples | the commit that added this row |
+| Fourth final review | 1 minor: the count of 52 top-level functions included the 3 examples | `b41a86c` |
 
 The final reviewer recomputed the table from the XML with an independent script (257 rows, 257
 `byAlpha` entries), regenerated `table.go` byte for byte, confirmed 0 allocations on every hit path
@@ -351,8 +357,8 @@ only through `IsFund`, so the blind tests cannot check that a valid non-fund cod
 
 ### Round 2
 
-Round 2 was built task by task (plan `2026-12-01-currency-amount.md`). The commits of each stage, as
-`git log` has them; the findings of each review, and who made each fix, are for the orchestrator to
+Round 2 was built task by task (plan `2026-12-01-currency-amount.md`). The commits of each stage, grouped
+by subject and order in `git log` (an approximate grouping, not a record the branch kept); the findings of each review, and who made each fix, are for the orchestrator to
 record:
 
 | Stage | Commits |
@@ -363,7 +369,8 @@ record:
 | Task 3 (lowercase) | `325e176`, `226de2a` |
 | Task 4 (`Amount`) | `37ab1db`, `f30ce6a` |
 | Task 5 (text and JSON) | `4da078c`, `1790251`, `214cad1`, `4843ccb` |
-| Task 6 (benchmark) | `c167839`, `f4964a3` (the JSON fast path), `52bbcfd`, `1d1c519`, `f7b93ff` |
+| Task 6 (benchmark) | `c167839`, `1d1c519`, `f7b93ff` |
+| The JSON fast path, a finding of Task 6's first run (it changes `currency/amount_text.go` and its tests) | `f4964a3`, `52bbcfd` |
 | Task 7 (examples, `doc.go`, this handoff) | the commit that adds this table |
 
 Blind round (Amount) and final review: to be completed by the orchestrator.
@@ -376,8 +383,8 @@ a test fails; then an Opus review of the whole diff against both designs and the
 
 ## Test counts
 
-2026-12-01, all passing under `-race` (`go test -race -count=1 -json`; the plan's `=== RUN` count
-gives the same totals):
+2026-12-02, before the blind round for `Amount`, all passing under `-race` (`go test -race
+-count=1 -json`; the plan's `=== RUN` count gives the same totals):
 
 - `tests/units/currency`: **81 top-level functions** (61 tests, 14 fuzz targets, 6 examples), **1,226
   with subtests** (430 of them in the 26 blind functions, 23 `TestBlind*` and 3 `FuzzBlind*`). Round 1
