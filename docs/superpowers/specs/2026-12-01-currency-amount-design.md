@@ -557,7 +557,73 @@ for pkgs, `[]*money.Money` made with `money.New` for go-money.
 
 ### The Amount benchmark
 
-To be filled by the plan's Task 6.
+Findings, measured, not scored.
+
+- **Date and machine.** 2026-12-01, Apple M5 (10 cores), macOS (Darwin 27.0.0), Go 1.26.0 darwin/arm64,
+  go-money v1.0.15. One `just bench currency` run (`-count 5`), and three runs of `TestAmountMemory`.
+  Raw output is in `.superpowers/currency/` (ignored): `amount-bench.txt`, `amount-memory.txt` and
+  `amount-load.txt`.
+- **The machine was not idle.** It was the founder's Mac, with other sessions open. Load
+  average 4.01 (1 min) before the run and 3.30 after, and the five busiest processes before and after
+  were Discord's renderer (30 to 35% of a core), `coreaudiod`, WindowServer, `claude` and the `t3` app.
+  No other `go`, `just`, compiler or `*.test` process was running at either point; I did not watch
+  between the two. The numbers are as they came, with no pair or run set aside. The spread is in the
+  table: `AmountJSONRoundTrip` of go-money ranged from 993 to 2,281 ns, so its median is the least
+  reliable; every other row varies by under 5%, except go-money's `AmountAdd` (26.8 to 31.5) and
+  `AmountParse` (23.9 to 36.0), each with one outlier run.
+- **Medians of five runs** (`ns/op`, `B/op`, `allocs/op`). "pkgs" is
+  `go.g3deon.com/pkgs/currency`.
+
+| Benchmark | pkgs | go-money | Like for like? |
+|---|---|---|---|
+| `AmountNew` | 1.64 ns, 0 B, 0 allocs | 15.80 ns, 16 B, 1 alloc | yes; go-money allocates |
+| `AmountAdd` | 1.87 ns, 0 B, 0 allocs | 27.36 ns, 32 B, 2 allocs | yes |
+| `AmountCompare` | 1.86 ns, 0 B, 0 allocs | 1.76 ns, 0 B, 0 allocs | yes |
+| `AmountSplit3` | 10.93 ns, 48 B, 1 alloc | 39.47 ns, 72 B, 4 allocs | yes |
+| `AmountFormat` | 8.83 ns, 0 B, 0 allocs | 93.62 ns, 56 B, 5 allocs | **no**: go-money's `Display` adds the symbol and grouping |
+| `AmountParse` | 6.06 ns, 0 B, 0 allocs | 23.92 ns, 16 B, 1 alloc | **no**: go-money has no text parser, and `NewFromFloat` goes through a float |
+| `AmountJSONRoundTrip` | 940.1 ns, 1,369 B, 18 allocs | 1,649 ns, 1,017 B, 25 allocs | shape differs (`amountMinor`/`amount`, read as `int64`/through `float64`) |
+
+  Compared to go-money: `AmountNew` 9.7 times faster, `AmountAdd` 14.6 times, `AmountSplit3` 3.6 times.
+  `AmountCompare` is the one place go-money is not slower: 1.76 against 1.86 ns, a difference of 0.10 ns
+  between two runs of a few instructions each, inside the noise of this machine. `AmountJSONRoundTrip`
+  allocates fewer times but 352 B more. `UnmarshalJSON` runs `json.Valid` and a second decoder
+  (`NewDecoder`) for the exact `int64` and the unknown-member check, which go-money's float path does not
+  do; that is the likely source of the bytes, and no profile was taken to confirm it. Nothing is built
+  to cut it: the round trip is a finding, and an API's body is not in a hot path.
+
+- **Memory** (median of three runs of `TestAmountMemory`; the three runs differ by under 0.1%, and by
+  1 to 7 objects for go-money):
+  - `memory go.g3deon.com/pkgs/currency amount_size 16 bytes`
+  - `memory go.g3deon.com/pkgs/currency amounts_1e6 heap 16007168 objects 1`
+  - `memory gomoney amount_size 16 bytes` (the `Money` behind the pointer; the slice also holds an
+    8-byte pointer to each)
+  - `memory gomoney amounts_1e6 heap 24024864 objects 1000025`
+
+  A million amounts cost 16.0 MB and one object in a `[]currency.Amount`, against 24.0 MB and a million
+  objects in a `[]*money.Money`: 1.5 times the heap, and a million things for the collector to trace.
+- **Targets** (findings, not gates):
+  - `Add` at most about 2 ns: **met**, 1.87 ns. `Compare`: **met**, 1.86 ns. `Sub` has no benchmark of its
+    own: it is `Add` with one more branch, and the plan names only `Add`'s.
+  - `ParseAmount` of `"1500.25"` at most about 20 ns: **met**, 6.06 ns. `AppendMajor` of the same
+    amount: **met**, 8.83 ns.
+- **The lookups of `pkgs`, after Task 3's lowercase change** (finding, not a rule; the same run, medians
+  of five):
+
+| Benchmark | Median ns/op | Range | Allocs/op | Compact table before the mask (Results above, new layout) |
+|---|---|---|---|---|
+| `NumericHit` | 3.25 | 2.93 to 3.52 | 0 | about 2.95 |
+| `AlphaHit` | 2.62 | 2.54 to 2.88 | 0 | about 2.43 |
+| `NumericMiss` | 78.44 | 78.31 to 80.69 | 4 (240 B) | not recorded here |
+| `AlphaMiss` | 39.62 | 39.04 to 39.70 | 2 (112 B) | not recorded here |
+
+  `AlphaHit` carries the one added byte mask and costs about 0.2 ns more than the earlier run (2.62 against
+  2.43 ns); `NumericHit` goes through `FromNumeric`, which the mask does not touch, so its 0.3 ns is not the
+  code's; this run's five values spread 2.93 to 3.52 (the ten new-layout runs of the first table spread
+  2.94 to 3.03), which points to the load. The two misses
+  build a fault, which is why they allocate; neither is in a hot path, and neither was compared with
+  go-money's before. These are two runs on different loads, not a pair, so they show that nothing moved
+  by a nanosecond, not by how much.
 
 ## Files (round 2)
 
