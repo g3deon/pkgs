@@ -1367,8 +1367,28 @@ func TestBlindNoAllocationOnHit(t *testing.T) {
 	}
 }
 
+// blindASCIIUpper is s in uppercase when it is exactly three ASCII letters in any case, and "" (a key
+// no code has) otherwise.
+func blindASCIIUpper(s string) string {
+	if len(s) != 3 {
+		return ""
+	}
+	var b [3]byte
+	for i := 0; i < 3; i++ {
+		switch x := s[i]; {
+		case 'A' <= x && x <= 'Z':
+			b[i] = x
+		case 'a' <= x && x <= 'z':
+			b[i] = x - 'a' + 'A'
+		default:
+			return ""
+		}
+	}
+	return string(b[:])
+}
+
 func FuzzBlindParse(f *testing.F) {
-	for _, s := range []string{"", "DOP", "usd", "QQQ", "ANG", "ÜSD", "USDD", "A", "  "} {
+	for _, s := range []string{"", "DOP", "usd", "Usd", "uSD", "QQQ", "ANG", "ÜSD", "USDD", "A", "  ", "ſEK", "ıSK"} {
 		f.Add(s)
 	}
 	allowed := map[string]bool{}
@@ -1378,12 +1398,12 @@ func FuzzBlindParse(f *testing.F) {
 	byCode := blindByCode()
 	f.Fuzz(func(t *testing.T, s string) {
 		c, err := currency.Parse(s)
-		e, inTable := byCode[s]
+		// The key is s folded to uppercase by hand, and only when s is three ASCII letters: strings.ToUpper
+		// would also fold "ſEK" to "SEK" and "ıSK" to "ISK", codes of the table that must stay refused.
+		key := blindASCIIUpper(s)
+		e, inTable := byCode[key]
 		if err == nil {
-			// An accepted text is three ASCII letters in any case, so ToUpper is plain ASCII folding.
-			up := strings.ToUpper(s)
-			e, inTable = byCode[up]
-			if !inTable || c != e.c || c.Code() != up {
+			if !inTable || c != e.c || c.Code() != key {
 				t.Fatalf("Parse(%q) = %v, nil; not a code of the table", s, c)
 			}
 			return
