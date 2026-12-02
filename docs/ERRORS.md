@@ -140,7 +140,28 @@ No pair or text holds a setting's value: a header, or the endpoint.
 
 ### 908 messaging
 
-To be filled.
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `90801` | `ErrInvalidConfig` | `InvalidArgument` | Invalid messaging setting | `setting` (`Concurrency`, `HandlerTimeout`, `RetryDelays`, `URL`, `Exchange`), `reason`; never the value |
+| `90802` | `ErrInvalidMessage` | `InvalidArgument` | The message is invalid | `field` (`ID`, `Topic`, `Body`, `Headers`), `reason` |
+| `90803` | `ErrInvalidSubscription` | `InvalidArgument` | The subscription is invalid | `field` (`Queue`, `Topics`, `Handler`, `RetryDelays`), `reason` (`already subscribed` for a queue subscribed twice on one broker) |
+| `90804` | `ErrClosed` | `FailedPrecondition` | The broker is closed | `op` (`publish`, `subscribe`) |
+| `90805` | `ErrCanceled` | `Canceled` | The messaging call was canceled | `op` (`open`, `publish`, `subscribe`, `wait`), `reason` when waiting for the broker; wraps the context's error |
+| `90806` | `ErrTimeout` | `DeadlineExceeded` | The messaging call timed out | `op` (as `90805`), `reason` when waiting for the broker; wraps the context's error |
+| `90807` | `ErrUnavailable` | `Unavailable` | The message broker is unavailable | `host`, `vhost`; wraps a network error, or a fixed reason for a refused handshake |
+| `90808` | `ErrPublish` | `Internal` | The broker refused the message | `topic`, `reason` (`nacked`, `access refused`, `refused by the broker`) |
+| `90809` | `ErrTopology` | `Internal` | Cannot declare the broker topology | `exchange` or `queue`; wraps a fixed reason (`topology conflict`, `access refused`, `not found`, `refused by the broker`) |
+| `90810` | `ErrPanic` | `Internal` | A message handler panicked | `panic`, `stack` |
+| `90811` | `ErrHandlerTimeout` | `DeadlineExceeded` | A message handler ran out of time | `timeout`; wraps the handler's error |
+| `90812` | `ErrDecode` | `InvalidArgument` | The message body cannot be decoded | `topic`, `type`, `reason` (`Malformed JSON`, `Wrong type`), `field` (wrong type only) |
+| `90813` | `ErrShutdownTimeout` | `DeadlineExceeded` | Handlers did not finish before the shutdown deadline | `inFlight`; wraps the context's error |
+
+None of them reaches a client: a use case wraps a failed `Publish` in its own error (events.md). `90810`
+to `90812` are never returned by a call: they are what a handler's failure is logged as, and their number
+is a dead letter's `x-messaging-error`. `90801` to `90803` are the program's bugs or a bad setting. No pair
+or text holds a URL, a credential, a body, a header value or a setting's value.
+
+`messaging/rabbitmq` shares module 908 and defines no codes of its own.
 
 ### 909 encryption
 
