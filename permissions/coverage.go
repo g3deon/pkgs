@@ -11,7 +11,8 @@ const (
 	ExtentNone Extent = iota
 	// ExtentSome covers only the resources Coverage.Resources lists.
 	ExtentSome
-	// ExtentAll covers every resource of the kind: run the query with no filter.
+	// ExtentAll covers every resource of the kind: drop the filter by resource ID, and only that one.
+	// The service's own bounds, the caller's organization first, still apply.
 	ExtentAll
 )
 
@@ -40,7 +41,9 @@ type Coverage struct {
 // handler needs:
 //
 //   - ExtentAll: the set holds service:domain.action.all, even if it also lists resources under the
-//     limited scope, which scope all covers. The handler runs its query with no filter.
+//     limited scope, which scope all covers. The handler drops its filter by resource ID and keeps
+//     every other bound of its query, the caller's organization first: all means every resource
+//     the caller's organization holds, never every row of the table.
 //   - ExtentSome: otherwise, the set holds a grant of exactly that text. Coverage.Resources are its
 //     IDs, sorted bytewise: the handler filters by exactly those. A handler that turns them into
 //     another type skips the ones that do not convert, and if none is left it has nothing.
@@ -70,7 +73,8 @@ func (c Coverage) Extent() Extent { return c.extent }
 
 // Resources returns the IDs the set covers, sorted bytewise, as a new copy on every call the caller
 // may change. It is nil unless the extent is ExtentSome, so the extent is ExtentSome exactly when
-// the list is not empty.
+// the list is not empty. Nil means nothing for ExtentNone and everything for ExtentAll, so a handler
+// branches on Extent first and never reads an empty list as "no filter".
 func (c Coverage) Resources() []string {
 	if c.extent != ExtentSome {
 		return nil

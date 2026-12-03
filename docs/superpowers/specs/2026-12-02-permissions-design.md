@@ -70,7 +70,7 @@ confirmed**; the reading below is the lead engineer's.
     the flow are in the analysis, with their own open items.
 17. *(round 2)* **`Set.Coverage` answers in three states** (none, some with the IDs, all) and
     replaces `Set.Resources`, whose `false, nil` for "nothing" was one `if len(ids) > 0` from a
-    query with no filter. Default: `Resources` is removed, the package being untagged.
+    query with no ID filter. Default: `Resources` is removed, the package being untagged.
 18. *(round 2)* **`Catalog.Admit` keeps what the catalog admits and lists what it refuses.**
     Default: grants of other services are in neither result (they are not this catalog's to
     admit), so a Host that serves two services admits with each catalog and joins the two sets.
@@ -261,7 +261,7 @@ handler needs, in three states that cannot be confused:
 
 | `Coverage.Extent()` | When, for a limited `s:d.a.X` | `Coverage.Resources()` | The handler |
 |---|---|---|---|
-| `ExtentAll` | the set holds `s:d.a.all`, whatever lists it also holds | nil | runs its query with no filter |
+| `ExtentAll` | the set holds `s:d.a.all`, whatever lists it also holds | nil | drops its filter by resource ID only; the organization and its other bounds stay |
 | `ExtentSome` | otherwise, the set holds a grant `s:d.a.X` | its IDs, sorted bytewise, a copy | filters by exactly those IDs |
 | `ExtentNone` | otherwise; and for a text that is invalid, has no scope or has scope `all` | nil | answers an empty list and runs no query |
 

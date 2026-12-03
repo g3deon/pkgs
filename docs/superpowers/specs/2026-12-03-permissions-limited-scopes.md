@@ -48,9 +48,15 @@ Each item has a default, which is what the plan and this document follow, and a 
 6. **Who may act on a resource they just created.** Default: the service that created it asks Com
    to add it to the creator's binding. A scope `own` decided by the owning service is the design's
    extension path (its item 2) and is not built. Recommendation: wait until a product needs `own`.
-7. **Tenancy.** Default: `binding` carries an `org_id` so a customer's grants can be listed and
-   removed together; enforcement does not need it, because a Snowflake ID is unique across
-   organizations. Open because nothing here says what an organization is in Com.
+7. **Tenancy.** Default: `binding` carries an `org_id`, and a set is always **one user's in one
+   organization**: Com builds it from that organization's bindings only, the principal carries the
+   organization the request acts in, and the cache key and the event name both. A Snowflake ID
+   being unique across organizations keeps a limited grant inside its organization, but `all` and
+   unscoped grants have no IDs: their bound is the organization, so a service's query for
+   `ExtentAll` drops its filter by ID and keeps its filter by organization. Without this, a user
+   who administers organization A and only reads in B would carry A's `all` into B. Open because
+   nothing here says what an organization is in Com, or whether a user may belong to several;
+   the default holds either way.
 8. **Resource IDs in SQL.** Default: `bigint`, so only Snowflake IDs can be resources; text IDs
    (UUIDs) cost 15% more table and 24% more primary key, measured. An ID that a service ever
    reuses must never be a resource: the old grant would open the new resource.
@@ -164,13 +170,14 @@ CREATE TABLE binding_resource (
 CREATE INDEX binding_resource_by_resource ON binding_resource (kind_id, resource_id);
 
 -- Bumped in the transaction of every change that touches the user's set.
-CREATE TABLE user_grant_version (user_id bigint PRIMARY KEY, version bigint NOT NULL);
+CREATE TABLE user_grant_version (org_id bigint, user_id bigint, version bigint NOT NULL,
+  PRIMARY KEY (org_id, user_id));
 ```
 
 "Read on fifty agents, edit on five of them" is two bindings (a reader role on fifty, an editor
 role on five), which is also how a person would say it.
 
-**The set of one user for one service** is one statement, then the package:
+**The set of one user in one organization for one service** is one statement, then the package:
 
 ```sql
 SELECT p.service, p.name, p.scope, br.resource_id
@@ -178,7 +185,7 @@ FROM binding b
 JOIN role_permission rp ON rp.role_id = b.role_id
 JOIN permission p ON p.id = rp.permission_id AND p.service = :service AND p.retired_at IS NULL
 LEFT JOIN binding_resource br ON br.binding_id = b.id AND br.kind_id = p.kind_id
-WHERE b.user_id = :user_id;
+WHERE b.user_id = :user_id AND b.org_id = :org_id;
 ```
 
 Com groups the rows by permission text, builds each grant with `permissions.NewGrant`, joins them
@@ -273,9 +280,9 @@ only move the lookup to the refresh. So the token says who, and the set is looke
    that it still builds (item 9), writes the rows, bumps `user_grant_version` and, after the
    commit, publishes `permissions.changed` with the user and the version.
 2. **Authenticate.** Host's authenticator reads the credential. None: it returns `nil, nil`. A bad
-   one: its own `Unauthenticated` fault. A good one gives a user ID.
-3. **Load.** Host reads `perm:<service>:<userID>` from its `kvstore`. On a miss it asks Com
-   (`GET` the set of this user for this service; the answer is `{"version": "...", "grants":
+   one: its own `Unauthenticated` fault. A good one gives a user ID and the organization the request acts in.
+3. **Load.** Host reads `perm:<service>:<orgID>:<userID>` from its `kvstore`. On a miss it asks Com
+   (`GET` the set of this user in this organization for this service; the answer is `{"version": "...", "grants":
    [...]}`, the grants being a set document), stores the answer as received with a TTL of 60
    seconds, and goes on. The value is at most 512 KiB (item 9), under `kvstore`'s 1 MiB.
 4. **Admit.** Every time, from the cache or from Com: `ParseSet`, then `Catalog.Admit` with the
@@ -285,7 +292,7 @@ only move the lookup to the refresh. So the token says who, and the set is looke
 5. **Enforce.** A route without a resource uses `httpserver.Require("atta:jobs.retry")`. A route
    on one resource checks in its handler (section 4). A list asks `Set.Coverage`.
 6. **Change.** Com's event reaches one replica of each service (they share a queue), whose handler
-   deletes `perm:<service>:<userID>`. The next call loads the new set.
+   deletes `perm:<service>:<orgID>:<userID>`. The next call loads the new set.
 
 Measured on this machine (Apple M5, one run of `tests/bench/permissions`): `ParseSet` takes 1.3 µs
 for 10 grants and 12.3 µs for 100; `Allows` takes 4 to 16 ns. That is small beside a call to a
@@ -296,7 +303,7 @@ store over the network, so Host keeps no parsed copy between requests.
 | Case | What happens |
 |---|---|
 | The event is lost, or Com crashed after the commit | the entry expires within the TTL: the TTL is the guarantee, the event the usual case |
-| An event arrives while a lookup is in flight | the older answer may be stored after the delete; it expires within the TTL. If the founder needs the event to be a guarantee, the handler also stores the version as a floor (`perm:floor:<service>:<userID>`, same TTL) and Host discards an answer below it |
+| An event arrives while a lookup is in flight | the older answer may be stored after the delete; it expires within the TTL. If the founder needs the event to be a guarantee, the handler also stores the version as a floor (`perm:floor:<service>:<orgID>:<userID>`, same TTL) and Host discards an answer below it |
 | `kvstore` is down | Host asks Com on every call; slower, still correct |
 | Com is down, entry present | the entry is used until it expires |
 | Com is down, no entry | Host refuses with `Unavailable` (item 4). Never an empty set: that would answer 403 and hide the outage |
@@ -338,8 +345,8 @@ moment an agent moves, and it would hit the cap. The package stays out of it: it
 | Package | Use |
 |---|---|
 | `httpserver` | The principal is Host's own struct (user ID and the admitted `Set`), with `Can` passing to `Set.Can`, and its own `LogValue`. The authenticator returns `nil, nil` without a credential, never a zero `Set`: any non-nil struct counts as a caller. A fault of this package inside the authenticator is wrapped: the set came with the credential, Host's `Unauthenticated`; it came from Com, Host's `Internal`; Com did not answer, Host's `Unavailable`. Unwrapped, it would reach the client as a 400. |
-| `kvstore` | The cache: key `perm:<service>:<userID>`, value Com's answer, TTL 60 s, `Delete` on the event. No scan is needed and none exists. |
-| `messaging` | The topic `permissions.changed` (`{"userID": "...", "version": "..."}`, `Message.ID` a Snowflake) consumed by each service on its queue, say `atta.dropPermissions`; the topic `agent.deleted` consumed by Com on `com.forgetResource`. Both handlers are idempotent. |
+| `kvstore` | The cache: key `perm:<service>:<orgID>:<userID>`, value Com's answer, TTL 60 s, `Delete` on the event. No scan is needed and none exists. |
+| `messaging` | The topic `permissions.changed` (`{"orgID": "...", "userID": "...", "version": "..."}`, `Message.ID` a Snowflake) consumed by each service on its queue, say `atta.dropPermissions`; the topic `agent.deleted` consumed by Com on `com.forgetResource`. Both handlers are idempotent. |
 | `snowflake` | A resource is `snowflake.ID.String()`. Going back, each ID of a coverage is read with `snowflake.Parse` and one that does not parse is skipped: it names no resource. |
 | `ids` | A bulk call (`?ids=12,7`) is read with `ids.ParseList`, then each ID is checked with `Allows`. It is not for a coverage's list, where one bad ID must not fail the rest. |
 | `database`, `qb` | Com's tables are `qb.NewTable` values and its joins `qb.Raw`; the binding and its version are written in one `DB.InTx`. A list filtered by a coverage is hand-written with `qb.Raw`, which has no builder for a list of IDs; how they are bound is the engine's and was not tried here. |
