@@ -161,27 +161,3 @@ func (s Set) Can(permission string) bool {
 	_, ok := s.grants[permission]
 	return ok
 }
-
-// Resources answers, for a limited permission service:domain.action.scope, whether the set holds
-// service:domain.action.all and otherwise the sorted IDs of the grant of that scope: the filter a
-// "list what I may see" handler needs. When all is true the list is nil, even if the set also lists
-// resources under the limited scope: scope all covers them. For an unscoped, scope-all or invalid text
-// it gives false and nil. The returned slice is a copy.
-//
-// False with no resources means nothing, never "no filter": a handler must answer an empty list, not
-// run a query with an empty IN or no condition.
-//
-// Deprecated: use Coverage. It is removed before the first tag.
-func (s Set) Resources(permission string) (all bool, resources []string) {
-	p, reason := parsePermission(permission)
-	if reason != "" {
-		return false, nil
-	}
-	if scope := p.Scope(); scope == "" || scope == "all" {
-		return false, nil
-	}
-	if _, ok := s.grants[p.text[:p.scopeDot]+".all"]; ok {
-		return true, nil
-	}
-	return false, slices.Clone(s.grants[permission])
-}

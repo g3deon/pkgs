@@ -86,11 +86,6 @@ func TestVectors_Resources(t *testing.T) {
 			if !reflect.DeepEqual(c.Resources(), wantResources) {
 				t.Errorf("Coverage(%q) resources = %#v, want %#v", v.Permission, c.Resources(), wantResources)
 			}
-			// The old two-valued answer stays asserted until Set.Resources is removed.
-			all, resources := set.Resources(v.Permission)
-			if all != v.All || (len(resources) > 0 && !reflect.DeepEqual(resources, v.Resources)) {
-				t.Errorf("Resources(%q) = %v, %q, want %v, %q", v.Permission, all, resources, v.All, v.Resources)
-			}
 		})
 	}
 }

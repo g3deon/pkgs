@@ -115,24 +115,6 @@ func ExampleSet_Can() {
 	// false
 }
 
-func ExampleSet_Resources() {
-	granted := mustSetForExample(`[
-		{"permission": "atta:agents.read.selected", "resources": ["7", "12"]},
-		"atta:users.read.all"
-	]`)
-	all, ids := granted.Resources("atta:agents.read.selected")
-	fmt.Println(all, ids)
-	all, ids = granted.Resources("atta:users.read.selected")
-	fmt.Println(all, ids)
-	// False with no ids is nothing, never "no filter": answer an empty list.
-	all, ids = granted.Resources("atta:jobs.read.selected")
-	fmt.Println(all, ids, len(ids) == 0)
-	// Output:
-	// false [12 7]
-	// true []
-	// false [] true
-}
-
 func ExampleSet_Coverage() {
 	granted := mustSetForExample(`[
 		{"permission": "atta:agents.read.selected", "resources": ["7", "12"]},

@@ -149,11 +149,7 @@ func FuzzAllows(f *testing.F) {
 		if resource == "" && set.Can(permission) != got {
 			t.Fatalf("Can(%q) = %v, Allows = %v", permission, set.Can(permission), got)
 		}
-		all, resources := set.Resources(permission)
 		if scope := p.Scope(); scope != "" && scope != "all" {
-			if want := all || slices.Contains(resources, resource); want != got {
-				t.Fatalf("Resources(%q) = %v %q but Allows(%q) = %v", permission, all, resources, resource, got)
-			}
 			c := set.Coverage(permission)
 			covered := c.Extent() == permissions.ExtentAll || (c.Extent() == permissions.ExtentSome && slices.Contains(c.Resources(), resource))
 			if covered != got {

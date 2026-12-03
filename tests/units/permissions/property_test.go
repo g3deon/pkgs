@@ -250,34 +250,6 @@ func TestProperty_CanEqualsAllows(t *testing.T) {
 	}
 }
 
-func TestProperty_ResourcesAgreesWithAllows(t *testing.T) {
-	t.Parallel()
-	rng := rand.New(rand.NewPCG(11, 12))
-	for round := 0; round < 300; round++ {
-		set := mustNewSet(t, randomGrants(t, rng, 8)...)
-		for _, service := range vocabServices {
-			for _, name := range vocabNames {
-				for _, scope := range []string{"selected", "teams"} {
-					text := service + ":" + name + "." + scope
-					all, resources := set.Resources(text)
-					if all && len(resources) != 0 {
-						t.Fatalf("Resources(%q) = true with resources %q", text, resources)
-					}
-					if !slices.IsSorted(resources) {
-						t.Fatalf("Resources(%q) = %q, not sorted", text, resources)
-					}
-					for _, resource := range vocabResources {
-						want := all || slices.Contains(resources, resource)
-						if got := permissions.Allows(set, mustRequirement(t, text, resource)); got != want {
-							t.Fatalf("set %v: Allows(%q on %q) = %v, Resources says %v", describe(set), text, resource, got, want)
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
 // Coverage and Allows say the same thing: for every limited text and resource, Allows is true exactly
 // when the extent is all, or some and the list holds the resource.
 func TestProperty_CoverageAgreesWithAllows(t *testing.T) {

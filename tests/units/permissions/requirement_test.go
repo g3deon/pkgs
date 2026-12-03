@@ -1,7 +1,6 @@
 package permissions_test
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
@@ -266,62 +265,6 @@ func TestSet_Can(t *testing.T) {
 				t.Errorf("Can(%q) = %v, want %v", tt.givePerm, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestSet_Resources(t *testing.T) {
-	t.Parallel()
-	set := mustSet(t, `[
-		{"permission":"atta:agents.read.selected","resources":["7","12"]},
-		{"permission":"atta:users.read.selected","resources":["1"]},
-		"atta:users.read.all",
-		"atta:jobs.retry"
-	]`)
-	tests := []struct {
-		name          string
-		givePerm      string
-		wantAll       bool
-		wantResources []string
-	}{
-		{"the listed ids, sorted", "atta:agents.read.selected", false, []string{"12", "7"}},
-		{"all wins over the list", "atta:users.read.selected", true, nil},
-		{"all covers a scope nobody listed", "atta:users.read.teams", true, nil},
-		{"nothing is granted", "atta:agents.edit.selected", false, nil},
-		{"a scope with no list granted", "atta:agents.read.teams", false, nil},
-		{"an unscoped text", "atta:jobs.retry", false, nil},
-		{"a text with scope all", "atta:users.read.all", false, nil},
-		{"an invalid text", "atta:agents.read.*", false, nil},
-		{"an empty text", "", false, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			all, resources := set.Resources(tt.givePerm)
-			if all != tt.wantAll || !reflect.DeepEqual(resources, tt.wantResources) {
-				t.Errorf("Resources(%q) = %v, %q, want %v, %q", tt.givePerm, all, resources, tt.wantAll, tt.wantResources)
-			}
-		})
-	}
-}
-
-func TestSet_Resources_AllTrueHasNoList(t *testing.T) {
-	t.Parallel()
-	// The set lists resources under the limited scope too, and scope all still wins: the list is nil,
-	// not a list a handler could filter by.
-	set := mustSet(t, `[{"permission":"atta:users.read.selected","resources":["1","2"]},"atta:users.read.all"]`)
-	all, resources := set.Resources("atta:users.read.selected")
-	if !all || resources != nil {
-		t.Errorf("Resources = %v, %#v, want true, nil", all, resources)
-	}
-}
-
-func TestSet_Resources_ReturnsACopy(t *testing.T) {
-	t.Parallel()
-	set := mustSet(t, `[{"permission":"atta:agents.read.selected","resources":["1","2"]}]`)
-	_, got := set.Resources("atta:agents.read.selected")
-	got[0] = "changed"
-	if _, again := set.Resources("atta:agents.read.selected"); again[0] != "1" {
-		t.Errorf("Resources changed the set: %q", again)
 	}
 }
 
