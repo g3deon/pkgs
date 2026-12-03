@@ -4,6 +4,14 @@ Status: **proposed** (2026-12-02, Linear DEVOPS-511), not yet approved by the fo
 follows every default below; each item of "Open for the founder" is a default the founder may
 overturn, and the code keeps each one in a single place so overturning it is a small change.
 
+**Round 2** (2026-12-03, proposed): the founder asked how limited scopes work in practice, and the
+security review left eight findings. The analysis is `2026-12-03-permissions-limited-scopes.md`
+and the plan `docs/superpowers/plans/2026-12-03-permissions-round2.md`. Every paragraph marked
+*(round 2)* describes what that plan builds. Until it is run the package is as round 1 left it:
+`Set.Resources(permission) (all bool, resources []string)` where this says `Set.Coverage`, no
+`Catalog.Admit`, no `Format` or `LogValue`, and a merge that allocates a new list for every
+repeated grant.
+
 ## Open for the founder
 
 The format `service:domain.permission[.scope]` and the founder's examples (`atta:jobs.retry`,
@@ -39,23 +47,40 @@ confirmed**; the reading below is the lead engineer's.
    grammar at all. As a scope, `all` covers every limited scope of its permission, declared or not
    (see "Requirements and `Allows`").
 8. **No "any scope" check.** A requirement without a scope matches only a grant without a scope;
-   a handler that lists what a caller may see asks `Set.Resources` instead (see below).
+   a handler that lists what a caller may see asks `Set.Coverage` instead (see below, and item 17).
 9. **Caps:** 1,024 grants per set, 1,024 resources per grant, 1 MiB per JSON document,
    1,024 permissions per catalog, 32 scopes per permission, resource IDs of 1 to 64 bytes of `[A-Za-z0-9_-]`, descriptions
    of 1 to 256 bytes. Constants in `limits.go`.
 10. **Repeated grants are merged**, not refused: Com's role expansion produces repeats naturally.
 11. **A grant in JSON is a string or an object** (`"atta:jobs.retry"` or
-    `{"permission":"...","resources":[...]}`), so a token stays short when it holds no lists.
+    `{"permission":"...","resources":[...]}`), so a document stays short when it holds no lists.
 12. **Fault module `918`**, the next free number on `main`. `feat/approvals`, built in parallel,
     already took `919` and names `918` as this package's.
 13. **Resource IDs are compared as exact text.** `"7"`, `"007"` and `"-7"` are three resources;
     callers use the canonical form (snowflake decimal, lowercase UUID). The character set
     `[A-Za-z0-9_-]` leaves out URNs and emails on purpose.
-14. **Host must check a set against the catalog when it loads it** (`Catalog.CheckSet`), because
-    `.all` is the one grant shape that reaches past its own text: a token minted before a catalog
-    dropped `all` would otherwise keep every resource.
+14. **Host must pass a set through the catalog when it loads it**, because `.all` is the one grant
+    shape that reaches past its own text: a set built before a catalog dropped `all` would
+    otherwise keep every resource. *(round 2)* Host does it with `Catalog.Admit` (item 18);
+    `Catalog.CheckSet`, which refuses a whole set over one grant, is Com's.
 15. **The vectors live in the module** (`permissions/vectors.json`, versioned by `"version"`), and
     GodEye copies them at a tag. They assert reasons and error names, never fault numbers.
+16. *(round 2)* **A set is looked up, not carried in a token.** Default: a token says who is
+    calling; Host asks Com for the caller's set and caches it for a short time. One grant of
+    1,024 Snowflake IDs is 30 KB of header and a token cannot be taken back. The package is the
+    same either way; only its docs stop speaking of tokens. The reasons, the storage in Com and
+    the flow are in the analysis, with their own open items.
+17. *(round 2)* **`Set.Coverage` answers in three states** (none, some with the IDs, all) and
+    replaces `Set.Resources`, whose `false, nil` for "nothing" was one `if len(ids) > 0` from a
+    query with no filter. Default: `Resources` is removed, the package being untagged.
+18. *(round 2)* **`Catalog.Admit` keeps what the catalog admits and lists what it refuses.**
+    Default: grants of other services are in neither result (they are not this catalog's to
+    admit), so a Host that serves two services admits with each catalog and joins the two sets.
+19. *(round 2)* **No value prints a resource ID.** Default: `Set`, `Grant`, `Requirement` and
+    `Coverage` print counts through every `fmt` verb and `log/slog`; their layout does not
+    change, so a caller's struct that holds one in an unexported field must guard its own
+    printing. Alternative: hide the data behind a pointer, as `objectstore/s3`'s `Secret` does,
+    which a resource ID does not deserve.
 
 
 ## Intent
@@ -68,8 +93,9 @@ passes too.
 **Goals:** one grammar for a permission's text; a catalog per service; a set of grants per user,
 from JSON; one pure function `Allows(granted, required)` that denies by default; the same results
 in Go and Rust, pinned by shared vectors.
-**Non-goals:** storing grants, roles, users (Com); authentication (Host, `httpserver`); attribute
-or policy engines.
+**Non-goals:** storing grants, roles, users (Com); authentication (Host, `httpserver`); carrying,
+caching or revoking a set, and resolving a hierarchy such as a team's agents (Host and the service
+that owns the resources; the analysis of 2026-12-03 says how); attribute or policy engines.
 **Anti-goals:** wildcards; denials; a more specific grant satisfying a more general requirement;
 anything `Allows` decides from data it was not given (no catalog lookup, no I/O, no clock).
 
@@ -137,7 +163,13 @@ passed to `NewSet` is `ErrInvalidGrant` with reason `Zero grant`.
 `Grant`, `Set`, `Permission` and `Requirement` are structs with unexported fields; their zero values
 are valid and deny everything (a zero `Set` is empty, a zero `Requirement` is never allowed), and
 every constructor returns the zero value with its error. `Set` is not a map or a pointer, so
-`httpserver`'s nil check never mistakes it for an anonymous caller.
+`httpserver` takes it for a caller even when it is empty: see "Behind `httpserver`".
+
+*(round 2)* Merging costs no more than the grants themselves. `merge` first counts the resources
+the new grant adds (one pass over two sorted lists, nothing allocated); none, it returns; over the
+cap, it refuses; otherwise the list grows, copied once into a list of its own with room for twice
+its length when it was a `Grant`'s or another `Set`'s, and merged in place from the back after
+that. A `Grant` and a finished `Set` are never written to.
 
 ### JSON
 
@@ -160,8 +192,12 @@ every constructor returns the zero value with its error. `Set` is not a map or a
    structural problem they saw first;
 3. more than 1,024 elements: `Too many grants`. The reader still scans the whole structure (so
    `Malformed JSON` outranks every cap) but keeps no more than cap + 1 elements of any list, so a
-   hostile 1 MiB document the caps cut off costs a few times its size in memory (a valid one
-   with every grant full peaks at about seven times);
+   hostile 1 MiB document the caps cut off allocates at most four times its size. *(round 2)* A
+   valid one allocates up to about twenty times its size in all, as `memory_test.go` measures it
+   (the growth of `TotalAlloc`): 14.4 times with every grant full of decimal IDs, 20.0 times with
+   one-byte resources, and repeated grants add nothing to it. Round 1's "about seven times" was
+   not a figure of that measure, and round 1's merge allocated 320 times the size of a 60 KB
+   document of repeats;
 4. each grant left to right, as `NewGrant` checks it; the fault is that grant's own
    (`ErrInvalidPermission` or `ErrInvalidGrant`) with the pair `grant` (zero-based index).
 
@@ -205,8 +241,9 @@ never a scope; a catalog cannot check this, so its doc says it.
 
 `Allows` reads no catalog. Every grant shape but one can only satisfy a requirement with exactly its
 own text, so a grant the catalog would refuse is harmless; the exception is `s:d.a.all`, which
-covers every `s:d.a.X`. So a set is checked against the catalog when Com assigns it **and** when
-Host loads it (`Catalog.CheckSet`, item 14). `Requirement` precomputes its lookup keys (its text and,
+covers every `s:d.a.X`. So a set is checked against the catalog when Com assigns it
+(`Catalog.Check`, `Catalog.CheckSet`) **and** passed through it when Host loads it
+(`Catalog.Admit`, items 14 and 18). `Requirement` precomputes its lookup keys (its text and,
 for a limited scope, the `s:d.a.all` text), so `Allows` is two map lookups and allocates nothing.
 
 `NewRequirement` checks the permission text first (`ErrInvalidPermission`), then the resource rules
@@ -221,12 +258,21 @@ panics on an invalid text only; given a limited text it returns a requirement wi
 which `Allows` denies, and `Requirement.On(resource) (Requirement, error)` returns a copy for one
 resource, checked as `NewRequirement` checks it (`On` on an unscoped or `all` requirement is
 `Resource without a scope` or `Resource with scope all`).
-`Set.Resources(permission string) (all bool, resources []string)` answers, for a limited
-`s:d.a.X`, whether the set holds `s:d.a.all` and otherwise the sorted IDs of `s:d.a.X`: the list
-filter a "list what I may see" handler needs; with `all` true the list is nil. For an unscoped,
-`all` or invalid text it gives
-`false, nil`. **`false` with no resources means "nothing"**, never "no filter": a handler must
-answer an empty list, not run a query with an empty `IN`.
+*(round 2)* `Set.Coverage(permission string) Coverage` is the filter a "list what I may see"
+handler needs, in three states that cannot be confused:
+
+| `Coverage.Extent()` | When, for a limited `s:d.a.X` | `Coverage.Resources()` | The handler |
+|---|---|---|---|
+| `ExtentAll` | the set holds `s:d.a.all`, whatever lists it also holds | nil | runs its query with no filter |
+| `ExtentSome` | otherwise, the set holds a grant `s:d.a.X` | its IDs, sorted bytewise, a copy | filters by exactly those IDs |
+| `ExtentNone` | otherwise; and for a text that is invalid, has no scope or has scope `all` | nil | answers an empty list and runs no query |
+
+`ExtentNone` is the zero value of `Extent`, and of `Coverage`, so a value nobody set covers
+nothing. `ExtentSome` holds exactly when the list is not empty. For every resource, `Allows` is
+true exactly when the extent is all, or some and the list holds it. A handler that turns the IDs
+into another type (a Snowflake) skips the ones that do not convert, and if none is left it has
+nothing. Round 1's `Set.Resources(permission) (all bool, resources []string)` said "nothing" as
+`false, nil`, which a handler could read as "no filter"; it is removed (item 17).
 
 ## Catalog
 
@@ -267,6 +313,50 @@ an undeclared name `Unknown permission`, a scope on an unscoped permission `Scop
 scope on a scoped one `Scope required`, a scope not declared `Scope not admitted`. The order is
 that one.
 
+*(round 2)* `Catalog.Admit(set) (admitted Set, refused []Refused, err error)` is what Host calls
+on a set it loaded. `CheckSet` refuses the whole set over one grant, so a catalog that drops a
+scope would lock out every user who still holds it, and the easy way out is to skip the check;
+`Admit` drops the grant and keeps the caller. It walks the grants in canonical order: a grant of
+another service is in neither result (it is not this catalog's to admit); a grant `Check` accepts
+is in `admitted`, with its resources; any other is one `Refused{Permission, Reason}`, the text of
+a permission that parsed and `Check`'s reason, so `refused` is in canonical order and is safe to
+log. `err` is only the zero catalog's `ErrInvalidCatalog`, `Zero catalog`, with the zero `Set`.
+`CheckSet(set)` is nil exactly when `Admit` refuses nothing, and otherwise names `refused[0]`;
+`admitted` never allows what `set` does not. Host passes to `Allows` only what `Admit` returned.
+
+## Printing *(round 2)*
+
+A resource ID is not a secret, but it is not for a log either: no fault carries one, and no value
+of this package prints one. `Set`, `Grant`, `Requirement` and `Coverage` have `Format`, which
+writes the same text for every verb and flag, and `LogValue`, which is that text:
+
+| Value | Text |
+|---|---|
+| a `Set` | `permissions.Set{grants: 3}` |
+| a `Grant` | `permissions.Grant{atta:jobs.retry}`, `permissions.Grant{atta:agents.edit.selected, resources: 2}`, `permissions.Grant{}` |
+| a `Requirement` | `permissions.Requirement{atta:jobs.retry}`, `permissions.Requirement{atta:agents.edit.selected, on one resource}`, `permissions.Requirement{}` |
+| a `Coverage` | `permissions.Coverage{none}`, `permissions.Coverage{some, resources: 2}`, `permissions.Coverage{all}` |
+
+`Set.MarshalJSON` is the document and writes the IDs. Two cases stay with the caller, and the doc
+says so: a struct that holds one of these in an **unexported** field and is printed whole shows
+what is inside, because `fmt` cannot call a method through an unexported field; and a `Set` in an
+**exported** field is written by `slog`'s JSON handler as its document. So Host's principal has a
+`LogValue` of its own.
+
+## Behind `httpserver` *(round 2, doc only)*
+
+`Set.Can` fits `httpserver.Principal`, and Host's principal is its own struct around the set
+`Admit` returned (it needs the user's ID anyway). Three rules are the authenticator's, and `doc.go`
+states them:
+
+- **No credential is `nil, nil`.** `httpserver` takes any struct for a caller, a zero `Set`
+  included, so returning one lets `Authenticated()` pass a caller nobody identified.
+- **Each caller's set is read into a new value.**
+- **This package's faults are wrapped.** They are all `InvalidArgument` and would reach the client
+  as a 400. A set that came with the credential is the caller's bad credential: Host's own
+  `Unauthenticated`. A set Com sent is Com's bug: Host's own `Internal`. Com did not answer: Host's
+  own `Unavailable`, never an empty set, which would answer 403 and hide the outage.
+
 ## Faults (module 918)
 
 | Code | Var | Kind | Message | Pairs |
@@ -281,7 +371,9 @@ that one.
 A permission text is named in a pair only once it parsed (it is then a catalog word, not personal
 data); a refused text and a resource ID never appear. A requirement's text problems are
 `ErrInvalidPermission`. All six are the caller's to fix; a denial is not a fault (`Allows` is a
-bool), and the HTTP edge answers it with `httpserver.ErrPermissionDenied`.
+bool), and the HTTP edge answers it with `httpserver.ErrPermissionDenied`. Round 2 adds no code:
+`Catalog.Admit` reports a refused grant as text, with `91806`'s reasons, and returns only `91805`
+with `Zero catalog`.
 
 ## Test vectors
 
@@ -296,6 +388,21 @@ A `grant` vector is run by wrapping its `json` in a one-element array and parsin
 Inputs that are not valid JSON are written as strings in a `raw` field. The Go unit suite runs all
 of them; a vector is changed only with the design.
 
+*(round 2)* 49 vectors and one group are added, their text in the plan: the array a serde struct
+would accept, at full length (three sets and a catalog); escapes inside resources, permissions and
+keys, with upper-case hex, the escaped solidus and surrogates in every order; repeats counted as
+written (1,025 copies of one grant are `Too many grants`, 1,025 copies of one resource `Too many
+resources`); the order between caps (`Too large`, then `Malformed JSON`, then `Too many grants`,
+then each grant, and inside a grant its text, `Resources not allowed`, `Too many resources`,
+`Invalid resource`), by six new generated kinds of `caps`; `resources`, which keeps its two fields
+and now pins the three states of `Set.Coverage` (`all` true is all, a non-empty list is some,
+otherwise none); and the group `admit` (a catalog and cases: `granted`, the canonical `admitted`,
+and `refused` as permission and reason in canonical order). `version` stays `1`: nothing is
+tagged, so round 2 is still the first version. From the first tag on, it moves whenever a
+published vector changes its outcome or a group changes its shape. The vectors are copied into
+the file by a script from the plan's text, never typed, and the plan gives the SHA-256 of the
+result: an escape typed by hand or through a tool can arrive already decoded.
+
 ## Tests
 
 Table tests per rule; the vectors; fuzzing (`FuzzParse`: no panic, valid texts round-trip, refused
@@ -304,15 +411,23 @@ point; `FuzzAllows`: the properties); properties over generated sets (empty deni
 widening, service and scope isolation, `Can` equals `Allows`); a committed seed corpus under
 `testdata/fuzz`; examples in `example_test.go` with `doc.go`'s block copied from them; a blind round.
 
+*(round 2)* Memory tests for repeats (a document of 1,024 repeated grants allocates at most ten
+times its size, and `NewSet` of the same grants at most 256 KiB) and for a full valid document (at
+most 24 times); a test under `-race` that merging never writes to a `Grant` or a finished `Set`;
+print tests that put a marked resource ID through every verb, both `slog` handlers, slices, maps,
+pointers and exported fields; properties that tie `Coverage` to `Allows` and `Admit` to
+`CheckSet`; a second blind round on what is new.
+
 ## Benchmarks
 
 `tests/bench/permissions`: `Parse`, `ParseSet` at 10 and 100 grants, `Allows` hit and miss on a set
-of 100 grants (a map lookup, no allocation), `Can`. No library to choose.
+of 100 grants (a map lookup, no allocation), `Can`. No library to choose. *(round 2)* `Coverage`,
+`Admit` on 100 grants, and `ParseSet` of 1,024 repeated grants.
 
 ## Files
 
 `permissions/`: `doc.go`, `faults.go`, `limits.go`, `permission.go`, `grant.go`, `set.go`,
-`json.go`, `requirement.go`, `catalog.go`, `vectors.json`, `go.mod`.
+`json.go`, `requirement.go`, `catalog.go`, `vectors.json`, `go.mod`; *(round 2)* `coverage.go`.
 `tests/units/permissions/`, `tests/bench/permissions/`. `docs/ERRORS.md` gets the `918` section and
 registry row on the branch (the blind tester reads it); `README.md`, `CLAUDE.md`, `docs/progress.svg`
 and `docs/bench` go through `docs/superpowers/handoff/permissions.md`.
