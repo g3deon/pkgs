@@ -63,22 +63,33 @@ func TestVectors_Allows(t *testing.T) {
 	}
 }
 
+// TestVectors_Resources runs the 'resources' group as the three states of Set.Coverage: 'all' true is
+// ExtentAll, a non-empty 'resources' is ExtentSome with exactly those IDs in that order, and
+// otherwise the extent is none.
 func TestVectors_Resources(t *testing.T) {
 	t.Parallel()
 	for i, v := range vectorGroup(t, "resources") {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			t.Parallel()
 			set := setOfVector(t, v.Granted)
+			c := set.Coverage(v.Permission)
+			want, wantResources := permissions.ExtentNone, []string(nil)
+			switch {
+			case v.All:
+				want = permissions.ExtentAll
+			case len(v.Resources) > 0:
+				want, wantResources = permissions.ExtentSome, v.Resources
+			}
+			if c.Extent() != want {
+				t.Errorf("Coverage(%q) extent = %v, want %v", v.Permission, c.Extent(), want)
+			}
+			if !reflect.DeepEqual(c.Resources(), wantResources) {
+				t.Errorf("Coverage(%q) resources = %#v, want %#v", v.Permission, c.Resources(), wantResources)
+			}
+			// The old two-valued answer stays asserted until Set.Resources is removed.
 			all, resources := set.Resources(v.Permission)
-			if all != v.All {
-				t.Errorf("Resources(%q) all = %v, want %v", v.Permission, all, v.All)
-			}
-			// An empty list and no list are the same answer: nothing.
-			if len(resources) == 0 && len(v.Resources) == 0 {
-				return
-			}
-			if !reflect.DeepEqual(resources, v.Resources) {
-				t.Errorf("Resources(%q) = %q, want %q", v.Permission, resources, v.Resources)
+			if all != v.All || (len(resources) > 0 && !reflect.DeepEqual(resources, v.Resources)) {
+				t.Errorf("Resources(%q) = %v, %q, want %v, %q", v.Permission, all, resources, v.All, v.Resources)
 			}
 		})
 	}

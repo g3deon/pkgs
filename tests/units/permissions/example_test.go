@@ -133,6 +133,28 @@ func ExampleSet_Resources() {
 	// false [] true
 }
 
+func ExampleSet_Coverage() {
+	granted := mustSetForExample(`[
+		{"permission": "atta:agents.read.selected", "resources": ["7", "12"]},
+		"atta:users.read.all"
+	]`)
+	// A handler that lists what the caller may see asks for the coverage and answers each state apart.
+	for _, text := range []string{"atta:agents.read.selected", "atta:users.read.selected", "atta:jobs.read.selected"} {
+		switch coverage := granted.Coverage(text); coverage.Extent() {
+		case permissions.ExtentAll:
+			fmt.Println(text, "all: run the query with no filter")
+		case permissions.ExtentSome:
+			fmt.Println(text, "some:", coverage.Resources())
+		default:
+			fmt.Println(text, "none: answer an empty list and run no query")
+		}
+	}
+	// Output:
+	// atta:agents.read.selected some: [12 7]
+	// atta:users.read.selected all: run the query with no filter
+	// atta:jobs.read.selected none: answer an empty list and run no query
+}
+
 func ExampleCatalog_Check() {
 	catalog, err := permissions.ParseCatalog([]byte(`{"service": "atta", "permissions": [
 		{"name": "jobs.retry", "description": "Retry a failed job"},

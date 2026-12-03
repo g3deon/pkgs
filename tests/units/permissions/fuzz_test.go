@@ -154,6 +154,14 @@ func FuzzAllows(f *testing.F) {
 			if want := all || slices.Contains(resources, resource); want != got {
 				t.Fatalf("Resources(%q) = %v %q but Allows(%q) = %v", permission, all, resources, resource, got)
 			}
+			c := set.Coverage(permission)
+			covered := c.Extent() == permissions.ExtentAll || (c.Extent() == permissions.ExtentSome && slices.Contains(c.Resources(), resource))
+			if covered != got {
+				t.Fatalf("Coverage(%q) = %v %q but Allows(%q) = %v", permission, c.Extent(), c.Resources(), resource, got)
+			}
+			if (c.Extent() == permissions.ExtentSome) != (len(c.Resources()) > 0) || !slices.IsSorted(c.Resources()) {
+				t.Fatalf("Coverage(%q) = %v %q", permission, c.Extent(), c.Resources())
+			}
 		}
 		// Adding a grant never takes a permission away, a limited one (extra on extraResource) included.
 		var extraResources []string

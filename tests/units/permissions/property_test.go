@@ -277,6 +277,40 @@ func TestProperty_ResourcesAgreesWithAllows(t *testing.T) {
 	}
 }
 
+// Coverage and Allows say the same thing: for every limited text and resource, Allows is true exactly
+// when the extent is all, or some and the list holds the resource.
+func TestProperty_CoverageAgreesWithAllows(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(11, 12))
+	for round := 0; round < 300; round++ {
+		set := mustNewSet(t, randomGrants(t, rng, 8)...)
+		for _, service := range vocabServices {
+			for _, name := range vocabNames {
+				for _, scope := range []string{"selected", "teams"} {
+					text := service + ":" + name + "." + scope
+					c := set.Coverage(text)
+					resources := c.Resources()
+					if c.Extent() != permissions.ExtentSome && resources != nil {
+						t.Fatalf("Coverage(%q) = %v with resources %q", text, c.Extent(), resources)
+					}
+					if c.Extent() == permissions.ExtentSome && len(resources) == 0 {
+						t.Fatalf("Coverage(%q) = some with no resources", text)
+					}
+					if !slices.IsSorted(resources) {
+						t.Fatalf("Coverage(%q) = %q, not sorted", text, resources)
+					}
+					for _, resource := range vocabResources {
+						want := c.Extent() == permissions.ExtentAll || (c.Extent() == permissions.ExtentSome && slices.Contains(resources, resource))
+						if got := permissions.Allows(set, mustRequirement(t, text, resource)); got != want {
+							t.Fatalf("set %v: Allows(%q on %q) = %v, Coverage says %v %q", describe(set), text, resource, got, c.Extent(), resources)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestProperty_MergingIsUnion(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(13, 14))

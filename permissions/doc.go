@@ -33,9 +33,9 @@
 // names; a different kind of resource is a different permission (teams.edit.selected), never a
 // scope.
 //
-// Set.Can fits httpserver's Principal for a permission with no resource. For "list what I may see"
-// handlers, Set.Resources answers whether the set holds scope all and otherwise which IDs: false with
-// no IDs means nothing, never "no filter".
+// Set.Can fits httpserver's Principal for a permission with no resource. For a handler that lists
+// what a caller may see, Set.Coverage answers in three states, none, some (with the IDs) or all, so
+// that nothing can never be read as no filter.
 //
 // # JSON
 //

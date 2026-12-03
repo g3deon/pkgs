@@ -170,6 +170,8 @@ func (s Set) Can(permission string) bool {
 //
 // False with no resources means nothing, never "no filter": a handler must answer an empty list, not
 // run a query with an empty IN or no condition.
+//
+// Deprecated: use Coverage. It is removed before the first tag.
 func (s Set) Resources(permission string) (all bool, resources []string) {
 	p, reason := parsePermission(permission)
 	if reason != "" {

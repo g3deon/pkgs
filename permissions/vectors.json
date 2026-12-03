@@ -1491,6 +1491,59 @@
    "permission": "atta:agents.read.*",
    "all": false,
    "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "10",
+      "1"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": [
+    "1",
+    "10",
+    "2"
+   ]
+  },
+  {
+   "granted": [
+    "godeye:agents.read.all"
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all"
+   ],
+   "permission": "atta:agents.read.teams",
+   "all": true,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "7"
+     ]
+    }
+   ],
+   "permission": "godeye:agents.read.selected",
+   "all": false,
+   "resources": []
   }
  ],
  "catalog": [
