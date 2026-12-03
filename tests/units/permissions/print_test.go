@@ -1,0 +1,169 @@
+package permissions_test
+
+import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"go.g3deon.com/pkgs/permissions"
+)
+
+// mark is the resource ID every value below is built with: if it shows up in any output, a value
+// printed an ID.
+const mark = "zzmark77"
+
+// printed is a value of the package with the text it must print, whatever the verb or the flag.
+type printed struct {
+	name  string
+	value any
+	want  string
+}
+
+func printedValues(t *testing.T) []printed {
+	t.Helper()
+	set, err := permissions.NewSet(
+		mustGrant(t, "atta:jobs.retry"),
+		mustGrant(t, "atta:agents.edit.selected", mark, "other"),
+		mustGrant(t, "godeye:x.y"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onMark, err := permissions.MustRequire("atta:agents.edit.selected").On(mark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allSet := mustSet(t, `["atta:agents.edit.all"]`)
+	return []printed{
+		{"a set of three grants", set, "permissions.Set{grants: 3}"},
+		{"the zero set", permissions.Set{}, "permissions.Set{grants: 0}"},
+		{"a grant without resources", mustGrant(t, "atta:jobs.retry"), "permissions.Grant{atta:jobs.retry}"},
+		{"a grant of a limited scope", mustGrant(t, "atta:agents.edit.selected", mark, "other"), "permissions.Grant{atta:agents.edit.selected, resources: 2}"},
+		{"the zero grant", permissions.Grant{}, "permissions.Grant{}"},
+		{"a requirement with a resource", onMark, "permissions.Requirement{atta:agents.edit.selected, on one resource}"},
+		{"a requirement without one", permissions.MustRequire("atta:jobs.retry"), "permissions.Requirement{atta:jobs.retry}"},
+		{"the zero requirement", permissions.Requirement{}, "permissions.Requirement{}"},
+		{"a coverage of none", set.Coverage("atta:agents.read.selected"), "permissions.Coverage{none}"},
+		{"a coverage of some", set.Coverage("atta:agents.edit.selected"), "permissions.Coverage{some, resources: 2}"},
+		{"a coverage of all", allSet.Coverage("atta:agents.edit.selected"), "permissions.Coverage{all}"},
+		{"the zero coverage", permissions.Coverage{}, "permissions.Coverage{none}"},
+	}
+}
+
+// %T and %p are the two verbs fmt handles before it looks for a Formatter, so no method can answer
+// them: %T prints a type name, and %p on a value (not a pointer) prints it as a bad verb, fields
+// included. They are not in this list for that reason.
+func TestPrint_EveryVerbAndFlagGivesTheSameText(t *testing.T) {
+	t.Parallel()
+	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%t", "%10v", "%-30s", "%+q", "%#x", "%08d", "%.3v"}
+	for _, tt := range printedValues(t) {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for _, verb := range verbs {
+				if got := fmt.Sprintf(verb, tt.value); got != tt.want {
+					t.Errorf("Sprintf(%q) = %q, want %q", verb, got, tt.want)
+				}
+			}
+			if got := fmt.Sprint(tt.value); got != tt.want {
+				t.Errorf("Sprint = %q, want %q", got, tt.want)
+			}
+			if got := fmt.Sprintln(tt.value); got != tt.want+"\n" {
+				t.Errorf("Sprintln = %q, want %q", got, tt.want+"\n")
+			}
+		})
+	}
+}
+
+func TestPrint_LogValueIsTheSameText(t *testing.T) {
+	t.Parallel()
+	for _, tt := range printedValues(t) {
+		lv, ok := tt.value.(slog.LogValuer)
+		if !ok {
+			t.Errorf("%s: %T has no LogValue", tt.name, tt.value)
+			continue
+		}
+		if got := lv.LogValue(); got.Kind() != slog.KindString || got.String() != tt.want {
+			t.Errorf("%s: LogValue = %v (%v), want the string %q", tt.name, got, got.Kind(), tt.want)
+		}
+	}
+}
+
+func TestPrint_SlogHandlersShowTheTextNeverAnID(t *testing.T) {
+	t.Parallel()
+	for _, tt := range printedValues(t) {
+		for name, newHandler := range map[string]func(*bytes.Buffer) slog.Handler{
+			"text": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+			"json": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+		} {
+			var out bytes.Buffer
+			logger := slog.New(newHandler(&out))
+			logger.Info("loaded", "value", tt.value)
+			logger.Info("loaded", slog.Group("caller", slog.Any("value", tt.value)))
+			if strings.Contains(out.String(), mark) {
+				t.Errorf("%s, %s handler: the output shows an ID: %s", tt.name, name, out.String())
+			}
+			if !strings.Contains(out.String(), tt.want) && !strings.Contains(out.String(), fmt.Sprintf("%q", tt.want)) {
+				t.Errorf("%s, %s handler: the output lacks %q: %s", tt.name, name, tt.want, out.String())
+			}
+		}
+	}
+}
+
+func TestPrint_ContainersPointersAndExportedFieldsNeverShowAnID(t *testing.T) {
+	t.Parallel()
+	for _, tt := range printedValues(t) {
+		holders := map[string]any{
+			"a slice":         []any{tt.value, tt.value},
+			"a map":           map[string]any{"k": tt.value},
+			"an array":        [1]any{tt.value},
+			"a pointer":       &tt.value,
+			"a struct":        struct{ Value any }{tt.value},
+			"a nested struct": struct{ Inner struct{ Value any } }{struct{ Value any }{tt.value}},
+		}
+		for name, holder := range holders {
+			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+				if got := fmt.Sprintf(verb, holder); strings.Contains(got, mark) {
+					t.Errorf("%s in %s through %s: %s", tt.name, name, verb, got)
+				}
+			}
+		}
+	}
+}
+
+func TestPrint_PointersToTheValuesPrintLikeTheValues(t *testing.T) {
+	t.Parallel()
+	set := mustSet(t, `[{"permission":"atta:agents.edit.selected","resources":["`+mark+`"]}]`)
+	grant := mustGrant(t, "atta:agents.edit.selected", mark)
+	required, _ := permissions.MustRequire("atta:agents.edit.selected").On(mark)
+	coverage := set.Coverage("atta:agents.edit.selected")
+	for name, tt := range map[string]struct {
+		give any
+		want string
+	}{
+		"set":         {&set, "permissions.Set{grants: 1}"},
+		"grant":       {&grant, "permissions.Grant{atta:agents.edit.selected, resources: 1}"},
+		"requirement": {&required, "permissions.Requirement{atta:agents.edit.selected, on one resource}"},
+		"coverage":    {&coverage, "permissions.Coverage{some, resources: 1}"},
+	} {
+		if got := fmt.Sprintf("%+v", tt.give); got != tt.want {
+			t.Errorf("%s: %%+v of a pointer = %q, want %q", name, got, tt.want)
+		}
+		var out bytes.Buffer
+		slog.New(slog.NewJSONHandler(&out, nil)).Info("loaded", "value", tt.give)
+		if strings.Contains(out.String(), mark) || !strings.Contains(out.String(), tt.want) {
+			t.Errorf("%s: slog of a pointer = %s", name, out.String())
+		}
+	}
+}
+
+// MarshalJSON is the document and still writes the IDs: printing hides them, the wire does not.
+func TestPrint_MarshalJSONStillWritesTheDocument(t *testing.T) {
+	t.Parallel()
+	set := mustSet(t, `[{"permission":"atta:agents.edit.selected","resources":["`+mark+`"]}]`)
+	got, err := set.MarshalJSON()
+	if err != nil || !strings.Contains(string(got), mark) {
+		t.Errorf("MarshalJSON = %s, %v, want the document with %s", got, err, mark)
+	}
+}

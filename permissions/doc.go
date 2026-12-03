@@ -56,6 +56,14 @@
 // its own text, so Host passes to Allows only the set Catalog.Admit returned: a scope all the
 // catalog has dropped is refused there and the caller keeps the rest.
 //
+// # Printing
+//
+// Set, Grant, Requirement and Coverage print how many resources they hold, never which, through
+// every fmt verb and through log/slog. Two things are the caller's: a struct that holds one of them
+// in an unexported field and is printed whole shows what is inside, because fmt cannot call a method
+// through an unexported field; and a Set in an exported field is written by slog's JSON handler as
+// its document, IDs included. So Host's principal has a LogValue of its own.
+//
 // # Faults
 //
 // Every failure is a fault of module 918 (see docs/ERRORS.md): ErrInvalidPermission, ErrInvalidGrant,
