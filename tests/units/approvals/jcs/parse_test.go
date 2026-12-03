@@ -80,6 +80,13 @@ func TestParse_Refusals(t *testing.T) {
 		{"surrogate/high at the end of the string", `"\udbff"`, "Lone surrogate"},
 		{"surrogate/uppercase hex", `"\uD800"`, "Lone surrogate"},
 		{"surrogate/in a name", `{"\ud800":1}`, "Lone surrogate"},
+		// Audit S6: the edges of the low-surrogate range after a high one, and of the lone-low case.
+		{"surrogate/high then the unit below the low range", `"\ud800\udbff"`, "Lone surrogate"},
+		{"surrogate/high then the unit above the low range", `"\ud800\ue000"`, "Lone surrogate"},
+		{"surrogate/lone low at its first unit", `"\udc00"`, "Lone surrogate"},
+		{"surrogate/lone low at its last unit", `"\udfff"`, "Lone surrogate"},
+		{"surrogate/lone high at its last unit", `"\udbff"`, "Lone surrogate"},
+		{"surrogate/the unit below the surrogates is a plain character", `"\ud7ff\udc00"`, "Lone surrogate"},
 
 		// RFC 8259 §7: U+0000 to U+001F must be escaped.
 		{"control/nul", "\"\x00\"", "Control character"},
@@ -120,6 +127,11 @@ func TestParse_Refusals(t *testing.T) {
 		{"number/min safe minus one", `-9007199254740992`, "Number out of range"},
 		{"number/2^68", `295147905179352830000`, "Number out of range"},
 		{"number/many digits", `99999999999999999999`, "Number out of range"},
+		// Audit S6: 2^63 and 2^64+1 wrap an int64 (to -2^63 and to 1) when their digits are added up, so
+		// only the digit-count guard refuses them.
+		{"number/2^63", `9223372036854775808`, "Number out of range"},
+		{"number/2^64+1", `18446744073709551617`, "Number out of range"},
+		{"number/-2^63", `-9223372036854775808`, "Number out of range"},
 		{"number/exponent overflow", `1e400`, "Not an integer"},
 		{"number/B 5e-324", `5e-324`, "Not an integer"},
 		{"number/B -5e-324", `-5e-324`, "Not an integer"},
@@ -234,6 +246,10 @@ func TestParse_Accepted(t *testing.T) {
 		{"escaped nul", `"\u0000"`, jcs.KindString},
 		{"valid surrogate pair", `"~ud83d~ude00"`, jcs.KindString},
 		{"valid pair in uppercase hex", `"~uD83D~uDE00"`, jcs.KindString},
+		{"pair from its first to its first low unit", `"~ud800~udc00"`, jcs.KindString},
+		{"pair from its first to its last low unit", `"~ud800~udfff"`, jcs.KindString},
+		{"pair from its last high unit to its first low unit", `"~udbff~udc00"`, jcs.KindString},
+		{"the units next to the surrogates", `"~ud7ff~ue000"`, jcs.KindString},
 		{"line separator raw", "\"\xe2\x80\xa8\"", jcs.KindString},
 		{"U+FFFD as the real character", "\"\xef\xbf\xbd\"", jcs.KindString},
 	}

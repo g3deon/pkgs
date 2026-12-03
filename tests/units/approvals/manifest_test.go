@@ -332,6 +332,7 @@ func TestManifest_BodyRules(t *testing.T) {
 		{"another status", fixture.BodyDoc(deployment, 1, "", 2, mapKeys(keys, "k_p1", func(d doc) doc { d["status"] = "suspended"; return d })...), "Invalid status", 1},
 		{"no uses", fixture.BodyDoc(deployment, 1, "", 2, mapKeys(keys, "k_p1", func(d doc) doc { d["uses"] = []string{}; return d })...), "Invalid uses", 1},
 		{"an unknown use", fixture.BodyDoc(deployment, 1, "", 2, mapKeys(keys, "k_p1", func(d doc) doc { d["uses"] = []string{"sign"}; return d })...), "Invalid uses", 1},
+		{"a repeated admin use", fixture.BodyDoc(deployment, 1, "", 2, mapKeys(keys, "k_p1", func(d doc) doc { d["uses"] = []string{"admin", "admin"}; return d })...), "Invalid uses", 1},
 		{"a repeated use", fixture.BodyDoc(deployment, 1, "", 2, mapKeys(keys, "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "approve"}; return d })...), "Invalid uses", 1},
 		{"three uses", fixture.BodyDoc(deployment, 1, "", 2, mapKeys(keys, "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin", "admin"}; return d })...), "Invalid uses", 1},
 		{"uses as a string", fixture.BodyDoc(deployment, 1, "", 2, mapKeys(keys, "k_p1", func(d doc) doc { d["uses"] = "approve"; return d })...), "Invalid uses", 1},

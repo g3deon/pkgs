@@ -21,6 +21,17 @@ func validConfig() approvals.Config {
 	}
 }
 
+// rpIDOf is a lowercase DNS name of exactly n bytes (n from 130 to 253): full labels of 63 bytes and a
+// last one of letters, so it is not an address in disguise.
+func rpIDOf(n int) string {
+	var labels []string
+	for n > 63+1 {
+		labels = append(labels, strings.Repeat("a", 63))
+		n -= 63 + 1
+	}
+	return strings.Join(append(labels, strings.Repeat("a", n)), ".")
+}
+
 func wantConfigFault(t *testing.T, err error, setting, reason string) {
 	t.Helper()
 	if !fault.Is(err, approvals.ErrInvalidConfig) {
@@ -59,6 +70,7 @@ func TestNewVerifier_Valid(t *testing.T) {
 			c.Origins = append(c.Origins, "android:apk-key-hash:"+b64(make([]byte, 32)))
 		}},
 		{"RP ID of two short labels", func(c *approvals.Config) { c.RPID = "a.b"; c.Origins = []string{"https://a.b"} }},
+		{"RP ID of 253 bytes", func(c *approvals.Config) { c.RPID = rpIDOf(253); c.Origins = []string{"https://" + c.RPID} }},
 		{"RP ID with hyphens and digits", func(c *approvals.Config) {
 			c.RPID = "a-1.b2-c.example"
 			c.Origins = []string{"https://a-1.b2-c.example"}
@@ -108,6 +120,7 @@ func TestNewVerifier_Refusals(t *testing.T) {
 		{"RP ID with a space", func(c *approvals.Config) { c.RPID = "mejia .example" }, "RPID", "Not a lowercase DNS name"},
 		{"RP ID of an IPv4 address", func(c *approvals.Config) { c.RPID = "192.168.0.1" }, "RPID", "Not a lowercase DNS name"},
 		{"RP ID with a label of 64 characters", func(c *approvals.Config) { c.RPID = strings.Repeat("a", 64) + ".example" }, "RPID", "Not a lowercase DNS name"},
+		{"RP ID of 254 bytes", func(c *approvals.Config) { c.RPID = rpIDOf(254); c.Origins = []string{"https://" + c.RPID} }, "RPID", "Not a lowercase DNS name"},
 		{"RP ID longer than 253 bytes", func(c *approvals.Config) {
 			c.RPID = strings.Repeat(strings.Repeat("a", 60)+".", 5) + "example"
 		}, "RPID", "Not a lowercase DNS name"},
@@ -187,6 +200,7 @@ func TestNewVerifier_Refusals(t *testing.T) {
 
 		{"negative TTL", func(c *approvals.Config) { c.MaxTTL = -time.Second }, "MaxTTL", "Negative"},
 		{"TTL of one nanosecond", func(c *approvals.Config) { c.MaxTTL = 1 }, "MaxTTL", "Below the minimum"},
+		{"TTL of one nanosecond under 10 seconds", func(c *approvals.Config) { c.MaxTTL = 10*time.Second - time.Nanosecond }, "MaxTTL", "Below the minimum"},
 		{"TTL of 9.999 seconds", func(c *approvals.Config) { c.MaxTTL = 10*time.Second - time.Millisecond }, "MaxTTL", "Below the minimum"},
 		{"TTL above 15 minutes", func(c *approvals.Config) { c.MaxTTL = 15*time.Minute + 1 }, "MaxTTL", "Above the maximum"},
 		{"negative skew", func(c *approvals.Config) { c.ClockSkew = -time.Second }, "ClockSkew", "Negative"},
@@ -251,5 +265,14 @@ func TestNewVerifier_CopiesTheConfig(t *testing.T) {
 	origins[0] = "https://evil.example"
 	if _, err := w.v.Verify(w.receipt(t), w.want(), w.m, w.now); err != nil {
 		t.Errorf("Verify error = %v, want accepted: the verifier must not follow the caller's slice", err)
+	}
+}
+
+func TestRPIDOf_HasTheBytesItNames(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{253, 254} {
+		if got := len(rpIDOf(n)); got != n {
+			t.Errorf("len(rpIDOf(%d)) = %d", n, got)
+		}
 	}
 }
