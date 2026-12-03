@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.g3deon.com/pkgs/permissions"
@@ -391,5 +392,78 @@ func TestProperty_CheckSetReportsTheFirstFailureInCanonicalOrder(t *testing.T) {
 	}
 	if failures == 0 {
 		t.Fatal("no generated set failed the catalog: the property tested nothing")
+	}
+}
+
+// Admit and CheckSet agree, and what Admit keeps is safe to hand to Allows: CheckSet is nil exactly
+// when nothing is refused and otherwise names the first refusal; admitting twice changes nothing;
+// the admitted set never allows what the original did not; and every grant of the catalog's service
+// is either admitted or refused.
+func TestProperty_AdmitAgreesWithCheckSet(t *testing.T) {
+	t.Parallel()
+	var wide []permissions.Definition
+	for _, name := range vocabNames[:3] {
+		wide = append(wide, permissions.Definition{Name: name, Description: "x", Scopes: []string{"all", "selected"}})
+	}
+	catalogs := map[string][]permissions.Definition{
+		"scoped": wide,
+		"mixed": {
+			{Name: "agents.edit", Description: "x", Scopes: []string{"selected"}},
+			{Name: "agents.read", Description: "x", Scopes: []string{"all", "teams"}},
+			{Name: "jobs.retry", Description: "x"},
+		},
+	}
+	reqs := everyRequirement(t)
+	for name, defs := range catalogs {
+		catalog, err := permissions.NewCatalog("atta", defs...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rng := rand.New(rand.NewPCG(19, 20))
+		refusals := 0
+		for round := 0; round < 300; round++ {
+			set := mustNewSet(t, randomGrants(t, rng, 8)...)
+			admitted, refused, err := catalog.Admit(set)
+			if err != nil {
+				t.Fatalf("%s: Admit(%v) error = %v", name, describe(set), err)
+			}
+			checkErr := catalog.CheckSet(set)
+			switch {
+			case len(refused) == 0 && checkErr != nil:
+				t.Fatalf("%s: %v: nothing refused but CheckSet = %v", name, describe(set), checkErr)
+			case len(refused) > 0:
+				refusals++
+				if checkErr == nil || pairsOf(checkErr)["permission"] != refused[0].Permission || pairsOf(checkErr)["reason"] != refused[0].Reason {
+					t.Fatalf("%s: %v: refused[0] = %+v but CheckSet = %v", name, describe(set), refused[0], checkErr)
+				}
+			}
+			if err := catalog.CheckSet(admitted); err != nil {
+				t.Fatalf("%s: CheckSet(admitted %v) = %v", name, describe(admitted), err)
+			}
+			again, againRefused, err := catalog.Admit(admitted)
+			if err != nil || len(againRefused) != 0 || !reflect.DeepEqual(describe(again), describe(admitted)) {
+				t.Fatalf("%s: Admit(admitted %v) = %v, %v, %v", name, describe(admitted), describe(again), againRefused, err)
+			}
+			if !slices.IsSortedFunc(refused, func(a, b permissions.Refused) int { return strings.Compare(a.Permission, b.Permission) }) {
+				t.Fatalf("%s: refused %+v is not in canonical order", name, refused)
+			}
+			ours := 0
+			for _, g := range set.Grants() {
+				if g.Permission().Service() == "atta" {
+					ours++
+				}
+			}
+			if admitted.Len()+len(refused) != ours {
+				t.Fatalf("%s: %v: %d admitted + %d refused, want %d grants of atta", name, describe(set), admitted.Len(), len(refused), ours)
+			}
+			for _, req := range reqs {
+				if permissions.Allows(admitted, req) && !permissions.Allows(set, req) {
+					t.Fatalf("%s: admitted %v allows %q on %q, the set %v does not", name, describe(admitted), req.Permission(), req.Resource(), describe(set))
+				}
+			}
+		}
+		if refusals == 0 {
+			t.Fatalf("%s: no generated set had a refused grant: the property tested nothing", name)
+		}
 	}
 }

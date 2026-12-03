@@ -121,8 +121,8 @@ func (r Requirement) Resource() string { return r.resource }
 //
 // Allows reads no catalog: every grant shape but scope all can only satisfy a requirement with
 // exactly its own text, so a grant the catalog would refuse is harmless, and scope all is the one that
-// reaches past its text, which is why Host checks a set against the catalog when it loads it
-// (Catalog.CheckSet). Allows is two map lookups and allocates nothing.
+// reaches past its text, which is why Host passes a set through the catalog when it loads it
+// (Catalog.Admit). Allows is two map lookups and allocates nothing.
 func Allows(granted Set, required Requirement) bool {
 	if required.text == "" {
 		return false

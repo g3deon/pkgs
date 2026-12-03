@@ -365,6 +365,49 @@ func TestCatalog_ZeroCatalogRefusesEverything(t *testing.T) {
 	wantFault(t, c.Check(permissions.Grant{}), permissions.ErrInvalidGrant, "Zero grant", nil)
 }
 
+func TestCatalog_Admit_ZeroCatalog(t *testing.T) {
+	t.Parallel()
+	// The zero catalog admits nothing and says so, whatever the set: never an empty set that Host
+	// could take for "nothing granted" or the set itself that it could take for admitted.
+	var zero permissions.Catalog
+	want := map[string]string{"field": "-", "index": "-", "name": "-", "permission": "-"}
+	for name, set := range map[string]permissions.Set{
+		"an empty set":      mustSet(t, `[]`),
+		"a set with grants": mustSet(t, `["atta:jobs.retry",{"permission":"atta:agents.edit.selected","resources":["1"]}]`),
+		"the zero set":      {},
+	} {
+		admitted, refused, err := zero.Admit(set)
+		wantFault(t, err, permissions.ErrInvalidCatalog, "Zero catalog", want)
+		if admitted.Len() != 0 || refused != nil {
+			t.Errorf("%s: Admit = %d grants, %v, want the zero Set and nil", name, admitted.Len(), refused)
+		}
+	}
+}
+
+func TestCatalog_Admit_KeepsResources(t *testing.T) {
+	t.Parallel()
+	c := mustCatalog(t, validCatalog)
+	set := mustSet(t, `[
+		{"permission":"atta:agents.edit.selected","resources":["7","12","1"]},
+		"atta:agents.read.all",
+		"godeye:anything.goes.all"
+	]`)
+	admitted, refused, err := c.Admit(set)
+	if err != nil {
+		t.Fatalf("Admit error = %v", err)
+	}
+	if got, want := describe(admitted), []string{"atta:agents.edit.selected|1,12,7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("admitted = %q, want %q", got, want)
+	}
+	if want := []permissions.Refused{{Permission: "atta:agents.read.all", Reason: "Scope not admitted"}}; !reflect.DeepEqual(refused, want) {
+		t.Errorf("refused = %+v, want %+v", refused, want)
+	}
+	// The set it was given is not changed.
+	if got := describe(set); len(got) != 3 {
+		t.Errorf("the set changed: %q", got)
+	}
+}
+
 func TestCatalog_CheckSet(t *testing.T) {
 	t.Parallel()
 	c := mustCatalog(t, validCatalog)

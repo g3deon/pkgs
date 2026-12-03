@@ -2,6 +2,7 @@ package permissions_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,6 +91,47 @@ func TestVectors_CheckSet(t *testing.T) {
 	}
 }
 
+// TestVectors_Admit runs the 'admit' group: the canonical JSON of what Catalog.Admit admits and the
+// grants it refuses, in canonical order, each with Check's reason. An empty 'refused' means nil.
+func TestVectors_Admit(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "admit") {
+		c, err := permissions.ParseCatalog(v.Catalog)
+		if err != nil {
+			t.Fatalf("vector %d: ParseCatalog error = %v", i, err)
+		}
+		if len(v.Cases) == 0 {
+			t.Fatalf("vector %d has no cases", i)
+		}
+		for j, tc := range v.Cases {
+			t.Run(strconv.Itoa(i)+"_"+strconv.Itoa(j), func(t *testing.T) {
+				t.Parallel()
+				if tc.Admitted == nil {
+					t.Fatal("the case has no 'admitted'")
+				}
+				admitted, refused, err := c.Admit(setOfVector(t, tc.Granted))
+				if err != nil {
+					t.Fatalf("Admit error = %v", err)
+				}
+				got, err := json.Marshal(admitted)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != *tc.Admitted {
+					t.Errorf("admitted = %s, want %s", got, *tc.Admitted)
+				}
+				var want []permissions.Refused
+				for _, r := range tc.Refused {
+					want = append(want, permissions.Refused{Permission: r.Permission, Reason: r.Reason})
+				}
+				if !reflect.DeepEqual(refused, want) {
+					t.Errorf("refused = %+v, want %+v", refused, want)
+				}
+			})
+		}
+	}
+}
+
 func TestVectors_CapsCatalog(t *testing.T) {
 	t.Parallel()
 	ran := 0
@@ -132,6 +174,7 @@ func TestVectors_EveryGroupHasARunner(t *testing.T) {
 		"version": true, "notes": true,
 		"permission": true, "grant": true, "set": true, "requirement": true, "allows": true,
 		"resources": true, "catalog": true, "check": true, "check_set": true, "caps": true,
+		"admit": true,
 	}
 	var missing []string
 	for name := range loadVectors(t) {

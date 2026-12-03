@@ -51,10 +51,10 @@
 // # Catalogs
 //
 // A Catalog names its permissions locally (agents.edit; the service is the catalog's), and says which
-// scopes each takes. Catalog.Check tells Com whether a grant may be assigned. Allows reads no
-// catalog, and scope all is the one grant that reaches past its own text, so Host must also call
-// Catalog.CheckSet when it loads a set: a token minted before a catalog dropped all would otherwise
-// keep every resource.
+// scopes each takes. Catalog.Check tells Com whether a grant may be assigned, and Catalog.CheckSet
+// whether a whole set may. Allows reads no catalog, and scope all is the one grant that reaches past
+// its own text, so Host passes to Allows only the set Catalog.Admit returned: a scope all the
+// catalog has dropped is refused there and the caller keeps the rest.
 //
 // # Faults
 //

@@ -183,10 +183,32 @@ func ExampleCatalog_Check() {
 func ExampleCatalog_CheckSet() {
 	catalog, _ := permissions.NewCatalog("atta",
 		permissions.Definition{Name: "agents.read", Description: "Read agents", Scopes: []string{"selected"}})
-	// A token minted when the catalog still declared "all": Host catches it when it loads the set.
+	// A set built when the catalog still declared all: CheckSet refuses it whole, which is what Com wants.
 	granted := mustSetForExample(`["atta:agents.read.all"]`)
 	fmt.Println(catalog.CheckSet(granted))
 	// Output: 91806 The permission is not in the catalog permission=atta:agents.read.all reason=Scope not admitted
+}
+
+func ExampleCatalog_Admit() {
+	catalog, _ := permissions.NewCatalog("atta",
+		permissions.Definition{Name: "jobs.retry", Description: "Retry a failed job"},
+		permissions.Definition{Name: "agents.read", Description: "Read agents", Scopes: []string{"selected"}})
+	// A set built when the catalog still declared "all": Host keeps the rest and logs the refusal.
+	granted := mustSetForExample(`[
+		"atta:agents.read.all",
+		{"permission": "atta:agents.read.selected", "resources": ["12"]},
+		"atta:jobs.retry",
+		"godeye:x.y"
+	]`)
+	admitted, refused, err := catalog.Admit(granted)
+	canonical, _ := admitted.MarshalJSON()
+	fmt.Println(string(canonical), err)
+	for _, r := range refused {
+		fmt.Println(r.Permission, r.Reason)
+	}
+	// Output:
+	// [{"permission":"atta:agents.read.selected","resources":["12"]},"atta:jobs.retry"] <nil>
+	// atta:agents.read.all Scope not admitted
 }
 
 func mustSetForExample(doc string) permissions.Set {

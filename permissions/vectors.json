@@ -2741,5 +2741,170 @@
    "reason": "Too many resources",
    "grant": 1
   }
+ ],
+ "admit": [
+  {
+   "catalog": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "Retry a failed job"
+     },
+     {
+      "name": "agents.edit",
+      "description": "Edit an agent",
+      "scopes": [
+       "all",
+       "selected"
+      ]
+     },
+     {
+      "name": "agents.read",
+      "description": "Read agents",
+      "scopes": [
+       "selected"
+      ]
+     }
+    ]
+   },
+   "cases": [
+    {
+     "granted": [],
+     "admitted": "[]",
+     "refused": []
+    },
+    {
+     "granted": [
+      "atta:jobs.retry",
+      "atta:agents.edit.all",
+      {
+       "permission": "atta:agents.read.selected",
+       "resources": [
+        "2",
+        "1"
+       ]
+      }
+     ],
+     "admitted": "[\"atta:agents.edit.all\",{\"permission\":\"atta:agents.read.selected\",\"resources\":[\"1\",\"2\"]},\"atta:jobs.retry\"]",
+     "refused": []
+    },
+    {
+     "granted": [
+      "godeye:agents.read.all",
+      "atta:jobs.retry",
+      "com:users.edit",
+      {
+       "permission": "godeye:agents.read.selected",
+       "resources": [
+        "1"
+       ]
+      }
+     ],
+     "admitted": "[\"atta:jobs.retry\"]",
+     "refused": []
+    },
+    {
+     "granted": [
+      "atta:agents.read.all",
+      {
+       "permission": "atta:agents.read.selected",
+       "resources": [
+        "7"
+       ]
+      },
+      "atta:jobs.retry"
+     ],
+     "admitted": "[{\"permission\":\"atta:agents.read.selected\",\"resources\":[\"7\"]},\"atta:jobs.retry\"]",
+     "refused": [
+      {
+       "permission": "atta:agents.read.all",
+       "reason": "Scope not admitted"
+      }
+     ]
+    },
+    {
+     "granted": [
+      "atta:zzz.y",
+      "atta:jobs.retry.all",
+      "atta:agents.edit",
+      {
+       "permission": "atta:agents.edit.teams",
+       "resources": [
+        "1"
+       ]
+      },
+      "atta:agents.read.all",
+      "atta:agents.edit.all",
+      "godeye:x.y.all"
+     ],
+     "admitted": "[\"atta:agents.edit.all\"]",
+     "refused": [
+      {
+       "permission": "atta:agents.edit",
+       "reason": "Scope required"
+      },
+      {
+       "permission": "atta:agents.edit.teams",
+       "reason": "Scope not admitted"
+      },
+      {
+       "permission": "atta:agents.read.all",
+       "reason": "Scope not admitted"
+      },
+      {
+       "permission": "atta:jobs.retry.all",
+       "reason": "Scope not allowed"
+      },
+      {
+       "permission": "atta:zzz.y",
+       "reason": "Unknown permission"
+      }
+     ]
+    },
+    {
+     "granted": [
+      "atta:agents.read.all"
+     ],
+     "admitted": "[]",
+     "refused": [
+      {
+       "permission": "atta:agents.read.all",
+       "reason": "Scope not admitted"
+      }
+     ]
+    },
+    {
+     "granted": [
+      {
+       "permission": "atta:jobs.retry.selected",
+       "resources": [
+        "1"
+       ]
+      },
+      {
+       "permission": "atta:agents.edit.selected",
+       "resources": [
+        "2"
+       ]
+      },
+      {
+       "permission": "atta:agents.edit.selected",
+       "resources": [
+        "1",
+        "2"
+       ]
+      }
+     ],
+     "admitted": "[{\"permission\":\"atta:agents.edit.selected\",\"resources\":[\"1\",\"2\"]}]",
+     "refused": [
+      {
+       "permission": "atta:jobs.retry.selected",
+       "reason": "Scope not allowed"
+      }
+     ]
+    }
+   ]
+  }
  ]
 }

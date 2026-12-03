@@ -53,7 +53,7 @@ type vector struct {
 	Size        int    `json:"size"`
 }
 
-// vectorCase is one case of check and check_set.
+// vectorCase is one case of check, check_set and admit.
 type vectorCase struct {
 	Grant      json.RawMessage `json:"grant"`
 	Granted    json.RawMessage `json:"granted"`
@@ -61,6 +61,16 @@ type vectorCase struct {
 	Error      string          `json:"error"`
 	Reason     string          `json:"reason"`
 	Permission string          `json:"permission"`
+
+	// admit: the canonical JSON of the admitted set and the grants refused, in canonical order.
+	Admitted *string         `json:"admitted"`
+	Refused  []vectorRefused `json:"refused"`
+}
+
+// vectorRefused is one refused grant of an admit case: its permission text and Check's reason.
+type vectorRefused struct {
+	Permission string `json:"permission"`
+	Reason     string `json:"reason"`
 }
 
 // loadVectors reads every group of the file as raw elements, and fails the test when the file is not

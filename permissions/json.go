@@ -38,7 +38,8 @@ import (
 // Grants with the same permission text are merged, and the resource cap holds after merging: the
 // grant whose merge takes a permission over MaxResources distinct resources is Too many resources with
 // its own grant index (the later grant, the one that crossed), so every set ParseSet returns marshals
-// to a document ParseSet accepts. A set is checked against the catalog separately (Catalog.CheckSet).
+// to a document ParseSet accepts. A set meets the catalog separately: Catalog.CheckSet when Com assigns
+// it, Catalog.Admit when Host loads it.
 func ParseSet(data []byte) (Set, error) {
 	if len(data) > MaxDocumentBytes {
 		return Set{}, fault.New(ErrInvalidSet, "reason", reasonTooLarge)
