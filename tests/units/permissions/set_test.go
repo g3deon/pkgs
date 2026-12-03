@@ -1,8 +1,14 @@
 package permissions_test
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.g3deon.com/pkgs/permissions"
@@ -174,5 +180,82 @@ func TestSet_ZeroValue(t *testing.T) {
 	var s permissions.Set
 	if s.Len() != 0 || s.Grants() != nil {
 		t.Errorf("zero Set = %q, want no grants", describe(s))
+	}
+}
+
+// Merging never writes to a Grant or to a finished Set: a list a build did not allocate is copied
+// before it grows. Run under -race, a write from one of the goroutines would be reported.
+func TestNewSet_MergingNeverWritesToAGrant(t *testing.T) {
+	t.Parallel()
+	const permission = "atta:a.b.selected"
+	g1, g2 := mustGrant(t, permission, "1", "3"), mustGrant(t, permission, "2")
+	s1, err := permissions.NewSet(g1, g2)
+	if err != nil {
+		t.Fatalf("NewSet error = %v", err)
+	}
+	before, _ := json.Marshal(s1)
+	extra := mustGrant(t, permission, "0")
+	grants := append(s1.Grants(), extra)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s2, err := permissions.NewSet(grants...)
+			if err != nil {
+				t.Errorf("NewSet error = %v", err)
+				return
+			}
+			if got := describe(s2); !reflect.DeepEqual(got, []string{permission + "|0,1,2,3"}) {
+				t.Errorf("Grants() = %q", got)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if after, _ := json.Marshal(s1); string(after) != string(before) {
+		t.Errorf("s1 = %s after merging, was %s", after, before)
+	}
+	on0, _ := permissions.MustRequire(permission).On("0")
+	if permissions.Allows(s1, on0) {
+		t.Error("s1 allows resource 0, which only the merged set holds")
+	}
+	for name, tt := range map[string]struct {
+		grant permissions.Grant
+		want  string
+	}{"g1": {g1, "[1 3]"}, "g2": {g2, "[2]"}, "extra": {extra, "[0]"}} {
+		if got := fmt.Sprint(tt.grant.Resources()); got != tt.want {
+			t.Errorf("%s resources = %s, want %s", name, got, tt.want)
+		}
+	}
+}
+
+// A merge, whichever path it takes (nothing to add, a copy, an in-place merge from the back), gives
+// the sorted union without repeats of every grant given.
+func TestNewSet_MergeEqualsTheSortedUnion(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(7, 11))
+	for round := 0; round < 200; round++ {
+		var grants []permissions.Grant
+		union := map[string]bool{}
+		for n := rng.IntN(30) + 1; n > 0; n-- {
+			var ids []string
+			for k := rng.IntN(6) + 1; k > 0; k-- {
+				id := itoa(rng.IntN(40))
+				ids = append(ids, id)
+				union[id] = true
+			}
+			grants = append(grants, mustGrant(t, "atta:a.b.selected", ids...))
+		}
+		set, err := permissions.NewSet(grants...)
+		if err != nil {
+			t.Fatalf("round %d: NewSet error = %v", round, err)
+		}
+		want := slices.Sorted(maps.Keys(union))
+		got := set.Grants()
+		if len(got) != 1 || !slices.Equal(got[0].Resources(), want) {
+			t.Fatalf("round %d: resources = %v, want %v", round, got, want)
+		}
 	}
 }

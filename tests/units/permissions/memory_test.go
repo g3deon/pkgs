@@ -79,3 +79,150 @@ func TestParse_MemoryStaysNearTheInput(t *testing.T) {
 		})
 	}
 }
+
+// Merging repeated grants must cost no more than the grants themselves: a repeat that adds nothing
+// allocates nothing, and a list grows by copying once. The documents below are the shapes the review
+// measured. Every grant of them is {"permission":"atta:d.p.selected","resources":[...]}.
+
+// resourceList is `"first"`, `"first+1"`... for count resources, as JSON.
+func resourceList(first, count int) string {
+	var b strings.Builder
+	for n := 0; n < count; n++ {
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"` + itoa(first+n) + `"`)
+	}
+	return b.String()
+}
+
+// repeatsDocA is one grant of resources 0..1023, then 1,023 grants of the resource 0.
+func repeatsDocA() string {
+	var b strings.Builder
+	b.WriteString(`[{"permission":"atta:d.p.selected","resources":[` + resourceList(0, 1024) + `]}`)
+	for n := 1; n < 1024; n++ {
+		b.WriteString(`,{"permission":"atta:d.p.selected","resources":["0"]}`)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
+
+// repeatsDocB is 1,024 grants of one resource each, 0..1023.
+func repeatsDocB() string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for n := 0; n < 1024; n++ {
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"permission":"atta:d.p.selected","resources":["` + itoa(n) + `"]}`)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
+
+func TestParseSet_RepeatsCostNoMoreThanTheirGrants(t *testing.T) {
+	for _, tt := range []struct{ name, doc string }{
+		{"one full grant then 1,023 repeats of one resource", repeatsDocA()},
+		{"1,024 grants of one resource each", repeatsDocB()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := []byte(tt.doc)
+			var set permissions.Set
+			var err error
+			got := allocated(func() { set, err = permissions.ParseSet(doc) })
+			t.Logf("allocated %d bytes for a %d-byte document (%.1f times)", got, len(doc), float64(got)/float64(len(doc)))
+			if err != nil {
+				t.Fatalf("ParseSet error = %v", err)
+			}
+			grants := set.Grants()
+			if len(grants) != 1 || len(grants[0].Resources()) != 1024 {
+				t.Fatalf("set = %d grants, want one grant of 1,024 resources", len(grants))
+			}
+			if limit := uint64(10 * len(doc)); got > limit {
+				t.Errorf("allocated %d bytes for a %d-byte document, want at most %d", got, len(doc), limit)
+			}
+		})
+	}
+}
+
+func TestNewSet_RepeatsCostNoMoreThanTheirGrants(t *testing.T) {
+	const permission = "atta:d.p.selected"
+	all := make([]string, 1024)
+	for n := range all {
+		all[n] = itoa(n)
+	}
+	shapeA := []permissions.Grant{mustGrant(t, permission, all...)}
+	for n := 1; n < 1024; n++ {
+		shapeA = append(shapeA, mustGrant(t, permission, "0"))
+	}
+	shapeB := make([]permissions.Grant, 0, 1024)
+	for n := 0; n < 1024; n++ {
+		shapeB = append(shapeB, mustGrant(t, permission, itoa(n)))
+	}
+	for _, tt := range []struct {
+		name   string
+		grants []permissions.Grant
+	}{
+		{"one full grant then 1,023 repeats of one resource", shapeA},
+		{"1,024 grants of one resource each", shapeB},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var set permissions.Set
+			var err error
+			got := allocated(func() { set, err = permissions.NewSet(tt.grants...) })
+			t.Logf("allocated %d bytes", got)
+			if err != nil {
+				t.Fatalf("NewSet error = %v", err)
+			}
+			if grants := set.Grants(); len(grants) != 1 || len(grants[0].Resources()) != 1024 {
+				t.Fatalf("set = %d grants, want one grant of 1,024 resources", len(grants))
+			}
+			if limit := uint64(262144); got > limit {
+				t.Errorf("NewSet allocated %d bytes, want at most %d", got, limit)
+			}
+		})
+	}
+}
+
+// fullDocument is count grants {"permission":"a:b.cN.d","resources":[...]}, N = 0..count-1, each
+// with the resources list.
+func fullDocument(count int, resources string) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for n := 0; n < count; n++ {
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"permission":"a:b.c` + itoa(n) + `.d","resources":[` + resources + `]}`)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
+
+func TestParseSet_AValidDocumentCostsAtMostTwentyFourTimesItsSize(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		doc       string
+		wantBytes int
+	}{
+		{"171 grants of 1,024 decimal IDs", fullDocument(171, resourceList(0, 1024)), 1042991},
+		{"253 grants of 1,024 copies of one resource", fullDocument(253, strings.TrimSuffix(strings.Repeat(`"7",`, 1024), ",")), 1046805},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := []byte(tt.doc)
+			if len(doc) != tt.wantBytes || len(doc) > permissions.MaxDocumentBytes {
+				t.Fatalf("document = %d bytes, want %d, under %d", len(doc), tt.wantBytes, permissions.MaxDocumentBytes)
+			}
+			var err error
+			got := allocated(func() { _, err = permissions.ParseSet(doc) })
+			t.Logf("allocated %d bytes for a %d-byte document (%.1f times)", got, len(doc), float64(got)/float64(len(doc)))
+			if err != nil {
+				t.Fatalf("ParseSet error = %v", err)
+			}
+			if limit := uint64(24 * len(doc)); got > limit {
+				t.Errorf("allocated %d bytes for a %d-byte document, want at most %d", got, len(doc), limit)
+			}
+		})
+	}
+}

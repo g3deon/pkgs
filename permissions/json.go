@@ -25,8 +25,9 @@ import (
 //  3. more than MaxGrants elements: Too many grants. The reader still scans the whole structure (so
 //     Malformed JSON outranks every cap) but keeps no more than cap + 1 elements of any list (the
 //     grants of a set, the resources of a grant), so a hostile document the caps cut off costs a
-//     few times its size in memory; a valid document of MaxDocumentBytes with every grant full peaks
-//     at about seven times its size;
+//     few times its size in memory; a valid document of MaxDocumentBytes allocates up to about
+//     twenty times its size in all (measured: 13.4 times with every grant full of decimal IDs, 19.0
+//     times with one-byte resources), and repeated grants add nothing to it;
 //  4. each grant from the left, as NewGrant checks it, with the pair grant (its zero-based index).
 //
 // The structure goes first and has one reason so that two JSON libraries never disagree on which
@@ -52,17 +53,17 @@ func ParseSet(data []byte) (Set, error) {
 	if len(raws) > MaxGrants {
 		return Set{}, fault.New(ErrInvalidSet, "reason", reasonTooManyGrants)
 	}
-	m := make(map[string][]string, len(raws))
+	b := newBuild(len(raws))
 	for i, r := range raws {
 		g, p := buildGrant(r.permission, r.resources, r.hasResources)
 		if p == nil {
-			p = merge(m, g)
+			p = b.add(g)
 		}
 		if p != nil {
 			return Set{}, p.fault(i)
 		}
 	}
-	return Set{grants: m}, nil
+	return b.set(), nil
 }
 
 // MarshalJSON writes the canonical form: grants sorted by permission text, resources sorted and
