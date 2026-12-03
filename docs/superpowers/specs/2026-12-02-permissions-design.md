@@ -337,11 +337,17 @@ writes the same text for every verb and flag, and `LogValue`, which is that text
 | a `Requirement` | `permissions.Requirement{atta:jobs.retry}`, `permissions.Requirement{atta:agents.edit.selected, on one resource}`, `permissions.Requirement{}` |
 | a `Coverage` | `permissions.Coverage{none}`, `permissions.Coverage{some, resources: 2}`, `permissions.Coverage{all}` |
 
-`Set.MarshalJSON` is the document and writes the IDs. Two cases stay with the caller, and the doc
-says so: a struct that holds one of these in an **unexported** field and is printed whole shows
-what is inside, because `fmt` cannot call a method through an unexported field; and a `Set` in an
-**exported** field is written by `slog`'s JSON handler as its document. So Host's principal has a
-`LogValue` of its own.
+`Set.MarshalJSON` is the document and writes the IDs. Three cases stay with the caller, and the doc
+says so (no code changes for them):
+
+- a struct that holds one of these in an **unexported** field and is printed whole shows what is
+  inside, because `fmt` cannot call a method through an unexported field;
+- `fmt` handles `%p` and `%T` before it looks for a `Formatter`, so `%p` on a `Set`, `Grant`,
+  `Requirement` or `Coverage` prints the raw fields, IDs included;
+- a `Set` **nested inside another value** (a slice, a map, an exported field) given to `slog`'s JSON
+  handler is written through `MarshalJSON`, as its document, IDs included.
+
+So Host's principal has a `LogValue` of its own, and nothing prints a Set with `%p`.
 
 ## Behind `httpserver` *(round 2, doc only)*
 

@@ -59,10 +59,16 @@
 // # Printing
 //
 // Set, Grant, Requirement and Coverage print how many resources they hold, never which, through
-// every fmt verb and through log/slog. Two things are the caller's: a struct that holds one of them
-// in an unexported field and is printed whole shows what is inside, because fmt cannot call a method
-// through an unexported field; and a Set in an exported field is written by slog's JSON handler as
-// its document, IDs included. So Host's principal has a LogValue of its own.
+// every fmt verb that reaches their Format method and through log/slog. Three things remain the
+// caller's:
+//   - a struct that holds one of them in an unexported field and is printed whole shows what is
+//     inside, because fmt cannot call a method through an unexported field;
+//   - fmt handles %p and %T before it looks for a Formatter, so %p on a Set, Grant, Requirement or
+//     Coverage prints its raw fields, resource IDs included (%T, which prints the type, is harmless);
+//   - a Set nested inside another value (a slice, a map, an exported field) given to slog's JSON
+//     handler is written through MarshalJSON, as its document, IDs included.
+//
+// So Host's principal has a LogValue of its own, and nothing prints a Set with %p.
 //
 // # Behind httpserver
 //
