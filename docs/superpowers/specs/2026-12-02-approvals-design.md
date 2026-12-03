@@ -282,7 +282,10 @@ Order of checks (the first failure is returned):
 4. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
 5. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
    `Config.Deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`,
-   and `nonce` when `want.Nonce` is set.
+   then `nonce`, `issuedAt` and `expiresAt`, each only when the caller set it in `want` (`want.Nonce`
+   non-nil, `want.IssuedAt` and `want.ExpiresAt` not the zero time; compared in whole seconds). Atta sets
+   all three, so the lifetime it issued is the lifetime enforced (WebAuthn §13.4.3: the challenge must
+   match what was generated); Host leaves them unset.
 6. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `issuedAt <= now + ClockSkew`;
    `now < expiresAt`; `expiresAt - issuedAt <= MaxTTL` (and `expiresAt > issuedAt`, else
    `ErrMalformed`).
@@ -605,3 +608,6 @@ unchanged:
 - **Faults:** `ErrTTLTooLong` has no `maxTTL` pair and `ErrUnknownKey` no `keyId` pair (a setting's
   value and the sender's text stay out of a fault); `ErrSignature` names only a key the manifest lists.
 - **Approval.Nonce** is a copy of `Statement.Nonce`, not the same array.
+- **`Expected.IssuedAt` and `Expected.ExpiresAt`** (pre-pilot audit S1): optional, compared after the nonce
+  in whole seconds (`ErrMismatch` `field=issuedAt`, then `field=expiresAt`). Before them a statement with
+  the same nonce and action but other times verified, so Atta could not enforce the lifetime it issued.

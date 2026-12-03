@@ -62,6 +62,11 @@
 // Host keep their own set. The executor decodes the arguments it runs with jcs.Decode, from the
 // bytes it gave Verify, so verifier and executor read the same values.
 //
+// Expected.Nonce, Expected.IssuedAt and Expected.ExpiresAt are optional: Atta, which issued the
+// challenge, sets all three so that a statement with its nonce and action but other times (a
+// lifetime moved or stretched) is refused as ErrMismatch (WebAuthn 13.4.3: the challenge must match
+// what was generated); Host leaves them unset. Times are compared in whole seconds.
+//
 // Expected.Args must be acceptable JSON: empty (or blank) arguments are ErrInvalidArgs, before the
 // receipt is read; an action with no arguments passes "{}". A zero Expected.EvidenceHash is not the
 // hash of any evidence (the caller forgot to hash it): ErrInvalidCall, argument want.EvidenceHash,
@@ -193,7 +198,8 @@
 //     "Duplicate name", "Case-colliding name", "Not an integer", "Number out of range", "Too deep",
 //     "Trailing text");
 //   - ErrMismatch "field" is deployment, host, proposal, capability, jobVersion, argsHash,
-//     evidenceHash or nonce;
+//     evidenceHash, nonce, issuedAt or expiresAt (the last three only when the caller set them in
+//     Expected);
 //   - ErrAssertion "check" is clientData, type, challenge, origin, topOrigin, crossOrigin,
 //     authenticatorData, rpIdHash, userPresent, userVerified, attestedData, backupState or extensions
 //     (package webauthn);

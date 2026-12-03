@@ -18,6 +18,12 @@ type Expected struct {
 	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds; the zero value is ErrInvalidCall (want.EvidenceHash)
 	JobVersion   string
 	Nonce        []byte // optional: Atta sets the nonce it issued; Host leaves it nil
+	// IssuedAt and ExpiresAt are optional, like Nonce: Atta sets the times it issued, so a statement
+	// with the right nonce and action but other times (a lifetime moved or stretched) is refused as
+	// ErrMismatch; Host leaves them zero. They are compared in whole seconds, as the statement holds
+	// them, and the zero time.Time means unset.
+	IssuedAt  time.Time
+	ExpiresAt time.Time
 }
 
 // Approval is what a verified receipt tells the caller to record before it acts.
@@ -51,8 +57,9 @@ type Approval struct {
 //  3. the receipt parses (ErrMalformed);
 //  4. its suite is "webauthn-es256" (ErrUnsupportedSuite);
 //  5. its statement matches, field by field in this order: deployment, host, proposal, capability,
-//     jobVersion, argsHash (recomputed from want.Args), evidenceHash, and nonce when want.Nonce is
-//     set (ErrMismatch, pair "field");
+//     jobVersion, argsHash (recomputed from want.Args), evidenceHash, then nonce, issuedAt and
+//     expiresAt, each only when the caller set it in want (want.Nonce non-nil, want.IssuedAt and
+//     want.ExpiresAt not the zero time; whole seconds) (ErrMismatch, pair "field");
 //  6. the time: expiresAt after issuedAt (else ErrMalformed), issuedAt no later than now + ClockSkew
 //     (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL (ErrTTLTooLong);
 //  7. the key is listed (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
@@ -109,6 +116,9 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		{"argsHash", s.ArgsHash == argsHash},
 		{"evidenceHash", s.EvidenceHash == want.EvidenceHash},
 		{"nonce", want.Nonce == nil || string(s.Nonce) == string(want.Nonce)},
+		// The statement holds whole seconds, so those are what is compared.
+		{"issuedAt", want.IssuedAt.IsZero() || s.IssuedAt.Unix() == want.IssuedAt.Unix()},
+		{"expiresAt", want.ExpiresAt.IsZero() || s.ExpiresAt.Unix() == want.ExpiresAt.Unix()},
 	} {
 		if !c.ok {
 			return Approval{}, fault.New(ErrMismatch, "field", c.field)

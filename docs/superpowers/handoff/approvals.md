@@ -193,7 +193,7 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 |---|---|---|---|---|
 | `91901` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`json`, `receipt`, `statement`, `webauthn`), `reason` (a closed list, see `approvals/doc.go` and `jcs/doc.go`: `Noncharacter` among the reader's, and `Zero hash` for an `argsHash` or `evidenceHash` of 32 zero bytes); never a piece of the input |
 | `91902` | `ErrUnsupportedSuite` | `InvalidArgument` | The approval suite is not supported | |
-| `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` (`deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`, `nonce`) |
+| `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` (`deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`, `nonce`, `issuedAt`, `expiresAt`; the last three only when the caller set them in `Expected`) |
 | `91904` | `ErrExpired` | `PermissionDenied` | The approval has expired | |
 | `91905` | `ErrNotYetValid` | `PermissionDenied` | The approval is not valid yet | |
 | `91906` | `ErrTTLTooLong` | `PermissionDenied` | The approval's lifetime is too long | (none: the maximum is a setting, and a setting's value never goes in a fault) |

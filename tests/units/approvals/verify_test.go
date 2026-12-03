@@ -157,6 +157,76 @@ func TestVerify_Mismatch(t *testing.T) {
 			t.Errorf("Verify error = %v, want accepted", err)
 		}
 	})
+	// S1: Atta binds the lifetime it issued, as it binds the nonce (WebAuthn 13.4.3: the challenge must
+	// match what was generated).
+	t.Run("times Atta issued, when equal, are accepted", func(t *testing.T) {
+		t.Parallel()
+		want := w.want()
+		want.Nonce = []byte("0123456789abcdef")
+		want.IssuedAt = w.stmt.IssuedAt
+		want.ExpiresAt = w.stmt.ExpiresAt
+		if _, err := w.v.Verify(w.receipt(t), want, w.m, w.now); err != nil {
+			t.Errorf("Verify error = %v, want accepted", err)
+		}
+	})
+	t.Run("times are compared in whole seconds, as the statement holds them", func(t *testing.T) {
+		t.Parallel()
+		want := w.want()
+		want.IssuedAt = w.stmt.IssuedAt.Add(900 * time.Millisecond)
+		want.ExpiresAt = w.stmt.ExpiresAt.Add(900 * time.Millisecond)
+		if _, err := w.v.Verify(w.receipt(t), want, w.m, w.now); err != nil {
+			t.Errorf("Verify error = %v, want accepted", err)
+		}
+	})
+	t.Run("times left unset are not compared", func(t *testing.T) {
+		t.Parallel()
+		doc := w.stmtDoc(t)
+		doc["issuedAt"] = w.stmt.IssuedAt.Add(30 * 24 * time.Hour).Unix()
+		doc["expiresAt"] = w.stmt.ExpiresAt.Add(30 * 24 * time.Hour).Unix()
+		now := w.now.Add(30 * 24 * time.Hour)
+		if _, err := w.v.Verify(receiptFor(doc, "k_p1", appr1), w.want(), w.m, now); err != nil {
+			t.Errorf("Verify error = %v, want accepted as before: no time was bound", err)
+		}
+	})
+	t.Run("a receipt shifted 30 days is refused when the issued times are bound", func(t *testing.T) {
+		t.Parallel()
+		doc := w.stmtDoc(t)
+		doc["issuedAt"] = w.stmt.IssuedAt.Add(30 * 24 * time.Hour).Unix()
+		doc["expiresAt"] = w.stmt.ExpiresAt.Add(30 * 24 * time.Hour).Unix()
+		want := w.want()
+		want.Nonce = []byte("0123456789abcdef")
+		want.IssuedAt = w.stmt.IssuedAt
+		want.ExpiresAt = w.stmt.ExpiresAt
+		_, err := w.v.Verify(receiptFor(doc, "k_p1", appr1), want, w.m, w.now.Add(30*24*time.Hour))
+		wantMismatch(t, err, "issuedAt")
+	})
+	t.Run("a lifetime stretched from 2 to 5 minutes is refused on expiresAt alone", func(t *testing.T) {
+		t.Parallel()
+		doc := w.stmtDoc(t)
+		doc["expiresAt"] = w.stmt.IssuedAt.Add(5 * time.Minute).Unix()
+		want := w.want()
+		want.ExpiresAt = w.stmt.ExpiresAt
+		_, err := w.v.Verify(receiptFor(doc, "k_p1", appr1), want, w.m, w.now.Add(289*time.Second))
+		wantMismatch(t, err, "expiresAt")
+	})
+	t.Run("issuedAt alone is bound without expiresAt", func(t *testing.T) {
+		t.Parallel()
+		want := w.want()
+		want.IssuedAt = w.stmt.IssuedAt.Add(time.Second)
+		_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
+		wantMismatch(t, err, "issuedAt")
+	})
+	t.Run("issuedAt is reported before expiresAt, and after the nonce", func(t *testing.T) {
+		t.Parallel()
+		want := w.want()
+		want.IssuedAt = w.stmt.IssuedAt.Add(time.Second)
+		want.ExpiresAt = w.stmt.ExpiresAt.Add(time.Second)
+		_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
+		wantMismatch(t, err, "issuedAt")
+		want.Nonce = []byte("fedcba9876543210")
+		_, err = w.v.Verify(w.receipt(t), want, w.m, w.now)
+		wantMismatch(t, err, "nonce")
+	})
 	t.Run("the first mismatch in the documented order is reported", func(t *testing.T) {
 		t.Parallel()
 		want := w.want()
