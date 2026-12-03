@@ -26,6 +26,30 @@ change.
 2026-11-30): the badges, one table of packages, the picture, install and usage; the rest is in
 `docs/`.
 
+## G3deon's tools (`g3`)
+
+They live in `g3deon/tools`, checked out beside this repository, and run as `g3` (installed by `just
+install` there). `g3 tools` lists every tool and its command (skills, `g3 check`, brand, banners,
+papers, sounds); `g3 doctor` says which programs are missing. Use them instead of copying a tool or
+a skill into this repository.
+
+**Skills work like `node_modules`.** `skills-lock.json` is the manifest and lock: it pins each skill
+to a source commit and a content hash, and it is committed. The skills themselves (`.agents/`,
+`.claude/skills/`) and Superpowers' working state (`.superpowers/`) are git-ignored and never
+pushed.
+
+- `just skills` runs `g3 skills add base go`: it merges the catalog's pinned entries into the lock
+  (never bumping one already pinned), restores exactly what the lock pins with a pinned `skills` CLI
+  and `--frozen-lockfile`, and copies G3deon's private skills (`g3deon-architecture`).
+- `g3 skills` lists the groups (`base`, `go`, `web`, `design`, `motion`, `backend`, `rust`); `g3
+  skills add <group|skill>` adds one. `base` is always included.
+- To look for a skill, use the `find-skills` skill (in `base`). A skill worth keeping goes into
+  `tools/skills/catalog.json` with its `commit` and `computedHash` (`g3` refuses an entry without
+  them), then into this project with `g3 skills add`; never `npx skills add` straight into a
+  project.
+- Bumping a skill is a commit of `skills-lock.json` of its own, never a side effect.
+- `g3 check` runs the checks of the technologies this project uses.
+
 ## Blind tests (2026-11-30)
 
 Each package has a `blind_test.go` (`TestBlind*`, every identifier prefixed `blind`, fault module

@@ -2,9 +2,9 @@
 default:
     @just --list
 
-# Install the agents' skills at the versions skills-lock.json pins.
+# Install the agents' skills: those skills-lock.json pins, and G3deon's private ones (g3, from g3deon/tools).
 skills:
-    npx --yes skills experimental_install -a claude-code --frozen-lockfile
+    g3 skills add base go
 
 # Format, vet and test every Go module present, with the race detector.
 check:
