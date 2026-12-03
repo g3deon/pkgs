@@ -206,7 +206,7 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 | `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
 | `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Version jump too large` is the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
 | `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
-| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.EvidenceHash`, `Statement.ArgsHash`, `Statement.EvidenceHash`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Inexact number target`, `String option target`, `Number target`) from `jcs.Decode` for a target it cannot read faithfully |
+| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.EvidenceHash`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Inexact number target`, `String option target`, `Number target`) from `jcs.Decode` for a target it cannot read faithfully |
 | `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` from `jcs.Decode`) |
 
 No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence or a setting's value;
@@ -410,6 +410,19 @@ Rules stricter than the design (each: "when in doubt, refuse"):
   a `MaxTTL` under 10 seconds is `Below the minimum` (the ruling wrote lower case; the list's `Above the
   maximum` is capitalized).
 - Fix round 2: `Approval.Nonce` is copied (the ruling allowed either that or documenting the sharing).
+- Fix round 3, item 1 (lead's ruling, a design change): `Expected`'s Atta binding is all or none. `Nonce`,
+  `IssuedAt` and `ExpiresAt` are all set or all unset; a partial `want` is `ErrInvalidCall` in step 1, before
+  the receipt is read, with `argument` the first unset one in the order `want.Nonce`, `want.IssuedAt`,
+  `want.ExpiresAt`. This answers question 5 of the audit round. Tests: `TestVerify_AttaBindingIsAllOrNone`
+  (none and all three accepted; nonce only, nonce + issuedAt, times only, each time alone, nonce +
+  expiresAt refused with the argument above; refused before the receipt is read and after the other input
+  checks). The two subtests of `TestVerify_Mismatch` that bound `expiresAt` alone and `issuedAt` alone became
+  those refusals; the stretched-lifetime scenario is kept with all three set (`ErrMismatch field=expiresAt`);
+  every existing test that set a `Nonce` alone now sets the three (`attaBind`). `blind_test.go` changed: the
+  three cases that set `want.Nonce` alone (two mismatches and the accepted one) now set the nonce and the
+  times of `blindStatement` (`blindBind`), asserting the same results. `FuzzVerifyFields` expects
+  `ErrInvalidCall` when the fuzzed `want.IssuedAt` or `want.ExpiresAt` is `time.Unix(-62135596800, 0)`, the
+  zero `time.Time`, which `Verify` reads as unset (item 2; two committed seeds that failed before).
 - `ErrTTLTooLong` has **no** `maxTTL` pair (the design's table lists one; the hard rule that no pair holds a
   setting's value wins).
 - `Verify` returns `ErrInvalidCall` for a nil verifier, a zero `now`, and a `trust` manifest of another
@@ -572,6 +585,7 @@ a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 
 5. S1 leaves each time optional, as the nonce is. A caller that sets `Nonce` but not the times still has a
    statement whose lifetime the verifier does not bind; the doc says Atta sets all three. Should `Verify`
    refuse a want with `Nonce` set and the times zero? (Not done: Host's calls have none of the three.)
+   **Ruled and done in fix round 3, item 1:** yes, the three are all or none (see Deviations).
 
 ## Open for the founder
 

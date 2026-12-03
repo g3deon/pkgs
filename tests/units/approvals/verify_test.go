@@ -77,6 +77,14 @@ func TestVerify_ArgumentsAreHashedNotTrusted(t *testing.T) {
 	}
 }
 
+// attaBind sets the three members Atta binds together: the nonce it issued and the times of the
+// statement, which are w's.
+func attaBind(w *world, e *approvals.Expected, nonce []byte) {
+	e.Nonce = nonce
+	e.IssuedAt = w.stmt.IssuedAt
+	e.ExpiresAt = w.stmt.ExpiresAt
+}
+
 func wantMismatch(t *testing.T, err error, field string) {
 	t.Helper()
 	if !fault.Is(err, approvals.ErrMismatch) {
@@ -129,9 +137,9 @@ func TestVerify_Mismatch(t *testing.T) {
 		{"capability", func(e *approvals.Expected) { e.Capability = "crm.contacts.delete" }, "capability"},
 		{"job version", func(e *approvals.Expected) { e.JobVersion = "8" }, "jobVersion"},
 		{"evidence", func(e *approvals.Expected) { e.EvidenceHash = approvals.EvidenceHash([]byte("other evidence")) }, "evidenceHash"},
-		{"nonce Atta issued", func(e *approvals.Expected) { e.Nonce = []byte("fedcba9876543210") }, "nonce"},
-		{"a longer nonce", func(e *approvals.Expected) { e.Nonce = append([]byte("0123456789abcdef"), 0) }, "nonce"},
-		{"an empty non-nil nonce", func(e *approvals.Expected) { e.Nonce = []byte{} }, "nonce"},
+		{"nonce Atta issued", func(e *approvals.Expected) { attaBind(w, e, []byte("fedcba9876543210")) }, "nonce"},
+		{"a longer nonce", func(e *approvals.Expected) { attaBind(w, e, append([]byte("0123456789abcdef"), 0)) }, "nonce"},
+		{"an empty non-nil nonce", func(e *approvals.Expected) { attaBind(w, e, []byte{}) }, "nonce"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -152,7 +160,7 @@ func TestVerify_Mismatch(t *testing.T) {
 	t.Run("Atta's own nonce, when equal, is accepted", func(t *testing.T) {
 		t.Parallel()
 		want := w.want()
-		want.Nonce = []byte("0123456789abcdef")
+		attaBind(w, &want, []byte("0123456789abcdef"))
 		if _, err := w.v.Verify(w.receipt(t), want, w.m, w.now); err != nil {
 			t.Errorf("Verify error = %v, want accepted", err)
 		}
@@ -172,6 +180,7 @@ func TestVerify_Mismatch(t *testing.T) {
 	t.Run("times are compared in whole seconds, as the statement holds them", func(t *testing.T) {
 		t.Parallel()
 		want := w.want()
+		attaBind(w, &want, []byte("0123456789abcdef"))
 		want.IssuedAt = w.stmt.IssuedAt.Add(900 * time.Millisecond)
 		want.ExpiresAt = w.stmt.ExpiresAt.Add(900 * time.Millisecond)
 		if _, err := w.v.Verify(w.receipt(t), want, w.m, w.now); err != nil {
@@ -200,25 +209,19 @@ func TestVerify_Mismatch(t *testing.T) {
 		_, err := w.v.Verify(receiptFor(doc, "k_p1", appr1), want, w.m, w.now.Add(30*24*time.Hour))
 		wantMismatch(t, err, "issuedAt")
 	})
-	t.Run("a lifetime stretched from 2 to 5 minutes is refused on expiresAt alone", func(t *testing.T) {
+	t.Run("a lifetime stretched from 2 to 5 minutes is refused on expiresAt, with all three bound", func(t *testing.T) {
 		t.Parallel()
 		doc := w.stmtDoc(t)
 		doc["expiresAt"] = w.stmt.IssuedAt.Add(5 * time.Minute).Unix()
 		want := w.want()
-		want.ExpiresAt = w.stmt.ExpiresAt
+		attaBind(w, &want, []byte("0123456789abcdef"))
 		_, err := w.v.Verify(receiptFor(doc, "k_p1", appr1), want, w.m, w.now.Add(289*time.Second))
 		wantMismatch(t, err, "expiresAt")
-	})
-	t.Run("issuedAt alone is bound without expiresAt", func(t *testing.T) {
-		t.Parallel()
-		want := w.want()
-		want.IssuedAt = w.stmt.IssuedAt.Add(time.Second)
-		_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
-		wantMismatch(t, err, "issuedAt")
 	})
 	t.Run("issuedAt is reported before expiresAt, and after the nonce", func(t *testing.T) {
 		t.Parallel()
 		want := w.want()
+		attaBind(w, &want, []byte("0123456789abcdef"))
 		want.IssuedAt = w.stmt.IssuedAt.Add(time.Second)
 		want.ExpiresAt = w.stmt.ExpiresAt.Add(time.Second)
 		_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
@@ -627,6 +630,71 @@ func TestVerify_TrustOfAnotherDeploymentIsRefused(t *testing.T) {
 	if !fault.Is(err, approvals.ErrInvalidCall) {
 		t.Errorf("error = %v, want ErrInvalidCall", err)
 	}
+}
+
+// Atta's binding is all or none: a nonce without the times, or the times without the nonce, is a
+// caller bug, refused before the receipt is read (S1: a nonce bound alone let a lifetime moved by
+// 30 days through).
+func TestVerify_AttaBindingIsAllOrNone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	nonce := []byte("0123456789abcdef")
+	issued, expires := w.stmt.IssuedAt, w.stmt.ExpiresAt
+	tests := []struct {
+		name         string
+		mutate       func(*approvals.Expected)
+		wantArgument string // empty: accepted
+	}{
+		{"none, as Host calls", func(*approvals.Expected) {}, ""},
+		{"all three, as Atta calls", func(e *approvals.Expected) { e.Nonce, e.IssuedAt, e.ExpiresAt = nonce, issued, expires }, ""},
+		{"nonce only", func(e *approvals.Expected) { e.Nonce = nonce }, "want.IssuedAt"},
+		{"nonce and issuedAt", func(e *approvals.Expected) { e.Nonce, e.IssuedAt = nonce, issued }, "want.ExpiresAt"},
+		{"an empty non-nil nonce only", func(e *approvals.Expected) { e.Nonce = []byte{} }, "want.IssuedAt"},
+		{"times only", func(e *approvals.Expected) { e.IssuedAt, e.ExpiresAt = issued, expires }, "want.Nonce"},
+		{"issuedAt only", func(e *approvals.Expected) { e.IssuedAt = issued }, "want.Nonce"},
+		{"expiresAt only", func(e *approvals.Expected) { e.ExpiresAt = expires }, "want.Nonce"},
+		{"nonce and expiresAt", func(e *approvals.Expected) { e.Nonce, e.ExpiresAt = nonce, expires }, "want.IssuedAt"},
+		{"times only, set in the other order", func(e *approvals.Expected) { e.ExpiresAt = expires; e.IssuedAt = issued }, "want.Nonce"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			want := w.want()
+			tt.mutate(&want)
+			_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
+			if tt.wantArgument == "" {
+				if err != nil {
+					t.Errorf("Verify error = %v, want accepted", err)
+				}
+				return
+			}
+			if !fault.Is(err, approvals.ErrInvalidCall) {
+				t.Fatalf("error = %v, want ErrInvalidCall", err)
+			}
+			if want := " argument=" + tt.wantArgument; !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("error = %q, want it to end with %q", err, want)
+			}
+		})
+	}
+	t.Run("it is refused before the receipt is read", func(t *testing.T) {
+		t.Parallel()
+		want := w.want()
+		want.Nonce = nonce
+		_, err := w.v.Verify([]byte("garbage"), want, w.m, w.now)
+		if !fault.Is(err, approvals.ErrInvalidCall) {
+			t.Errorf("error = %v, want ErrInvalidCall", err)
+		}
+	})
+	t.Run("it comes after the other input checks", func(t *testing.T) {
+		t.Parallel()
+		want := w.want()
+		want.Nonce = nonce
+		want.Host = ""
+		_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
+		if !fault.Is(err, approvals.ErrInvalidCall) || !strings.HasSuffix(err.Error(), " argument=want.Host") {
+			t.Errorf("error = %v, want ErrInvalidCall argument=want.Host", err)
+		}
+	})
 }
 
 // The order of the nine checks: each earlier failure hides every later one.

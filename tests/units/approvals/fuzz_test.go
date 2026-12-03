@@ -216,6 +216,10 @@ func FuzzVerifyFields(f *testing.F) {
 	}
 	f.Add(uint8(8), false, "", int64(orig.issued)+30*24*3600, []byte(nil)) // the audit's shifted lifetime
 	f.Add(uint8(9), false, "", int64(orig.issued)+5*60, []byte(nil))       // 2 minutes stretched to 5
+	// time.Unix(-62135596800, 0) is the zero time.Time, unset to Verify: want's binding is then partial.
+	const zeroTimeUnix = -62135596800
+	f.Add(uint8(8), true, "", int64(zeroTimeUnix), []byte(nil))
+	f.Add(uint8(9), true, "", int64(zeroTimeUnix), []byte(nil))
 	f.Fuzz(func(t *testing.T, sel uint8, onWant bool, s string, i int64, b []byte) {
 		if !utf8.ValidString(s) {
 			t.Skip("encoding/json would rewrite the string")
@@ -279,12 +283,15 @@ func FuzzVerifyFields(f *testing.F) {
 		case idx == 8:
 			want.IssuedAt = time.Unix(i, 0)
 			differs = i != orig.issued
+			// The zero time.Time is unset to Verify, and then the binding is partial.
+			invalid = want.IssuedAt.IsZero()
 		case idx == 9 && !onWant:
 			doc[field] = i
 			differs = i != orig.expires
 		case idx == 9:
 			want.ExpiresAt = time.Unix(i, 0)
 			differs = i != orig.expires
+			invalid = want.ExpiresAt.IsZero()
 		case idx == 10:
 			doc[field] = s
 			differs = s != approvals.SuiteWebAuthnES256

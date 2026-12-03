@@ -17,13 +17,32 @@ type Expected struct {
 	Args         []byte   // the arguments about to be executed, as JSON; empty is ErrInvalidArgs
 	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds; the zero value is ErrInvalidCall (want.EvidenceHash)
 	JobVersion   string
-	Nonce        []byte // optional: Atta sets the nonce it issued; Host leaves it nil
-	// IssuedAt and ExpiresAt are optional, like Nonce: Atta sets the times it issued, so a statement
-	// with the right nonce and action but other times (a lifetime moved or stretched) is refused as
-	// ErrMismatch; Host leaves them zero. They are compared in whole seconds, as the statement holds
-	// them, and the zero time.Time means unset.
+	// Nonce, IssuedAt and ExpiresAt are Atta's binding, all set or all unset: Atta sets the nonce and
+	// the times it issued, so a statement with the right action but another nonce or other times (a
+	// lifetime moved or stretched) is refused as ErrMismatch; Host leaves the three unset (a nil
+	// Nonce and zero times). Any partial combination is ErrInvalidCall, argument want.Nonce,
+	// want.IssuedAt or want.ExpiresAt, the first unset one in that order, because a nonce bound
+	// without the times accepts a statement whose lifetime was moved. The times are compared in whole
+	// seconds, as the statement holds them, and the zero time.Time means unset.
+	Nonce     []byte
 	IssuedAt  time.Time
 	ExpiresAt time.Time
+}
+
+// partialBinding returns the first of want.Nonce, want.IssuedAt and want.ExpiresAt that is unset
+// when another of them is set, or "" when the three are all set or all unset.
+func partialBinding(want Expected) string {
+	set := [...]bool{want.Nonce != nil, !want.IssuedAt.IsZero(), !want.ExpiresAt.IsZero()}
+	names := [...]string{"want.Nonce", "want.IssuedAt", "want.ExpiresAt"}
+	if set[0] == set[1] && set[1] == set[2] {
+		return ""
+	}
+	for i, ok := range set {
+		if !ok {
+			return names[i]
+		}
+	}
+	return ""
 }
 
 // Approval is what a verified receipt tells the caller to record before it acts.
@@ -55,15 +74,16 @@ type Approval struct {
 // The checks run in this order and the first failure is returned:
 //
 //  1. trust is a Manifest this verifier opened (its deployment and its genesis digest) and want is
-//     complete: its Host, Proposal, Capability and JobVersion are set and its EvidenceHash is not the
-//     zero value (ErrInvalidCall, argument want.<field>);
+//     complete: its Host, Proposal, Capability and JobVersion are set, its EvidenceHash is not the
+//     zero value, and its Nonce, IssuedAt and ExpiresAt are all set or all unset, never some
+//     (ErrInvalidCall, argument want.<field>, the first unset of the three in that order);
 //  2. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
 //  3. the receipt parses (ErrMalformed);
 //  4. its suite is "webauthn-es256" (ErrUnsupportedSuite);
 //  5. its statement matches, field by field in this order: deployment, host, proposal, capability,
 //     jobVersion, argsHash (recomputed from want.Args), evidenceHash, then nonce, issuedAt and
-//     expiresAt, each only when the caller set it in want (want.Nonce non-nil, want.IssuedAt and
-//     want.ExpiresAt not the zero time; whole seconds) (ErrMismatch, pair "field");
+//     expiresAt, each only when the caller set the binding in want (Atta; want.Nonce non-nil,
+//     want.IssuedAt and want.ExpiresAt not the zero time, whole seconds) (ErrMismatch, pair "field");
 //  6. the time: expiresAt after issuedAt (else ErrMalformed), issuedAt no later than now + ClockSkew
 //     (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL (ErrTTLTooLong);
 //  7. the key is listed (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
@@ -91,6 +111,11 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	case want.EvidenceHash == [32]byte{}:
 		// Not the hash of any evidence: the caller forgot to hash it, and no honest statement carries it.
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.EvidenceHash")
+	}
+	// Atta's binding is all or none: a nonce bound without the times is the call that let a lifetime
+	// moved by 30 days through, so a partial want is a caller bug, like a zero EvidenceHash.
+	if arg := partialBinding(want); arg != "" {
+		return Approval{}, fault.New(ErrInvalidCall, "argument", arg)
 	}
 	// 2.
 	argsHash, err := ArgsHash(want.Args)

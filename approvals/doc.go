@@ -72,10 +72,13 @@
 // unique per RP ID; the executor decodes exactly Expected.Args with jcs.Decode; and now is the
 // verifier's own clock, never a value from the request.
 //
-// Expected.Nonce, Expected.IssuedAt and Expected.ExpiresAt are optional: Atta, which issued the
-// challenge, sets all three so that a statement with its nonce and action but other times (a
-// lifetime moved or stretched) is refused as ErrMismatch (WebAuthn 13.4.3: the challenge must match
-// what was generated); Host leaves them unset. Times are compared in whole seconds.
+// Expected.Nonce, Expected.IssuedAt and Expected.ExpiresAt are Atta's binding, all set or all unset:
+// Atta, which issued the challenge, sets all three so that a statement with its nonce and action but
+// other times (a lifetime moved or stretched) is refused as ErrMismatch (WebAuthn 13.4.3: the
+// challenge must match what was generated); Host leaves them unset. Any partial combination is
+// ErrInvalidCall (argument want.Nonce, want.IssuedAt or want.ExpiresAt: the first unset one in that
+// order), before the receipt is read, because a nonce bound without the times accepts a lifetime
+// moved by days. Times are compared in whole seconds.
 //
 // Expected.Args must be acceptable JSON: empty (or blank) arguments are ErrInvalidArgs, before the
 // receipt is read; an action with no arguments passes "{}". A zero Expected.EvidenceHash is not the
@@ -240,7 +243,8 @@
 //     arguments, from ArgsHash and jcs.CanonicalizeArgs as well as jcs.Decode) or, from jcs.Decode
 //     alone, "Not decodable";
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
-//     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, Statement.<field>
+//     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, want.Nonce, want.IssuedAt,
+//     want.ExpiresAt (a binding with some of the three set), Statement.<field>
 //     (package approvals), v (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn);
 //     jcs.Decode adds "reason": "Array target", "Map key not a string", "Map key decoder" (a key
 //     type with its own UnmarshalText), "Inexact number target" (float32, complex), "Promoted

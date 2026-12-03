@@ -274,7 +274,10 @@ type Expected struct {
 	Args         []byte   // the arguments about to be executed, as JSON
 	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds
 	JobVersion   string
-	Nonce        []byte   // optional: Atta sets the nonce it issued; Host leaves it nil
+	// Nonce, IssuedAt and ExpiresAt are Atta's binding, all set or all unset; Host leaves them unset.
+	Nonce     []byte
+	IssuedAt  time.Time
+	ExpiresAt time.Time
 }
 
 type Approval struct {
@@ -305,17 +308,19 @@ Order of checks (the first failure is returned):
 
 1. `trust` is a `Manifest` that this verifier opened (not nil, the same deployment and the same
    genesis digest: `ErrInvalidCall`); `want` is complete: `Host`, `Proposal`, `Capability`,
-   `JobVersion` non-empty and `EvidenceHash` not the zero value (`ErrInvalidCall`, pair `argument`).
+   `JobVersion` non-empty, `EvidenceHash` not the zero value, and `Nonce`, `IssuedAt` and `ExpiresAt` all
+   set (Atta) or all unset (Host), never some: a partial binding is `ErrInvalidCall` with `argument`
+   `want.Nonce`, `want.IssuedAt` or `want.ExpiresAt`, the first unset one in that order (pair `argument`).
 2. `ArgsHash(want.Args)` (`ErrInvalidArgs`, pair `reason`: the arguments the caller holds are not
    acceptable JSON).
 3. Parse the receipt (`ErrMalformed`).
 4. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
 5. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
    `Config.Deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`,
-   then `nonce`, `issuedAt` and `expiresAt`, each only when the caller set it in `want` (`want.Nonce`
-   non-nil, `want.IssuedAt` and `want.ExpiresAt` not the zero time; compared in whole seconds). Atta sets
-   all three, so the lifetime it issued is the lifetime enforced (WebAuthn §13.4.3: the challenge must
-   match what was generated); Host leaves them unset.
+   then `nonce`, `issuedAt` and `expiresAt`, each only when the caller set the binding in `want`
+   (`want.Nonce` non-nil, `want.IssuedAt` and `want.ExpiresAt` not the zero time; all three or none, by
+   step 1; compared in whole seconds). Atta sets all three, so the lifetime it issued is the lifetime
+   enforced (WebAuthn §13.4.3: the challenge must match what was generated); Host leaves them unset.
 6. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `issuedAt <= now + ClockSkew`;
    `now < expiresAt`; `expiresAt - issuedAt <= MaxTTL` (and `expiresAt > issuedAt`, else
    `ErrMalformed`).
@@ -655,9 +660,14 @@ unchanged:
   (`https://evil.example.net` and `https://notexample.org` were accepted with RP ID `example.org`).
   Android origins are exempt. Related origins (§5.11) are not supported in v1.
 - **Approval.Nonce** is a copy of `Statement.Nonce`, not the same array.
-- **`Expected.IssuedAt` and `Expected.ExpiresAt`** (pre-pilot audit S1): optional, compared after the nonce
+- **`Expected.IssuedAt` and `Expected.ExpiresAt`** (pre-pilot audit S1): compared after the nonce
   in whole seconds (`ErrMismatch` `field=issuedAt`, then `field=expiresAt`). Before them a statement with
   the same nonce and action but other times verified, so Atta could not enforce the lifetime it issued.
+- **Atta's binding is all or none** (lead's ruling after the audit's validation, 2026-12-03): `Nonce`,
+  `IssuedAt` and `ExpiresAt` are all set or all unset; any other combination is `ErrInvalidCall`
+  (`argument=want.Nonce`, `want.IssuedAt` or `want.ExpiresAt`, the first unset in that order) in step 1,
+  before the receipt is read. A nonce bound without the times was the call the audit's S1 reproduction
+  showed passing with times 30 days off.
 
 ### Pre-pilot security audit (Claude Fable 5.2, 2026-12-03)
 

@@ -278,6 +278,13 @@ func blindStatement(t testing.TB) approvals.Statement {
 	}
 }
 
+// blindBind sets what Atta binds together: the nonce and the times of blindStatement (all or none).
+func blindBind(e *approvals.Expected, nonce []byte) {
+	e.Nonce = nonce
+	e.IssuedAt = blindIssued
+	e.ExpiresAt = blindIssued.Add(2 * time.Minute)
+}
+
 func blindExpected() approvals.Expected {
 	return approvals.Expected{
 		Host:         blindHost,
@@ -539,8 +546,8 @@ func TestBlindVerifyMismatchFields(t *testing.T) {
 		{"capability", func(s *approvals.Statement) { s.Capability = "CRM.contacts.update" }, nil},
 		{"jobVersion", nil, func(e *approvals.Expected) { e.JobVersion = "8" }},
 		{"evidenceHash", nil, func(e *approvals.Expected) { e.EvidenceHash = approvals.EvidenceHash([]byte("other evidence")) }},
-		{"nonce", nil, func(e *approvals.Expected) { e.Nonce = []byte("another-nonce-0123456789") }},
-		{"nonce", nil, func(e *approvals.Expected) { e.Nonce = blindNonce[:len(blindNonce)-1] }},
+		{"nonce", nil, func(e *approvals.Expected) { blindBind(e, []byte("another-nonce-0123456789")) }},
+		{"nonce", nil, func(e *approvals.Expected) { blindBind(e, blindNonce[:len(blindNonce)-1]) }},
 		// field order: host before capability, capability before argsHash
 		{"host", func(s *approvals.Statement) { s.Host = "host_02"; s.Capability = "x.y" }, nil},
 		{"proposal", func(s *approvals.Statement) { s.Proposal = "p_9" }, func(e *approvals.Expected) { e.Args = []byte(`{}`); e.JobVersion = "0" }},
@@ -565,7 +572,7 @@ func TestBlindVerifyMismatchFields(t *testing.T) {
 	}
 	// The nonce Atta issued, when it matches.
 	want := blindExpected()
-	want.Nonce = append([]byte{}, blindNonce...)
+	blindBind(&want, append([]byte{}, blindNonce...))
 	if _, err := w.v.Verify(blindReceipt(t, blindStatement(t), w.p1.id, w.p1.key, blindDefaultAuth()), want, w.v2, blindNow()); err != nil {
 		t.Fatal(err)
 	}
