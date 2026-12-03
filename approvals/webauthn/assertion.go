@@ -23,7 +23,11 @@ type Options struct {
 	Challenge []byte
 	// RPID is the relying party identifier, a lowercase DNS name.
 	RPID string
-	// Origins are the exact origin strings the relying party accepts.
+	// Origins are the exact origin strings the relying party accepts. This package does not check
+	// them against RPID: a caller using it directly must apply the rule approvals.NewVerifier
+	// applies, that an https origin's host is the RP ID or a subdomain of it ("." + RPID suffix),
+	// with Android origins exempt; otherwise an origin outside the RP ID's scope is accepted
+	// whenever it is listed.
 	Origins []string
 	// RequireUV makes a missing user-verified flag a refusal.
 	RequireUV bool
