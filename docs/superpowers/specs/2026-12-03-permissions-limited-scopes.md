@@ -20,7 +20,9 @@ of them are open items below:
 - **Host** is whatever process authenticates a call and enforces it: a Go service on `httpserver`
   (Atta) or GodEye in Rust. It is a role, not one program.
 - **Resources are Snowflake IDs** (`snowflake`): 64-bit, never reused, decimal text on the wire.
-- Each service has its own `kvstore`; the services share one `messaging` broker.
+- Each service has its own `kvstore`; the services share one `messaging` broker. The topic and
+  queue names below are examples that follow `messaging`'s own (`<thing>.<verb>ed`,
+  `<service>.<purpose>`); nothing was published or consumed to write this.
 - Whether a user belongs to one organization or several is not known (item 7).
 
 ## Open for the founder
@@ -269,7 +271,7 @@ only move the lookup to the refresh. So the token says who, and the set is looke
 1. **Assign.** An administrator binds a role to a user on some agents. Com checks every permission
    of the role against the service's catalog (`Catalog.Check`), builds the user's new set to see
    that it still builds (item 9), writes the rows, bumps `user_grant_version` and, after the
-   commit, publishes `com.permissions.changed` with the user and the version.
+   commit, publishes `permissions.changed` with the user and the version.
 2. **Authenticate.** Host's authenticator reads the credential. None: it returns `nil, nil`. A bad
    one: its own `Unauthenticated` fault. A good one gives a user ID.
 3. **Load.** Host reads `perm:<service>:<userID>` from its `kvstore`. On a miss it asks Com
@@ -306,7 +308,7 @@ store over the network, so Host keeps no parsed copy between requests.
 
 A grant on a deleted agent allows nothing, because there is no agent to act on, and stays harmless
 only because **an ID is never reused** (item 8). The owning service publishes the deletion
-(`atta.agent.deleted`, with the ID); Com deletes `binding_resource` rows by `(kind_id,
+(`agent.deleted`, with the ID); Com deletes `binding_resource` rows by `(kind_id,
 resource_id)`, bumps the versions of the users it touched and publishes their events. `messaging`
 delivers at least once and the delete is idempotent.
 
@@ -326,7 +328,8 @@ onTeam, _ := editTeamAgents.On(agent.TeamID)   // atta:teams.edit_agents.selecte
 if !permissions.Allows(granted, onAgent) && !permissions.Allows(granted, onTeam) { /* 403 */ }
 ```
 
-A list of agents is the union of two coverages, as one `WHERE id = ANY(...) OR team_id = ANY(...)`.
+A list of agents is the union of two coverages: the agents listed, or the agents of the teams
+listed, in one query.
 Com never expands a team into agent IDs: it does not own membership, the list would be stale the
 moment an agent moves, and it would hit the cap. The package stays out of it: it has no I/O.
 
@@ -336,7 +339,7 @@ moment an agent moves, and it would hit the cap. The package stays out of it: it
 |---|---|
 | `httpserver` | The principal is Host's own struct (user ID and the admitted `Set`), with `Can` passing to `Set.Can`, and its own `LogValue`. The authenticator returns `nil, nil` without a credential, never a zero `Set`: any non-nil struct counts as a caller. A fault of this package inside the authenticator is wrapped: the set came with the credential, Host's `Unauthenticated`; it came from Com, Host's `Internal`; Com did not answer, Host's `Unavailable`. Unwrapped, it would reach the client as a 400. |
 | `kvstore` | The cache: key `perm:<service>:<userID>`, value Com's answer, TTL 60 s, `Delete` on the event. No scan is needed and none exists. |
-| `messaging` | `com.permissions.changed` (`{"userID": "...", "version": "..."}`, `Message.ID` a Snowflake) consumed on the queue `<service>.permissions`; `<service>.<kind>.deleted` consumed by Com. Both handlers are idempotent. |
+| `messaging` | The topic `permissions.changed` (`{"userID": "...", "version": "..."}`, `Message.ID` a Snowflake) consumed by each service on its queue, say `atta.dropPermissions`; the topic `agent.deleted` consumed by Com on `com.forgetResource`. Both handlers are idempotent. |
 | `snowflake` | A resource is `snowflake.ID.String()`. Going back, each ID of a coverage is read with `snowflake.Parse` and one that does not parse is skipped: it names no resource. |
 | `ids` | A bulk call (`?ids=12,7`) is read with `ids.ParseList`, then each ID is checked with `Allows`. It is not for a coverage's list, where one bad ID must not fail the rest. |
 | `database`, `qb` | Com's tables are `qb.NewTable` values and its joins `qb.Raw`; the binding and its version are written in one `DB.InTx`. A list filtered by a coverage is hand-written with `qb.Raw`, which has no builder for a list of IDs; how they are bound is the engine's and was not tried here. |

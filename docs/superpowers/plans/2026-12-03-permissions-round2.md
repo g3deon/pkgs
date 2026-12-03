@@ -33,7 +33,7 @@ run the blind round. No agent validates its own work.
 |---|---|---|
 | 1. Arrays for structs, full length | 4 vectors | 1 |
 | 5. Repeats, precedence, escapes | 41 vectors, 6 generated kinds | 1 |
-| 6. Merging allocates 19 MiB for 60 KB | `merge` counts first and grows what it owns | 2 |
+| 6. Merging allocates 18 MiB for a 60 KB document | `merge` counts first and grows what it owns | 2 |
 | 4. `Resources` is one `if` from "no filter" (and A) | `Set.Coverage`, three states; `Set.Resources` removed | 3, 8 |
 | 2. `CheckSet` refuses a whole set | `Catalog.Admit` | 4 |
 | 7. `%v` and slog print resource IDs | `Format` and `LogValue` on four types | 5 |
@@ -321,12 +321,14 @@ No file of `permissions/` other than the vectors.
 
 ## Task 2: merging repeats costs no more than the grants (finding 6)
 
-Measured at `a8e9dd7` with `allocated` of `memory_test.go` (the growth of `TotalAlloc`):
+Measured at `a8e9dd7` as `allocated` of `memory_test.go` measures (the growth of `TotalAlloc`
+over one call, the document's bytes made before it), with `go run`; the race detector, which
+`just check` uses, moves these by less than 5% except where a figure is given for it:
 
 | Document | Bytes | Allocated today | The same grants under 1,024 different permissions |
 |---|---|---|---|
-| A: one grant of resources `0`..`1023`, then 1,023 grants of the resource `0` | 60,327 | 19,313,520 (320 times) | 457,584 (7.2 times) |
-| B: 1,024 grants of one resource each, `0`..`1023` | 56,235 | 9,249,648 (164 times) | 376,272 (6.4 times) |
+| A: one grant of resources `0`..`1023`, then 1,023 grants of the resource `0` | 60,327 | 19,248,336 (319 times) | 392,048 (6.2 times) |
+| B: 1,024 grants of one resource each, `0`..`1023` | 56,235 | 9,192,192 (163 times) | 310,736 (5.2 times) |
 
 Every grant is `{"permission":"atta:d.p.selected","resources":[...]}`, no whitespace. Each repeat
 allocates a whole new list; an early return when a grant adds nothing fixes A and leaves B.
@@ -335,15 +337,15 @@ allocates a whole new list; an early return when a grant adds nothing fixes A an
 
 - `TestParseSet_RepeatsCostNoMoreThanTheirGrants`: documents A and B. Each parses to one grant of
   1,024 resources, and `allocated` is at most `10 * len(doc)`. A prototype of the rule below
-  measured 7.6 and 7.2 times.
+  measured 6.5 and 6.2 times (6.7 and 6.5 under `-race`).
 - `TestNewSet_RepeatsCostNoMoreThanTheirGrants`: the same two shapes as 1,024 `Grant` values built
-  with `NewGrant`; `NewSet` allocates at most 262,144 bytes (today 18,959,688 and 8,979,904; the
-  prototype 98,432 and 135,664).
+  with `NewGrant`; `NewSet` allocates at most 262,144 bytes (today 18,954,608 and 8,979,888; the
+  prototype 98,432 and 135,648, the same under `-race`).
 - `TestParseSet_AValidDocumentCostsAtMostTwentyFourTimesItsSize`: two documents under
   `MaxDocumentBytes`, both valid, `allocated` at most `24 * len(doc)`. C: 171 grants
   `{"permission":"a:b.cN.d","resources":["0",...,"1023"]}` for N = 0..170 (1,042,991 bytes;
-  measured 14.4 times). D: 253 grants `{"permission":"a:b.cN.d","resources":[...]}` for N = 0..252,
-  each with 1,024 copies of `"7"` (1,046,805 bytes; measured 20.0 times). These pass today and say
+  measured 13.4 times, 15.5 under `-race`). D: 253 grants `{"permission":"a:b.cN.d","resources":[...]}` for N = 0..252,
+  each with 1,024 copies of `"7"` (1,046,805 bytes; measured 19.0 times). These pass today and say
   what the design now states.
 - `TestNewSet_MergingNeverWritesToAGrant` (in `set_test.go`, parallel, and it must pass under
   `-race`): build `s1` from grants that merge (`atta:a.b.selected` with `1`,`3`, then with `2`);
@@ -368,8 +370,8 @@ The order of faults does not change (the vectors and
 `TestNewSet_MergeOneOverTheCapNamesTheLaterGrant` hold it). If the bounds cannot be met with this rule, report the numbers.
 
 **Docs:** `ParseSet`'s comment, point 3, and `mergeSorted`'s (or its successor's): "a valid
-document of MaxDocumentBytes allocates up to about twenty times its size in all (measured: 14.4
-times with every grant full of decimal IDs, 20.0 times with one-byte resources), and repeated
+document of MaxDocumentBytes allocates up to about twenty times its size in all (measured: 13.4
+times with every grant full of decimal IDs, 19.0 times with one-byte resources), and repeated
 grants add nothing to it". The design already says so.
 
 ## Task 3: `Set.Coverage` (finding 4, and the analysis)
@@ -471,15 +473,30 @@ the zero `Catalog`, with the zero `Set` and nil. `CheckSet` is unchanged.
 - `example_test.go`: `ExampleCatalog_Admit`, a set with a scope `all` the catalog no longer
   declares: the rest is admitted and the refusal printed.
 
-**Docs:** `CheckSet`'s comment loses its second paragraph (Host on load) and says "Com checks a
-whole set with it; Host, which must not refuse a caller over one stale grant, uses Admit".
-`doc.go`, "Catalogs": "Allows reads no catalog, and scope all is the one grant that reaches past
-its own text, so Host passes to Allows only the set Catalog.Admit returned: a scope all the
-catalog has dropped is refused there and the caller keeps the rest."
+**Docs.** No comment may still send Host to `CheckSet`, or the blind tester reads a doc that
+contradicts itself:
+
+- `catalog.go`, `CheckSet`: its second paragraph (Host on load) goes, and it says "Com checks a
+  whole set with it; Host, which must not refuse a caller over one stale grant, uses Admit".
+- `catalog.go`, the `Catalog` type: "so Host cannot skip CheckSet by accident: Check and CheckSet
+  return" becomes "so Host cannot skip the catalog by accident: Check, CheckSet and Admit return".
+- `requirement.go`, `Allows`: "which is why Host checks a set against the catalog when it loads it
+  (Catalog.CheckSet)" becomes "which is why Host passes a set through the catalog when it loads it
+  (Catalog.Admit)".
+- `json.go`, `ParseSet`: "A set is checked against the catalog separately (Catalog.CheckSet)."
+  becomes "A set meets the catalog separately: Catalog.CheckSet when Com assigns it, Catalog.Admit
+  when Host loads it."
+- `example_test.go`, `ExampleCatalog_CheckSet`: its comment becomes "A set built when the catalog
+  still declared all: CheckSet refuses it whole, which is what Com wants."
+- `doc.go`, "Catalogs": "Allows reads no catalog, and scope all is the one grant that reaches past
+  its own text, so Host passes to Allows only the set Catalog.Admit returned: a scope all the
+  catalog has dropped is refused there and the caller keeps the rest."
+- **Check:** `grep -n "CheckSet" permissions/*.go` shows no sentence in which Host calls it.
 
 ## Task 5: nothing prints a resource ID (finding 7)
 
-**API** (value receivers, on `Set`, `Grant`, `Requirement` and `Coverage`):
+**API** (new file `permissions/print.go`; value receivers, on `Set`, `Grant`, `Requirement` and
+`Coverage`):
 
 ```go
 func (s Set) Format(f fmt.State, verb rune)
@@ -531,6 +548,13 @@ Doc only. `doc.go` gets the section "Behind httpserver":
 The comment of `Set` replaces "so httpserver's nil check never mistakes it for an anonymous
 caller" with "so httpserver takes it for a caller even when it is empty: an authenticator returns
 nil, never a zero Set, when there is no credential". `Set.Can`'s comment keeps the rest.
+
+A set no longer travels in a token (design, item 16), so two comments of `json.go` change:
+`ParseSet`'s "so a token stays short when it holds no lists" becomes "so a document stays short
+when it holds no lists", and `UnmarshalJSON`'s "a Set field of a token or a document" becomes "a
+Set field of a larger document". **Check:** `grep -n "token" permissions/*.go
+tests/units/permissions/example_test.go` shows only the scanner's "a NUL is never a valid token
+start".
 
 ## Task 7: benchmarks and the remaining docs
 

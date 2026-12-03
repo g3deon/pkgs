@@ -194,9 +194,9 @@ that. A `Grant` and a finished `Set` are never written to.
    `Malformed JSON` outranks every cap) but keeps no more than cap + 1 elements of any list, so a
    hostile 1 MiB document the caps cut off allocates at most four times its size. *(round 2)* A
    valid one allocates up to about twenty times its size in all, as `memory_test.go` measures it
-   (the growth of `TotalAlloc`): 14.4 times with every grant full of decimal IDs, 20.0 times with
+   (the growth of `TotalAlloc`): 13.4 times with every grant full of decimal IDs, 19.0 times with
    one-byte resources, and repeated grants add nothing to it. Round 1's "about seven times" was
-   not a figure of that measure, and round 1's merge allocated 320 times the size of a 60 KB
+   not a figure of that measure, and round 1's merge allocated 319 times the size of a 60 KB
    document of repeats;
 4. each grant left to right, as `NewGrant` checks it; the fault is that grant's own
    (`ErrInvalidPermission` or `ErrInvalidGrant`) with the pair `grant` (zero-based index).
@@ -427,7 +427,8 @@ of 100 grants (a map lookup, no allocation), `Can`. No library to choose. *(roun
 ## Files
 
 `permissions/`: `doc.go`, `faults.go`, `limits.go`, `permission.go`, `grant.go`, `set.go`,
-`json.go`, `requirement.go`, `catalog.go`, `vectors.json`, `go.mod`; *(round 2)* `coverage.go`.
+`json.go`, `requirement.go`, `catalog.go`, `vectors.json`, `go.mod`; *(round 2)* `coverage.go`,
+`print.go`.
 `tests/units/permissions/`, `tests/bench/permissions/`. `docs/ERRORS.md` gets the `918` section and
 registry row on the branch (the blind tester reads it); `README.md`, `CLAUDE.md`, `docs/progress.svg`
 and `docs/bench` go through `docs/superpowers/handoff/permissions.md`.
