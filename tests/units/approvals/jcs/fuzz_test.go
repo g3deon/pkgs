@@ -106,6 +106,9 @@ func FuzzDecodeAgreement(f *testing.F) {
 	}
 	f.Add([]byte(`{"k":"<>&   \u007f","n":[1,-2,3]}`))
 	f.Add([]byte(`{"a":{"b":{"c":[{"d":9007199254740991}]}}}`))
+	// encoding/json writes each of < > & as a six-byte escape, so this 3,000-byte string marshals to 18,000
+	// bytes: over the size limit of the document it came from (found by the first fuzz run).
+	f.Add([]byte(`"` + strings.Repeat(">", 3000) + `"`))
 	f.Fuzz(func(t *testing.T, doc []byte) {
 		const limit = 1 << 14
 		var got any
@@ -120,7 +123,9 @@ func FuzzDecodeAgreement(f *testing.F) {
 		if err != nil {
 			t.Fatalf("the value Decode read from %q does not marshal: %v", doc, err)
 		}
-		recanon, err := jcs.Canonicalize(again, limit)
+		// encoding/json may write up to six bytes for one (\u003e for >), so the document's limit is
+		// not the limit of what it writes back.
+		recanon, err := jcs.Canonicalize(again, 8*limit)
 		if err != nil {
 			t.Fatalf("encoding/json wrote %q from the value of %q, which Canonicalize refuses: %v", again, doc, err)
 		}
