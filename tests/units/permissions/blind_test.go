@@ -556,8 +556,8 @@ func TestBlindZeroSet(t *testing.T) {
 		if set.Can("atta:jobs.retry") || permissions.Allows(set, permissions.MustRequire("atta:jobs.retry")) {
 			t.Errorf("%s allows", name)
 		}
-		if all, ids := set.Resources("atta:agents.edit.selected"); all || len(ids) != 0 {
-			t.Errorf("%s Resources: %v %v", name, all, ids)
+		if c := set.Coverage("atta:agents.edit.selected"); c.Extent() != permissions.ExtentNone || c.Resources() != nil {
+			t.Errorf("%s Coverage: %v %v", name, c.Extent(), c.Resources())
 		}
 	}
 }
@@ -1124,7 +1124,7 @@ func TestBlindSetConcurrentUse(t *testing.T) {
 					t.Error("concurrent read denied")
 					return
 				}
-				_, ids := s.Resources("atta:agents.edit.selected")
+				ids := s.Coverage("atta:agents.edit.selected").Resources()
 				ids[0] = "x"
 				s.Grants()
 				if _, err := s.MarshalJSON(); err != nil {
@@ -1168,7 +1168,7 @@ func TestBlindCan(t *testing.T) {
 	}
 }
 
-func TestBlindSetResources(t *testing.T) {
+func TestBlindSetCoverage(t *testing.T) {
 	s := blindSet(t, `[
 		{"permission":"atta:agents.edit.selected","resources":["7","12"]},
 		{"permission":"atta:agents.edit.selected","resources":["12","3"]},
@@ -1179,42 +1179,43 @@ func TestBlindSetResources(t *testing.T) {
 	]`)
 	tests := []struct {
 		name, text string
-		all        bool
+		extent     permissions.Extent
 		ids        []string
 	}{
-		{"selected, merged and sorted", "atta:agents.edit.selected", false, []string{"12", "3", "7"}},
-		{"another scope of the same permission", "atta:agents.edit.own", false, nil},
-		{"another action", "atta:agents.view.selected", false, nil},
-		{"another service", "com:agents.edit.selected", false, nil},
-		{"unscoped text", "atta:jobs.retry", false, nil},
-		{"scope-all text", "atta:teams.edit.all", false, nil},
-		{"invalid text", "atta:agents.edit.*", false, nil},
-		{"empty text", "", false, nil},
+		{"selected, merged and sorted", "atta:agents.edit.selected", permissions.ExtentSome, []string{"12", "3", "7"}},
+		{"another scope of the same permission", "atta:agents.edit.own", permissions.ExtentNone, nil},
+		{"another action", "atta:agents.view.selected", permissions.ExtentNone, nil},
+		{"another service", "com:agents.edit.selected", permissions.ExtentNone, nil},
+		{"unscoped text", "atta:jobs.retry", permissions.ExtentNone, nil},
+		{"scope-all text", "atta:teams.edit.all", permissions.ExtentNone, nil},
+		{"invalid text", "atta:agents.edit.*", permissions.ExtentNone, nil},
+		{"empty text", "", permissions.ExtentNone, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			all, ids := s.Resources(tt.text)
-			if all != tt.all || fmt.Sprint(ids) != fmt.Sprint(tt.ids) {
-				t.Errorf("got %v %v, want %v %v", all, ids, tt.all, tt.ids)
+			c := s.Coverage(tt.text)
+			if c.Extent() != tt.extent || fmt.Sprint(c.Resources()) != fmt.Sprint(tt.ids) {
+				t.Errorf("got %v %v, want %v %v", c.Extent(), c.Resources(), tt.extent, tt.ids)
 			}
 		})
 	}
-	// "For an unscoped, scope-all or invalid text it gives false and nil."
+	// "ExtentNone: otherwise, and for a text that is invalid, has no scope or has the scope all."
+	// Resources "is nil unless the extent is ExtentSome".
 	for _, text := range []string{"atta:jobs.retry", "atta:teams.edit.all", "atta:x", ""} {
-		if _, ids := s.Resources(text); ids != nil {
-			t.Errorf("Resources(%q): ids %#v, want nil", text, ids)
+		if c := s.Coverage(text); c.Resources() != nil {
+			t.Errorf("Coverage(%q): ids %#v, want nil", text, c.Resources())
 		}
 	}
 	// Scope all wins for any limited scope of the permission, declared or not.
 	for _, text := range []string{"atta:teams.edit.selected", "atta:teams.edit.own"} {
-		if all, _ := s.Resources(text); !all {
-			t.Errorf("Resources(%q): all false, want true", text)
+		if c := s.Coverage(text); c.Extent() != permissions.ExtentAll {
+			t.Errorf("Coverage(%q): extent %v, want ExtentAll", text, c.Extent())
 		}
 	}
-	// "The returned slice is a copy."
-	_, ids := s.Resources("atta:agents.edit.selected")
-	ids[0] = "changed"
-	if _, again := s.Resources("atta:agents.edit.selected"); again[0] != "12" {
+	// "A new copy on every call the caller may change."
+	c := s.Coverage("atta:agents.edit.selected")
+	c.Resources()[0] = "changed"
+	if again := c.Resources(); again[0] != "12" {
 		t.Errorf("Resources changed through a copy: %v", again)
 	}
 }
