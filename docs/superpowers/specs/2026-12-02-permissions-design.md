@@ -7,10 +7,8 @@ overturn, and the code keeps each one in a single place so overturning it is a s
 **Round 2** (2026-12-03, proposed): the founder asked how limited scopes work in practice, and the
 security review left eight findings. The analysis is `2026-12-03-permissions-limited-scopes.md`
 and the plan `docs/superpowers/plans/2026-12-03-permissions-round2.md`. Every paragraph marked
-*(round 2)* describes what that plan builds. Until it is run the package is as round 1 left it:
-`Set.Resources(permission) (all bool, resources []string)` where this says `Set.Coverage`, no
-`Catalog.Admit`, no `Format` or `LogValue`, and a merge that allocates a new list for every
-repeated grant.
+*(round 2)* describes what that plan built (2026-12-03, on `feat/permissions`): `Set.Coverage`
+replaced `Set.Resources`, and `Catalog.Admit`, `Format` and `LogValue` were added.
 
 ## Open for the founder
 
