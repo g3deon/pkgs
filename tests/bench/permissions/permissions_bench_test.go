@@ -16,6 +16,8 @@ var (
 	sinkSet        permissions.Set
 	sinkBool       bool
 	sinkErr        error
+	sinkCoverage   permissions.Coverage
+	sinkStrings    []string
 )
 
 // setDocument writes a set of count grants of a typical mix: seven in ten without a scope, two in ten
@@ -88,6 +90,20 @@ func BenchmarkParseSet(b *testing.B) {
 			}
 		})
 	}
+	// 1,024 grants of one resource each for one permission, which merge into one grant of 1,024: the
+	// shape that made a merge allocate a new list for every repeat.
+	repeats := make([]string, 1024)
+	for i := range repeats {
+		repeats[i] = `{"permission":"atta:d.p.selected","resources":["` + strconv.Itoa(i) + `"]}`
+	}
+	doc := []byte("[" + strings.Join(repeats, ",") + "]")
+	b.Run("1024_repeats", func(b *testing.B) {
+		b.SetBytes(int64(len(doc)))
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sinkSet, sinkErr = permissions.ParseSet(doc)
+		}
+	})
 }
 
 func BenchmarkMarshalJSON(b *testing.B) {
@@ -171,5 +187,77 @@ func BenchmarkParseCatalog(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_, sinkErr = permissions.ParseCatalog(doc)
+	}
+}
+
+func BenchmarkCoverage(b *testing.B) {
+	set := mustSet(b, 100) // p0 is a limited grant with ten resources, p5 has scope all, p1 has no scope
+	for _, c := range []struct {
+		name, text string
+		want       permissions.Extent
+	}{
+		{"none", "atta:d.p1.selected", permissions.ExtentNone},
+		{"some_of_10", "atta:d.p0.selected", permissions.ExtentSome},
+		{"all", "atta:d.p5.selected", permissions.ExtentAll},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			if got := set.Coverage(c.text).Extent(); got != c.want {
+				b.Fatalf("Coverage extent = %v, want %v", got, c.want)
+			}
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				sinkCoverage = set.Coverage(c.text)
+				sinkStrings = sinkCoverage.Resources()
+			}
+		})
+	}
+}
+
+// admitCatalog declares the permissions setDocument(100) grants, with the scope each one has there;
+// the first skipped unscoped ones are left out, so that many of the set's grants are refused.
+func admitCatalog(b *testing.B, skipped int) permissions.Catalog {
+	b.Helper()
+	var defs []permissions.Definition
+	for i := 0; i < 100; i++ {
+		def := permissions.Definition{Name: "d.p" + strconv.Itoa(i), Description: "A permission"}
+		switch {
+		case i%10 == 0:
+			def.Scopes = []string{"selected"}
+		case i%5 == 0:
+			def.Scopes = []string{"all"}
+		case skipped > 0:
+			skipped--
+			continue
+		}
+		defs = append(defs, def)
+	}
+	catalog, err := permissions.NewCatalog("atta", defs...)
+	if err != nil {
+		b.Fatal(err)
+	}
+	return catalog
+}
+
+func BenchmarkAdmit(b *testing.B) {
+	set := mustSet(b, 100)
+	for _, c := range []struct {
+		name        string
+		skipped     int
+		wantRefused int
+	}{
+		{"100_admitted", 0, 0},
+		{"10_refused", 10, 10},
+	} {
+		catalog := admitCatalog(b, c.skipped)
+		b.Run(c.name, func(b *testing.B) {
+			admitted, refused, err := catalog.Admit(set)
+			if err != nil || len(refused) != c.wantRefused || admitted.Len() != 100-c.wantRefused {
+				b.Fatalf("Admit = %d admitted, %d refused, %v; want %d refused", admitted.Len(), len(refused), err, c.wantRefused)
+			}
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				sinkSet, _, sinkErr = catalog.Admit(set)
+			}
+		})
 	}
 }
