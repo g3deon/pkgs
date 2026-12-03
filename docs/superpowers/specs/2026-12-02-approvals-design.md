@@ -54,26 +54,39 @@ than the one the person approved.
 | A phishing site | Run a WebAuthn ceremony on its own origin | Obtain an assertion valid for our RP ID | The authenticator scopes the credential to the RP ID; the verifier checks `rpIdHash` and an exact origin list |
 | One administrator's lost passkey | Sign one manifest | Change the manifest alone | A manifest needs `threshold` (≥ 2) distinct active admin keys of the previous manifest |
 | A stale or rolled-back manifest | Re-trust a revoked key | Be accepted | Version strictly increasing, each manifest bound to its predecessor's digest; Host replays its chain from the pinned genesis |
-| A compromised Atta | Build any proposal and statement, replay old receipts, show the person anything | Make Host execute without a person's fresh signature for that Host | Host verifies with its own manifest chain, nonce set, clock and recomputed argument and evidence hashes. **Not covered** by this package: Atta showing the person one action while the challenge commits to another (residual risk 2) |
+| A compromised Atta | Build any proposal and statement, replay old receipts, show the person anything | Make Host execute without a person's fresh signature for that Host | Host verifies with its own manifest chain, nonce set, clock and recomputed argument and evidence hashes. **Not covered** by this package: Atta showing the person one action while the challenge commits to another (residual risk 2), and Atta, which issues login challenges for the RP ID, passing a manifest challenge to two administrators as a "login" to obtain a threshold-signed manifest that adds a key of its own with use `approve`, which is permanent control of a Host (residual risk 1, which covers manifests) |
 
 Residual risks, stated for the review:
 
-1. **Login-challenge confusion.** A passkey signs a challenge the person never sees. Whoever issues
-   ordinary login challenges for the same RP ID (the app's backend) can pass an approval challenge off
-   as a login one and receive a valid approval assertion. Mitigations: a separate RP ID for
-   approvals, credentials registered only for approvals, or a dedicated authenticator. **Open for the
-   founder** (item 1); default: accepted risk, documented.
+1. **Login-challenge confusion, for approvals and for manifests.** A passkey signs a challenge the
+   person never sees. Whoever issues ordinary login challenges for the same RP ID (the app's backend,
+   Atta) can pass an approval challenge off as a login one and receive a valid approval assertion. A
+   manifest signature is checked with the same RP ID, the same origins and the same ceremony
+   (`webauthn.get`) as a login, so the same issuer can hand two administrators the manifest challenge
+   as a "login" and hold a threshold-signed manifest that adds a key of its own with the use
+   `approve`: permanent control of a Host, not one action. (Pre-pilot audit S2: this risk was stated
+   for approvals only.) Mitigations: a dedicated RP ID for approvals and manifest signing, on an origin
+   that never runs a login ceremony and is not served by Atta; at minimum, dedicated administrator
+   credentials that never log in. **Open for the founder** (item 1 here, and the handoff's item 20, to
+   rule before the pilot); default: accepted risk, documented.
 2. **What the person sees.** The challenge commits to hashes the person cannot read. A compromised
    Atta (or app backend) can display "update a contact's name" and issue a challenge over "delete all
    contacts". The defense is in the app: it must recompute `Challenge()` from the arguments and
    evidence it displays before starting the ceremony, which needs a TypeScript port of the canonical
    form and the statement, kept in step by the committed vectors (`tests/units/approvals/testdata/vectors.json`).
    Until that port exists, a compromised Atta can obtain approvals for actions the person did not see.
-   **Open for the founder** (item 2).
+   The port is required before the pilot and (audit D2) has its own strict reader, never `JSON.parse`
+   (the `refused` vectors fail a reader built on it); displays and hashes from the same parsed tree;
+   shows the canonical document; and refuses a ceremony whose `issuedAt` is far from the device clock
+   or whose lifetime exceeds `MaxTTL`. (Observed on Node v24.19.0: a long-lived process mis-parsed
+   `"\\n"` keys after a prior parse, 14 of 49,645 random documents and none in fresh processes;
+   browsers not checked.) **Open for the founder** (item 2).
 3. **`issuedAt` is Atta's word.** An authenticator has no clock, so nothing ties `issuedAt` to when the
    person signed. A compromised Atta could issue `issuedAt` in the future, collect the signature now
    and use it later. Defense in the app (refuse to start a ceremony whose `issuedAt` is far from its
-   own clock) and in the max TTL; documented.
+   own clock) and in the max TTL; documented. Atta's own records cannot be stretched since
+   `Expected.IssuedAt` and `Expected.ExpiresAt` bind the lifetime it issued (audit S1), but a
+   compromised Atta issues what it likes.
 4. **Stale manifest at Host.** A revocation reaches Host only when Host receives the new manifest.
 5. **The UV flag is the authenticator's word.** A software authenticator, or a key extracted from
    one, can set UV without a person. No attestation is checked (founder: no device-bound keys).
@@ -84,15 +97,32 @@ Residual risks, stated for the review:
    different action than the one executed. Hence the strict reader, the exported strict decoder the
    executor must use, the RFC's vectors and fuzzing.
 8. **The caller's records.** Replay and counter protection need the caller to record what `Verify`
-   returns atomically with the decision to act. A caller that skips it loses replay protection.
+   returns atomically with the decision to act. A caller that skips it loses replay protection. Also
+   (audit S7, D3): the nonce record outlives `NonceRetention` by a margin, or the caller refuses every
+   receipt while its clock is behind the highest time it has seen (a clock that steps back makes a
+   dropped nonce verify again); the counter update is a compare-and-set (two concurrent receipts with
+   one count both pass a read-then-write) and a non-increasing counter is refused with per-key
+   serialization in the caller (§6.1.1 names out-of-order processing); the nonce set-if-absent, the
+   counter compare-and-set and the decision to act are one transaction; the caller decides what a
+   failed execution does to a consumed nonce; Host and deployment IDs are unique per RP ID; the
+   executor decodes exactly `Expected.Args` with `jcs.Decode`; `now` is the verifier's own clock,
+   never a value from the request.
 9. **Manifest forks.** Two different manifests of the same version, both validly signed by the
-   threshold with the same `previous`, could be accepted by different verifiers. Only a colluding
-   threshold of administrators can produce one; a verifier that sees both (same version, different
-   digest) must stop and alert. `Next` keeps no state: it accepts either fork when called on their
-   common predecessor, so the caller must store its chain and its highest version and never call
-   `Next` twice on the same predecessor with different successors. Once the caller has taken one,
+   threshold with the same `previous`, could be accepted by different verifiers. A colluding threshold
+   of current administrators can produce one, **and so can a threshold of since-revoked ones** (audit
+   S3): the signers of a successor are the active admin keys of the manifest `Next` is called on, so
+   an admin key revoked later can still sign a successor of any manifest in which it was active.
+   Reproduced (`TestNext_ARevokedAdminCanStillSignASuccessorOfAnOlderManifest`): the real version 2
+   revokes `k_a2` and `k_a3`; a forged version 2 signed by those two on the genesis, adding `k_evil`,
+   is refused by `Next` on the real head and accepted by a verifier that replays from the genesis, and
+   `k_evil`'s approval then verifies. A verifier that sees both (same version, different digest) must
+   stop and alert. `Next` keeps no state, so the defense is the caller's record (D4): persist the head
+   (version and digest); never call `Next` on an older manifest; pass the head as `trust`; pin a head
+   checkpoint (version and digest) out of band beside the genesis and refuse to run until the replayed
+   chain reaches it; keep at least threshold + 1 active admins. Once the caller has taken one,
    `Next` refuses the other as a successor of it (its version is not greater), so one verifier that
-   keeps its head never accepts both.
+   keeps its head never accepts both. Manifests have no expiry: a Host that stops receiving them
+   keeps trusting the last one (the founder's maximum staleness, handoff item 21).
 10. **Genesis pinning.** The genesis digest is set out of band, by whoever installs Host, never by
     Atta. Whoever can set it controls everything.
 
@@ -565,15 +595,19 @@ at least 2 minutes before the final review, and the durations go in the handoff.
 11. The manifest: genesis pinned out of band; chain by `previous`; signers from the signing set;
     threshold in the signed body, ≥ 2; removal, reactivation, key change and key reuse refused; Host
     replays its chain at start.
-12. Residual risks 1 (login confusion), 2 (what the person sees), 3 (`issuedAt`), 9 (forks), 10
-    (genesis): accepted or mitigated.
+12. Residual risks 1 (login confusion, approvals and manifests), 2 (what the person sees), 3
+    (`issuedAt`), 8 (the caller's records), 9 (forks, including by since-revoked admins), 10 (genesis):
+    accepted or mitigated.
 13. Faults and logs carry no secret, key, challenge, nonce, signature, argument or evidence.
 14. Fuzzing durations and findings.
 15. Time: the verifier's own clock, maximum TTL and skew bound.
 
 ## Open for the founder
 
-1. Login-challenge confusion: accepted risk (default), or a separate RP ID / credentials for approvals.
+1. Login-challenge confusion, which covers manifest signing as well (residual risk 1): accepted risk
+   (default), or a separate RP ID / credentials for approvals and manifests. Recommendation of the
+   pre-pilot audit: a dedicated RP ID on an origin that never runs a login ceremony and is not served
+   by Atta; at minimum dedicated admin credentials that never log in. Rule before the pilot.
 2. What the person sees: the app must recompute the challenge from what it displays; a TypeScript
    port of the canonical form and the statement is needed before the pilot (not in this package).
 3. Numbers in arguments: canonical integers within ±(2^53-1) only (default); no floats.
@@ -624,3 +658,24 @@ unchanged:
 - **`Expected.IssuedAt` and `Expected.ExpiresAt`** (pre-pilot audit S1): optional, compared after the nonce
   in whole seconds (`ErrMismatch` `field=issuedAt`, then `field=expiresAt`). Before them a statement with
   the same nonce and action but other times verified, so Atta could not enforce the lifetime it issued.
+
+### Pre-pilot security audit (Claude Fable 5.2, 2026-12-03)
+
+An auditor found no false approval and no second reading in `approvals`, `jcs` or `webauthn`; what
+blocks the pilot is outside the code (below). Its actions, all done on this branch (details and test
+names in the handoff's "Pre-pilot security audit (Fable)"):
+
+- **S1** `Expected.IssuedAt` and `Expected.ExpiresAt` (step 5, above).
+- **S2, S3** residual risks 1 and 9 and the compromised-Atta row rewritten: manifests are covered by the
+  login confusion, and a since-revoked admin key can still sign a successor of an older manifest
+  (pinned by a test). The caller requirements of D3 and D4 are in risk 8, risk 9 and `approvals/doc.go`.
+- **S4** the `refused` section of `vectors.json` and a statement with `/ < > & ~ !` ("Known vectors").
+- **S5** the envelope's cost, measured (`TestEnvelopeMemory`): a 512 KiB envelope of one value per two
+  bytes allocates 103 MiB in all and peaks at 62 to 70 MiB of heap, not "about 40 times its size".
+- **S6** six boundary tests whose mutants survived; **S7** the nonce-retention, compare-and-set,
+  `[]byte` and `json.RawMessage` sentences; **S8** the origin-in-scope rule (above);
+  **S9** `FuzzVerifyFields`, `FuzzDecodeAgreement` and `FuzzCompareUTF16`.
+- **Outside the code, for the founder and the callers:** the login-challenge ruling (item 1, which now
+  covers manifests); the app's TypeScript port (residual risk 2); the records in Atta and Host (risks
+  8 and 9); a maximum staleness for manifests, which have no expiry; and related origins (§5.11) not
+  being supported in v1.

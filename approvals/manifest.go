@@ -200,6 +200,16 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 // valid successor of m), and only the caller's record of the head says which one it took. A verifier
 // that sees two manifests of one version with different digests must stop and alert.
 //
+// The signers are m's own active admin keys, so a key revoked in a later manifest can still sign a
+// successor of any manifest in which it was active: with the real version 2 revoking k_a2 and k_a3, a
+// forged version 2 signed by those two and adding a key of its own is refused by Next on the real
+// head (it is not greater) and accepted by Next on the genesis. It is not only a colluding
+// threshold that can fork the chain. What closes it is the caller's record: persist the head (version
+// and digest), never call Next on an older manifest, pass the head as trust to Verify, pin a head
+// checkpoint out of band beside the genesis and refuse to run until the replayed chain reaches it,
+// and keep at least threshold + 1 active admins so a threshold of live keys is never one lost
+// passkey away.
+//
 // Cost: as OpenGenesis, the envelope (at most 512 KiB) is parsed before any signature is checked, which
 // allocates up to about 200 times its size (103 MiB) and peaks at up to about 140 times (70 MiB of
 // heap), so a caller that receives manifests from the network bounds their size and the number it

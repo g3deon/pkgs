@@ -37,7 +37,9 @@ type Approval struct {
 	Flags     webauthn.Flags
 	Statement Statement
 	// NonceRetention is ExpiresAt + ClockSkew: after it no receipt with this nonce can verify, so
-	// the record may be dropped.
+	// the record may be dropped. That holds for the verifier's clock as it was: keep the record past
+	// NonceRetention by a margin, or refuse every receipt while the clock is behind the highest time
+	// it has seen, because a clock that steps back makes a dropped nonce verify again.
 	NonceRetention time.Time
 }
 
@@ -46,7 +48,9 @@ type Approval struct {
 // within its short lifetime. It has no state and no effects: the caller must, atomically with each
 // other and with the decision to act, record Approval.Nonce (refusing a repeat as ErrReplay) and run
 // CheckCounter on Approval.SignCount. Replay is keyed on the nonce, never on the signature bytes,
-// which ECDSA lets anyone rewrite.
+// which ECDSA lets anyone rewrite. The counter update is a compare-and-set (two concurrent receipts
+// with one count both pass a read-then-write), and now is the verifier's own clock, never a value
+// taken from the request.
 //
 // The checks run in this order and the first failure is returned:
 //

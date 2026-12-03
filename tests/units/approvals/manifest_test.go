@@ -635,6 +635,35 @@ func TestNext_ForksAreNotBothAccepted(t *testing.T) {
 	}
 }
 
+// Audit S3: only a colluding threshold is not the whole story. The signers of a successor are the active
+// admins of the manifest Next is called on, so two administrators revoked by the real version 2 can still
+// sign a forged version 2 on the genesis, which adds a key of their own. Next on the real head refuses it,
+// a verifier replaying from the genesis accepts it, and the forged key's approval then verifies. This pins
+// the behavior the documentation states: the defense is the caller's persisted head and the pinned
+// checkpoint, never Next alone.
+func TestNext_ARevokedAdminCanStillSignASuccessorOfAnOlderManifest(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	g := genesisKeys()
+	real2, err := w.m.Next(w.v, fixture.Envelope(nextBody(w.m, 2, 2, mapKeys(mapKeys(g, "k_a2", revoke), "k_a3", revoke)...), sign12...))
+	if err != nil {
+		t.Fatalf("the real version 2: %v", err)
+	}
+	evil := newKey
+	forgedKeys := with(mapKeys(mapKeys(g, "k_a2", revoke), "k_a3", revoke), fixture.KeyEntry("k_evil", evil, "active", "approve"))
+	forged := fixture.Envelope(nextBody(w.m, 2, 2, forgedKeys...), sign23...)
+	if _, err := real2.Next(w.v, forged); err == nil {
+		t.Error("the real head accepted a forged version 2")
+	}
+	m2, err := w.m.Next(w.v, forged)
+	if err != nil {
+		t.Fatalf("Next on the genesis refused a version 2 signed by two administrators active in it: %v", err)
+	}
+	if _, err := w.v.Verify(receiptFor(w.stmtDoc(t), "k_evil", evil), w.want(), m2, w.now); err != nil {
+		t.Errorf("the forged key's approval under the replayed forged manifest: %v (the documented gap)", err)
+	}
+}
+
 func TestNext_InvalidCall(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

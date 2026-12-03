@@ -38,7 +38,9 @@ const (
 //     that are missing; use a slice. A type with its own UnmarshalJSON or UnmarshalText (uuid.UUID)
 //     is not looked into: its decoder reads it, and is its author's to make faithful. A custom
 //     decoder that calls encoding/json itself loses every guarantee listed here, unknown-field
-//     refusal included;
+//     refusal included. So does a json.RawMessage field: Decode fills it with the bytes of that
+//     member, and decoding them later with encoding/json brings back its habits (unknown members
+//     ignored, null accepted, a number read as float64), so decode those bytes with Decode too;
 //   - a map whose key kind is not a string is refused, and so is a key type with its own
 //     UnmarshalText ("Map key decoder"), which could read two members as one key;
 //   - a struct embedding a type with its own UnmarshalJSON or UnmarshalText, directly, through a
@@ -51,8 +53,12 @@ const (
 //   - a struct field with the ",string" option is refused ("String option target"), and so is a
 //     json.Number target ("Number target", an any still receives json.Number): either lets the
 //     executor read text as a number, or a number as text, differently from what was hashed. A
-//     []byte field is fine: encoding/json reads a string as standard base64 (with padding), and the
-//     hashed text is that base64 text, so it has one reading;
+//     []byte field has one reading per document: encoding/json reads a string as standard base64
+//     (with padding), and the hashed text is that base64 text. It does not have one document per
+//     value: "aGVs\nbG8=" (with an escaped line feed, which the base64 decoder skips) and
+//     "aGVsbG9=" (non-zero trailing bits) both read as "hello", and [104,105] fills a []byte as well
+//     as a base64 string does. The documents hash differently, so the person approved one of them:
+//     compare decoded bytes, never assume the document was the usual spelling;
 //   - null anywhere in the document is refused (ErrInvalidArgs, reason "Null"), because encoding/json
 //     leaves a non-pointer field unchanged on null, so a value preset in the target would be run
 //     without the person having seen it; absent means absent.

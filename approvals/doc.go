@@ -62,6 +62,16 @@
 // Host keep their own set. The executor decodes the arguments it runs with jcs.Decode, from the
 // bytes it gave Verify, so verifier and executor read the same values.
 //
+// What each caller must also get right (pre-pilot audit): the nonce record outlives
+// Approval.NonceRetention by a margin, or the caller refuses every receipt while its clock is behind
+// the highest time it has seen; the counter update is a compare-and-set, and a counter that does not
+// increase is refused with the caller serializing receipts per key (WebAuthn 6.1.1 names
+// out-of-order processing); the nonce set-if-absent, the counter compare-and-set and the decision to
+// act are one transaction; the caller decides what a failed execution does to a consumed nonce (the
+// approval is spent, or it is released and the person approves again); Host and deployment IDs are
+// unique per RP ID; the executor decodes exactly Expected.Args with jcs.Decode; and now is the
+// verifier's own clock, never a value from the request.
+//
 // Expected.Nonce, Expected.IssuedAt and Expected.ExpiresAt are optional: Atta, which issued the
 // challenge, sets all three so that a statement with its nonce and action but other times (a
 // lifetime moved or stretched) is refused as ErrMismatch (WebAuthn 13.4.3: the challenge must match
@@ -92,6 +102,22 @@
 // names no "version" (the body's version is not read yet). Every manifest signature, the genesis's and
 // each Next's, is a WebAuthn assertion over the manifest challenge with user verification required,
 // under Config's RPID and origins.
+//
+// Two risks the design states and the code cannot close. First, a manifest signature is checked with
+// the same RP ID, origins and ceremony ("webauthn.get") as a login, so whoever issues login
+// challenges for that RP ID can hand two administrators the manifest challenge as a "login" and
+// hold a threshold-signed manifest that adds a key of its own with the use "approve": lasting
+// control of a Host. A compromised Atta is that issuer, and the risk (the design's residual risk 1)
+// covers manifests as it covers approvals; the defense is a dedicated RP ID for approvals and
+// manifest signing, on an origin that never runs a login ceremony and that Atta does not serve, or at
+// least administrator credentials that never log in. Second, Next checks the signatures against the
+// active admin keys of the manifest it is called on, so an admin key revoked later can still sign a
+// successor of any manifest in which it was active: a forged version 2 signed by two since-revoked
+// administrators and adding a key of its own is refused at the real head and accepted by a verifier
+// that replays from the genesis. Host therefore persists its head (version and digest), never calls
+// Next on an older manifest, passes the head as trust, pins a head checkpoint out of band beside the
+// genesis and refuses to run until its replayed chain reaches it, and keeps at least threshold + 1
+// active administrators. Manifests have no expiry.
 //
 // A manifest is an envelope, at most 512 KiB, whose body is base64url inside it, so the body is at most
 // about 384 KiB (512 KiB x 3/4, less the signatures):
