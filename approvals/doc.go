@@ -158,7 +158,9 @@
 // person can read a statement and touch a passkey sooner); ClockSkew 0 takes 30 seconds and
 // may be at most 2 minutes; 1 to 16 origins. An origin is "https://" and a lowercase DNS host with an
 // optional port of ASCII digits from 1 to 65535 (not 443, not with a leading zero), or an Android
-// origin "android:apk-key-hash:" followed by exactly 43 base64url characters (a 32-byte hash).
+// origin "android:apk-key-hash:" followed by exactly 43 base64url characters (a 32-byte hash). An
+// https origin's host must be the RP ID or end in "." plus the RP ID, else "Invalid origin"; Android
+// origins are exempt, and related origins (WebAuthn 5.11) are not supported.
 //
 // # Faults
 //

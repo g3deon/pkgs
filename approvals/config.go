@@ -44,8 +44,8 @@ type Config struct {
 	// deployment (mejia.example for a self-hosted client, g3deon.app for G3deon's), never a constant.
 	RPID string `env:"APPROVALS_RP_ID" yaml:"rpId"`
 	// Origins are the exact origins the passkey ceremony may run on: https://host[:port] with a host
-	// of at least two labels, or an android:apk-key-hash: origin (WebAuthn 13.4.9 allows OS-specific
-	// origins).
+	// that is RPID or a subdomain of it (at least two labels), or an android:apk-key-hash: origin
+	// (WebAuthn 13.4.9 allows OS-specific origins). Related origins (WebAuthn 5.11) are not supported.
 	Origins []string `env:"APPROVALS_ORIGINS" yaml:"origins"`
 	// GenesisDigest pins version 1 of the manifest: the base64url body digest (Manifest.Digest of the
 	// genesis), set out of band when Host is installed, never by Atta.
@@ -73,7 +73,8 @@ type Verifier struct {
 // "Invalid", "Not a lowercase DNS name", "Single label", "Too many", "Invalid origin", "Negative",
 // "Below the minimum", "Above the maximum") and never the value. An RP ID, or the host of an https
 // origin, that is a well-formed name of one label ("com", "localhost") is "Single label": it is a
-// public suffix or a local name, and a passkey scoped to it would be shared by every site under it. A
+// public suffix or a local name, and a passkey scoped to it would be shared by every site under it. An
+// https origin whose host is neither the RP ID nor a subdomain of it is "Invalid origin". A
 // MaxTTL under 10 seconds is "Below the minimum" (0 takes the default).
 func NewVerifier(cfg Config) (*Verifier, error) {
 	if cfg.MaxTTL == 0 {
@@ -99,7 +100,7 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 		return nil, invalidConfig("Origins", reasonTooMany)
 	}
 	for _, o := range cfg.Origins {
-		if reason := originReason(o); reason != "" {
+		if reason := originReason(o, cfg.RPID); reason != "" {
 			return nil, invalidConfig("Origins", reason)
 		}
 	}
@@ -170,7 +171,12 @@ func validRPID(s string) bool {
 // https://<host>[:port] with a lowercase host of at least two labels, no path, no trailing slash, no
 // user info and no explicit default port (a browser never writes :443, so such an origin would never
 // match), or android:apk-key-hash:<43 canonical base64url characters>.
-func originReason(o string) string {
+//
+// An https host must also be rpID or end in "." + rpID, else "Invalid origin": a passkey is scoped to
+// its RP ID, so an origin outside it could not complete an honest ceremony, and listing one only widens
+// who may run it (related origins, WebAuthn 5.11, are not supported in v1). Android origins have no
+// host and are exempt. The label count is judged first, so "https://localhost" stays a single label.
+func originReason(o, rpID string) string {
 	if rest, ok := strings.CutPrefix(o, androidOriginPrefix); ok {
 		if len(rest) != androidHashChars {
 			return reasonBadOrigin
@@ -194,6 +200,9 @@ func originReason(o string) string {
 	}
 	if isSingleLabel(host) {
 		return reasonSingleLbl
+	}
+	if host != rpID && !strings.HasSuffix(host, "."+rpID) {
+		return reasonBadOrigin
 	}
 	return ""
 }

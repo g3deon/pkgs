@@ -435,7 +435,8 @@ them against `autoenv`'s doc.)
 a lowercase DNS name of at least two labels (`com` and `localhost` are refused as `Single label`); a
 genesis digest that is not 32 bytes of canonical base64url; an empty origin
 list, more than 16 origins, or an origin that is neither `https://<host>[:port]` (no path, no trailing
-slash, lowercase host of at least two labels) nor `android:apk-key-hash:<43 base64url characters>` (§13.4.9 allows
+slash, lowercase host of at least two labels, the RP ID itself or a subdomain of it: `Invalid origin`
+otherwise; related origins, WebAuthn §5.11, are not supported in v1) nor `android:apk-key-hash:<43 base64url characters>` (§13.4.9 allows
 OS-specific origins; Android's native passkeys use this one; **Open for the founder**, item 6);
 `MaxTTL` above 15 minutes or, when set, below 10 seconds; `ClockSkew` above 2 minutes; negative
 durations. A zero `MaxTTL` or
@@ -607,6 +608,10 @@ unchanged:
   10 seconds when set (`Below the minimum`); an origin's port is ASCII digits only and never 443.
 - **Faults:** `ErrTTLTooLong` has no `maxTTL` pair and `ErrUnknownKey` no `keyId` pair (a setting's
   value and the sender's text stay out of a fault); `ErrSignature` names only a key the manifest lists.
+- **An https origin must be in the RP ID's scope** (pre-pilot audit S8, stricter; the founder may loosen):
+  its host is the RP ID or ends in `"." + RPID`, else `ErrInvalidConfig` `reason=Invalid origin`
+  (`https://evil.example.net` and `https://notexample.org` were accepted with RP ID `example.org`).
+  Android origins are exempt. Related origins (§5.11) are not supported in v1.
 - **Approval.Nonce** is a copy of `Statement.Nonce`, not the same array.
 - **`Expected.IssuedAt` and `Expected.ExpiresAt`** (pre-pilot audit S1): optional, compared after the nonce
   in whole seconds (`ErrMismatch` `field=issuedAt`, then `field=expiresAt`). Before them a statement with

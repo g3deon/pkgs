@@ -41,19 +41,28 @@ func TestNewVerifier_Valid(t *testing.T) {
 		{"minimum", func(*approvals.Config) {}},
 		{"maximum TTL and skew", func(c *approvals.Config) { c.MaxTTL = 15 * time.Minute; c.ClockSkew = 2 * time.Minute }},
 		{"the minimum TTL, 10 seconds", func(c *approvals.Config) { c.MaxTTL = 10 * time.Second }},
-		{"two-label origin with a port", func(c *approvals.Config) { c.Origins = []string{"https://a.b:3000"} }},
+		{"two-label origin with a port", func(c *approvals.Config) { c.RPID = "a.b"; c.Origins = []string{"https://a.b:3000"} }},
+		// S8: an https origin is the RP ID or a subdomain of it.
+		{"origin that is a subdomain of the RP ID", func(c *approvals.Config) {
+			c.RPID = "example.org"
+			c.Origins = []string{"https://app.example.org", "https://example.org"}
+		}},
+		{"origin two labels below the RP ID, with a port", func(c *approvals.Config) { c.Origins = []string{"https://a.b.mejia.example:8443"} }},
 		{"origin with a port", func(c *approvals.Config) { c.Origins = []string{"https://mejia.example:8443"} }},
 		{"16 origins", func(c *approvals.Config) {
 			c.Origins = nil
 			for i := 0; i < 16; i++ {
-				c.Origins = append(c.Origins, "https://h"+strings.Repeat("a", i)+".example")
+				c.Origins = append(c.Origins, "https://h"+strings.Repeat("a", i)+".mejia.example")
 			}
 		}},
 		{"android origin", func(c *approvals.Config) {
 			c.Origins = append(c.Origins, "android:apk-key-hash:"+b64(make([]byte, 32)))
 		}},
 		{"RP ID of two short labels", func(c *approvals.Config) { c.RPID = "a.b"; c.Origins = []string{"https://a.b"} }},
-		{"RP ID with hyphens and digits", func(c *approvals.Config) { c.RPID = "a-1.b2-c.example" }},
+		{"RP ID with hyphens and digits", func(c *approvals.Config) {
+			c.RPID = "a-1.b2-c.example"
+			c.Origins = []string{"https://a-1.b2-c.example"}
+		}},
 		{"deployment of 128 characters", func(c *approvals.Config) { c.Deployment = strings.Repeat("d", 128) }},
 	}
 	for _, tt := range tests {
@@ -73,7 +82,7 @@ func TestNewVerifier_Refusals(t *testing.T) {
 	t.Parallel()
 	tooMany := make([]string, 17)
 	for i := range tooMany {
-		tooMany[i] = "https://h" + strings.Repeat("a", i) + ".example"
+		tooMany[i] = "https://h" + strings.Repeat("a", i) + ".mejia.example"
 	}
 	tests := []struct {
 		name        string
@@ -138,6 +147,17 @@ func TestNewVerifier_Refusals(t *testing.T) {
 		{"origin with an underscore in the port", func(c *approvals.Config) { c.Origins = []string{"https://mejia.example:8_43"} }, "Origins", "Invalid origin"},
 		{"origin with a leading-zero port", func(c *approvals.Config) { c.Origins = []string{"https://mejia.example:08080"} }, "Origins", "Invalid origin"},
 		{"origin with an IP host", func(c *approvals.Config) { c.Origins = []string{"https://10.0.0.1:8443"} }, "Origins", "Invalid origin"},
+		// S8: related origins (WebAuthn 5.11) are not supported; an https origin outside the RP ID's scope is
+		// refused, whatever else it looks like.
+		{"origin on another domain", func(c *approvals.Config) { c.RPID = "example.org"; c.Origins = []string{"https://evil.example.net"} }, "Origins", "Invalid origin"},
+		{"origin whose host only ends with the RP ID's text", func(c *approvals.Config) {
+			c.RPID = "example.org"
+			c.Origins = []string{"https://notexample.org"}
+		}, "Origins", "Invalid origin"},
+		{"origin with the RP ID inside another domain", func(c *approvals.Config) { c.Origins = []string{"https://mejia.example.evil.net"} }, "Origins", "Invalid origin"},
+		{"a good origin then one outside the RP ID", func(c *approvals.Config) {
+			c.Origins = []string{"https://mejia.example", "https://evil.example"}
+		}, "Origins", "Invalid origin"},
 		{"empty origin", func(c *approvals.Config) { c.Origins = []string{""} }, "Origins", "Invalid origin"},
 		{"origin with no scheme", func(c *approvals.Config) { c.Origins = []string{"mejia.example"} }, "Origins", "Invalid origin"},
 		{"one good origin and one bad", func(c *approvals.Config) { c.Origins = []string{"https://mejia.example", "ftp://x"} }, "Origins", "Invalid origin"},
