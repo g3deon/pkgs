@@ -32,8 +32,9 @@ The "Versions are tagged" sentence at the end of "Install" lists the untagged mo
 ## 3. The progress picture
 
 After merging, on a machine with cgo: `just progress`, then commit `docs/progress.svg`.
-`permissions` is one box with every test of `tests/units/permissions` (145 top-level functions,
-1,206 with subtests at the time of the handoff, 49 of them `TestBlind*`).
+`permissions` is one box with every test of `tests/units/permissions` (148 `Test` functions, 163
+top-level results with the examples and the fuzz seeds, 1,301 with subtests at the time of the handoff;
+49 of the top-level functions are `TestBlind*`, 353 results with their subtests).
 
 ## 4. The benchmark tables
 
@@ -55,12 +56,22 @@ A paragraph in "State":
 handoff in `docs/superpowers/handoff/permissions.md`): Atta and GodEye declare catalogs, Com assigns grants,
 Host enforces them with `Allows(set, requirement)`, a pure check with no allocation. A scope is `all` or a
 limited scope whose grant carries resource IDs (`{"permission":"atta:agents.edit.selected","resources":["12"]}`);
-`all` covers every scope of its permission, so Host must run `Catalog.CheckSet` when it loads a set. Strict
+`all` covers every scope of its permission, so Host loads a set with `Catalog.Admit`, which keeps what the catalog admits and lists what it refuses
+(`Catalog.CheckSet`, which refuses a whole set over one grant, is Com's). Strict
 JSON reader (keys after unescaping, duplicates, surrogates, BOM all `Malformed JSON`) so serde and Go agree;
 `permissions/vectors.json` is the contract GodEye passes too. Faults of module `918`. Designed and coordinated
 by Opus, built by Sonnet with TDD, design and code reviewed by Opus (two rounds), blind-tested (49 tests, all
-passing; one edited after the zero-catalog rule changed). Not merged or tagged; the design's 15 open items stand
-on their defaults until the founder rules.
+passing; one edited after the zero-catalog rule changed). Round 2 (2026-12-03; analysis in
+`docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, plan in
+`docs/superpowers/plans/2026-12-03-permissions-round2.md`) answers how limited scopes work in practice and
+fixes the security review's findings: `Set.Coverage` (three states: none, some with the IDs, all) replaces
+`Set.Resources`, `Catalog.Admit` is how Host loads a set, `Format` and `LogValue` make `Set`, `Grant`,
+`Requirement` and `Coverage` print counts and never a resource ID (`%p` and a `Set` nested in another value
+given to slog's JSON handler stay the caller's), merging repeats costs no more than the grants, and tokens
+carry identity only: a set is looked up in Com and cached, not carried in a header. The analysis keeps 16
+items open for the founder (storage in Com, cache time, deleted and created resources, hierarchies...), and
+the design's 19 open items, 4 of them round 2's, stand on their defaults until the founder rules. Not merged
+or tagged.
 ```
 
 And under "Open, for the next session", the founder's items: the design's "Open for the founder"
@@ -74,3 +85,12 @@ GodEye's Rust implementation copies `permissions/vectors.json` at the tag and ru
 `notes` field defines the generated `caps` vectors and how `grant` vectors are run). The design's
 "Grants and sets" section names the serde traps (`Option` with `default` accepting `null`,
 arrays accepted for structs, lone surrogates).
+
+## 7. Host (round 2)
+
+Host loads a caller's set with `ParseSet` and then `Catalog.Admit` (one catalog per service it serves,
+the admitted sets joined), never `CheckSet`: a grant the catalog refuses is dropped and reported by its
+reason, and the caller keeps the rest. Only the admitted set reaches `Allows`. A handler that lists what a
+caller may see asks `Set.Coverage` and answers each state apart (`ExtentNone` is an empty answer with no
+query, never "no filter"). The authenticator rules (no credential is `nil, nil`, wrapped faults) are in
+`doc.go`, "Behind httpserver".
