@@ -695,6 +695,16 @@ func TestVerify_AttaBindingIsAllOrNone(t *testing.T) {
 			t.Errorf("error = %v, want ErrInvalidCall argument=want.Host", err)
 		}
 	})
+	t.Run("it comes before the arguments are read", func(t *testing.T) {
+		t.Parallel()
+		want := w.want()
+		want.Nonce = nonce
+		want.Args = nil
+		_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
+		if !fault.Is(err, approvals.ErrInvalidCall) || !strings.HasSuffix(err.Error(), " argument=want.IssuedAt") {
+			t.Errorf("error = %v, want ErrInvalidCall argument=want.IssuedAt (before ErrInvalidArgs)", err)
+		}
+	})
 }
 
 // The order of the nine checks: each earlier failure hides every later one.
