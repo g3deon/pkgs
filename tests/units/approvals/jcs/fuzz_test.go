@@ -1,10 +1,13 @@
 package jcs_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"go.g3deon.com/pkgs/approvals/jcs"
@@ -89,6 +92,101 @@ func FuzzCanonicalize(f *testing.F) {
 		// The value must not change: encoding/json reads the document and its canonical form alike.
 		if !reflect.DeepEqual(readAny(t, doc), readAny(t, canon)) {
 			t.Fatalf("canonical form %q reads as another value than %q", canon, doc)
+		}
+	})
+}
+
+// FuzzDecodeAgreement checks that Decode into an any (what an executor reads) and Canonicalize (what
+// was hashed) are two views of one document (audit S9): when Decode accepts, encoding/json writes the
+// value it read back out, and canonicalizing that gives the same bytes as canonicalizing the document.
+// A document that Decode read as one value and the hash covered as another would fail here.
+func FuzzDecodeAgreement(f *testing.F) {
+	for _, s := range fuzzSeeds {
+		f.Add([]byte(u(s)))
+	}
+	f.Add([]byte(`{"k":"<>&   \u007f","n":[1,-2,3]}`))
+	f.Add([]byte(`{"a":{"b":{"c":[{"d":9007199254740991}]}}}`))
+	f.Fuzz(func(t *testing.T, doc []byte) {
+		const limit = 1 << 14
+		var got any
+		if err := jcs.Decode(doc, limit, &got); err != nil {
+			return
+		}
+		canon, err := jcs.Canonicalize(doc, limit)
+		if err != nil {
+			t.Fatalf("Decode accepted %q but Canonicalize refused: %v", doc, err)
+		}
+		again, err := json.Marshal(got)
+		if err != nil {
+			t.Fatalf("the value Decode read from %q does not marshal: %v", doc, err)
+		}
+		recanon, err := jcs.Canonicalize(again, limit)
+		if err != nil {
+			t.Fatalf("encoding/json wrote %q from the value of %q, which Canonicalize refuses: %v", again, doc, err)
+		}
+		if !bytes.Equal(canon, recanon) {
+			t.Fatalf("Decode and Canonicalize disagree on %q: canonical %q, the decoded value canonicalizes to %q", doc, canon, recanon)
+		}
+	})
+}
+
+// FuzzCompareUTF16 checks the order of a canonical object's members against an independent one:
+// RFC 8785 §3.2.3 sorts names by their UTF-16 code units, which utf16.Encode gives (audit S9).
+func FuzzCompareUTF16(f *testing.F) {
+	f.Add("€", "\r", "דּ", "1")
+	f.Add("\U0001F600", "\u0080", "ö", "￮")
+	f.Add("\U0001F600", "דּ", "\U00010000", "￿")
+	f.Add("a", "b", "c", "d")
+	f.Add("퟿", "", "\U00010000", "\U0010fffd")
+	f.Add("", "\x00", "\x7f", "Ā")
+	f.Fuzz(func(t *testing.T, a, b, c, d string) {
+		names := []string{a, b, c, d}
+		var sb strings.Builder
+		sb.WriteByte('{')
+		for i, n := range names {
+			if !utf8.ValidString(n) {
+				t.Skip("encoding/json would rewrite the name")
+			}
+			enc, err := json.Marshal(n)
+			if err != nil {
+				t.Skip()
+			}
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			sb.Write(enc)
+			sb.WriteString(":0")
+		}
+		sb.WriteByte('}')
+		doc := []byte(sb.String())
+		const limit = 1 << 14
+		canon, err := jcs.Canonicalize(doc, limit)
+		if err != nil {
+			return // duplicates, folding collisions, noncharacters: refused, not ordered
+		}
+		v, err := jcs.Parse(canon, limit)
+		if err != nil {
+			t.Fatalf("the canonical form %q of an accepted document is refused: %v", canon, err)
+		}
+		members := v.Members()
+		if len(members) != len(names) {
+			t.Fatalf("%d members in %q, want %d", len(members), canon, len(names))
+		}
+		for i := 1; i < len(members); i++ {
+			prev, cur := utf16.Encode([]rune(members[i-1].Name)), utf16.Encode([]rune(members[i].Name))
+			if slices.Compare(prev, cur) >= 0 {
+				t.Fatalf("members %q and %q are out of UTF-16 order in %q", members[i-1].Name, members[i].Name, canon)
+			}
+		}
+		got := make([]string, len(members))
+		for i, m := range members {
+			got[i] = m.Name
+		}
+		slices.Sort(got)
+		want := slices.Clone(names)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("the canonical form %q holds other names than %q", canon, names)
 		}
 	})
 }

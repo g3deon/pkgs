@@ -2,10 +2,16 @@ package approvals_test
 
 import (
 	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"go.g3deon.com/pkgs/approvals"
 	"go.g3deon.com/pkgs/approvals/jcs"
+	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/authn"
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/fixture"
 )
@@ -145,6 +151,182 @@ func FuzzManifest(f *testing.F) {
 		if m, err := w.m.Next(w.v, b); err == nil {
 			if m.Version() != 2 || m.Digest() != v2Digest {
 				t.Fatalf("Next accepted another manifest: version %d digest %x", m.Version(), m.Digest())
+			}
+		}
+	})
+}
+
+// verifyFieldNames are the fields FuzzVerifyFields can change, in selector order.
+var verifyFieldNames = [...]string{
+	"deployment", "host", "proposal", "capability", "jobVersion", "argsHash", "evidenceHash",
+	"nonce", "issuedAt", "expiresAt", "suite",
+}
+
+// FuzzVerifyFields is the target that can see a dropped check (audit S9): the others only test
+// self-consistency, because a fuzzer cannot sign. Here the test authenticator signs every input with
+// the right key, so the receipt is genuine whatever the fuzzer chose, and the only thing that can
+// refuse it is the comparison with Expected. One field is replaced, in the statement or in want; the
+// verifier must refuse exactly when the field then differs from the other side, and accept when it
+// does not. Nonce, issuedAt and expiresAt are bound in want, as Atta binds them.
+func FuzzVerifyFields(f *testing.F) {
+	w := newWorld(f)
+	orig := struct {
+		text                  [5]string
+		args, evidence, nonce []byte
+		issued, expires       int64
+	}{
+		text:     [5]string{deployment, hostID, "p_123", "crm.contacts.update", "7"},
+		args:     []byte(`{"contactId":"c_42","patch":{"name":"Ana"}}`),
+		evidence: w.stmt.EvidenceHash[:],
+		nonce:    w.stmt.Nonce,
+		issued:   w.stmt.IssuedAt.Unix(),
+		expires:  w.stmt.ExpiresAt.Unix(),
+	}
+	// Seeds: every field equal to the original (accepted) and different (refused), on both sides.
+	for sel := range verifyFieldNames {
+		for _, onWant := range []bool{false, true} {
+			s := ""
+			var i int64
+			var b []byte
+			switch sel {
+			case 5:
+				b = orig.args
+			case 6:
+				b = orig.evidence
+			case 7:
+				b = orig.nonce
+			case 8:
+				i = orig.issued
+			case 9:
+				i = orig.expires
+			case 10:
+				s = approvals.SuiteWebAuthnES256
+			default:
+				s = orig.text[sel]
+			}
+			f.Add(uint8(sel), onWant, s, i, b)
+			f.Add(uint8(sel), onWant, s+"x", i+1, append(slices.Clone(b), 'x'))
+		}
+	}
+	// Hashes need their length to be another value rather than a malformed one.
+	for _, sel := range []uint8{5, 6} {
+		for _, onWant := range []bool{false, true} {
+			f.Add(sel, onWant, "", int64(0), bytes.Repeat([]byte{0xa5}, 32))
+		}
+	}
+	f.Add(uint8(8), false, "", int64(orig.issued)+30*24*3600, []byte(nil)) // the audit's shifted lifetime
+	f.Add(uint8(9), false, "", int64(orig.issued)+5*60, []byte(nil))       // 2 minutes stretched to 5
+	f.Fuzz(func(t *testing.T, sel uint8, onWant bool, s string, i int64, b []byte) {
+		if !utf8.ValidString(s) {
+			t.Skip("encoding/json would rewrite the string")
+		}
+		field := verifyFieldNames[int(sel)%len(verifyFieldNames)]
+		idx := int(sel) % len(verifyFieldNames)
+		if idx == 0 || idx == 10 {
+			onWant = false // the deployment is the verifier's and the suite is fixed: neither is in Expected
+		}
+		want := w.want()
+		want.Nonce = slices.Clone(orig.nonce)
+		want.IssuedAt = w.stmt.IssuedAt
+		want.ExpiresAt = w.stmt.ExpiresAt
+		doc := w.stmtDoc(t)
+		// differs says whether the replacement is another value than the other side holds; invalid is
+		// set when want itself is then not a call Verify accepts.
+		var differs, invalid bool
+		switch {
+		case idx <= 4 && !onWant:
+			doc[field] = s
+			differs = s != orig.text[idx]
+		case idx <= 4:
+			differs = s != orig.text[idx]
+			invalid = s == ""
+			switch idx {
+			case 1:
+				want.Host = s
+			case 2:
+				want.Proposal = s
+			case 3:
+				want.Capability = s
+			case 4:
+				want.JobVersion = s
+			}
+		case idx == 5 && !onWant, idx == 6 && !onWant, idx == 7 && !onWant:
+			doc[field] = b64(b)
+			differs = !bytes.Equal(b, map[int][]byte{5: w.stmt.ArgsHash[:], 6: orig.evidence, 7: orig.nonce}[idx])
+		case idx == 5:
+			canon, err := jcs.Canonicalize(b, 1<<16)
+			if err != nil {
+				t.Skip("not arguments Verify accepts: ErrInvalidArgs is tested elsewhere")
+			}
+			want.Args = b
+			differs = string(canon) != `{"contactId":"c_42","patch":{"name":"Ana"}}`
+		case idx == 6:
+			if len(b) != 32 {
+				t.Skip()
+			}
+			copy(want.EvidenceHash[:], b)
+			differs = !bytes.Equal(b, orig.evidence)
+			invalid = want.EvidenceHash == [32]byte{}
+		case idx == 7:
+			if len(b) == 0 {
+				t.Skip("an empty nonce in want is unset or ErrMismatch: pinned by TestVerify_Mismatch")
+			}
+			want.Nonce = b
+			differs = !bytes.Equal(b, orig.nonce)
+		case idx == 8 && !onWant:
+			doc[field] = i
+			differs = i != orig.issued
+		case idx == 8:
+			want.IssuedAt = time.Unix(i, 0)
+			differs = i != orig.issued
+		case idx == 9 && !onWant:
+			doc[field] = i
+			differs = i != orig.expires
+		case idx == 9:
+			want.ExpiresAt = time.Unix(i, 0)
+			differs = i != orig.expires
+		case idx == 10:
+			doc[field] = s
+			differs = s != approvals.SuiteWebAuthnES256
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Skip()
+		}
+		statement, err := jcs.Canonicalize(raw, 1<<16)
+		if err != nil {
+			t.Skip("a statement the canonical form refuses")
+		}
+		receipt := fixture.SignReceipt(statement, "k_p1", appr1, 1)
+		_, parseErr := approvals.ParseReceipt(receipt)
+		_, err = w.v.Verify(receipt, want, w.m, w.now)
+		switch {
+		case !differs && parseErr == nil && err != nil:
+			t.Fatalf("%s equal on both sides, but refused: %v", field, err)
+		case !differs && parseErr == nil:
+			return
+		case differs && err == nil:
+			t.Fatalf("%s differs between the statement and want (onWant=%v), but the receipt verified", field, onWant)
+		case !differs:
+			t.Fatalf("%s equal on both sides, but the receipt does not parse: %v", field, parseErr)
+		}
+		// Refused, as it must be. When nothing else is wrong the refusal is the named one.
+		switch {
+		case invalid:
+			if !fault.Is(err, approvals.ErrInvalidCall) {
+				t.Fatalf("%s: error = %v, want ErrInvalidCall", field, err)
+			}
+		case parseErr != nil && !onWant:
+			if !fault.Is(err, approvals.ErrMalformed) {
+				t.Fatalf("%s: a receipt that does not parse gave %v, want ErrMalformed", field, err)
+			}
+		case field == "suite":
+			if !fault.Is(err, approvals.ErrUnsupportedSuite) {
+				t.Fatalf("suite: error = %v, want ErrUnsupportedSuite", err)
+			}
+		default:
+			if !fault.Is(err, approvals.ErrMismatch) || !strings.HasSuffix(err.Error(), " field="+field) {
+				t.Fatalf("%s: error = %v, want ErrMismatch field=%s", field, err, field)
 			}
 		}
 	})
