@@ -147,9 +147,12 @@ func bodyChallenge(body []byte) [32]byte {
 // in the body is parsed, so only the pinned document is ever read.
 //
 // Cost: the envelope (at most 512 KiB, so a body of about 384 KiB, which travels as base64 inside it)
-// is parsed by the strict reader before any signature is checked, and a parsed document takes up to
-// about 40 times its size in transient memory. A caller that receives manifests from the network
-// bounds their size below that limit and the number it handles at once. The genesis is its own signing set:
+// is parsed by the strict reader before any signature is checked. Measured on a 512 KiB document of
+// one value per two bytes ([1,1,...]), that allocates 103 MiB in all (about 200 times its size) and
+// peaks at 62 to 70 MiB of heap (about 120 to 140 times; [[],[],...] and [{},{},...] 65 MiB in all and
+// 33 to 49 MiB at the peak): tests/bench/approvals, TestEnvelopeMemory, Go 1.26, GOGC default. A
+// caller that receives manifests from the network bounds their size below that limit and the number
+// it handles at once. The genesis is its own signing set:
 // at least its threshold of its own active admin keys sign it, with user verification, and the pin
 // makes that trustworthy. A refusal is ErrManifest with a "reason" from the closed list in doc.go.
 func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
@@ -197,9 +200,10 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 // valid successor of m), and only the caller's record of the head says which one it took. A verifier
 // that sees two manifests of one version with different digests must stop and alert.
 //
-// Cost: as OpenGenesis, the envelope (at most 512 KiB) is parsed, up to about 40 times its size in
-// transient memory, before any signature is checked, so a caller that receives manifests from the
-// network bounds their size and the number it handles at once.
+// Cost: as OpenGenesis, the envelope (at most 512 KiB) is parsed before any signature is checked, which
+// allocates up to about 200 times its size (103 MiB) and peaks at up to about 140 times (70 MiB of
+// heap), so a caller that receives manifests from the network bounds their size and the number it
+// handles at once.
 //
 // m must come from a Verifier of the same Config as v (the same deployment and the same genesis
 // digest): m remembers the genesis of the verifier that opened it, and another one is ErrInvalidCall

@@ -134,9 +134,10 @@
 // Receipt: at most 16 KiB (16384 bytes) of JSON. Manifest: the envelope at most 512 KiB (524288
 // bytes) and, because the body is base64url inside it, the body at most about 384 KiB (393216 bytes,
 // less the signatures); 1 to 1024 keys, 1 to 16 signatures, a threshold from 2 to 16, and a version at
-// most 1000 above the previous one. A manifest envelope is parsed (up to about 40 times its size in
-// transient memory) before any signature is checked, so a caller that receives manifests from the
-// network bounds their size and how many it handles at once. Arguments given to
+// most 1000 above the previous one. A manifest envelope is parsed before any signature is checked,
+// which for a 512 KiB document of one value per two bytes allocates 103 MiB in all (about 200 times its
+// size) and peaks at 62 to 70 MiB of heap (measured by tests/bench/approvals, TestEnvelopeMemory), so a
+// caller that receives manifests from the network bounds their size and how many it handles at once. Arguments given to
 // ArgsHash: at most 256 KiB (262144 bytes). JSON nests at most 32 containers deep.
 //
 // Text (deployment, host, proposal, capability, jobVersion, suite, key IDs): 1 to 128 bytes, each byte
