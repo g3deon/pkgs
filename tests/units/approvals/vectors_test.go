@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.g3deon.com/pkgs/approvals"
 	"go.g3deon.com/pkgs/approvals/jcs"
+	"go.g3deon.com/pkgs/fault"
 )
 
 // update rewrites testdata/vectors.json from the inputs below: `go test -run TestVectors -update`.
@@ -55,12 +58,146 @@ type manifestVector struct {
 	ChallengeHex string `json:"challengeHex"`
 }
 
+// refusedVector is a document a port's reader must refuse, with the reason the Go reader gives: an
+// accepted-only file lets a reader built on JSON.parse pass every line while accepting duplicates,
+// floats and case collisions. The document is "doc" when it is all ASCII and "docHex" otherwise (a
+// JSON file cannot carry invalid UTF-8). Every reason is one of package jcs's closed list; "Null" is
+// refused only as arguments (Decode, CanonicalizeArgs, ArgsHash), because the reader itself accepts
+// null. MaxBytes is the size limit the reader was given.
+type refusedVector struct {
+	Name     string  `json:"name"`
+	Doc      *string `json:"doc,omitempty"`    // a pointer: the empty document is "doc": ""
+	DocHex   *string `json:"docHex,omitempty"` // exactly one of the two is present
+	MaxBytes int     `json:"maxBytes"`
+	Reason   string  `json:"reason"`
+}
+
 type vectors struct {
 	Description string            `json:"description"`
 	Args        []argsVector      `json:"args"`
 	Evidence    []evidenceVector  `json:"evidence"`
 	Statements  []statementVector `json:"statements"`
 	Manifests   []manifestVector  `json:"manifests"`
+	Refused     []refusedVector   `json:"refused"`
+}
+
+// vectorMaxBytes is the limit every refused vector but "Too long" is read with.
+const vectorMaxBytes = 1 << 16
+
+// refusedInputs are the documents of the "refused" section. Escapes are spelled "~u" (see u). Each
+// reason of the reader's closed list has at least one, and TestVectors_RefusedCoverEveryReason fails
+// when one has none.
+var refusedInputs = []struct {
+	name, reason string
+	doc          string
+	maxBytes     int
+}{
+	{"more bytes than the limit", "Too long", `[1,1,1,1,1,1,1,1]`, 16},
+	{"byte order mark", "Byte order mark", "\xef\xbb\xbf{}", 0},
+	{"empty document", "Syntax", ``, 0},
+	{"missing value", "Syntax", `{"a":}`, 0},
+	{"trailing comma", "Syntax", `[1,]`, 0},
+	{"unknown escape", "Syntax", `"\q"`, 0},
+	{"single quotes", "Syntax", `{'a':1}`, 0},
+	{"overlong slash", "Invalid UTF-8", "\"\xc0\xaf\"", 0},
+	{"encoded surrogate", "Invalid UTF-8", "\"\xed\xa0\x80\"", 0},
+	{"lone high surrogate", "Lone surrogate", `"~ud800"`, 0},
+	{"lone low surrogate", "Lone surrogate", `"~udfff"`, 0},
+	{"high surrogate then a plain escape", "Lone surrogate", `"~ud800~u0041"`, 0},
+	{"raw line feed in a string", "Control character", "\"a\nb\"", 0},
+	{"raw nul in a string", "Control character", "\"a\x00b\"", 0},
+	{"raw U+FFFF", "Noncharacter", "\"\xef\xbf\xbf\"", 0},
+	{"escaped U+FDD0", "Noncharacter", `"~ufdd0"`, 0},
+	{"escaped U+FFFE", "Noncharacter", `"~ufffe"`, 0},
+	{"escaped pair for U+1FFFF", "Noncharacter", `"~ud83f~udfff"`, 0},
+	{"duplicate name", "Duplicate name", `{"a":1,"a":2}`, 0},
+	{"duplicate name, one escaped", "Duplicate name", `{"a":1,"~u0061":2}`, 0},
+	{"case collision, ASCII", "Case-colliding name", `{"amount":1,"Amount":2}`, 0},
+	{"case collision, Kelvin sign", "Case-colliding name", `{"k":1,"~u212a":2}`, 0},
+	{"fraction", "Not an integer", `1.0`, 0},
+	{"exponent", "Not an integer", `1e2`, 0},
+	{"minus zero", "Not an integer", `-0`, 0},
+	{"leading zero", "Not an integer", `01`, 0},
+	{"2^53", "Number out of range", `9007199254740992`, 0},
+	{"minus 2^53", "Number out of range", `-9007199254740992`, 0},
+	{"2^63", "Number out of range", `9223372036854775808`, 0},
+	{"nested 33 deep", "Too deep", strings.Repeat("[", 33) + "1" + strings.Repeat("]", 33), 0},
+	{"text after the value", "Trailing text", `{}x`, 0},
+	{"two values", "Trailing text", `1 2`, 0},
+	{"null in arguments", "Null", `{"a":null}`, 0},
+	{"null alone", "Null", `null`, 0},
+}
+
+// readerReasons is the closed list of package jcs, plus "Null".
+var readerReasons = []string{
+	"Too long", "Byte order mark", "Syntax", "Invalid UTF-8", "Lone surrogate", "Control character",
+	"Noncharacter", "Duplicate name", "Case-colliding name", "Not an integer", "Number out of range",
+	"Too deep", "Trailing text", "Null",
+}
+
+// reasonOf is the "reason" pair of a fault's text, which always ends the text.
+func reasonOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	_, reason, _ := strings.Cut(err.Error(), " reason=")
+	return reason
+}
+
+// refusedDoc turns an input into the bytes the reader gets: "~u" is a backslash-u (see u); raw bytes
+// are Go escapes in the table.
+func refusedDoc(in string) []byte { return []byte(u(in)) }
+
+func refusedVectors(t *testing.T) []refusedVector {
+	t.Helper()
+	var out []refusedVector
+	for _, in := range refusedInputs {
+		doc := refusedDoc(in.doc)
+		limit := in.maxBytes
+		if limit == 0 {
+			limit = vectorMaxBytes
+		}
+		// The generator refuses to write a reason the package does not give, for arguments (which
+		// refuse null as well) and, except for "Null", for the reader itself.
+		if _, err := jcs.CanonicalizeArgs(doc, limit); reasonOf(err) != in.reason {
+			t.Fatalf("refused vector %q: CanonicalizeArgs reason = %q, want %q", in.name, reasonOf(err), in.reason)
+		}
+		rv := refusedVector{Name: in.name, MaxBytes: limit, Reason: in.reason}
+		if isASCII(doc) {
+			text := string(doc)
+			rv.Doc = &text
+		} else {
+			digits := hex.EncodeToString(doc)
+			rv.DocHex = &digits
+		}
+		out = append(out, rv)
+	}
+	return out
+}
+
+func isASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// doc is the vector's document, from whichever field holds it.
+func (r refusedVector) doc(t *testing.T) []byte {
+	t.Helper()
+	if (r.Doc == nil) == (r.DocHex == nil) {
+		t.Fatalf("refused vector %q must have exactly one of doc and docHex", r.Name)
+	}
+	if r.DocHex != nil {
+		b, err := hex.DecodeString(*r.DocHex)
+		if err != nil {
+			t.Fatalf("refused vector %q: docHex: %v", r.Name, err)
+		}
+		return b
+	}
+	return []byte(*r.Doc)
 }
 
 // Inputs. Escapes are spelled "~u" and turned into backslash-u by u().
@@ -92,7 +229,7 @@ func vectorInputs() (args []string, evidence [][]byte) {
 func computeVectors(t *testing.T) vectors {
 	t.Helper()
 	args, evidence := vectorInputs()
-	v := vectors{Description: "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge; manifest body -> digest. Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line."}
+	v := vectors{Description: "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge; manifest body -> digest. Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM)."}
 	for _, a := range args {
 		canon, err := jcs.Canonicalize([]byte(a), 1<<16)
 		if err != nil {
@@ -120,10 +257,20 @@ func computeVectors(t *testing.T) vectors {
 			Capability: "c", JobVersion: "1",
 			Nonce: bytes.Repeat([]byte{0xff, 0x00, 0x7f, 0x80}, 16), IssuedAt: time.Unix(0, 0), ExpiresAt: time.Unix(1<<53-1, 0),
 		},
+		// Text fields holding / < > & ~ !, which some JSON writers escape (encoding/json escapes < > &
+		// unless told not to, JavaScript's JSON.stringify never does): the canonical bytes keep them raw.
+		{
+			Suite: approvals.SuiteWebAuthnES256, Deployment: "dep/<>&~!", Host: "host/a<b>&c~d!", Proposal: "p/~!",
+			Capability: "crm.<contacts>&/update~!", JobVersion: "v~1!/<2>&",
+			Nonce: []byte("0123456789abcdef"), IssuedAt: issued, ExpiresAt: issued.Add(time.Minute),
+		},
 	} {
 		hashes := []int{1, 2}
-		if i == 1 {
+		switch i {
+		case 1:
 			hashes = []int{3, 0}
+		case 2:
+			hashes = []int{4, 2}
 		}
 		s.ArgsHash, _ = approvals.ArgsHash([]byte(args[hashes[0]]))
 		s.EvidenceHash = approvals.EvidenceHash(evidence[hashes[1]%len(evidence)])
@@ -143,6 +290,7 @@ func computeVectors(t *testing.T) vectors {
 		})
 	}
 	v.Manifests = manifestVectors(t)
+	v.Refused = refusedVectors(t)
 	return v
 }
 
@@ -218,5 +366,67 @@ func TestVectors_AreIndependentlyConsistent(t *testing.T) {
 		if hex.EncodeToString(ch[:]) != m.ChallengeHex {
 			t.Errorf("manifest body %.40s...: challenge does not follow", m.Body)
 		}
+	}
+}
+
+// Every refused document of the committed file is refused by the package, with the reason the file
+// names: by Parse as ErrMalformed (except null, which the reader accepts), and as arguments by
+// CanonicalizeArgs as ErrInvalidArgs. A document is round-tripped from the file, never from the
+// generator's table, so invalid UTF-8 survives only through docHex.
+func TestVectors_RefusedAreRefusedWithTheirReason(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(vectorsPath)
+	if err != nil {
+		t.Skipf("no vectors yet: %v", err)
+	}
+	var v vectors
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Refused) == 0 {
+		t.Fatal("vectors.json has no refused section")
+	}
+	for _, r := range v.Refused {
+		t.Run(r.Name, func(t *testing.T) {
+			doc := r.doc(t)
+			_, err := jcs.Parse(doc, r.MaxBytes)
+			if r.Reason == "Null" {
+				if err != nil {
+					t.Errorf("Parse error = %v, want null accepted by the reader", err)
+				}
+			} else if !fault.Is(err, jcs.ErrMalformed) || reasonOf(err) != r.Reason {
+				t.Errorf("Parse error = %v, want ErrMalformed reason=%s", err, r.Reason)
+			}
+			_, err = jcs.CanonicalizeArgs(doc, r.MaxBytes)
+			if !fault.Is(err, jcs.ErrInvalidArgs) || reasonOf(err) != r.Reason {
+				t.Errorf("CanonicalizeArgs error = %v, want ErrInvalidArgs reason=%s", err, r.Reason)
+			}
+		})
+	}
+}
+
+// A reason with no document would let a port skip that rule unnoticed.
+func TestVectors_RefusedCoverEveryReason(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(vectorsPath)
+	if err != nil {
+		t.Skipf("no vectors yet: %v", err)
+	}
+	var v vectors
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, r := range v.Refused {
+		seen[r.Reason]++
+	}
+	for _, reason := range readerReasons {
+		if seen[reason] == 0 {
+			t.Errorf("no refused vector with the reason %q", reason)
+		}
+		delete(seen, reason)
+	}
+	for reason := range seen {
+		t.Errorf("a refused vector names %q, which is not a reason of the reader's list", reason)
 	}
 }

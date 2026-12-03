@@ -502,7 +502,15 @@ signature as an authenticator would.
   §16.5 with `check=topOrigin`.
 - `testdata/vectors.json`, generated once and committed: arguments → canonical bytes → `ArgsHash`;
   a statement → `Bytes` → `Challenge`; a manifest body → digest. A change to any encoding or domain tag
-  breaks it; the app's TypeScript port is tested against the same file.
+  breaks it; the app's TypeScript port is tested against the same file. A `refused` section (pre-pilot
+  audit S4) lists documents a port's reader must refuse, each `{name, doc | docHex, maxBytes, reason}`
+  with one vector at least for every reason of the reader's closed list and `Null` (a duplicate name, a
+  case collision in ASCII and with the Kelvin sign, `1.0`, `1e2`, `-0`, `01`, 2^53, 2^63, a lone
+  surrogate, a noncharacter, a raw control character, invalid UTF-8 as hex, a BOM, depth 33, trailing
+  text): a port built on `JSON.parse` passes every accepted vector and fails these. A third statement
+  holds `/ < > & ~ !` in its text fields, which some writers escape and the canonical form keeps raw.
+  The vectors test asserts each refusal's reason against `Parse` and `CanonicalizeArgs`, and fails when a
+  reason has no vector.
 
 **Negative cases**, each its own test asserting the code and pair: receipt for another proposal, Host,
 capability, job version, deployment; arguments changed (one byte; a reordered member must still pass;
