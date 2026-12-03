@@ -325,8 +325,8 @@ test seen failing for the right reason, then the fix). What each item became:
 6. `NewVerifier` refuses a well-formed RP ID of one label and an https origin host of one label as `Single
    label` (a malformed name keeps its old reason; the port is judged before the label count), and a `MaxTTL`
    under 10 seconds as **`Below the minimum`** (0 still takes the default; negative stays `Negative`).
-7. `OpenGenesis` and `Next` document the envelope cost (a 512 KiB envelope parsed, up to about 40 times its
-   size in transient memory, before any signature is checked; the caller bounds size and concurrency);
+7. `OpenGenesis` and `Next` document the envelope cost (a 512 KiB envelope parsed before any signature is checked; **measured later at 103 MiB
+   allocated and 62 to 70 MiB peak, not "about 40 times its size"**, see "Pre-pilot security audit (Fable)"; the caller bounds size and concurrency);
    `doc.go` says the body is at most about 384 KiB (512 KiB x 3/4, less the signatures) in "The manifest" and
    "Limits" (the two places that gave a body limit). The 40x figure is the lead's, not measured here.
 8. `Next` documents that it keeps no state and must not be called twice on one predecessor with different
@@ -474,6 +474,105 @@ After the third review the lead also checked `vectors.json` with RFC 8785's Appe
 canonicalizer under Node 24 (9 vectors: canonical forms, `ArgsHash`, statement bytes and challenges, no
 mismatch) and the Go canonical form against §3.2.3's sorting example (same order as the RFC).
 
+## Pre-pilot security audit (Fable)
+
+A read-only audit by Claude Fable 5.2 (2026-12-03; its actions and the lead's rulings are in
+`.superpowers/approvals/security-audit-fable.md`) found no false approval and no second reading: 135
+single-line mutants (10 survivors, 6 real boundary gaps), 20,000 random member sets ordered as
+`utf16.Encode` does, and 49,645 random documents equal to an independent JavaScript canonicalizer. What
+blocks the pilot is outside the code: the founder's ruling on residual risk 1 (D1, items 20 below), the
+app's TypeScript port (D2), and the caller-side records in Atta and Host (D3, D4), unbuilt and
+unreviewed. Done on this branch, tests first, one commit per action:
+
+| Action | Commit | What it became |
+|---|---|---|
+| S1 | `ce3ec12` | `Expected.IssuedAt` and `Expected.ExpiresAt` (`time.Time`, zero is unset; Host leaves them zero). Step 5 compares each when set, in whole seconds, after the nonce: `ErrMismatch` `field=issuedAt`, then `field=expiresAt`. Tests (`TestVerify_Mismatch`): a receipt shifted 30 days is refused on `issuedAt`; a lifetime stretched from 2 to 5 minutes on `expiresAt` alone; each field set alone; equal times and sub-second differences accepted; unset behaves as before. Docs: `Expected`, `Verify`, `doc.go` (the `field` list), design step 5 and "Changes after review", the ERRORS paste in section 4 (the `91903` row). |
+| S8 | `2583e7f` | An https origin whose host is neither the RP ID nor ends in `"." + RPID` is refused with `ErrInvalidConfig` `reason=Invalid origin` (no new reason: the closed list and the ERRORS paste do not change). The label count is judged first, so `https://localhost` stays `Single label`. Android origins are exempt. Tests: `https://evil.example.net` and `https://notexample.org` (RP ID `example.org`) refused; `https://app.example.org`, `https://example.org`, a deeper subdomain with a port accepted. Four existing `config_test.go` fixtures had an origin outside their RP ID and were moved inside it (`a.b:3000` with RP ID `a.b`, the 16 origins and the 17 under `.mejia.example`, the hyphen-and-digits RP ID); `blind_test.go` is unchanged. Founder item 22 below. |
+| S9 | `bd82a48`, fix `0993b4f` | `FuzzVerifyFields` (`tests/units/approvals/fuzz_test.go`): one field of the statement or of `Expected` replaced (deployment, host, proposal, capability, jobVersion, argsHash, evidenceHash, nonce, issuedAt, expiresAt, suite), the receipt re-signed by the test authenticator with the right key, refusal exactly when the field differs (the named `ErrMismatch`, `ErrUnsupportedSuite`, `ErrInvalidCall` or `ErrMalformed`), acceptance when equal; nonce and times are bound in `want`, as Atta binds them. Each of the ten comparisons and the suite check, dropped in a scratch copy, makes its seeds fail (11 mutants, 11 killed). `jcs.FuzzDecodeAgreement` (Decode into `any`, re-marshal with `encoding/json`, canonicalize, equal to `Canonicalize(doc)`) and `jcs.FuzzCompareUTF16` (canonical member order against `utf16.Encode`; a byte-order comparison in a scratch copy fails two seeds). Seeds are `f.Add` in the files. Runs below. |
+| S6 | `3b434d8` | Tests only. Mutants of the six audited lines, in a scratch copy (`.superpowers/approvals/s6-mutants-before.txt` and `-after.txt`): before, 11 of 16 variants survived; after, 15 are killed and one is equivalent (below). Inputs: `9223372036854775808`, `18446744073709551617` and `-9223372036854775808` (`Number out of range`); `\ud800\udbff`, `\ud800`, `\udc00`, `\udfff`, `\udbff`, `퟿\udc00` (`Lone surrogate`), and accepted pairs `𐀀`, `𐏿`, `􏰀`, `퟿`; `"uses":["admin","admin"]` (`Invalid uses`); an RP ID of 253 bytes accepted and of 254 refused; `MaxTTL` 10 s − 1 ns `Below the minimum`. |
+| S4 | `35c6f25` | `vectors.json` gains a `refused` section (`{name, doc or docHex, maxBytes, reason}`: 34 documents, every reason of the reader's closed list and `Null` at least once; non-ASCII documents, the BOM and invalid UTF-8 as hex) and a third statement whose text fields hold `/ < > & ~ !`. The generator refuses to write a reason the package does not give; `TestVectors_RefusedAreRefusedWithTheirReason` checks every document read back from the file against `jcs.Parse` and `jcs.CanonicalizeArgs`, and `TestVectors_RefusedCoverEveryReason` fails when a reason has no vector. After `-update` the diff is additions plus the description line. |
+| S5 | `857921b` | "About 40 times its size in transient memory" was wrong. `tests/bench/approvals/memory_test.go` (`TestEnvelopeMemory`, skipped under `-race`) parses a 512 KiB envelope of one value per two bytes through `jcs.Parse`, `OpenGenesis` and `Next`: total allocation (`runtime.MemStats.TotalAlloc` delta) 102.9 MiB for `[1,1,...]` (206 times) and 65.2 MiB for `[[],...]` and `[{},...]` (130 times); peak heap (highest `/memory/classes/heap/objects:bytes` seen by a sampler goroutine every 50 µs, minus the heap before the call after a forced GC, best of five) 61.7 to 70.2 MiB for `[1,1,...]` (about 120 to 140 times) and 32.6 to 49.2 MiB for the others over several runs. Go 1.26.0, GOMAXPROCS 10, GOGC default. The three sentences in `manifest.go` (twice) and `doc.go` say so. |
+| S2, S3, S7 | `f7f8ccc` | Docs and two pinning tests. S2: residual risk 1 and the "compromised Atta" row now cover manifests (design and `doc.go` "The manifest"). S3: risk 9 and `Next`'s comment say a since-revoked admin key can still sign a successor of an older manifest; `TestNext_ARevokedAdminCanStillSignASuccessorOfAnOlderManifest` reproduces the audit (real version 2 revokes `k_a2` and `k_a3`; the forged version 2 adding `k_evil` is refused at the real head, accepted on the genesis, and `k_evil`'s approval verifies). S7: `Approval.NonceRetention` and `Verify` (margin or refuse when the clock is behind; compare-and-set; `now` is the verifier's own), `doc.go` "Verify and what the caller records", and `jcs.Decode` (`[]byte` has several documents per value, `json.RawMessage` loses the guarantees; `decode_readings_test.go` pins both). |
+
+### Fuzz runs (S9)
+
+Each target ran alone from a `git archive` snapshot (so edits in the worktree never reached a run), from
+`.superpowers/approvals/run-fuzz.sh`, one `go test -run '^$' -fuzz '^<Target>$'` at a time; the full engine
+output of each is `.superpowers/approvals/fuzz-<Target>.log` and the exec counts below are the last
+`execs:` line of each log. Apple M5, 10 workers.
+
+| Target | Snapshot | Duration | Execs | Findings |
+|---|---|---|---|---|
+| `FuzzVerifyFields` | `bd82a48` | 10 min | 46,773,823 | none (555 corpus entries). It ran while S6's mutants and S5's measurement used the machine. |
+| `FuzzDecodeAgreement` | `bd82a48` | 2 min 8 s | not read: stopped by its own failure | 1 finding, **a bug in the target, not in the package**: `encoding/json` writes six bytes (`\u003e`) for each of `< > &`, so a 2,900-byte string re-marshals past the 16 KiB limit the target reused, and `Canonicalize` refused it. Log: `fuzz-FuzzDecodeAgreement-run1-failed.log`; input kept in `fuzz-found-FuzzDecodeAgreement-run1/`. Fixed in `0993b4f` (re-canonicalize with `8*limit`) with a 3,000-byte seed that fails before and passes after. |
+| `FuzzDecodeAgreement` | `0993b4f` | 10 min | 280,727,353 | none |
+| `FuzzCompareUTF16` | `bd82a48` | stopped at 7 min 0 s by a restart of the T3 server | 114,395,230 | none before it stopped (`fuzz-FuzzCompareUTF16-run1-interrupted.log`) |
+| `FuzzCompareUTF16` | `0993b4f` | 10 min | 243,351,644 | none |
+| `FuzzParseReceipt` | `0993b4f` | 30 min | 572,097,929 | none |
+
+After the findings above, the last run of each of the four targets passed with no finding and no new
+corpus file under `testdata/fuzz/`. The engine's early failure of the first `FuzzParseReceipt` run
+(question 5) did not recur in any of these runs. A detail of the first script: it recorded `exit=0` for
+the failing `FuzzDecodeAgreement` run (it read `$?` after a command substitution); the logs, not that
+column, are the record, and the script was fixed for the second round.
+
+### Test counts after the audit
+
+From `go test -race -count=1 -v` on 2026-12-03 (Go 1.26.0), all passing: `tests/units/approvals` 110
+functions, 667 with subtests (three `FuzzVerifyFields` seeds skip on purpose: a want-side hash or nonce of
+a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 12, 127; `.../internal/authn`
+4, 4; `.../internal/fixture` 3, 3. `tests/bench/approvals` passes (`TestEnvelopeMemory` skips under
+`-race`; run without it for the figures). `just check` from the worktree root passes
+(`.superpowers/approvals/just-check-4.log`). The "Results" table at the top of this file is as of fix round 2.
+
+### Caller requirements and founder items from the audit (D1 to D4, copied)
+
+- **D1, founder:** login-challenge confusion covers manifests. Rule before the pilot. Recommendation: a
+  dedicated RP ID for approvals and manifest signing, on an origin that never runs a login ceremony and
+  is not served by Atta; at minimum, dedicated admin credentials that never log in. (Item 20 below.)
+- **D2, the app (TypeScript port, required before the pilot):** its own strict reader, not `JSON.parse`
+  (`vectors.json`'s `refused` section is what fails one); display and hash from the same parsed tree; show
+  the canonical document; refuse a ceremony whose `issuedAt` is far from the device clock or whose
+  lifetime exceeds `MaxTTL`. Observed on Node v24.19.0: a long-lived process mis-parsed `"\\n"` keys after
+  a prior parse, 14 of 49,645 mismatches, none in fresh processes; browsers unverified.
+- **D3, Atta and Host records:** nonce set-if-absent and counter compare-and-set in one transaction with
+  the decision to act; decide what a failed execution does to a consumed nonce; unique Host and
+  deployment IDs per RP ID; the executor decodes exactly `Expected.Args` with `jcs.Decode`; counter rule:
+  refuse, with per-key serialization in the caller (§6.1.1 names out-of-order processing). Also from S7:
+  keep the nonce record past `NonceRetention` by a margin, or refuse while the clock is behind the highest
+  time seen; `now` is the verifier's own clock.
+- **D4, Host manifest head:** persist the head (version, digest); never call `Next` on an older manifest;
+  pass the head as `trust`; pin a head checkpoint out of band beside the genesis and refuse to run until
+  the replayed chain reaches it; keep at least threshold + 1 active admins. Founder: manifests have no
+  expiry; decide a maximum staleness for the pilot (item 21 below).
+
+### Pending
+
+- The auditor recommends one hour per fuzz target on an idle machine before the pilot; the runs above
+  are 10 minutes (30 for `FuzzParseReceipt`) on a machine that was also running other work. Left to do.
+- The unexplained early `FAIL` of the first `FuzzParseReceipt` run (question 5 above) ends in the engine
+  without a corpus file; the paths that do that are `worker.go` lines 141, 145, 168 and 176 and
+  `fuzz.go` line 249 of the Go standard library's `internal/fuzz`. If it recurs, read those paths first: a failure with no `testdata/fuzz/<Target>/` file is the engine's, not the target's.
+- `just progress` and `just bench-readme` (the shared files are not touched on this branch): the pictures'
+  counts changed (new tests and fuzz targets) and `tests/bench/approvals` gained a memory test.
+
+### Questions for the lead (from this round)
+
+1. S6's ruled input `"\ud800"` for `reader.go:452` ends at line 444 (a lone high surrogate never reaches the
+   low-range check), so it cannot kill a mutant at 452. I added the pairs that sit on that line's edges
+   (`\ud800\udbff`, `\ud800` refused; `𐀀`, `𐏿` accepted), which kill all four
+   mutants of 452. One mutant of line 460 survives and is equivalent: `u >= 0xDBFF` instead of `0xDC00`,
+   because the earlier `case` already takes every `u` up to `0xDBFF`.
+2. S6's `reader.go:214` also needed a number that wraps: `9223372036854775808` kills a guard loosened to 19
+   digits, `18446744073709551617` (wraps to 1) one loosened to 20.
+3. S8 uses `Invalid origin`, not a new reason, so the closed list, the ERRORS paste and the `go doc` header
+   stay as they were. Say if `Outside the RP ID` reads better to a caller.
+4. S4's `/ < > & ~ !` vector: `validText` admits printable ASCII except `"` and `\`, so all six characters
+   are legal in a statement's text fields; the canonical bytes keep `< > &` raw, as the RFC says.
+5. S1 leaves each time optional, as the nonce is. A caller that sets `Nonce` but not the times still has a
+   statement whose lifetime the verifier does not bind; the doc says Atta sets all three. Should `Verify`
+   refuse a want with `Nonce` set and the times zero? (Not done: Host's calls have none of the three.)
+
 ## Open for the founder
 
 As in the design's "Open for the founder", every item built on its default:
@@ -507,3 +606,16 @@ As in the design's "Open for the founder", every item built on its default:
     per-deployment setting could loosen, so v1 keeps them fixed; say which should become settings.
 19. `jcs.Decode` matches member names regardless of case (one reading still holds); the app must show the
     canonical arguments, not look them up by exact key.
+20. **Login-challenge confusion covers manifest signing** (audit D1, residual risk 1). A manifest signature
+    is checked with the same RP ID, origins and `webauthn.get` as a login, so whoever issues login
+    challenges for that RP ID can have two administrators sign a manifest that adds its own `approve` key
+    (permanent control of a Host). Rule before the pilot. Default: accepted risk. Recommendation: a
+    dedicated RP ID for approvals and manifest signing, on an origin that never runs a login ceremony and
+    is not served by Atta; at minimum, dedicated admin credentials that never log in. This extends item 1.
+21. **A maximum staleness for manifests** (audit D4). Manifests have no expiry, so a Host that stops
+    receiving them trusts the last one for ever. Decide a maximum age for the pilot (the package has no
+    clock rule for it; Host would refuse to run past it). Built on no default.
+22. **Related origins are not supported in v1** (audit S8). An https origin outside the RP ID's scope
+    (neither the RP ID nor a subdomain of it) is refused with `Invalid origin`; before S8 it was accepted.
+    The stricter reading is the default; WebAuthn §5.11 related origins could loosen it if a deployment
+    needs one, and the founder may.
