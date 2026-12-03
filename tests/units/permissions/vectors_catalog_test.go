@@ -144,7 +144,11 @@ func TestVectors_EveryGroupHasARunner(t *testing.T) {
 		t.Errorf("vectors.json groups with no runner: %v", missing)
 	}
 	// Every kind of caps vector has a generator.
-	kinds := map[string]bool{"grants": true, "resources": true, "merged_resources": true, "bytes": true, "catalog_permissions": true}
+	kinds := map[string]bool{
+		"grants": true, "resources": true, "merged_resources": true, "bytes": true, "catalog_permissions": true,
+		"repeated_grants": true, "repeated_resources": true, "grants_after_bad": true,
+		"resources_after_bad": true, "grants_then_number": true, "bytes_unclosed": true,
+	}
 	var caps []vector
 	var raw json.RawMessage = loadVectors(t)["caps"]
 	if err := json.Unmarshal(raw, &caps); err != nil {

@@ -119,6 +119,58 @@ func capsDocument(t testing.TB, v vector) []byte {
 		b.WriteByte(']')
 	case "bytes":
 		b.WriteString("[" + strings.Repeat(" ", v.Size-2) + "]")
+	case "bytes_unclosed":
+		b.WriteString("[" + strings.Repeat(" ", v.Size-1))
+	case "repeated_grants":
+		b.WriteByte('[')
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`"atta:d.p"`)
+		}
+		b.WriteByte(']')
+	case "repeated_resources":
+		b.WriteString(`[{"permission":"atta:d.p.selected","resources":[`)
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`"7"`)
+		}
+		b.WriteString(`]}]`)
+	case "grants_after_bad":
+		b.WriteByte('[')
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			if n == 0 {
+				b.WriteString(`"atta:d.*"`)
+				continue
+			}
+			b.WriteString(`"atta:d.p` + strconv.Itoa(n) + `"`)
+		}
+		b.WriteByte(']')
+	case "resources_after_bad":
+		b.WriteString(`[{"permission":"atta:d.p.selected","resources":[`)
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			if n == 0 {
+				b.WriteString(`"*"`)
+				continue
+			}
+			b.WriteString(`"` + strconv.Itoa(n) + `"`)
+		}
+		b.WriteString(`]}]`)
+	case "grants_then_number":
+		b.WriteByte('[')
+		for n := 0; n < v.Count; n++ {
+			b.WriteString(`"atta:d.p` + strconv.Itoa(n) + `",`)
+		}
+		b.WriteString(`5]`)
 	default:
 		t.Fatalf("caps kind %q has no generator here", v.Kind)
 	}
@@ -150,7 +202,7 @@ func TestVectors_CapsSet(t *testing.T) {
 		t.Run(strconv.Itoa(i)+"_"+v.Kind, func(t *testing.T) {
 			t.Parallel()
 			doc := capsDocument(t, v)
-			if v.Kind == "bytes" && len(doc) != v.Size {
+			if (v.Kind == "bytes" || v.Kind == "bytes_unclosed") && len(doc) != v.Size {
 				t.Fatalf("generated %d bytes, want %d", len(doc), v.Size)
 			}
 			checkSetOutcome(t, v, doc)
