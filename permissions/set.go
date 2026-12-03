@@ -11,9 +11,9 @@ import (
 // takes a permission away, which is what lets the rule be checked by properties and be the same in
 // Go and Rust.
 //
-// Set is a struct, not a map or a pointer, so httpserver's nil check never mistakes it for an
-// anonymous caller, and its zero value is an empty set that allows nothing. It is immutable and safe
-// for concurrent use.
+// Set is a struct, not a map or a pointer, so httpserver takes it for a caller even when it is empty:
+// an authenticator returns nil, never a zero Set, when there is no credential. Its zero value is an
+// empty set that allows nothing. It is immutable and safe for concurrent use.
 type Set struct {
 	// grants maps a permission's exact text to the sorted resources of a limited grant (nil for
 	// the other shapes). Allows is two lookups in it.

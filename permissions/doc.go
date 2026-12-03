@@ -64,6 +64,17 @@
 // through an unexported field; and a Set in an exported field is written by slog's JSON handler as
 // its document, IDs included. So Host's principal has a LogValue of its own.
 //
+// # Behind httpserver
+//
+// A Set's Can fits httpserver's Principal, and Host's principal is its own struct around the set
+// Admit returned. Three rules are the authenticator's. Without a credential it returns nil, nil:
+// httpserver takes any struct for a caller, a zero Set included, so returning one lets
+// Authenticated pass a caller nobody identified. It reads each caller's set into a new value. And
+// it wraps this package's faults, which are all InvalidArgument and would reach the client as a 400:
+// a set that came with the credential is the caller's bad credential, so Host's own Unauthenticated;
+// a set Com sent is Com's bug, so Host's own Internal; and when Com did not answer, Host's own
+// Unavailable, never an empty set.
+//
 // # Faults
 //
 // Every failure is a fault of module 918 (see docs/ERRORS.md): ErrInvalidPermission, ErrInvalidGrant,

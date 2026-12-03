@@ -13,8 +13,8 @@ import (
 //
 //	["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]}]
 //
-// A grant is a string (a permission with no resources) or an object, so a token stays short when it
-// holds no lists. It reads in this order, and the first failure decides:
+// A grant is a string (a permission with no resources) or an object, so a document stays short when
+// it holds no lists. It reads in this order, and the first failure decides:
 //
 //  1. more than MaxDocumentBytes: Too large;
 //  2. the structure of the whole document, all of it as Malformed JSON: invalid JSON, invalid UTF-8,
@@ -100,7 +100,7 @@ func (s Set) MarshalJSON() ([]byte, error) {
 	return append(out, ']'), nil
 }
 
-// UnmarshalJSON is ParseSet, so a Set field of a token or a document is read as strictly as a set on
+// UnmarshalJSON is ParseSet, so a Set field of a larger document is read as strictly as a set on
 // its own, and a null is refused like any other element that is not a set. It resets the receiver to
 // the zero Set before it reads, so a failed decode leaves an empty set and never the one the receiver
 // held before.
