@@ -58,13 +58,14 @@ func (r Requirement) describe() string {
 }
 
 // describe is what a Coverage prints: its extent and, when it has them, how many resources it lists and
-// how many it excepts.
+// how many it excepts. It counts the lists it holds (Coverage sets them only for the extents that have
+// them) and never copies them: Resources and Except clone, and a huge coverage would cost megabytes to print.
 func (c Coverage) describe() string {
 	text := "permissions.Coverage{" + c.extent.String()
-	if n := len(c.Resources()); n > 0 {
+	if n := len(c.listed); n > 0 {
 		text += ", resources: " + strconv.Itoa(n)
 	}
-	if n := len(c.Except()); n > 0 {
+	if n := len(c.except); n > 0 {
 		text += ", except: " + strconv.Itoa(n)
 	}
 	return text + "}"

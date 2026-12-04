@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -197,4 +199,52 @@ func TestPrint_MarshalJSONStillWritesTheDocument(t *testing.T) {
 	if err != nil || !strings.Contains(string(got), mark) {
 		t.Errorf("MarshalJSON = %s, %v, want the document with %s", got, err, mark)
 	}
+}
+
+// Printing a Coverage counts its lists and does not copy them: Resources and Except clone, and a
+// coverage of 1,047,552 excepted IDs (1,022 denials under as many list names, 1,024 IDs each) printed
+// 16 MiB per call. Review round 3, N6. Not parallel: it reads the allocator's totals.
+func TestPrint_HugeCoverageAllocatesNextToNothing(t *testing.T) {
+	grants := []permissions.Grant{
+		mustGrant(t, "atta:a.b.own"),
+		mustGrant(t, "atta:a.b.selected", numberedIDs("g", permissions.MaxResources)...),
+	}
+	for i := range permissions.MaxGrants - 2 {
+		grants = append(grants, mustDenial(t, fmt.Sprintf("atta:a.b.l%d", i), numberedIDs(fmt.Sprintf("d%d_", i), permissions.MaxResources)...))
+	}
+	set, err := permissions.NewSet(grants...)
+	if err != nil {
+		t.Fatalf("NewSet: %v", err)
+	}
+	c := set.Coverage("atta:a.b.selected")
+	if c.Extent() != permissions.ExtentSomeOrOwnExcept {
+		t.Fatalf("extent = %v, want some or own except", c.Extent())
+	}
+	const want = "permissions.Coverage{some or own except, resources: 1024, except: 1046528}"
+	if got := fmt.Sprint(c); got != want {
+		t.Fatalf("Sprint = %q, want %q", got, want)
+	}
+
+	const calls = 20
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range calls {
+		_ = fmt.Sprint(c)
+		_ = c.LogValue()
+	}
+	runtime.ReadMemStats(&after)
+	if perCall := (after.TotalAlloc - before.TotalAlloc) / (2 * calls); perCall > 512 {
+		t.Errorf("printing a coverage of %d IDs allocates %d bytes per call, want at most 512", 1046528+1024, perCall)
+	}
+	if n := testing.AllocsPerRun(20, func() { _ = fmt.Sprint(c) }); n > 8 {
+		t.Errorf("printing a coverage allocates %v times per call, want a small constant (at most 8)", n)
+	}
+}
+
+func numberedIDs(prefix string, n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = prefix + strconv.Itoa(i)
+	}
+	return ids
 }
