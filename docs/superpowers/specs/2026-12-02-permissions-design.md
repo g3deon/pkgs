@@ -92,7 +92,7 @@ overturn; the last column says what overturning it costs.
 | D4 | `own` cannot be denied (`Own cannot be denied`) | such a denial would depend on what the service says at the check, so it would fail open whenever a handler forgot to say it; every other denial is decided from the set alone | a ninth and tenth extent ("all except own") |
 | D5 | `Catalog.Admit` keeps every denial, but `Catalog.Check` and `CheckSet` hold a denial to the catalog | the founder recommended "always admitted" for both. On load that is right: dropping a denial adds access. On assignment a denial of `atta:agnets.edit.all` (a typo) would be accepted, deny nothing and look like a protection | `Check` accepts any denial: one `if` |
 | D6 | `Coverage` answers with one of eight extents, never with flags | a handler written for round 2's three extents falls to its `default` on the new ones and answers nothing; a flag it does not read (`Except`) would answer too much | flags |
-| D7 | `Denies(set, requirement)` is exported | a handler that accepts either of two requirements must ask it first, or a denial does not win across the two (see "Two requirements") | none: without it the rule cannot be kept |
+| D7 | `Denies(set, requirement)` and `Set.Denied(permission)` are exported | a handler that accepts either of two requirements must ask the first before it joins two answers, and a list that joins two coverages must subtract the second, or a denial does not win across the two (see "Two requirements") | none: without them the rule cannot be kept |
 | D8 | `"deny": false` is accepted and is the same as no key | an issuer that writes a struct with a boolean field writes it | `Malformed JSON` for `false` |
 | D9 | The vectors are version 2 | a set valid in version 1 (resources under `own`) is refused and one refused (`deny`) is valid, tagged or not | keep 1 until the first tag, as round 2 said |
 | D10 | A list of at most 128 grants gets a map with room for all of them (ruling 4) | measured: see "Performance" | another bound |
@@ -376,9 +376,12 @@ name. Comparison is bytewise on the exact text. The rules mean:
 - adding a grant that is not a denial never turns an allowed requirement into a refused one, and
   adding a denial never turns a refused one into an allowed one (see "Properties").
 
-`Denies` is the first column alone: whether the set holds a denial that covers the requirement,
-whatever it grants. For a resource scope without a resource it is true only when the whole
-permission is denied. Wherever `Denies` is true, `Allows` is false, for the same requirement owned
+`Denies` is the first column alone, said as what it is for: **it is true exactly when no grant
+added to the set could make `Allows` true.** So it is true when a denial covers the requirement;
+and it is true for a requirement nothing can satisfy, the zero `Requirement` and a resource scope
+without a resource, so that a handler that ignored an error of `On` and holds a zero requirement
+is refused by the veto and not waved through. For every other requirement of a set without
+denials it is false. Wherever `Denies` is true, `Allows` is false, for the same requirement owned
 or not.
 
 `Allows` reads no catalog. A grant of a list, or of a permission without a scope, can only satisfy
@@ -412,6 +415,38 @@ if !permissions.Allows(set, onAgent) && !permissions.Allows(set, onTeam) {
 
 The package cannot do it for the handler: which requirements are alternatives is the service's
 knowledge. `doc.go` states the rule.
+
+**A list has the same problem, and `Coverage` alone does not solve it.** A list of agents that
+joins two coverages (the agents `agents.read` covers, or the agents of the teams
+`teams.read_agents` covers) must leave out what either permission denies, and `Coverage` says what
+a set denies only where it matters to its own extent: a set that denies agent 12 and grants no
+agent at all has `ExtentNone` and an empty `Except`, and the team's coverage would show agent 12.
+What a set denies of a permission, **whatever it grants**, is its own question:
+
+```go
+// Denied is what a set denies of one permission, whatever it grants: the answer of Set.Denied.
+// Its zero value denies nothing.
+type Denied struct{ /* unexported: the whole permission, or the sorted IDs */ }
+
+func (s Set) Denied(permission string) Denied
+func (d Denied) All() bool            // the whole permission is denied
+func (d Denied) Resources() []string  // the IDs denied, sorted bytewise, a copy; nil when All
+func (d Denied) Covers(resource string) bool
+```
+
+`Set.Denied` takes a permission's text. For one with a scope, whatever the scope's word, `All()`
+is true when the set denies `s:d.a.all`, and otherwise `Resources()` is every ID it denies under
+any list name of `s:d.a` (what `Coverage.Except()` holds, when that extent has one). For one
+without a scope, `All()` is whether the set denies it, and there are no resources. **A text that is
+not a permission gives `All()` true**: a mistyped constant must not read as "nothing denied".
+`d.Covers(r)` is `Denies(set, requirement on r)` for the requirement of a resource scope of that
+permission, and allocates nothing.
+
+The handler that joins two coverages answers an empty list when either `Denied` is `All()`, and
+otherwise adds to its query `AND id NOT IN (:deniedByTheFirst) AND parent_id NOT IN
+(:deniedByTheSecond)`, around the two coverages' filters joined by `OR`. A handler with one
+requirement and one coverage needs none of this: `Allows` and `Coverage` already took the denials
+out.
 
 ### `Can`
 
@@ -489,6 +524,8 @@ granting `s:d.a.own`:
 denial it reaches `default` and shows less than it could, never more. Had `ExtentAll` come with a
 separate "except" list, the same handler would have shown the denied rows. A service writes the
 eight cases once, in the function that turns a `Coverage` into its query.
+
+A list that joins **two** coverages also asks `Set.Denied` of each ("Two requirements").
 
 **`Covers`** is the same answer for one resource: `c.Covers(r, owned)` is true exactly when
 `Allows(set, requirement.On(r).Owned(owned))` is, for the requirement of the text `Coverage` was
@@ -576,7 +613,7 @@ denial only ever touches requirements of its own service, so nothing is lost bet
 ## Printing
 
 A resource ID is not a secret, but it is not for a log either: no fault carries one, and no value
-of this package prints one. `Set`, `Grant`, `Requirement` and `Coverage` have `Format`, which
+of this package prints one. `Set`, `Grant`, `Requirement`, `Coverage` and *(round 3)* `Denied` have `Format`, which
 writes the same text for every verb and flag, and `LogValue`, which is that text. The texts of
 round 2 do not change; *(round 3)* the ones in italics are new:
 
@@ -586,6 +623,7 @@ round 2 do not change; *(round 3)* the ones in italics are new:
 | a `Grant` | `permissions.Grant{atta:jobs.retry}`, `permissions.Grant{atta:agents.edit.selected, resources: 2}`, `permissions.Grant{}`; *a denial, `permissions.Grant{deny atta:jobs.retry}`, `permissions.Grant{deny atta:agents.edit.selected, resources: 2}`* |
 | a `Requirement` | `permissions.Requirement{atta:jobs.retry}`, `permissions.Requirement{atta:agents.edit.selected, on one resource}`, `permissions.Requirement{}`; *owned, `permissions.Requirement{atta:agents.edit.selected, on one resource, owned}`* |
 | a `Coverage` | `permissions.Coverage{none}`, `permissions.Coverage{some, resources: 2}`, `permissions.Coverage{all}`; *`permissions.Coverage{own}`, `permissions.Coverage{some or own, resources: 2}`, `permissions.Coverage{own except, except: 1}`, `permissions.Coverage{some or own except, resources: 2, except: 1}`, `permissions.Coverage{all except, except: 3}`* |
+| *a `Denied`* | *`permissions.Denied{none}`, `permissions.Denied{resources: 2}`, `permissions.Denied{all}`* |
 
 `grants` and `denials` are the numbers of each; a `Coverage` writes its extent's name, then
 `resources:` and `except:` with their counts when it has them. `Set.MarshalJSON` is the document
@@ -595,8 +633,8 @@ them):
 - a struct that holds one of these in an **unexported** field and is printed whole shows what is
   inside, because `fmt` cannot call a method through an unexported field;
 - `fmt` handles `%p`, `%T` and `%w` before it looks for a `Formatter`, so `%p`, or `%w` (in
-  `fmt.Sprintf`, or in `fmt.Errorf`, which wraps only an error) on a `Set`, `Grant`, `Requirement` or
-  `Coverage` prints the raw fields, IDs included; `go vet` flags `%w` when the format is a constant,
+  `fmt.Sprintf`, or in `fmt.Errorf`, which wraps only an error) on a `Set`, `Grant`, `Requirement`,
+  `Coverage` or `Denied` prints the raw fields, IDs included; `go vet` flags `%w` when the format is a constant,
   but not `%p`, which it accepts on any type with a `Format` method (`%T`, which prints the type, is
   harmless);
 - a `Set` **nested inside another value** (a slice, a map, an exported field) given to `slog`'s JSON
@@ -630,8 +668,9 @@ Three rules are the handler's, and `doc.go` states them too:
   one tenant.
 - *(round 3)* **Ownership is said per resource, from the resource the handler loaded**, never
   from the request; and it is the same rule in the check and in the list.
-- *(round 3)* **A handler that accepts either of two requirements asks `Denies` of each first**
-  ("Two requirements").
+- *(round 3)* **A handler that accepts either of two requirements asks `Denies` of each first,
+  and a list that joins two coverages subtracts what `Set.Denied` gives for each** ("Two
+  requirements").
 
 ## Faults (module 918)
 
@@ -665,7 +704,8 @@ assert, for every set `s`, entry `e` and requirement `r` (owned or not):
 2. **Denials only take.** If `e` is a denial and not `Allows(s, r)`, then not `Allows(s + e, r)`.
 3. **A denial wins.** If `Denies(s, r)`, then not `Allows(s + e, r)` for any `e`.
 4. **A set is its grants minus its denials.** `Allows(s, r)` is `Allows(grants(s), r)` and not
-   `Denies(s, r)`; and `Denies(grants(s), r)` is always false.
+   `Denies(s, r)`; and for a requirement something could satisfy (not the zero one, not a resource
+   scope without a resource), `Denies(grants(s), r)` is false.
 5. **Ownership only adds.** `Allows(s, r.Owned(false))` implies `Allows(s, r.Owned(true))`; and for
    a set with no `own` grant the two are equal.
 6. **Round 2 is the rule without the new words.** For a set with no denial and no `own` grant, and
@@ -674,12 +714,15 @@ assert, for every set `s`, entry `e` and requirement `r` (owned or not):
    values of `o`: `s.Coverage(t).Covers(x, o)` is `Allows(s, t on x, owned o)`. `Resources()` is not
    empty exactly for the "some" extents and `Except()` exactly for the "except" ones; the two share
    no ID.
-8. **Order does not matter.** Any order of the same entries builds the same set, and its canonical
+8. **`Denied` is `Denies`.** For a text `t` of a resource scope and every resource `x`:
+   `s.Denied(t).Covers(x)` is `Denies(s, t on x)`; where `s.Coverage(t)` has an `Except()`, it is
+   `s.Denied(t).Resources()`; and `s.Denied(t).All()` implies `ExtentNone`.
+9. **Order does not matter.** Any order of the same entries builds the same set, and its canonical
    document is a fixed point of `ParseSet` and `MarshalJSON`.
-9. **`Admit` never adds.** `Allows(admitted, r)` implies `Allows(s, r)`; for a requirement of the
+10. **`Admit` never adds.** `Allows(admitted, r)` implies `Allows(s, r)`; for a requirement of the
    catalog's service, `Denies(admitted, r)` is `Denies(s, r)`; `Admit(admitted)` gives `admitted`
    back and refuses nothing.
-10. Round 2's others hold as they were: an empty set refuses everything; no grant widens to another
+11. Round 2's others hold as they were: an empty set refuses everything; no grant widens to another
     service, action or list name; `Can` is `Allows` without a resource.
 
 ## Test vectors
@@ -700,8 +743,8 @@ Round 2 added 49 vectors and the group `admit` (the array a serde struct would a
 every string, repeats counted as written, the order between caps), and two more `caps` kinds after
 its review.
 
-*(round 3)* **Version 2** (D9): 220 vectors (248 with the cases of `check`, `check_set` and
-`admit` counted one by one) and two groups are added, by the script
+*(round 3)* **Version 2** (D9): 239 vectors (267 with the cases of `check`, `check_set` and
+`admit` counted one by one) and three groups are added, by the script
 `.superpowers/apply_vectors_round3.py` (every vector and the hash of the result are in the plan). No
 vector of version 1 changes; the version moves because the contract does, in both directions: a
 document that was valid (resources under the scope `own`) is refused, and one that was refused
@@ -721,6 +764,8 @@ a group changes its shape, tagged or not. What is new:
   scope `all`;
 - `coverage` (new): the eight extents with `resources` and `except`. `resources` stays as round 2
   left it (its fourteen sets hold no `own` and no denial, so their answers are unchanged);
+- `denied` (new): `Set.Denied`, with the set that denies an ID and grants nothing, the join over
+  list names, the whole permission, and the text that is not a permission;
 - `catalog`, `check`, `check_set`, `admit`: `own` declared; `deny` refused as a catalog key;
   denials held to the catalog by `Check` and kept by `Admit`;
 - `caps`: nine generated kinds: the caps of a denial alone, merged, beside a grant of the same
@@ -751,7 +796,7 @@ every verb, both `slog` handlers, slices, maps, pointers and exported fields; a 
 
 *(round 3)* An oracle of "Requirements, ownership and `Allows`" written the slowest way, from
 `Set.Grants()` alone, against `Allows` and `Denies` over random sets with denials and `own`; the
-ten properties above, with a check that the random sets reach all eight extents; `Allows`,
+eleven properties above, with a check that the random sets reach all eight extents; `Allows`,
 `Denies`, `On`, `Owned` and `Covers` without allocation; the memory of the index of denials; the
 print tests with a marked ID inside a denial and an `Except`; a third blind round
 (`TestBlindRound3*`) on what is new. Long fuzzing runs on the linked laptop, never locally.
@@ -799,7 +844,8 @@ same bookkeeping of owned lists as the grants.
 ## Files
 
 `permissions/`: `doc.go`, `faults.go`, `limits.go`, `permission.go`, `grant.go`, `set.go`,
-`json.go`, `requirement.go`, `catalog.go`, `coverage.go`, `print.go`, `vectors.json`, `go.mod`.
+`json.go`, `requirement.go`, `catalog.go`, `coverage.go` (with `Denied`), `print.go`,
+`vectors.json`, `go.mod`.
 `tests/units/permissions/`, `tests/bench/permissions/`. `docs/ERRORS.md` holds the `918` section
 (the blind tester reads it); `README.md`, `CLAUDE.md`, `docs/progress.svg` and `docs/bench` go
 through `docs/superpowers/handoff/permissions.md`.

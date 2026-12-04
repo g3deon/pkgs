@@ -488,8 +488,23 @@ if !permissions.Allows(granted, onAgent) && !permissions.Allows(granted, onTeam)
 ```
 
 A list of agents is the union of two coverages, in one query: the agents `agents.read` covers, or
-the agents of the teams `teams.read_agents` covers; and never an agent in the `Except` of the
-first.
+the agents of the teams `teams.read_agents` covers. *(round 3)* It must leave out what either
+permission denies, and `Coverage` does not say that by itself: a user who is denied agent 12 and
+granted no agent has a coverage of nothing, with no `Except`, and would see agent 12 through its
+team. So the list asks `Set.Denied` of both permissions, which answers whatever the set grants:
+
+```go
+noAgent := granted.Denied("atta:agents.read.selected")      // what is denied of agents.read
+noTeam := granted.Denied("atta:teams.read_agents.selected") // and of teams.read_agents
+if noAgent.All() || noTeam.All() {
+	return nothing // the route on one agent would refuse every one of them
+}
+// WHERE org_id = :org
+//   AND (<the filter of agents.read's coverage> OR team_id IN (<teams.read_agents' coverage>))
+//   AND id NOT IN (noAgent.Resources()) AND team_id NOT IN (noTeam.Resources())
+```
+
+That is the same answer the route on one agent gives with `Denies`, row by row.
 Com never expands a team into agent IDs: it does not own membership, the list would be stale the
 moment an agent moves, and it would hit the cap. The package stays out of it: it has no I/O.
 
@@ -552,8 +567,9 @@ every shape a second implementation could read differently.
 
 *(round 3)* It must also: take ownership from the service, per resource, and fail closed when it
 is not said; let a denial win over every grant, and never lose one on load; say whether a set
-denies a requirement (`Denies`), for the handler that accepts either of two; and answer a list
-with the eight extents that `own` and denials make.
+denies a requirement (`Denies`) and what it denies of a permission (`Set.Denied`), for the handler
+and the list that accept either of two; and answer a list with the eight extents that `own` and
+denials make.
 
 It must not: read a database, a cache or a clock; know about tokens, users, roles, owners or
 organizations; resolve a hierarchy; import `httpserver`, `kvstore`, `messaging` or `snowflake`.
