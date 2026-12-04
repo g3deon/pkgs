@@ -870,3 +870,28 @@ fault for any body an envelope can carry), the fingerprint's encoding and full c
 design, and `ReviewGenesis(deployment, body)` with `Change.Digest`, `FromActiveAdmins` and
 `ToActiveAdmins`, so the genesis ceremony uses the package instead of its own reader.
 
+### Founder decisions (2026-12-04)
+
+Daniel ruled on the open items on 2026-12-04. Where a ruling needs code, the item stays on its default
+in this branch until that work lands (listed as pending in the handoff).
+
+- **1, 20 and 23 (login-challenge confusion; who serves the app):** a dedicated RP ID and origin used
+  only to approve actions and sign manifests, where no login ceremony ever runs, built and deployed
+  separately from Atta, with a strict Content Security Policy and no third-party script. Atta serves
+  no code of the ceremony. No code change in this package (the RP ID and origins are per-deployment
+  configuration); a deployment requirement.
+- **2 (the TypeScript side):** a public repository, `g3deon/pkgs-ts`, holds the TypeScript twins of
+  `pkgs` packages (approvals first, permissions later), each passing its Go twin's vectors.
+- **5 and 25 (one key with both `approve` and `admin`):** refused in the code: a body rule shared by
+  `Review`, `Next` and `OpenGenesis`. Pending.
+- **8 (second factor):** a one-time code (OTP) sent by email or WhatsApp. Sending and checking the code
+  is the calling system's job: `approvals` is a general, public, self-contained package and never
+  sends messages or stores codes. What the package must give is the extension point (the reserved
+  `factors` and suite) so a statement can say that a second factor was required and a receipt can
+  carry the caller's proof that it was checked. Pending design.
+- **21 (maximum staleness of a manifest):** 30 days by default, configurable per deployment: past it,
+  Host refuses to approve and alerts. Manifests carry no time today, so this needs a signed issue time
+  in the body and a setting on the verifier. Pending.
+- **Accepted as built:** 3, 4, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18 and 22.
+- **Not yet ruled:** 24 (the manifest signing and enrollment procedure, built on the written default).
+  17 is the design, not a choice; 19 is superseded.
