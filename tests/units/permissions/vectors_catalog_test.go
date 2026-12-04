@@ -191,6 +191,7 @@ func TestVectors_EveryGroupHasARunner(t *testing.T) {
 		"grants": true, "resources": true, "merged_resources": true, "bytes": true, "catalog_permissions": true,
 		"repeated_grants": true, "repeated_resources": true, "grants_after_bad": true,
 		"resources_after_bad": true, "grants_then_number": true, "bytes_unclosed": true,
+		"resources_bad_text": true, "resources_scope_all": true,
 	}
 	var caps []vector
 	var raw json.RawMessage = loadVectors(t)["caps"]

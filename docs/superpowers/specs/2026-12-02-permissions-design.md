@@ -407,7 +407,10 @@ keys, with upper-case hex, the escaped solidus and surrogates in every order; re
 written (1,025 copies of one grant are `Too many grants`, 1,025 copies of one resource `Too many
 resources`); the order between caps (`Too large`, then `Malformed JSON`, then `Too many grants`,
 then each grant, and inside a grant its text, `Resources not allowed`, `Too many resources`,
-`Invalid resource`), by six new generated kinds of `caps`; `resources`, which keeps its two fields
+`Invalid resource`), by eight new generated kinds of `caps` (the last two, `resources_bad_text` and
+`resources_scope_all`, put 1,025 resources in a grant whose text is refused, `Invalid character`, or
+whose scope is `all`, `Resources not allowed`, so a reader that counts the list first answers
+another reason); `resources`, which keeps its two fields
 and now pins the three states of `Set.Coverage` (`all` true is all, a non-empty list is some,
 otherwise none); and the group `admit` (a catalog and cases: `granted`, the canonical `admitted`,
 and `refused` as permission and reason in canonical order). `version` stays `1`: nothing is

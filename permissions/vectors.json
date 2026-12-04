@@ -1,6 +1,6 @@
 {
  "version": 1,
- "notes": "Shared test vectors for go.g3deon.com/pkgs/permissions and every other implementation (GodEye, Rust). Written from docs/superpowers/specs/2026-12-02-permissions-design.md before the code. 'error' names: invalid_permission, invalid_grant, invalid_set, invalid_requirement, invalid_catalog, not_in_catalog. A document that is not valid JSON, or whose bytes matter, is given as a string in 'raw'; otherwise as JSON in 'json'. Indexes are zero-based. 'caps' vectors are generated: kind 'grants' is a set of count strings \"atta:d.pN\" for N = 0..count-1 (decimal); 'resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[\"0\",...,\"count-1\"]}; 'merged_resources' is one such grant per entry of counts, all with permission \"atta:d.p.selected\", entry k holding the decimal resources offset..offset+count-1 where offset is the sum of the earlier counts, or 0 when 'overlap' is true; 'bytes' is the document \"[\" + (size-2) spaces + \"]\"; 'catalog_permissions' is a catalog of service \"atta\" with count permissions {\"name\":\"d.pN\",\"description\":\"x\"}. 'check_set' runs Catalog.CheckSet and names the failing grant's text in 'permission'. In 'resources', an invalid or non-limited permission text gives all=false and no resources. Round 2 (2026-12-03) adds these 'caps' kinds, all written without whitespace and with one comma between elements: 'repeated_grants' is a set of count copies of the string \"atta:d.p\"; 'repeated_resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[...]} holding count copies of \"7\"; 'grants_after_bad' is a set of count strings, the first \"atta:d.*\" and then \"atta:d.pN\" for N = 1..count-1; 'resources_after_bad' is one grant of \"atta:d.p.selected\" with count resources, the first \"*\" and then the decimal N for N = 1..count-1; 'grants_then_number' is the count strings \"atta:d.pN\" for N = 0..count-1 followed by one more element, the number 5; 'bytes_unclosed' is \"[\" followed by size-1 spaces. A valid 'caps' vector may give 'canonical', checked as in 'set'. 'resources' also pins the three-state answer (Set.Coverage in Go): 'all' true is the extent all; otherwise a non-empty 'resources' is the extent some with exactly those IDs in that order; otherwise it is the extent none. 'admit' runs Catalog.Admit: 'admitted' is the canonical JSON of the admitted set, and 'refused' lists, in canonical order (permission text, bytewise), the grants of the catalog's own service it refused, each with the reason Catalog.Check gives; grants of other services are in neither.",
+ "notes": "Shared test vectors for go.g3deon.com/pkgs/permissions and every other implementation (GodEye, Rust). Written from docs/superpowers/specs/2026-12-02-permissions-design.md before the code. 'error' names: invalid_permission, invalid_grant, invalid_set, invalid_requirement, invalid_catalog, not_in_catalog. A document that is not valid JSON, or whose bytes matter, is given as a string in 'raw'; otherwise as JSON in 'json'. Indexes are zero-based. 'caps' vectors are generated: kind 'grants' is a set of count strings \"atta:d.pN\" for N = 0..count-1 (decimal); 'resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[\"0\",...,\"count-1\"]}; 'merged_resources' is one such grant per entry of counts, all with permission \"atta:d.p.selected\", entry k holding the decimal resources offset..offset+count-1 where offset is the sum of the earlier counts, or 0 when 'overlap' is true; 'bytes' is the document \"[\" + (size-2) spaces + \"]\"; 'catalog_permissions' is a catalog of service \"atta\" with count permissions {\"name\":\"d.pN\",\"description\":\"x\"}. 'check_set' runs Catalog.CheckSet and names the failing grant's text in 'permission'. In 'resources', an invalid or non-limited permission text gives all=false and no resources. Round 2 (2026-12-03) adds these 'caps' kinds, all written without whitespace and with one comma between elements: 'repeated_grants' is a set of count copies of the string \"atta:d.p\"; 'repeated_resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[...]} holding count copies of \"7\"; 'grants_after_bad' is a set of count strings, the first \"atta:d.*\" and then \"atta:d.pN\" for N = 1..count-1; 'resources_after_bad' is one grant of \"atta:d.p.selected\" with count resources, the first \"*\" and then the decimal N for N = 1..count-1; 'grants_then_number' is the count strings \"atta:d.pN\" for N = 0..count-1 followed by one more element, the number 5; 'bytes_unclosed' is \"[\" followed by size-1 spaces. A valid 'caps' vector may give 'canonical', checked as in 'set'. 'resources' also pins the three-state answer (Set.Coverage in Go): 'all' true is the extent all; otherwise a non-empty 'resources' is the extent some with exactly those IDs in that order; otherwise it is the extent none. 'admit' runs Catalog.Admit: 'admitted' is the canonical JSON of the admitted set, and 'refused' lists, in canonical order (permission text, bytewise), the grants of the catalog's own service it refused, each with the reason Catalog.Check gives; grants of other services are in neither. Round 2 (N1) adds two 'caps' kinds that pin the text's checks before the count of resources: 'resources_bad_text' is one grant {\"permission\":\"atta:d.*\",\"resources\":[...]} holding the decimal resources 0..count-1; 'resources_scope_all' is the same with the permission \"atta:d.p.all\".",
  "permission": [
   {
    "text": "atta:jobs.retry",
@@ -2740,6 +2740,22 @@
    "error": "invalid_grant",
    "reason": "Too many resources",
    "grant": 1
+  },
+  {
+   "kind": "resources_bad_text",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_permission",
+   "reason": "Invalid character",
+   "grant": 0
+  },
+  {
+   "kind": "resources_scope_all",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed",
+   "grant": 0
   }
  ],
  "admit": [

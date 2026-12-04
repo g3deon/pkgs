@@ -165,6 +165,21 @@ func capsDocument(t testing.TB, v vector) []byte {
 			b.WriteString(`"` + strconv.Itoa(n) + `"`)
 		}
 		b.WriteString(`]}]`)
+	case "resources_bad_text", "resources_scope_all":
+		// One grant whose text is refused (a wildcard) or has no resources (scope all), holding the
+		// decimal resources 0..count-1: the text's checks come before the count of resources.
+		permission := "atta:d.*"
+		if v.Kind == "resources_scope_all" {
+			permission = "atta:d.p.all"
+		}
+		b.WriteString(`[{"permission":"` + permission + `","resources":[`)
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`"` + strconv.Itoa(n) + `"`)
+		}
+		b.WriteString(`]}]`)
 	case "grants_then_number":
 		b.WriteByte('[')
 		for n := 0; n < v.Count; n++ {
