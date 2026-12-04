@@ -196,7 +196,9 @@ to `main` 2026-12-03 (rounds 1-2) and 2026-12-04 (round 3), and tagged
 package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
 older ones compare candidate libraries). `just bench-readme` runs them all, `-count 5`, saves the raw
 output to `docs/bench/raw.txt` and writes the medians between the README's `bench:start`/`bench:end`
-markers (`tools/benchtable`, tests in `tests/units/tools`). Run it with nothing else on the machine;
+markers (`tools/benchtable`, tests in `tests/units/tools`): a `###` section per package, which opens
+with the candidate libraries' times side by side (only benchmarks two of them share, by exact name)
+when the package compared any (founder, 2026-12-04). Run it with nothing else on the machine;
 it needs cgo, and when `POSTGRES_TEST_URL`, `REDIS_TEST_URL`, `VALKEY_TEST_URL`, `RABBITMQ_TEST_URL` or
 `OBJECTSTORE_S3_TEST_URL` is unset it starts a throwaway PostgreSQL, Redis, Valkey, RabbitMQ or MinIO in Docker
 (Kiri on the founder's Mac: 2 CPUs, 4 GiB, so PostgreSQL's times are not comparable with the local

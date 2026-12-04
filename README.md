@@ -47,13 +47,16 @@ One cell per test, one box per package: green passes, grey is pending, red fails
 ## Benchmarks
 
 Every package has a benchmark module under [tests/bench](tests/bench); `just bench-readme` runs them
-all and redraws the tables below (the raw output is [docs/bench/raw.txt](docs/bench/raw.txt)). Where
-a package chose its library by benchmark, both candidates are shown (`sqlite/mattn`,
-`httpserver/fiber`, `objectstore/miniogo`...). PostgreSQL's, RabbitMQ's and S3's run against a local
-server in Docker (S3's against MinIO).
+all and redraws the tables below (the raw output is [docs/bench/raw.txt](docs/bench/raw.txt)), one
+section per package. Where a package was measured against other Go libraries (go-money and
+`x/text` for `currency`, Fiber and `net/http` for `httpserver`, the Redis clients for `kvstore`...),
+the section opens with their times side by side on the benchmarks they share. PostgreSQL's,
+RabbitMQ's and S3's run against a local server in Docker (S3's against MinIO).
 
 <!-- bench:start -->
 Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
+
+### autoenv
 
 <details><summary><b>autoenv</b> (6 benchmarks)</summary>
 
@@ -68,6 +71,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### config
+
 <details><summary><b>config</b> (5 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -79,6 +84,25 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `LoadPart` | 20.5 µs | 18.4 KiB | 212 |
 
 </details>
+
+### currency
+
+Time per operation of each candidate (fastest in bold; — not measured):
+
+| Benchmark | `cgo` | `gomoney` | `pkgs` | `xtext` |
+|---|---:|---:|---:|---:|
+| `NumericHit` | 15.0 ns | 566 ns | 3.05 ns | **1.84 ns** |
+| `AlphaHit` | 15.8 ns | 11.3 ns | **2.47 ns** | 20.6 ns |
+| `NumericMiss` | 14.6 ns | 977 ns | 79.3 ns | **1.63 ns** |
+| `AlphaMiss` | 15.0 ns | **6.81 ns** | 40.0 ns | 14.5 ns |
+| `AmountNew` | — | 15.2 ns | **1.63 ns** | — |
+| `AmountAdd` | — | 26.0 ns | **1.91 ns** | — |
+| `AmountSub` | — | 26.6 ns | **1.91 ns** | — |
+| `AmountCompare` | — | **1.67 ns** | 1.90 ns | — |
+| `AmountSplit3` | — | 39.0 ns | **10.7 ns** | — |
+| `AmountFormat` | — | 91.5 ns | **8.68 ns** | — |
+| `AmountParse` | — | 22.5 ns | **6.10 ns** | — |
+| `AmountJSONRoundTrip` | — | 960 ns | **472 ns** | — |
 
 <details><summary><b>currency/cgo</b> (4 benchmarks)</summary>
 
@@ -146,6 +170,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### database
+
 <details><summary><b>database</b> (31 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -184,6 +210,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### encryption
+
 <details><summary><b>encryption</b> (11 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -202,6 +230,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### fault
+
 <details><summary><b>fault</b> (8 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -217,6 +247,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### fieldmask
+
 <details><summary><b>fieldmask</b> (7 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -230,6 +262,19 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `Check` | 83.4 ns | 0 B | 0 |
 
 </details>
+
+### httpserver
+
+Time per operation of each candidate (fastest in bold; — not measured):
+
+| Benchmark | `fiber` | `nethttp` | `pkgs` |
+|---|---:|---:|---:|
+| `Engine/GetJSON/Serial` | **22.7 µs** | 28.4 µs | 23.8 µs |
+| `Engine/GetJSON/Parallel` | **9.91 µs** | 11.0 µs | 10.1 µs |
+| `Engine/PostJSON/Serial` | **27.6 µs** | 31.9 µs | 30.4 µs |
+| `Engine/PostJSON/Parallel` | **10.9 µs** | 11.8 µs | 11.4 µs |
+| `Engine/ErrorPath/Serial` | **22.7 µs** | 28.0 µs | 25.2 µs |
+| `Engine/ErrorPath/Parallel` | **9.97 µs** | 11.0 µs | 10.3 µs |
 
 <details><summary><b>httpserver/fiber</b> (6 benchmarks)</summary>
 
@@ -270,6 +315,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### ids
+
 <details><summary><b>ids</b> (8 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -284,6 +331,29 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `Baseline_SplitParseInt_100` | 3.67 µs | 4.91 KiB | 5 |
 
 </details>
+
+### kvstore
+
+Time per operation of each candidate (fastest in bold; — not measured):
+
+| Benchmark | `goredis` | `redis` | `rueidis` | `valkeygo` |
+|---|---:|---:|---:|---:|
+| `Get/redis` | 71.4 µs | **61.6 µs** | 62.1 µs | 61.9 µs |
+| `Get/valkey` | **61.3 µs** | 62.0 µs | 68.3 µs | 61.9 µs |
+| `Set/redis` | 62.2 µs | **61.7 µs** | 68.0 µs | 64.9 µs |
+| `Set/valkey` | 61.8 µs | **60.6 µs** | 64.0 µs | 68.0 µs |
+| `SetIfAbsent/redis` | **63.1 µs** | 66.1 µs | 73.0 µs | 70.3 µs |
+| `SetIfAbsent/valkey` | 67.4 µs | 63.0 µs | 62.7 µs | **62.0 µs** |
+| `Increment/redis` | 68.0 µs | 65.1 µs | 63.4 µs | **62.8 µs** |
+| `Increment/valkey` | 64.6 µs | 66.0 µs | 63.9 µs | **62.8 µs** |
+| `GetParallel/redis` | 20.0 µs | 15.2 µs | **14.1 µs** | 14.2 µs |
+| `GetParallel/valkey` | 20.0 µs | 16.3 µs | 16.5 µs | **13.9 µs** |
+| `SetParallel/redis` | 20.7 µs | 16.4 µs | 15.5 µs | **14.2 µs** |
+| `SetParallel/valkey` | 20.1 µs | 16.5 µs | **14.3 µs** | 14.3 µs |
+| `SetIfAbsentParallel/redis` | 20.6 µs | 15.7 µs | **14.8 µs** | 15.5 µs |
+| `SetIfAbsentParallel/valkey` | 21.2 µs | 14.9 µs | **14.7 µs** | 17.2 µs |
+| `IncrementParallel/redis` | 20.7 µs | **15.0 µs** | 15.9 µs | 22.5 µs |
+| `IncrementParallel/valkey` | 20.8 µs | 16.2 µs | 15.9 µs | **15.6 µs** |
 
 <details><summary><b>kvstore/goredis</b> (16 benchmarks)</summary>
 
@@ -392,6 +462,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### logger
+
 <details><summary><b>logger</b> (8 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -407,6 +479,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### messaging
+
 <details><summary><b>messaging</b> (6 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -419,6 +493,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `RabbitMQ/PublishParallel` | 73.3 µs | 4.11 KiB | 97 |
 
 </details>
+
+### notify
 
 <details><summary><b>notify</b> (13 benchmarks)</summary>
 
@@ -439,6 +515,24 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `SendTemplate/parallel` | 22.4 µs | 13.0 KiB | 121 |
 
 </details>
+
+### objectstore
+
+Time per operation of each candidate (fastest in bold; — not measured):
+
+| Benchmark | `awssdk` | `miniogo` |
+|---|---:|---:|
+| `S3/PutUnknown/1KiB` | **1.05 ms** | 1.21 ms |
+| `S3/PutKnown/1KiB` | 1.06 ms | **975 µs** |
+| `S3/Get/1KiB` | **208 µs** | 370 µs |
+| `S3/PutUnknown/1MiB` | 5.83 ms | **5.38 ms** |
+| `S3/PutKnown/1MiB` | 5.16 ms | **4.58 ms** |
+| `S3/Get/1MiB` | **911 µs** | 1.95 ms |
+| `S3/PutUnknown/32MiB` | 67.4 ms | **62.1 ms** |
+| `S3/PutKnown/32MiB` | 95.7 ms | **60.2 ms** |
+| `S3/Get/32MiB` | **10.7 ms** | 11.1 ms |
+| `S3/Stat` | 178 µs | **166 µs** |
+| `S3/List100` | **4.13 ms** | 5.10 ms |
 
 <details><summary><b>objectstore/awssdk</b> (11 benchmarks)</summary>
 
@@ -514,6 +608,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### password
+
 <details><summary><b>password</b> (10 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -530,6 +626,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `Hash_parallelCap16` | 3.53 ms | 19.0 MiB | 33 |
 
 </details>
+
+### permissions
 
 <details><summary><b>permissions</b> (44 benchmarks)</summary>
 
@@ -582,6 +680,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### postgres
+
 <details><summary><b>postgres</b> (5 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -593,6 +693,19 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `InTx10Inserts` | 1.11 ms | 10.6 KiB | 209 |
 
 </details>
+
+### snowflake
+
+Time per operation of each candidate (fastest in bold; — not measured):
+
+| Benchmark | `bwmarrin` | `pkgs` |
+|---|---:|---:|
+| `Next` | **18.2 ns** | 21.7 ns |
+| `NextContended` | **78.5 ns** | 83.9 ns |
+| `NextSaturated` | **244 ns** | 245 ns |
+| `NextParallelSaturated` | **244 ns** | 251 ns |
+| `Parse` | **19.2 ns** | 25.8 ns |
+| `Format` | **16.9 ns** | 17.7 ns |
 
 <details><summary><b>snowflake/bwmarrin</b> (6 benchmarks)</summary>
 
@@ -619,6 +732,18 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `Format` | 17.7 ns | 24 B | 1 |
 
 </details>
+
+### sqlite
+
+Time per operation of each candidate (fastest in bold; — not measured):
+
+| Benchmark | `mattn` | `modernc` | `ncruces` |
+|---|---:|---:|---:|
+| `Driver/Insert` | **7.38 µs** | 8.71 µs | 8.26 µs |
+| `Driver/PointRead` | **2.32 µs** | 3.19 µs | 2.86 µs |
+| `Driver/PointReadParallel` | **1.86 µs** | 2.54 µs | 2.75 µs |
+| `Driver/Tx` | **18.8 µs** | 23.1 µs | 21.5 µs |
+| `Driver/Open` | **233 µs** | 251 µs | 266 µs |
 
 <details><summary><b>sqlite/mattn</b> (5 benchmarks)</summary>
 
@@ -656,6 +781,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
+### telemetry
+
 <details><summary><b>telemetry</b> (9 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -671,6 +798,8 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 | `Propagator_inject` | 57.1 ns | 64 B | 1 |
 
 </details>
+
+### turso
 
 <details><summary><b>turso</b> (5 benchmarks)</summary>
 
