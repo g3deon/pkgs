@@ -584,7 +584,10 @@ JSON`. A refusal by `Allows` is not a fault". The words Com, Host and GodEye lea
 `just check`; each of the four fuzz targets for 30 seconds
 (`go test -run '^$' -fuzz FuzzAllows -fuzztime 30s`, and the other three); the hash of "Vectors";
 the four `grep` checks of task 8; `go doc -all` into `.superpowers/blind/permissions.txt` once
-more. Then stop and report to the coordinator: the commits, the output of `just check`, the fuzz
+more. On Windows, a clone that already exists keeps the CRLF copy of `vectors.json` (git does not
+rewrite a file whose blob did not change, and `git status` stays clean): delete
+`permissions/vectors.json` and `tests/units/permissions/testdata`, then `git checkout --` both,
+before the hash check. A fresh clone is right. Then stop and report to the coordinator: the commits, the output of `just check`, the fuzz
 runs, the benchmark medians of task 7, and anything this plan asked for that you could not do.
 
 ## After the build

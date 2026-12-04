@@ -291,11 +291,12 @@ index of denials, are in "Performance".
    hostile 1 MiB document the caps cut off allocates at most four times its size. A valid one
    allocates up to about twenty times its size in all, as `memory_test.go` measures it (the
    growth of `TotalAlloc`): 13.4 times with every grant full of decimal IDs, 19.0 times with
-   one-byte resources, and repeated grants add nothing to it. *(round 3)* Denials add a little: the
-   round 3 review measured 20.2 times for 1 MiB of denials of 1,024 one-byte IDs and 20.9 for 512
-   list names of 36 shared IDs (101 KiB), so the figure is **about twenty-one with denials**, inside
-   the 24 times the tests allow (the prototype's 19.1 times for 1,024 denials of 100 resources each
-   was not the worst shape);
+   one-byte resources, and repeated grants add nothing to it. *(round 3)* Denials add under one:
+   measured as the suite does, 19.2 times for 1 MiB of denials of 1,024 one-byte IDs and 19.8 for
+   512 list names of 36 shared IDs (101 KiB), so the figure is **about twenty, denials included**,
+   inside the 24 times the tests allow (the prototype's 19.1 times for 1,024 denials of 100
+   resources each was not the worst shape; the review's first figures, 20.2 and 20.9, converted the
+   document inside the measured call);
 4. each entry left to right, as `NewGrant` or `NewDenial` checks it; the fault is that entry's own
    (`ErrInvalidPermission` or `ErrInvalidGrant`) with the pair `grant` (zero-based index).
 
@@ -457,7 +458,10 @@ any list name of `s:d.a` (what `Coverage.Except()` holds, when that extent has o
 without a scope, `All()` is whether the set denies it, and there are no resources. **A text that is
 not a permission gives `All()` true**: a mistyped constant must not read as "nothing denied".
 `d.Covers(r)` is `Denies(set, requirement on r)` for the requirement of a resource scope of that
-permission, and allocates nothing.
+permission, and allocates nothing. *(round 3 re-check, R5)* For a string that is no resource ID it
+is true only when `All()` is true, since no denial can name it: "not among the denied", as
+`Coverage.Covers`'s false is "not covered". `Denies` of such a string is true for another reason,
+that `On` refuses it and nothing can satisfy the requirement; that is not a denial of the set.
 
 The handler that joins two coverages answers an empty list when either `Denied` is `All()`, and
 otherwise adds to its query `AND id NOT IN (:deniedByTheFirst) AND parent_id NOT IN
@@ -737,7 +741,8 @@ assert, for every set `s`, entry `e` and requirement `r` (owned or not):
    empty exactly for the "some" extents and `Except()` exactly for the "except" ones; the two share
    no ID.
 8. **`Denied` is `Denies`.** For a text `t` of a resource scope and every resource `x`:
-   `s.Denied(t).Covers(x)` is `Denies(s, t on x)`; where `s.Coverage(t)` has an `Except()`, it is
+   `s.Denied(t).Covers(x)` is `Denies(s, t on x)` for every resource ID `x`, and for a string that
+   is no resource ID it is true only when `All()` (no denial can name it); where `s.Coverage(t)` has an `Except()`, it is
    `s.Denied(t).Resources()`; and `s.Denied(t).All()` implies `ExtentNone`.
 9. **Order does not matter.** Any order of the same entries builds the same set, and its canonical
    document is a fixed point of `ParseSet` and `MarshalJSON`.

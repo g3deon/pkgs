@@ -511,18 +511,26 @@ team. So the list asks `Set.Denied` of both permissions, which answers whatever 
 ```go
 noAgent := granted.Denied("atta:agents.read.selected")      // what is denied of agents.read
 noTeam := granted.Denied("atta:teams.read_agents.selected") // and of teams.read_agents
-if noAgent.All() || noTeam.All() {
+if noAgent.All() {
 	return nothing // the route on one agent would refuse every one of them
 }
 // WHERE org_id = :org
-//   AND (<the filter of agents.read's coverage> OR team_id IN (<teams.read_agents' coverage>))
+//   AND (<the filter of agents.read's coverage>
+//        OR (team_id IS NOT NULL AND <the filter of teams.read_agents' coverage, on team_id>))
 //   AND id NOT IN (noAgent.Resources())
-//   AND (team_id IS NULL OR team_id NOT IN (noTeam.Resources()))
+//   AND (team_id IS NULL OR team_id NOT IN (noTeam.Resources()))   // noTeam not All
+//   AND team_id IS NULL                                            // instead, when noTeam.All()
 ```
 
-The second exclusion keeps the rows with no team: `team_id NOT IN (…)` is NULL, not true, for a NULL
-`team_id`, and the row would vanish from the list once any team is denied while the route, which has
-no team requirement for it, still allows it.
+The team branch asks `team_id IS NOT NULL` first: for a coverage of extent `all` the table says "no
+filter by resource", and without that term `<agent filter> OR TRUE` would list every agent of the
+tenant, those with no team included, which the route refuses unless `agents.read` covers them.
+*(round 3 re-check, R1)* The second exclusion keeps the rows with no team: `team_id NOT IN (…)` is
+NULL, not true, for a NULL `team_id`, and the row would vanish from the list once any team is denied
+while the route, which has no team requirement for it, still allows it. When `teams.read_agents` is
+denied whole (`noTeam.All()`) the list is not empty: the route does not ask about the team of an
+agent that has none, so the list keeps exactly the agents with no team, which `agents.read` covers
+(R2). Only `noAgent.All()` returns nothing.
 
 That is the same answer the route on one agent gives with `Denies`, row by row.
 Com never expands a team into agent IDs: it does not own membership, the list would be stale the

@@ -239,5 +239,9 @@ func (d Denied) All() bool { return d.d.all }
 func (d Denied) Resources() []string { return slices.Clone(d.d.ids) }
 
 // Covers says whether the resource is denied: always when All is true, otherwise when the IDs hold it.
-// It allocates nothing.
+// It is Denies for every resource ID. For a string that is no resource ID it is true only when All is
+// true, since no denial can name it: "not among the denied", as Coverage.Covers's false is "not
+// covered". (Denies of such a string is true for another reason, that On refuses it and nothing can
+// satisfy the requirement; that is not a denial of the set, and Denied reports the set's denials.) It
+// allocates nothing.
 func (d Denied) Covers(resource string) bool { return d.d.covers(resource) }

@@ -29,9 +29,9 @@ import (
 //     grants of a set, the resources of a grant), so a hostile document the caps cut off costs a
 //     few times its size in memory; a valid document of MaxDocumentBytes allocates up to about
 //     twenty times its size in all (measured: 13.4 times with every grant full of decimal IDs, 19.0
-//     times with one-byte resources), and repeated grants add nothing to it; denials add a little:
-//     about twenty-one at most (20.2 times for 1 MiB of denials of 1,024 one-byte IDs, 20.9 for 512
-//     list names of 36 shared IDs);
+//     times with one-byte resources), and repeated grants add nothing to it; denials add under one
+//     (19.2 times for 1 MiB of denials of 1,024 one-byte IDs, 19.8 for 512 list names of 36 shared
+//     IDs), so it is still about twenty;
 //  4. each entry from the left, as NewGrant or NewDenial checks it, with the pair grant (its
 //     zero-based index).
 //

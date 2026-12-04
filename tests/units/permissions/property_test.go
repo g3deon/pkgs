@@ -513,7 +513,8 @@ func TestProperty_CoverageAgreesWithAllows(t *testing.T) {
 }
 
 // Property 8: Denied says what Denies says. For every resource scope and resource, Denied.Covers is
-// Denies; All is true exactly for a denial of the whole permission (and for a text that is no
+// Denies (for a string that is no resource ID it is true only when All is true, since no denial can
+// name it); All is true exactly for a denial of the whole permission (and for a text that is no
 // permission); Resources is sorted without repeats and empty when All is true.
 func TestProperty_DeniedAgreesWithDenies(t *testing.T) {
 	t.Parallel()

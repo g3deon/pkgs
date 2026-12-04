@@ -404,9 +404,9 @@ func denialsDocument(names int, resources string) string {
 	return b.String()
 }
 
-// The two shapes the round 3 review measured highest (20.2 and 20.9 times on its machine, 19.0 and 19.8
-// here: the figure moves a little with the allocator): denials make the index of the permission one list
-// that holds every name's IDs, so the ratio is about twenty-one at most, under the 24 the tests allow.
+// The two shapes the round 3 review measured highest (19.2 and 19.8 times, as this suite measures them):
+// denials make the index of the permission one list that holds every name's IDs and add under one to the
+// ratio, so it is about twenty, under the 24 the tests allow.
 func TestParseSet_DenialsStayUnderTwentyFourTimesTheDocument(t *testing.T) {
 	shared := make([]string, 36)
 	for i := range shared {
