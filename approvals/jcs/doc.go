@@ -48,8 +48,11 @@
 // by a type with its own UnmarshalText ("Map key decoder"), a float32 or complex number ("Inexact
 // number target": a float32 rounds an integer above 2^24; float64 is exact over every integer the
 // reader accepts), a struct field with the ",string" option ("String option target"), a json.Number
-// ("Number target"), and a struct embedding a type with its own decoder ("Promoted decoder"). It
-// refuses null anywhere in the document (ErrInvalidArgs, reason "Null"). A []byte field reads as
+// ("Number target"), a struct embedding a type with its own decoder ("Promoted decoder"), a json
+// tag encoding/json could read two ways (a name that is not a valid tag name, "Tag name"; an option
+// other than omitempty and omitzero, "Tag option"; the ",string" option keeps "String option target")
+// and a type with an UnmarshalJSONFrom method, which Go 1.27's encoding/json calls and Go 1.26's does
+// not ("Streaming decoder"). It refuses null anywhere in the document (ErrInvalidArgs, reason "Null"). A []byte field reads as
 // standard base64, whose text is what was hashed, so it has one reading. It fills a fresh value that
 // it copies into the caller's only on success. CanonicalizeArgs is Canonicalize for the caller's own
 // arguments: the same rules, with ErrInvalidArgs, and null refused as Decode refuses it. Decode and
@@ -69,6 +72,14 @@
 // looks names up exactly. A map target and an any field keep the names as written. A program that
 // shows the person the arguments should still show the canonical document itself, and a reader of
 // another language must look names up exactly too, never folded.
+//
+// Toolchains: on Go 1.27 encoding/json runs on json v2 in v1 mode, which ignores a struct-tag error,
+// parses tag names by its own rules and honours options such as ",embed"; GOEXPERIMENT=nojsonv2 gives
+// the classic v1 back, which is also what Go 1.26 (the module's directive) uses. The field set the name
+// check computes is v1's, and the refusals above ("Tag name", "Tag option", "Streaming decoder") are
+// what keep both readings equal: for every type Decode accepts, both have the same fields under the
+// same names. A member's name is compared after unescaping, so {"\u0061mountMinor":1} is the name
+// amountMinor.
 //
 // The canonical form, the strict reader and the strict decoder in use; tests/units/approvals/jcs/example_test.go holds this example as a test.
 //

@@ -170,6 +170,12 @@ item 19 must say that it binds Host and Atta too, not only the app's display.
 byte-equal to its struct field's JSON name (`ErrInvalidArgs`, reason `Name not exact`), by walking the parsed
 value beside the target type. Pending Opus validation.
 
+**Follow-up.** Fixed in 283c381 (tests b120b62 and 3c9c84d), round 2, pending validation: on Go 1.27
+`encoding/json` runs on json v2 in v1 mode, which read tags the v1 field set did not follow, so
+`jcs.Decode` now refuses at the type level a tag name that is not a valid tag name (`Tag name`), a tag
+option other than `omitempty` and `omitzero` (`Tag option`) and a type with an `UnmarshalJSONFrom` method
+(`Streaming decoder`), and the tests run with and without `GOEXPERIMENT=nojsonv2`.
+
 #### I-2. Nothing defends what an administrator signs, or which key is enrolled
 
 **Where.** Design, "Threat model" (lines 45-57), the non-goals (lines 36-40: registering passkeys and

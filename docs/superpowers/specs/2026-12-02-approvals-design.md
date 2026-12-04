@@ -207,10 +207,24 @@ looks names up exactly, saw no such name, a second reading of one signed documen
 parsed document beside the target type before `encoding/json` reads it (struct fields, slice elements,
 map values, pointers) and refuses a member that matches a field only without regard to case as
 `ErrInvalidArgs` with the reason `Name not exact`; a member that matches no field at all stays `Not
-decodable`. A field's name is the tag's name, else the Go name; promoted fields follow `encoding/json`'s
-dominance rules. A map target keeps its keys as written, an `any` receives maps with the document's own
-names, and a type with its own `UnmarshalJSON` or `UnmarshalText` is its author's to read, so none of
-them is checked.
+decodable`. A field's name is the tag's name when it is a valid tag name, else the Go name; promoted
+fields follow `encoding/json`'s dominance rules. A member's name is compared after unescaping, as the
+reader decodes it: `{"\u0061mountMinor":1}` is the name `amountMinor`. A map target keeps its keys as
+written, an `any` receives maps with the document's own names, and a type with its own `UnmarshalJSON`
+or `UnmarshalText` is its author's to read, so none of them is checked.
+
+**One reading on every toolchain** (security review I-1, round 2). On Go 1.27 `encoding/json` runs on
+json v2 in v1 mode: it ignores a struct-tag error, parses tag names by v2's rules (to the first comma,
+quote or backslash, so `in\"valid` is `in` and `x€` is a name) and honours v2's options (`,embed` promotes a
+struct's fields or turns a map field into a catch-all that `DisallowUnknownFields` does not stop). Go
+1.26, the module's directive, is classic v1, which `GOEXPERIMENT=nojsonv2` gives back on 1.27. The name
+check computes the v1 field set, so `Decode` refuses, at the type level (`ErrInvalidCall`, `argument=v`),
+whatever the two could read differently: a tag name that is not a valid v1 tag name (`Tag name`), a tag
+option other than `omitempty` and `omitzero` (`Tag option`; `,string` keeps `String option target`; the
+tag `-` and the name `-` given by `-,` are fine), and a type with a method named `UnmarshalJSONFrom`,
+anywhere in the target, embedded or not, with no exception (`Streaming decoder`: Go 1.27 calls it, Go
+1.26 never does). For every type `Decode` accepts, the v1 and v2 field sets coincide, so a document has
+one reading whichever toolchain the executor was built with.
 
 Every number the canonical form emits is an integer, so ECMAScript's float serialization (RFC 8785
 §3.2.2.3) is not needed and not written; a later version that needs non-integers adds it with the
@@ -658,6 +672,14 @@ unchanged:
   `amountMinor`, the Kelvin sign for `kind`) is `ErrInvalidArgs` `reason=Name not exact`, so the struct
   reading, the map reading and an exact-name reader of one document agree. Founder item 19's default
   ("one reading still holds") is superseded.
+- **`Decode` refuses tags json v2 reads differently** (security review I-1, round 2, after the validator
+  failed round 1 on Go 1.27, where `encoding/json` runs on json v2 in v1 mode): a tag name that is not a
+  valid tag name is `ErrInvalidCall` `reason=Tag name`, a tag option other than `omitempty` and `omitzero`
+  is `Tag option` (`,string` keeps `String option target`), and a type with an `UnmarshalJSONFrom` method
+  anywhere in the target is `Streaming decoder`. Round 1's note that a name the check cannot place is
+  "refused, never filled" was false on 1.27 and is gone; the rule is that for every type `Decode`
+  accepts the v1 and v2 field sets coincide. Names are compared after unescaping. Tests run on both
+  `GOEXPERIMENT` settings and include a differential test against `encoding/json` over generated types.
 - **`Decode`'s target refusals:** a Go array, a non-string map key, `float32`, complex numbers, a
   `,string` field and a `json.Number` target are call bugs; the value is decoded fresh and copied on
   success; `[]byte` reads as the hashed base64 text.

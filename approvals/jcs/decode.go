@@ -44,7 +44,7 @@ const (
 //     tag's name if the json tag gives a valid one (see "Tag name" below), else the Go field name, and
 //     a field promoted from an embedded struct follows encoding/json's dominance rules (the shallowest
 //     wins, at one depth a tagged field wins, an ambiguous name is dropped). A member's name is
-//     compared after unescaping, as the reader decodes it: {"amountMinor":1} is the name
+//     compared after unescaping, as the reader decodes it: {"\u0061mountMinor":1} is the name
 //     amountMinor and is accepted, like {"amountMinor":1}. The check goes through struct fields, slice
 //     elements, map values and pointers. A map target keeps every key as written, and an any field
 //     receives maps with the document's own names, so neither is checked; nor is a type with its own

@@ -444,7 +444,7 @@ func TestDecodeTags_ReasonsDoNotQuoteTheTag(t *testing.T) {
 
 func TestDecodeTags_NamesAreComparedAfterUnescaping(t *testing.T) {
 	t.Parallel()
-	// The name of the member is the decoded name: a is "a", so this is amountMinor, exactly.
+	// The name of the member is the decoded name: \u0061 is "a", so this is amountMinor, exactly.
 	var p payment
 	if err := jcs.Decode([]byte(u(`{"~u0061mountMinor":1,"currency":"USD"}`)), maxBytes, &p); err != nil || p.AmountMinor != 1 {
 		t.Fatalf("Decode = %v, %+v", err, p)
