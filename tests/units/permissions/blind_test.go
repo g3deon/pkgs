@@ -2460,6 +2460,19 @@ func TestBlindRound2ParseSetMemory(t *testing.T) {
 		t.Errorf("a valid document allocates %.1f times its size, documented about twenty", ratio)
 	}
 
+	// "repeated grants add nothing to it": the same document with one permission on every grant,
+	// so ParseSet merges them all, stays within the same bound.
+	repeated := []byte(regexp.MustCompile(`atta:d\.a\.s[0-9]+`).ReplaceAllString(string(valid), "atta:d.a.s"))
+	if s, err := permissions.ParseSet(repeated); err != nil || s.Len() != 1 {
+		t.Fatalf("the repeated near-cap document: Len %d, %v", s.Len(), err)
+	}
+	n = blindR2AllocBytes(func() { _, _ = permissions.ParseSet(repeated) })
+	ratio = float64(n) / float64(len(repeated))
+	t.Logf("repeated %d-byte document: %d bytes allocated, %.1f times its size", len(repeated), n, ratio)
+	if ratio > 40 {
+		t.Errorf("a document of repeated grants allocates %.1f times its size, documented about twenty", ratio)
+	}
+
 	// Hostile: far more grants than MaxGrants, cut off by the cap.
 	var h strings.Builder
 	h.WriteString("[")
