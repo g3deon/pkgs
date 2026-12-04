@@ -36,7 +36,7 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `objectstore` | Bytes under a key, streaming both ways: the `Store` interface, an in-memory store and the conformance suite every driver passes |
 | `objectstore/local` | A directory as an object store, which cannot be made to touch anything outside its root |
 | `objectstore/s3` | Any S3-compatible store (tested on MinIO), on minio-go |
-| `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON, and a pure `Allows` that denies by default; vectors shared with Rust |
+| `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON with the scopes `all`, `own` and resource lists and explicit denials, and a pure `Allows` that denies by default; vectors shared with Rust |
 
 ## Tests
 

@@ -2,10 +2,10 @@
 
 Status: **decided** (founder, 2026-12-04; Linear DEVOPS-511). The founder ruled on every item that
 was open, and asked for two things the package did not have: the scope `own` and explicit denials.
-What `main` holds is round 2. **Round 3** is this document's `own`, denials, the eight answers of
-`Coverage`, `Denies`, the generic wording of the docs and the speed of an ordinary set; its plan is
-`docs/superpowers/plans/2026-12-04-permissions-round3.md`, and every paragraph marked *(round 3)*
-describes what that plan builds, not what is built today.
+**Round 3** is this document's `own`, denials, the eight answers of `Coverage`, `Denies`, the
+generic wording of the docs and the speed of an ordinary set; its plan is
+`docs/superpowers/plans/2026-12-04-permissions-round3.md`. It is built, reviewed and merged to `main`
+(2026-12-04), so the paragraphs marked *(round 3)* describe what is built.
 
 Earlier rounds: round 1 is the package (2026-12-02); round 2 (2026-12-03, plan
 `docs/superpowers/plans/2026-12-03-permissions-round2.md`) added `Set.Coverage`, `Catalog.Admit`,

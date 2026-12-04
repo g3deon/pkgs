@@ -166,24 +166,30 @@ the tests is Chainguard's image pinned by digest (the official images are no lon
 their defaults until the founder rules on them.
 
 `permissions` (21, 2026-12-02, DEVOPS-511; design in `docs/superpowers/specs/2026-12-02-permissions-design.md`,
-analysis of limited scopes in `docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, handoff in
-`docs/superpowers/handoff/permissions.md`): Atta and GodEye declare catalogs, Com assigns grants, Host enforces
-them with `Allows(set, requirement)`, a pure check with no allocation. A permission is
-`service:domain.action[.scope]`; a scope is `all` or a limited scope whose grant carries resource IDs
-(`{"permission":"atta:agents.edit.selected","resources":["12"]}`). `all` covers every scope of its permission,
-so Host loads a set with `Catalog.Admit`, which keeps what the catalog admits and lists what it refuses
-(`Catalog.CheckSet`, all or nothing, is Com's). `Set.Coverage` answers a list in three states (none, some with
-the IDs, all); `Format` and `LogValue` print counts, never a resource ID (`%p`, `%w` and a `Set` nested in
-another value given to slog's JSON handler stay the caller's). Tokens carry identity only: a set is one user's
-in one organization, looked up in Com and cached in `kvstore`, dropped by a `messaging` event; `all` and
-unscoped grants are bounded by the organization, so a handler loads what it acts on within the caller's
-organization before `Allows`, and a list keeps its organization filter for `ExtentAll`. Strict JSON reader
-(keys after unescaping, duplicates, surrogates, BOM all `Malformed JSON`) so serde and Go agree;
-`permissions/vectors.json` is the contract GodEye passes too. Faults of module `918`. Designed and coordinated
-by Opus, built by Sonnet with TDD, reviewed by Opus (two rounds) and by Fable for security (round 2 and its
-re-checks), blind-tested in two rounds (73 tests, all passing), fuzzed 10 minutes a target on Windows (about
-182 million executions, no failure). Merged to `main` 2026-12-03, not tagged: GodEye copies the vectors at the
-tag. The design's 19 open items and the analysis's 17 stand on their defaults until the founder rules.
+an example integration in `docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, handoff in
+`docs/superpowers/handoff/permissions.md`): a generic library (founder, 2026-12-04: `pkgs` is open source and
+G3deon is one consumer). A service declares a catalog, an issuer assigns grants and denials, an enforcer loads
+a set and asks `Allows(set, requirement)`, a pure check with no allocation. A permission is
+`service:domain.action[.scope]`; a scope is `all` (covers every scope of its permission), `own` (no resource
+list: the owning service says whether the caller owns the resource, `req.On(id).Owned(true)`) or a list whose
+grant carries resource IDs (`{"permission":"atta:agents.edit.selected","resources":["12"]}`, text IDs
+`[A-Za-z0-9_-]{1,64}`, exact comparison). A grant may be a denial (`"deny":true`, for a whole permission or for
+resources) and a denial always wins, `all` included; `own` cannot be denied. An enforcer loads a set with
+`Catalog.Admit`, which keeps every denial and what the catalog admits and lists what it refuses
+(`Catalog.CheckSet`, all or nothing, is the issuer's). `Set.Coverage` answers a list in eight states (none,
+some, all, own, their combinations and "except" the denied IDs) for a query filter; `Denies` and `Set.Denied`
+answer denials. `Format` and `LogValue` print counts, never a resource ID (`%p`, `%w` and a `Set` nested in
+another value given to slog's JSON handler stay the caller's). Strict JSON reader (keys after unescaping,
+duplicates, surrogates, BOM all `Malformed JSON`) so serde and Go agree; `permissions/vectors.json` (version 2)
+is the contract GodEye passes too. Faults of module `918`. In G3deon's integration (the analysis, labelled an
+example): tokens carry identity only; a set is one user's in one organization, looked up in Com and cached in
+`kvstore`, dropped by a `messaging` event from an outbox, with a revocation floor so a removed grant never
+survives; Com down with nothing cached is 503; a handler loads what it acts on within the caller's
+organization before `Allows`. Three rounds: designed by Opus (rounds 1-2) and Fable (round 3) and coordinated by
+Opus, built by Sonnet with TDD, reviewed by Opus and by Fable for security, blind-tested in three rounds (98 tests,
+all passing), fuzzed on Windows (round 2: about 182 million executions; round 3: about 287 million, 15 minutes
+a target; no failure). Every open item was decided by the founder on 2026-12-04 (the design's status). Merged
+to `main` 2026-12-03 (rounds 1-2) and 2026-12-04 (round 3), not tagged: GodEye copies the vectors at the tag.
 
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
 package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
@@ -299,7 +305,7 @@ In the order proposed for building (a package comes after those it imports); the
 | 18 | `objectstore` (+ `local`, `s3`) | Bytes under a key: memory, a directory or any S3-compatible store (tested on MinIO), streaming both ways; one conformance suite every driver passes | `minio-go` (chosen by `tests/bench/objectstore`), AWS SDK v2 |
 | 19 | `notify` (+ `email`, `whatsapp`) | A message to a person: a WhatsApp template or an email | — |
 | 20 | `currency` | ISO 4217 currencies as a database stores them (numeric code) | standard library, `Rhymond/go-money` |
-| 21 | `permissions` | Service permissions `service:domain.action[.scope]`: catalogs per service, grant sets, `Allows` (deny by default, no wildcards, no denials), vectors for GodEye's Rust | standard library |
+| 21 | `permissions` | Service permissions `service:domain.action[.scope]`: catalogs per service, grant sets, `Allows` (deny by default, no wildcards; scopes `all`, `own` and resource lists; explicit denials that always win), vectors for GodEye's Rust | standard library |
 
 `telemetry` moved after the first release (proposal): with OpenTelemetry opt-in, nothing there needs it.
 
@@ -336,13 +342,5 @@ In the order proposed for building (a package comes after those it imports); the
   17. `Secret` is a struct around a pointer, not a string type, so a `Config` literal uses `NewSecret`;
   18. `s3.Open` takes a context and `local.Open` does not; `Close` differs by driver;
   19. `s3` retries minio-go's own list (`ExpiredToken` is tried 3 times), documented exactly.
-- `permissions`, items for the founder (the build follows each default): the design's "Open for the
-  founder" (meaning of the scope, lists vs filters, no denials, roles in Com, local names in catalogs,
-  character set, `all` reserved, no "any scope" check, caps, merging, string-or-object grants, module
-  918, exact-text resource IDs, Host checks on load, vectors in the module, and round 2's 16 to 19:
-  sets looked up not carried, `Coverage`, `Admit`, printing) and the analysis's 17 (where a set comes
-  from, Com's storage, revocation time, Com down, hierarchies, created resources, tenancy, IDs in SQL,
-  caps, one set per service, deleted resources, history, the package changes, a guard module, and a
-  role holding `all` bound on a list). First to rule: item 7, what an organization is in Com and
-  whether a user may belong to several. Also: round 2's set build is 10–13% slower on ordinary sets
-  so that repeated grants allocate nothing; and the tag GodEye copies the vectors from.
+- `permissions`: every open item is decided (founder, 2026-12-04; the design's status); left is the
+  tag `permissions/v0.1.0`, from which GodEye copies the vectors.

@@ -5,10 +5,14 @@ What to do after merging `feat/permissions` (Linear DEVOPS-511). The branch adds
 the design, the plan, this handoff and the `918` section of `docs/ERRORS.md`. It does not touch
 `README.md`, `CLAUDE.md`, `docs/progress.svg` or `docs/bench/`, because other packages are built on
 parallel branches; the text to paste is below. Paste by merging into what `main` holds then, not by
-replacing a file. Nothing is pushed or tagged.
+replacing a file.
 
-Design: `docs/superpowers/specs/2026-12-02-permissions-design.md` (status **proposed**: its "Open
-for the founder" items stand on their defaults until the founder rules). Plan:
+**Done:** rounds 1-2 were merged to `main` 2026-12-03 and round 3 (`own`, denials) 2026-12-04, each with
+the pastes below (README, CLAUDE.md, the progress picture, the benchmark tables). Left: the tag
+`permissions/v0.1.0`, which GodEye copies the vectors from (section 6).
+
+Design: `docs/superpowers/specs/2026-12-02-permissions-design.md` (status **decided**: the founder ruled
+on every open item on 2026-12-04). Plan:
 `docs/superpowers/plans/2026-12-02-permissions.md`. Shared vectors: `permissions/vectors.json`.
 
 ## 1. docs/ERRORS.md (already on the branch)
@@ -23,7 +27,7 @@ onward.
 Under the last package row, in the same format:
 
 ```markdown
-| `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON, and a pure `Allows` that denies by default; vectors shared with Rust |
+| `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON with the scopes `all`, `own` and resource lists and explicit denials, and a pure `Allows` that denies by default; vectors shared with Rust |
 ```
 
 The "Versions are tagged" sentence at the end of "Install" lists the untagged modules: add
@@ -32,9 +36,10 @@ The "Versions are tagged" sentence at the end of "Install" lists the untagged mo
 ## 3. The progress picture
 
 After merging, on a machine with cgo: `just progress`, then commit `docs/progress.svg`.
-`permissions` is one box with every test of `tests/units/permissions` (173 `Test` functions, 188
-top-level results with the examples and the fuzz seeds, 1,353 with subtests at the time of the handoff;
-73 of the top-level functions are `TestBlind*`: 49 from round 1 and 24 `TestBlindRound2*`).
+`permissions` is one box with every test of `tests/units/permissions` (241 `Test` functions, 260
+top-level results with the examples and the fuzz seeds, 1,917 with subtests after round 3;
+98 of the top-level functions are `TestBlind*`: 49 from round 1, 24 `TestBlindRound2*` and 25
+`TestBlindRound3*`).
 
 ## 4. The benchmark tables
 
@@ -46,41 +51,12 @@ After merging, with nothing else running: `just bench-readme`, then commit `READ
 A row in "The packages" (after `currency`):
 
 ```markdown
-| 21 | `permissions` | Service permissions `service:domain.action[.scope]`: catalogs per service, grant sets, `Allows` (deny by default, no wildcards, no denials), vectors for GodEye's Rust | standard library |
+| 21 | `permissions` | Service permissions `service:domain.action[.scope]`: catalogs per service, grant sets, `Allows` (deny by default, no wildcards; scopes `all`, `own` and resource lists; explicit denials that always win), vectors for GodEye's Rust | standard library |
 ```
 
-A paragraph in "State":
-
-```markdown
-`permissions` (21, 2026-12-02, DEVOPS-511; design in `docs/superpowers/specs/2026-12-02-permissions-design.md`,
-handoff in `docs/superpowers/handoff/permissions.md`): Atta and GodEye declare catalogs, Com assigns grants,
-Host enforces them with `Allows(set, requirement)`, a pure check with no allocation. A scope is `all` or a
-limited scope whose grant carries resource IDs (`{"permission":"atta:agents.edit.selected","resources":["12"]}`);
-`all` covers every scope of its permission, so Host loads a set with `Catalog.Admit`, which keeps what the catalog admits and lists what it refuses
-(`Catalog.CheckSet`, which refuses a whole set over one grant, is Com's). Strict
-JSON reader (keys after unescaping, duplicates, surrogates, BOM all `Malformed JSON`) so serde and Go agree;
-`permissions/vectors.json` is the contract GodEye passes too. Faults of module `918`. Designed and coordinated
-by Opus, built by Sonnet with TDD, design and code reviewed by Opus (two rounds), blind-tested in two rounds (73 tests, all
-passing; round 2 found that building a set sized its map by the number of grants given, fixed; the
-coordinator made three edits, over five blind tests, each after the design changed: the zero
-catalog, `Coverage`, and `%w`). Round 2 (2026-12-03; analysis in
-`docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, plan in
-`docs/superpowers/plans/2026-12-03-permissions-round2.md`) answers how limited scopes work in practice and
-fixes the security review's findings: `Set.Coverage` (three states: none, some with the IDs, all) replaces
-`Set.Resources`, `Catalog.Admit` is how Host loads a set, `Format` and `LogValue` make `Set`, `Grant`,
-`Requirement` and `Coverage` print counts and never a resource ID (`%p`, `%w` and a `Set` nested in another value
-given to slog's JSON handler stay the caller's), merging repeats costs no more than the grants, and tokens
-carry identity only: a set is one user's in one organization, looked up in Com and cached, not carried in
-a header, and a handler loads what it acts on within the caller's organization before `Allows`. The analysis keeps 17
-items open for the founder (storage in Com, cache time, deleted and created resources, hierarchies...), and
-the design's 19 open items, 4 of them round 2's, stand on their defaults until the founder rules. Not merged
-or tagged.
-```
-
-And under "Open, for the next session", the founder's items: the design's "Open for the founder"
-list (meaning of the scope, lists vs filters, no denials, roles in Com, local names in catalogs,
-character set, `all` reserved, no "any scope" check, caps, merging, string-or-object grants, module
-918, exact-text resource IDs, Host checks on load, vectors in the module).
+A paragraph in "State": the one `CLAUDE.md` holds since round 3 was merged (2026-12-04), which
+replaced round 2's. Under "Open, for the next session", only the tag is left: the founder
+decided every item on 2026-12-04.
 
 ## 6. GodEye
 
