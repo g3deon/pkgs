@@ -166,6 +166,10 @@ walks the type), or use a decoder that matches names exactly. Add vectors to `ve
 that differs from a schema only in case, so the port agrees. If the founder keeps today's behaviour,
 item 19 must say that it binds Host and Atta too, not only the app's display.
 
+**Follow-up.** Fixed in c991cf0 (tests 7463d24 and 65fb186): `jcs.Decode` refuses a member whose name is not
+byte-equal to its struct field's JSON name (`ErrInvalidArgs`, reason `Name not exact`), by walking the parsed
+value beside the target type. Pending Opus validation.
+
 #### I-2. Nothing defends what an administrator signs, or which key is enrolled
 
 **Where.** Design, "Threat model" (lines 45-57), the non-goals (lines 36-40: registering passkeys and

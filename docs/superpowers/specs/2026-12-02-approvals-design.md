@@ -184,9 +184,10 @@ func Parse(doc []byte, maxBytes int) (Value, error)
 // UTF-16 code units, no whitespace, strings escaped as RFC 8785 §3.2.2.2, integers in decimal.
 func Canonicalize(doc []byte, maxBytes int) ([]byte, error)
 
-// Decode reads doc into v only if Parse accepts it, then with encoding/json's Decoder, UseNumber and
-// DisallowUnknownFields. An executor decodes the arguments it runs with this, from the bytes Verify
-// accepted, so the verifier and the executor read the same values.
+// Decode reads doc into v only if Parse accepts it and every member name is exactly the name of the
+// struct field it would fill, then with encoding/json's Decoder, UseNumber and DisallowUnknownFields. An
+// executor decodes the arguments it runs with this, from the bytes Verify accepted, so the verifier and
+// the executor read the same values.
 func Decode(doc []byte, maxBytes int, v any) error
 ```
 
@@ -198,6 +199,18 @@ integer above 2^24 rounds in a `float32`), a struct field with the `,string` opt
 `json.Number` is refused as a call bug (`ErrInvalidCall`, `argument=v`, a fixed `reason`); a
 `[]byte` field is read as standard base64, whose text is what was hashed. The document is decoded into
 a fresh value copied into `*v` only on success.
+
+A member name must be byte-equal to the JSON name of the struct field it fills (security review I-1):
+`encoding/json` matches names to fields without regard to case (Unicode simple folding), so
+`{"AMOUNTMINOR":999999}` filled a field tagged `amountMinor` while a map reader, or any reader that
+looks names up exactly, saw no such name, a second reading of one signed document. `Decode` walks the
+parsed document beside the target type before `encoding/json` reads it (struct fields, slice elements,
+map values, pointers) and refuses a member that matches a field only without regard to case as
+`ErrInvalidArgs` with the reason `Name not exact`; a member that matches no field at all stays `Not
+decodable`. A field's name is the tag's name, else the Go name; promoted fields follow `encoding/json`'s
+dominance rules. A map target keeps its keys as written, an `any` receives maps with the document's own
+names, and a type with its own `UnmarshalJSON` or `UnmarshalText` is its author's to read, so none of
+them is checked.
 
 Every number the canonical form emits is an integer, so ECMAScript's float serialization (RFC 8785
 §3.2.2.3) is not needed and not written; a later version that needs non-integers adds it with the
@@ -640,6 +653,11 @@ unchanged:
 - **Unicode simple case folding** in the reader's name-collision rule, not ASCII only, and
   **noncharacters refused**, raw or escaped.
 - **`null` refused** by `jcs.Decode` and by `ArgsHash` (so Atta finds out before the person signs).
+- **`Decode` refuses names that are not exact** (security review I-1, ruling of the lead engineer): a
+  member whose name differs from its struct field's JSON name only in case (`{"AMOUNTMINOR":1}` for
+  `amountMinor`, the Kelvin sign for `kind`) is `ErrInvalidArgs` `reason=Name not exact`, so the struct
+  reading, the map reading and an exact-name reader of one document agree. Founder item 19's default
+  ("one reading still holds") is superseded.
 - **`Decode`'s target refusals:** a Go array, a non-string map key, `float32`, complex numbers, a
   `,string` field and a `json.Number` target are call bugs; the value is decoded fresh and copied on
   success; `[]byte` reads as the hashed base64 text.

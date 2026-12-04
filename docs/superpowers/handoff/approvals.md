@@ -207,7 +207,7 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 | `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Version jump too large` is the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
 | `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
 | `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.EvidenceHash`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Inexact number target`, `String option target`, `Number target`) from `jcs.Decode` for a target it cannot read faithfully |
-| `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` from `jcs.Decode`) |
+| `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` and `Name not exact` from `jcs.Decode`) |
 
 No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence or a setting's value;
 a key ID is named only when the manifest lists it (never for `ErrUnknownKey`). `jcs` returns `91901` (`part=json`) and `91917`;
@@ -353,10 +353,15 @@ A fresh Opus verified every item of both ruling files: each one fixed, documente
   `UnmarshalJSON`) made `encoding/json` call `Base`'s decoder for the whole struct and leave `Amount`
   zero with no error. Fixed by the lead: `Decode` refuses such a target (`ErrInvalidCall`, reason
   `Promoted decoder`), with a test seen failing first.
-- **`Decode` matches names regardless of case** (`{"NAME":"x"}` fills `json:"name"`). One reading per
-  document still holds (folding names are refused). Documented in `jcs`'s doc: whatever shows the
-  arguments to the person must show the canonical document, not a lookup by exact key. Add to
-  Enmanuel's checklist next to residual risk 2.
+- **`Decode` matched names regardless of case** (`{"NAME":"x"}` filled `json:"name"`). Superseded by
+  security review I-1: `Decode` now refuses a member whose name is not byte-equal to its struct field's
+  JSON name (`ErrInvalidArgs`, reason `Name not exact`; a member that matches no field stays `Not
+  decodable`), by walking the parsed document beside the target type before `encoding/json` reads it.
+  Tests in `tests/units/approvals/jcs/decode_names_test.go` (seen failing first), `FuzzDecodeExactNames`.
+  Two existing tests (`decode_readings_test.go`) had relied on the folding and now name their fields.
+  Residual: the field set is computed the way `encoding/json` v1 computes it; an exotic tag (an invalid
+  name) is read differently by Go 1.27's json (built on v2), and a name the check cannot place is
+  refused, never filled.
 
 `just check` (whole repository) exited 0 after fix round 2.
 
@@ -522,6 +527,7 @@ output of each is `.superpowers/approvals/fuzz-<Target>.log` and the exec counts
 | `FuzzCompareUTF16` | `bd82a48` | stopped at 7 min 0 s by a restart of the T3 server | 114,395,230 | none before it stopped (`fuzz-FuzzCompareUTF16-run1-interrupted.log`) |
 | `FuzzCompareUTF16` | `0993b4f` | 10 min | 243,351,644 | none |
 | `FuzzParseReceipt` | `0993b4f` | 30 min | 572,097,929 | none |
+| `FuzzDecodeExactNames` | `65fb186` | 10 min | 20,926,456 | none (security review I-1; run on a Windows machine, Go 1.27.4, while another job used it, so the rate is lower than the rows above). With the check disabled in a scratch copy, 11 of the 14 new `TestDecodeNames_*` tests and 7 of its 12 seeds fail (the rest accept exact names). |
 
 After the findings above, the last run of each of the four targets passed with no finding and no new
 corpus file under `testdata/fuzz/`. The engine's early failure of the first `FuzzParseReceipt` run
@@ -575,7 +581,10 @@ a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 
   (`vectors.json`'s `refused` section is what fails one); display and hash from the same parsed tree; show
   the canonical document; refuse a ceremony whose `issuedAt` is far from the device clock or whose
   lifetime exceeds `MaxTTL`. Observed on Node v24.19.0: a long-lived process mis-parsed `"\\n"` keys after
-  a prior parse, 14 of 49,645 mismatches, none in fresh processes; browsers unverified.
+  a prior parse, 14 of 49,645 mismatches, none in fresh processes; browsers unverified. The executor and
+  the display read member names exactly, never folded: Go's `jcs.Decode` now refuses a name that differs
+  from its field's only in case (security review I-1), so a port that matched names without regard to
+  case would read what Go refuses.
 - **D3, Atta and Host records:** nonce set-if-absent and counter compare-and-set in one transaction with
   the decision to act; decide what a failed execution does to a consumed nonce; unique Host and
   deployment IDs per RP ID; the executor decodes exactly `Expected.Args` with `jcs.Decode`; counter rule:
@@ -645,8 +654,10 @@ As in the design's "Open for the founder", every item built on its default:
 18. Fixed, not configurable (the task asked for configurable pending decisions): the second factor
     (reserved and refused), integers only, cross-origin refused, `localhost` refused. Each is a check a
     per-deployment setting could loosen, so v1 keeps them fixed; say which should become settings.
-19. `jcs.Decode` matches member names regardless of case (one reading still holds); the app must show the
-    canonical arguments, not look them up by exact key.
+19. Superseded: `Decode` now refuses names that are not exact (security review I-1). It used to match member
+    names regardless of case with the default "one reading still holds"; a member whose name differs from
+    its struct field's JSON name only in case is now `ErrInvalidArgs` reason `Name not exact`. The app
+    still shows the canonical arguments, and must look names up exactly (D2).
 20. **Login-challenge confusion covers manifest signing** (audit D1, residual risk 1). A manifest signature
     is checked with the same RP ID, origins and `webauthn.get` as a login, so whoever issues login
     challenges for that RP ID can have two administrators sign a manifest that adds its own `approve` key
