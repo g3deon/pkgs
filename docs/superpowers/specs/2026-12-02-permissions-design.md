@@ -64,7 +64,8 @@ confirmed**; the reading below is the lead engineer's.
 15. **The vectors live in the module** (`permissions/vectors.json`, versioned by `"version"`), and
     GodEye copies them at a tag. They assert reasons and error names, never fault numbers.
 16. *(round 2)* **A set is looked up, not carried in a token.** Default: a token says who is
-    calling; Host asks Com for the caller's set and caches it for a short time. One grant of
+    calling; Host asks Com for the caller's set in the organization the request acts in and
+    caches it for a short time. One grant of
     1,024 Snowflake IDs is 30 KB of header and a token cannot be taken back. The package is the
     same either way; only its docs stop speaking of tokens. The reasons, the storage in Com and
     the flow are in the analysis, with their own open items.
@@ -151,7 +152,7 @@ first resource, left to right, that is not a resource: `Invalid resource` with p
 `NewGrant(p)` and `NewGrant(p, []string{}...)` are the same call (no resources); only JSON can say
 `"resources": []`, and JSON refuses it on a grant that takes none.
 
-A **set** is the grants of one user, any number of services. `NewSet(grants...)` and `ParseSet`
+A **set** is the grants of one user, as Com built it for one organization, any number of services. `NewSet(grants...)` and `ParseSet`
 merge grants with the same permission text (resources joined). More than 1,024 grants as written:
 `Too many grants`. The resource cap holds **after merging** too: the grant whose merge takes a
 permission over 1,024 distinct resources is refused with `Too many resources` and its own `grant`
@@ -351,7 +352,7 @@ So Host's principal has a `LogValue` of its own, and nothing prints a Set with `
 ## Behind `httpserver` *(round 2, doc only)*
 
 `Set.Can` fits `httpserver.Principal`, and Host's principal is its own struct around the set
-`Admit` returned (it needs the user's ID anyway). Three rules are the authenticator's, and `doc.go`
+`Admit` returned (it needs the user's ID and organization ID anyway: the handler's rule below). Three rules are the authenticator's, and `doc.go`
 states them:
 
 - **No credential is `nil, nil`.** `httpserver` takes any struct for a caller, a zero `Set`
@@ -432,7 +433,7 @@ times its size, and `NewSet` of the same grants at most 256 KiB) and for a full 
 most 24 times); a test under `-race` that merging never writes to a `Grant` or a finished `Set`;
 print tests that put a marked resource ID through every verb, both `slog` handlers, slices, maps,
 pointers and exported fields; properties that tie `Coverage` to `Allows` and `Admit` to
-`CheckSet`; a second blind round on what is new.
+`CheckSet`; a second blind round on what is new (`TestBlindRound2*`).
 
 ## Benchmarks
 
