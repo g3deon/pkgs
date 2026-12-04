@@ -91,7 +91,7 @@ Each item has a default, which is what the plan and this document follow, and a 
 | The package model is fine | Yes, as the model of the *check*. It is not the storage model (section 2), and its API has two traps (`Resources`, `CheckSet` on load) that round 2 closes. |
 | Lists in a token are not | Yes. Computed below: one full grant is 30 KB of header. |
 | Tokens carry identity; Host fetches the set from Com | Yes. |
-| Cached in `kvstore`, keyed by user **and version**, short TTL | Keyed by service and user only. Host has no fresher source for the current version than the cache itself, so a version in the key never finds a newer entry, and it makes "drop the entry" impossible: `kvstore` has no scan. The version goes in the value. |
+| Cached in `kvstore`, keyed by user **and version**, short TTL | Keyed by service, organization and user (item 7), never by version. Host has no fresher source for the current version than the cache itself, so a version in the key never finds a newer entry, and it makes "drop the entry" impossible: `kvstore` has no scan. The version goes in the value. |
 | Com publishes a `messaging` event on change to drop the entry | Yes, and it works only because the cache is the shared `kvstore`: replicas of a service compete for one queue, so one replica gets the event. A cache inside each process could not be dropped this way, so Host keeps none. |
 | `resource_grant(user_id, permission_id smallint, resource_id bigint)`, PK on the three, index on `(permission_id, resource_id)` | The types and indexes are right and measured below. The table stores the expansion of a role, not the fact; see section 2. `smallint` saves nothing over `integer` here (measured: the same bytes). |
 | IDs are `bigint` in SQL and canonical decimal text on the wire | Yes; it is what `snowflake` already does. |
@@ -140,7 +140,8 @@ CREATE TABLE permission (
 
 CREATE TABLE role (
   id bigint PRIMARY KEY, org_id bigint NOT NULL, name text NOT NULL, version bigint NOT NULL,
-  UNIQUE (org_id, name)
+  UNIQUE (org_id, name),
+  UNIQUE (org_id, id)                       -- the target of binding's organization key
 );
 CREATE TABLE role_permission (
   role_id bigint NOT NULL REFERENCES role (id) ON DELETE CASCADE,
@@ -156,7 +157,8 @@ CREATE TABLE binding (
   role_id    bigint NOT NULL REFERENCES role (id),
   created_by bigint NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (user_id, role_id, id)             -- the set of one user, read from the index alone
+  UNIQUE (org_id, user_id, role_id, id),    -- the set of one user in one organization, from the index alone
+  FOREIGN KEY (org_id, role_id) REFERENCES role (org_id, id)  -- a binding never uses another organization's role
 );
 CREATE INDEX binding_by_role ON binding (role_id);   -- who is touched when a role changes
 
@@ -213,7 +215,7 @@ primary key on the three and its index on `(permission_id, resource_id)`.
 | `binding` and its indexes | | 2,809,856 bytes |
 | Total, as PostgreSQL reports it | 621,813,760 bytes (593 MiB) | 115,441,664 bytes (110 MiB) |
 | A permission is added to the role | 1,000,000 rows inserted | 1 row |
-| The set of one user | 5 buffers, from the index alone | 9 buffers |
+| The set of one user | 5 buffers, from the index alone | 9 buffers (measured before the `org_id` filter and key) |
 | Who can do X on resource R | 16 buffers | 45 buffers (three joins) |
 | Resource R was deleted | 53 buffers (the index starts with the permission) | 13 buffers |
 
@@ -239,7 +241,8 @@ either way. With `resource_id text` the same million rows are 60,235,776 and 62,
   SELECT b.user_id FROM permission p
   JOIN role_permission rp ON rp.permission_id = p.id
   JOIN binding b ON b.role_id = rp.role_id
-  WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope = 'all';
+  WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope = 'all'
+    AND b.org_id = :org_id;                 -- agent 12's organization: all reaches no further
   ```
 
   The second half is why the audit lives in Com: only Com knows who holds `all`.
@@ -278,7 +281,7 @@ only move the lookup to the refresh. So the token says who, and the set is looke
 1. **Assign.** An administrator binds a role to a user on some agents. Com checks every permission
    of the role against the service's catalog (`Catalog.Check`), builds the user's new set to see
    that it still builds (item 9), writes the rows, bumps `user_grant_version` and, after the
-   commit, publishes `permissions.changed` with the user and the version.
+   commit, publishes `permissions.changed` with the organization, the user and the version.
 2. **Authenticate.** Host's authenticator reads the credential. None: it returns `nil, nil`. A bad
    one: its own `Unauthenticated` fault. A good one gives a user ID and the organization the request acts in.
 3. **Load.** Host reads `perm:<service>:<orgID>:<userID>` from its `kvstore`. On a miss it asks Com
@@ -290,7 +293,11 @@ only move the lookup to the refresh. So the token says who, and the set is looke
    (its permission text and reason, never a resource). Admitting on every load, and not once
    before caching, is what makes a new deployment's catalog apply at once.
 5. **Enforce.** A route without a resource uses `httpserver.Require("atta:jobs.retry")`. A route
-   on one resource checks in its handler (section 4). A list asks `Set.Coverage`.
+   on one resource checks in its handler (section 4): it loads the resource **within the caller's
+   organization** first (a resource of another organization is "not found"), then asks `Allows`.
+   `all` has no IDs, so without that first step `agents.edit.all` in A would pass `Allows` for an
+   agent of B wherever a service keeps several organizations' rows together. A list asks
+   `Set.Coverage` and always keeps its filter by organization.
 6. **Change.** Com's event reaches one replica of each service (they share a queue), whose handler
    deletes `perm:<service>:<orgID>:<userID>`. The next call loads the new set.
 
@@ -344,7 +351,7 @@ moment an agent moves, and it would hit the cap. The package stays out of it: it
 
 | Package | Use |
 |---|---|
-| `httpserver` | The principal is Host's own struct (user ID and the admitted `Set`), with `Can` passing to `Set.Can`, and its own `LogValue`. The authenticator returns `nil, nil` without a credential, never a zero `Set`: any non-nil struct counts as a caller. A fault of this package inside the authenticator is wrapped: the set came with the credential, Host's `Unauthenticated`; it came from Com, Host's `Internal`; Com did not answer, Host's `Unavailable`. Unwrapped, it would reach the client as a 400. |
+| `httpserver` | The principal is Host's own struct (user ID, organization ID and the admitted `Set`), with `Can` passing to `Set.Can`, and its own `LogValue`. The authenticator returns `nil, nil` without a credential, never a zero `Set`: any non-nil struct counts as a caller. A fault of this package inside the authenticator is wrapped: the set came with the credential, Host's `Unauthenticated`; it came from Com, Host's `Internal`; Com did not answer, Host's `Unavailable`. Unwrapped, it would reach the client as a 400. |
 | `kvstore` | The cache: key `perm:<service>:<orgID>:<userID>`, value Com's answer, TTL 60 s, `Delete` on the event. No scan is needed and none exists. |
 | `messaging` | The topic `permissions.changed` (`{"orgID": "...", "userID": "...", "version": "..."}`, `Message.ID` a Snowflake) consumed by each service on its queue, say `atta.dropPermissions`; the topic `agent.deleted` consumed by Com on `com.forgetResource`. Both handlers are idempotent. |
 | `snowflake` | A resource is `snowflake.ID.String()`. Going back, each ID of a coverage is read with `snowflake.Parse` and one that does not parse is skipped: it names no resource. |
@@ -357,7 +364,11 @@ A route on one resource, and a list:
 ```go
 var editAgent = permissions.MustRequire("atta:agents.edit.selected")
 
-required, err := editAgent.On(id.String())     // id: the path's snowflake.ID
+agent, err := agents.Get(ctx, caller.OrgID, id) // id: the path's snowflake.ID; another org's is not found
+if err != nil {
+	return err
+}
+required, err := editAgent.On(agent.ID.String())
 if err != nil {
 	return err
 }
@@ -366,8 +377,8 @@ if !permissions.Allows(caller.Granted, required) {
 }
 
 switch coverage := caller.Granted.Coverage("atta:agents.read.selected"); coverage.Extent() {
-case permissions.ExtentAll:   // no filter
-case permissions.ExtentSome:  // only coverage.Resources(); if none is a Snowflake ID, nothing
+case permissions.ExtentAll:   // no filter by ID; WHERE org_id = caller.OrgID stays
+case permissions.ExtentSome:  // org_id = caller.OrgID and only coverage.Resources(); if none parses, nothing
 default:                      // nothing: the empty list, without a query
 }
 ```

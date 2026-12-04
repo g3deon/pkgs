@@ -124,7 +124,7 @@ func ExampleSet_Coverage() {
 	for _, text := range []string{"atta:agents.read.selected", "atta:users.read.selected", "atta:jobs.read.selected"} {
 		switch coverage := granted.Coverage(text); coverage.Extent() {
 		case permissions.ExtentAll:
-			fmt.Println(text, "all: run the query with no filter")
+			fmt.Println(text, "all: no filter by ID, the organization's filter stays")
 		case permissions.ExtentSome:
 			fmt.Println(text, "some:", coverage.Resources())
 		default:
@@ -133,7 +133,7 @@ func ExampleSet_Coverage() {
 	}
 	// Output:
 	// atta:agents.read.selected some: [12 7]
-	// atta:users.read.selected all: run the query with no filter
+	// atta:users.read.selected all: no filter by ID, the organization's filter stays
 	// atta:jobs.read.selected none: answer an empty list and run no query
 }
 
