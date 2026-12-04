@@ -28,7 +28,7 @@ const (
 // with argument=v and the reason, whatever the document says, and leaves the target untouched.
 func wantTypeRefused(t *testing.T, doc string, v any, reason string) {
 	t.Helper()
-	wantTargetFault(t, jcs.Decode([]byte(u(doc)), maxBytes, v), reason)
+	wantTargetFault(t, decodeNoPanic(t, []byte(u(doc)), v), reason)
 }
 
 func TestDecodeTags_InvalidTagNameIsRefusedAtTheTypeLevel(t *testing.T) {
