@@ -4,9 +4,14 @@ package permissions_test
 // without reading the package's code or its other tests. Each case names the doc sentence it rests on.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"math/rand/v2"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1569,5 +1574,1239 @@ func TestBlindEveryFailureIsAnExpectedFault(t *testing.T) {
 		if err == nil || !fault.Expected(err) || !fault.Is(err, fault.InvalidArgument) {
 			t.Errorf("failure %d: %v is not an expected InvalidArgument fault", i+1, err)
 		}
+	}
+}
+
+// =============================================================================================
+// Round 2: Coverage, Catalog.Admit, merging repeated grants, printing, "Behind httpserver".
+// Written from the same three files alone; every test quotes the doc sentence it checks.
+
+const blindR2Edit = "atta:agents.edit.selected"
+
+// blindR2IDs holds IDs that differ only in ways the doc says matter ("7", "007" and "-7" are three
+// resources) and that sort differently bytewise than numerically.
+var blindR2IDs = []string{"1", "12", "2", "007", "7", "-7", "a_b", "Z"}
+
+// blindR2Plain are grant texts that take no resources; blindR2Limited take some.
+var blindR2Plain = []string{
+	"atta:agents.edit.all", "atta:agents.edit", "atta:agents.view.all", "atta:agents.view",
+	"atta:jobs.retry", "atta:users.make", "other:agents.edit.all", "atta:jobs.retry.all",
+}
+
+var blindR2Limited = []string{
+	"atta:agents.edit.selected", "atta:agents.edit.own", "atta:agents.view.selected",
+	"atta:jobs.retry.selected", "other:agents.edit.selected",
+}
+
+func blindR2Subset(r *rand.Rand) []string {
+	var out []string
+	for _, id := range blindR2IDs {
+		if r.IntN(2) == 0 {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, blindR2IDs[r.IntN(len(blindR2IDs))])
+	}
+	return out
+}
+
+// blindR2RandomSet builds a set from random grants, some of them repeated with different resources
+// so that NewSet has to merge them.
+func blindR2RandomSet(t *testing.T, r *rand.Rand) permissions.Set {
+	t.Helper()
+	var gs []permissions.Grant
+	for _, p := range blindR2Plain {
+		for k := r.IntN(4) - 1; k > 0; k-- {
+			gs = append(gs, blindGrant(t, p))
+		}
+	}
+	for _, p := range blindR2Limited {
+		for k := r.IntN(4) - 1; k > 0; k-- {
+			gs = append(gs, blindGrant(t, p, blindR2Subset(r)...))
+		}
+	}
+	r.Shuffle(len(gs), func(i, j int) { gs[i], gs[j] = gs[j], gs[i] })
+	s, err := permissions.NewSet(gs...)
+	if err != nil {
+		t.Fatalf("NewSet: %v", err)
+	}
+	return s
+}
+
+func blindR2Requirements(t *testing.T) []permissions.Requirement {
+	t.Helper()
+	var rs []permissions.Requirement
+	for _, p := range blindR2Plain {
+		rs = append(rs, permissions.MustRequire(p))
+	}
+	for _, p := range blindR2Limited {
+		base := permissions.MustRequire(p)
+		rs = append(rs, base)
+		for _, id := range append(slices.Clone(blindR2IDs), "absent") {
+			on, err := base.On(id)
+			if err != nil {
+				t.Fatalf("On(%q): %v", id, err)
+			}
+			rs = append(rs, on)
+		}
+	}
+	return rs
+}
+
+func blindR2JSON(t *testing.T, s permissions.Set) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	return string(b)
+}
+
+func blindR2Obj(permission string, ids []string) string {
+	return fmt.Sprintf(`{"permission":%q,"resources":%s}`, permission, blindJSONStrings(ids))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Extent and Coverage
+
+// "String is "none", "some" or "all"; any other value is "none"." and "Its zero value is
+// ExtentNone, so a value nobody set covers nothing."
+func TestBlindRound2ExtentString(t *testing.T) {
+	var zero permissions.Extent
+	if zero != permissions.ExtentNone {
+		t.Errorf("zero Extent is %d, want ExtentNone", zero)
+	}
+	for e, want := range map[permissions.Extent]string{
+		permissions.ExtentNone: "none", permissions.ExtentSome: "some", permissions.ExtentAll: "all",
+		3: "none", 4: "none", 200: "none", 255: "none",
+	} {
+		if got := e.String(); got != want {
+			t.Errorf("Extent(%d).String() = %q, want %q", uint8(e), got, want)
+		}
+		// fmt goes through String for an Extent; an unknown one must not print as "all".
+		if got := fmt.Sprint(e); got != want {
+			t.Errorf("fmt.Sprint(Extent(%d)) = %q, want %q", uint8(e), got, want)
+		}
+	}
+}
+
+// "Coverage ... Its zero value covers nothing." and Resources "is nil unless the extent is
+// ExtentSome".
+func TestBlindRound2CoverageZero(t *testing.T) {
+	var c permissions.Coverage
+	if c.Extent() != permissions.ExtentNone {
+		t.Errorf("zero Coverage extent = %v, want none", c.Extent())
+	}
+	if c.Resources() != nil {
+		t.Errorf("zero Coverage Resources = %#v, want nil", c.Resources())
+	}
+	var s permissions.Set
+	c = s.Coverage(blindR2Edit)
+	if c.Extent() != permissions.ExtentNone || c.Resources() != nil {
+		t.Errorf("zero Set's Coverage = %v %#v, want none and nil", c.Extent(), c.Resources())
+	}
+}
+
+// Set.Coverage's three states: "ExtentAll: the set holds service:domain.action.all, even if it also
+// lists resources under the limited scope"; "ExtentSome: otherwise, the set holds a grant of
+// exactly that text. Coverage.Resources are its IDs, sorted bytewise"; "ExtentNone: otherwise, and
+// for a text that is invalid, has no scope or has the scope all."
+func TestBlindRound2CoverageStates(t *testing.T) {
+	sel := func(ids ...string) string { return blindR2Obj(blindR2Edit, ids) }
+	own := func(ids ...string) string { return blindR2Obj("atta:agents.edit.own", ids) }
+	cases := []struct {
+		name, doc, text string
+		extent          permissions.Extent
+		ids             []string
+	}{
+		{"empty set", `[]`, blindR2Edit, permissions.ExtentNone, nil},
+		{"some, sorted bytewise", `[` + sel("7", "12", "007", "-7") + `]`, blindR2Edit,
+			permissions.ExtentSome, []string{"-7", "007", "12", "7"}},
+		{"some, case is exact", `[` + sel("b", "B", "a") + `]`, blindR2Edit,
+			permissions.ExtentSome, []string{"B", "a", "b"}},
+		{"some, repeated grants merged", `[` + sel("b", "a") + `,` + sel("c", "a") + `]`, blindR2Edit,
+			permissions.ExtentSome, []string{"a", "b", "c"}},
+		{"all only", `["atta:agents.edit.all"]`, blindR2Edit, permissions.ExtentAll, nil},
+		{"all and the limited scope", `[` + sel("1") + `,"atta:agents.edit.all"]`, blindR2Edit,
+			permissions.ExtentAll, nil},
+		{"all covers any scope name", `["atta:agents.edit.all"]`, "atta:agents.edit.own",
+			permissions.ExtentAll, nil},
+		{"own scope on its own", `[` + own("1") + `]`, "atta:agents.edit.own", permissions.ExtentSome,
+			[]string{"1"}},
+		{"another scope name", `[` + own("1") + `]`, blindR2Edit, permissions.ExtentNone, nil},
+		{"unscoped grant of the same name", `["atta:agents.edit"]`, blindR2Edit, permissions.ExtentNone, nil},
+		{"other service's all", `["other:agents.edit.all"]`, blindR2Edit, permissions.ExtentNone, nil},
+		{"other service's list", `[` + blindR2Obj("other:agents.edit.selected", []string{"1"}) + `]`,
+			blindR2Edit, permissions.ExtentNone, nil},
+		{"other domain's all", `["atta:teams.edit.all"]`, blindR2Edit, permissions.ExtentNone, nil},
+		{"other action's all", `["atta:agents.view.all"]`, blindR2Edit, permissions.ExtentNone, nil},
+		{"text without scope", `["atta:agents.edit","atta:agents.edit.all"]`, "atta:agents.edit",
+			permissions.ExtentNone, nil},
+		{"text with scope all", `["atta:agents.edit.all"]`, "atta:agents.edit.all", permissions.ExtentNone, nil},
+		{"invalid: capital", `["atta:agents.edit.all",` + sel("1") + `]`, "atta:agents.edit.Selected",
+			permissions.ExtentNone, nil},
+		{"invalid: trailing space", `["atta:agents.edit.all",` + sel("1") + `]`, blindR2Edit + " ",
+			permissions.ExtentNone, nil},
+		{"invalid: leading space", `["atta:agents.edit.all",` + sel("1") + `]`, " " + blindR2Edit,
+			permissions.ExtentNone, nil},
+		{"invalid: star", `["atta:agents.edit.all"]`, "atta:agents.edit.*", permissions.ExtentNone, nil},
+		{"invalid: empty", `["atta:agents.edit.all"]`, "", permissions.ExtentNone, nil},
+		{"invalid: reserved service", `["atta:agents.edit.all"]`, "all:agents.edit.selected",
+			permissions.ExtentNone, nil},
+		{"invalid: too many segments", `["atta:agents.edit.all"]`, "atta:agents.edit.selected.x",
+			permissions.ExtentNone, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := blindSet(t, tc.doc)
+			c := s.Coverage(tc.text)
+			if c.Extent() != tc.extent {
+				t.Errorf("Coverage(%q) on %s: extent %v, want %v", tc.text, tc.doc, c.Extent(), tc.extent)
+			}
+			got := c.Resources()
+			if tc.ids == nil {
+				if got != nil {
+					t.Errorf("Resources = %#v, want nil", got)
+				}
+			} else if !slices.Equal(got, tc.ids) {
+				t.Errorf("Resources = %q, want %q", got, tc.ids)
+			}
+		})
+	}
+}
+
+// Resources returns "the IDs the set covers, sorted bytewise, as a new copy on every call the
+// caller may change."
+func TestBlindRound2CoverageResourcesAreCopies(t *testing.T) {
+	s := blindSet(t, `[`+blindR2Obj(blindR2Edit, []string{"2", "1"})+`]`)
+	c := s.Coverage(blindR2Edit)
+	a := c.Resources()
+	a[0], a[1] = "x", "y"
+	a = append(a, "z")
+	b := c.Resources()
+	if !slices.Equal(b, []string{"1", "2"}) {
+		t.Fatalf("after changing a copy, Resources = %q, want [1 2]", b)
+	}
+	b2 := c.Resources()
+	if &b[0] == &b2[0] {
+		t.Errorf("two calls share one backing array")
+	}
+	if got := s.Coverage(blindR2Edit).Resources(); !slices.Equal(got, []string{"1", "2"}) {
+		t.Errorf("a fresh Coverage = %q, want [1 2]", got)
+	}
+	on := blindReq(t, blindR2Edit, "x")
+	if permissions.Allows(s, on) {
+		t.Errorf("changing a Coverage's list granted x")
+	}
+	if !permissions.Allows(s, blindReq(t, blindR2Edit, "1")) {
+		t.Errorf("changing a Coverage's list revoked 1")
+	}
+	// A Coverage is a value: a copy reads the same.
+	c2 := c
+	if c2.Extent() != c.Extent() || !slices.Equal(c2.Resources(), c.Resources()) {
+		t.Errorf("a copied Coverage differs")
+	}
+}
+
+// "For every resource, Allows is true exactly when the extent is all, or some and the list holds
+// it." Also: ExtentAll exactly when the set holds service:domain.action.all; Resources nil unless
+// some; "the extent is ExtentSome exactly when the list is not empty".
+func TestBlindRound2CoverageMatchesAllows(t *testing.T) {
+	r := rand.New(rand.NewPCG(2026, 12))
+	ids := append(slices.Clone(blindR2IDs), "absent", "01", "-")
+	for iter := 0; iter < 600; iter++ {
+		s := blindR2RandomSet(t, r)
+		for _, p := range blindR2Limited {
+			c := s.Coverage(p)
+			list := c.Resources()
+			switch c.Extent() {
+			case permissions.ExtentNone, permissions.ExtentAll:
+				if list != nil {
+					t.Fatalf("%s: Coverage(%q) %v with list %q", blindR2JSON(t, s), p, c.Extent(), list)
+				}
+			case permissions.ExtentSome:
+				if len(list) == 0 || !slices.IsSorted(list) || len(slices.Compact(slices.Clone(list))) != len(list) {
+					t.Fatalf("%s: Coverage(%q) some with list %q (want non-empty, sorted, unique)",
+						blindR2JSON(t, s), p, list)
+				}
+			default:
+				t.Fatalf("Coverage(%q) extent %d", p, c.Extent())
+			}
+			allText := p[:strings.LastIndexByte(p, '.')] + ".all"
+			if s.Can(allText) != (c.Extent() == permissions.ExtentAll) {
+				t.Fatalf("%s: holds %s = %v but Coverage(%q) = %v", blindR2JSON(t, s), allText,
+					s.Can(allText), p, c.Extent())
+			}
+			base := permissions.MustRequire(p)
+			for _, id := range ids {
+				on, err := base.On(id)
+				if err != nil {
+					t.Fatalf("On(%q): %v", id, err)
+				}
+				want := c.Extent() == permissions.ExtentAll ||
+					(c.Extent() == permissions.ExtentSome && slices.Contains(list, id))
+				if got := permissions.Allows(s, on); got != want {
+					t.Fatalf("%s: Allows(%s on %q) = %v, Coverage says %v %q", blindR2JSON(t, s), p, id,
+						got, c.Extent(), list)
+				}
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Catalog.Admit
+
+// The catalog of blindCatalog: jobs.retry (no scopes), agents.edit (all, selected), agents.view
+// (selected). Admit: "The grants are walked in canonical order. A grant of another service is in
+// neither result ... A grant Check accepts is in admitted with its resources; any other is one
+// Refused, so refused is in canonical order"; "CheckSet(s) is nil exactly when Admit refuses
+// nothing, and otherwise names refused[0]"; Refused holds "the reason Check gives (Unknown
+// permission, Scope not allowed, Scope required or Scope not admitted)".
+func TestBlindRound2AdmitSorts(t *testing.T) {
+	c := blindCatalog(t)
+	doc := `["other:x.y",` +
+		blindR2Obj("atta:jobs.retry.selected", []string{blindToken + "J"}) + `,` +
+		`"atta:users.make","atta:jobs.retry","atta:agents.view","atta:agents.view.all",` +
+		blindR2Obj("atta:agents.edit.selected", []string{"2", "1", "1"}) + `,` +
+		blindR2Obj("other:agents.edit.selected", []string{"9"}) + `,` +
+		`"atta:agents.edit.all"]`
+	s := blindSet(t, doc)
+	before := blindR2JSON(t, s)
+
+	admitted, refused, err := c.Admit(s)
+	if err != nil {
+		t.Fatalf("Admit: %v", err)
+	}
+	wantRefused := []permissions.Refused{
+		{Permission: "atta:agents.view", Reason: "Scope required"},
+		{Permission: "atta:agents.view.all", Reason: "Scope not admitted"},
+		{Permission: "atta:jobs.retry.selected", Reason: "Scope not allowed"},
+		{Permission: "atta:users.make", Reason: "Unknown permission"},
+	}
+	if !slices.Equal(refused, wantRefused) {
+		t.Errorf("refused = %+v\nwant      %+v", refused, wantRefused)
+	}
+	wantAdmitted := `["atta:agents.edit.all",{"permission":"atta:agents.edit.selected","resources":["1","2"]},"atta:jobs.retry"]`
+	if got := blindR2JSON(t, admitted); got != wantAdmitted {
+		t.Errorf("admitted = %s\nwant       %s", got, wantAdmitted)
+	}
+	if admitted.Len() != 3 {
+		t.Errorf("admitted.Len() = %d, want 3", admitted.Len())
+	}
+	if after := blindR2JSON(t, s); after != before {
+		t.Errorf("Admit changed its input: %s -> %s", before, after)
+	}
+	// Refused "never holds a resource, so it is safe to log."
+	if out := fmt.Sprintf("%+v %#v", refused, refused); strings.Contains(out, blindToken) {
+		t.Errorf("refused prints a resource: %s", out)
+	}
+	cerr := c.CheckSet(s)
+	blindFault(t, cerr, permissions.ErrNotInCatalog, "permission", refused[0].Permission, "reason", refused[0].Reason)
+}
+
+// "CheckSet(s) is nil exactly when Admit refuses nothing" and refused is "nil when there is none";
+// "A grant of another service is in neither result".
+func TestBlindRound2AdmitNothingRefused(t *testing.T) {
+	c := blindCatalog(t)
+	for _, doc := range []string{
+		`[]`,
+		`["other:jobs.retry","other:agents.edit.all"]`,
+		`["atta:jobs.retry",` + blindR2Obj("atta:agents.view.selected", []string{"3", "1"}) + `]`,
+		`["atta:jobs.retry","atta:agents.edit.all","zeta:q.r"]`,
+	} {
+		s := blindSet(t, doc)
+		admitted, refused, err := c.Admit(s)
+		if err != nil {
+			t.Fatalf("Admit(%s): %v", doc, err)
+		}
+		if refused != nil {
+			t.Errorf("Admit(%s) refused = %#v, want nil", doc, refused)
+		}
+		if cerr := c.CheckSet(s); cerr != nil {
+			t.Errorf("CheckSet(%s) = %v while Admit refused nothing", doc, cerr)
+		}
+		for _, g := range admitted.Grants() {
+			if g.Permission().Service() != "atta" {
+				t.Errorf("Admit(%s) admitted %s of another service", doc, g.Permission())
+			}
+		}
+		var want []string
+		for _, g := range s.Grants() {
+			if g.Permission().Service() == "atta" {
+				want = append(want, g.Permission().String())
+			}
+		}
+		var got []string
+		for _, g := range admitted.Grants() {
+			got = append(got, g.Permission().String())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("Admit(%s) admitted %q, want %q", doc, got, want)
+		}
+	}
+}
+
+// Admit's purpose: "a catalog that dropped a scope would lock out every user who still holds it
+// ... Admit drops the grant and keeps the caller", and the package doc: "a scope all the catalog
+// has dropped is refused there and the caller keeps the rest"; "admitted never allows what s does
+// not."
+func TestBlindRound2AdmitDroppedScopeAll(t *testing.T) {
+	c, err := permissions.NewCatalog("atta",
+		blindDef("agents.edit", "Edit an agent", "selected"),
+		blindDef("jobs.retry", "Retry a failed job"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := blindSet(t, `["atta:agents.edit.all","atta:jobs.retry",`+blindR2Obj(blindR2Edit, []string{"5"})+`]`)
+	if !permissions.Allows(s, blindReq(t, blindR2Edit, "6")) {
+		t.Fatalf("the raw set should reach 6 through scope all")
+	}
+	admitted, refused, err := c.Admit(s)
+	if err != nil {
+		t.Fatalf("Admit: %v", err)
+	}
+	want := []permissions.Refused{{Permission: "atta:agents.edit.all", Reason: "Scope not admitted"}}
+	if !slices.Equal(refused, want) {
+		t.Errorf("refused = %+v, want %+v", refused, want)
+	}
+	if permissions.Allows(admitted, blindReq(t, blindR2Edit, "6")) {
+		t.Errorf("the admitted set still reaches 6 through a dropped scope all")
+	}
+	if !permissions.Allows(admitted, blindReq(t, blindR2Edit, "5")) {
+		t.Errorf("the admitted set lost its listed resource 5")
+	}
+	if !admitted.Can("atta:jobs.retry") {
+		t.Errorf("the caller lost atta:jobs.retry over one stale grant")
+	}
+	if admitted.Can("atta:agents.edit.all") {
+		t.Errorf("admitted.Can(scope all) after the catalog dropped it")
+	}
+	cov := admitted.Coverage(blindR2Edit)
+	if cov.Extent() != permissions.ExtentSome || !slices.Equal(cov.Resources(), []string{"5"}) {
+		t.Errorf("admitted Coverage = %v %q, want some [5]", cov.Extent(), cov.Resources())
+	}
+	if s.Coverage(blindR2Edit).Extent() != permissions.ExtentAll {
+		t.Errorf("Admit changed the input set's coverage")
+	}
+}
+
+// "err is only ErrInvalidCatalog with the reason Zero catalog (and no other pair), on the zero
+// Catalog, and then admitted is the zero Set and refused nil." and the Catalog type: "Check,
+// CheckSet and Admit return ErrInvalidCatalog with the reason Zero catalog (and no other pair)".
+func TestBlindRound2AdmitZeroCatalog(t *testing.T) {
+	var c permissions.Catalog
+	var zero permissions.Set
+	for _, s := range []permissions.Set{zero, blindSet(t, `["atta:jobs.retry",`+blindR2Obj(blindR2Edit, []string{blindToken})+`]`)} {
+		admitted, refused, err := c.Admit(s)
+		blindFault(t, err, permissions.ErrInvalidCatalog, "reason", "Zero catalog",
+			"field", blindAbsent, "index", blindAbsent, "name", blindAbsent, "permission", blindAbsent,
+			"grant", blindAbsent)
+		blindNoToken(t, err, blindToken)
+		if got := strings.Count(err.Error(), "="); got != 1 {
+			t.Errorf("zero catalog's fault %q has %d pairs, want 1", err, got)
+		}
+		if !fault.Is(err, fault.InvalidArgument) {
+			t.Errorf("zero catalog's fault %q is not InvalidArgument", err)
+		}
+		if refused != nil {
+			t.Errorf("refused = %#v, want nil", refused)
+		}
+		if admitted.Len() != 0 || admitted.Grants() != nil || blindR2JSON(t, admitted) != "[]" {
+			t.Errorf("admitted = %s (Len %d), want the zero Set", blindR2JSON(t, admitted), admitted.Len())
+		}
+		if admitted.Can("atta:jobs.retry") || permissions.Allows(admitted, blindReq(t, blindR2Edit, blindToken)) {
+			t.Errorf("the zero catalog's admitted set allows something")
+		}
+	}
+}
+
+// Admit's invariants on random sets: grants of another service are in neither result; a grant
+// "Check accepts is in admitted with its resources; any other is one Refused, so refused is in
+// canonical order"; "CheckSet(s) is nil exactly when Admit refuses nothing, and otherwise names
+// refused[0]; admitted never allows what s does not." Refused's reason is one of four.
+func TestBlindRound2AdmitProperties(t *testing.T) {
+	c := blindCatalog(t)
+	reqs := blindR2Requirements(t)
+	reasons := []string{"Unknown permission", "Scope not allowed", "Scope required", "Scope not admitted"}
+	r := rand.New(rand.NewPCG(7, 11))
+	for iter := 0; iter < 400; iter++ {
+		s := blindR2RandomSet(t, r)
+		doc := blindR2JSON(t, s)
+		admitted, refused, err := c.Admit(s)
+		if err != nil {
+			t.Fatalf("%s: Admit: %v", doc, err)
+		}
+		if refused != nil && len(refused) == 0 {
+			t.Fatalf("%s: refused is empty but not nil", doc)
+		}
+		cerr := c.CheckSet(s)
+		if (cerr == nil) != (refused == nil) {
+			t.Fatalf("%s: CheckSet = %v, refused = %+v", doc, cerr, refused)
+		}
+		if cerr != nil {
+			blindFault(t, cerr, permissions.ErrNotInCatalog, "permission", refused[0].Permission,
+				"reason", refused[0].Reason)
+		}
+		if !slices.IsSortedFunc(refused, func(a, b permissions.Refused) int { return strings.Compare(a.Permission, b.Permission) }) {
+			t.Fatalf("%s: refused not in canonical order: %+v", doc, refused)
+		}
+		admittedByText := map[string]permissions.Grant{}
+		for _, g := range admitted.Grants() {
+			admittedByText[g.Permission().String()] = g
+		}
+		var wantRefused []permissions.Refused
+		for _, g := range s.Grants() {
+			text := g.Permission().String()
+			ag, in := admittedByText[text]
+			if g.Permission().Service() != "atta" {
+				if in {
+					t.Fatalf("%s: admitted another service's %s", doc, text)
+				}
+				continue
+			}
+			if cerr := c.Check(g); cerr == nil {
+				if !in {
+					t.Fatalf("%s: Check accepts %s but Admit dropped it", doc, text)
+				}
+				if !slices.Equal(ag.Resources(), g.Resources()) {
+					t.Fatalf("%s: admitted %s with %q, want %q", doc, text, ag.Resources(), g.Resources())
+				}
+			} else {
+				if in {
+					t.Fatalf("%s: Check refuses %s (%v) but Admit kept it", doc, text, cerr)
+				}
+				reason, _ := blindPairValue(cerr, "reason")
+				wantRefused = append(wantRefused, permissions.Refused{Permission: text, Reason: reason})
+			}
+		}
+		if !slices.Equal(refused, wantRefused) {
+			t.Fatalf("%s: refused = %+v, want %+v", doc, refused, wantRefused)
+		}
+		for _, rf := range refused {
+			if !slices.Contains(reasons, rf.Reason) {
+				t.Fatalf("%s: refused reason %q", doc, rf.Reason)
+			}
+		}
+		if len(admittedByText) != admitted.Len() {
+			t.Fatalf("%s: admitted.Len %d, %d grants", doc, admitted.Len(), len(admittedByText))
+		}
+		for _, req := range reqs {
+			if permissions.Allows(admitted, req) && !permissions.Allows(s, req) {
+				t.Fatalf("%s: admitted allows %v that the set does not", doc, req)
+			}
+		}
+		// Admitting the admitted set again refuses nothing and changes nothing.
+		again, refusedAgain, err := c.Admit(admitted)
+		if err != nil || refusedAgain != nil || blindR2JSON(t, again) != blindR2JSON(t, admitted) {
+			t.Fatalf("%s: Admit(admitted) = %s, %+v, %v", doc, blindR2JSON(t, again), refusedAgain, err)
+		}
+	}
+}
+
+// "Set ... is immutable and safe for concurrent use." Catalog "is immutable". Coverage, Admit and
+// printing from many goroutines at once, under -race.
+func TestBlindRound2ConcurrentUse(t *testing.T) {
+	c := blindCatalog(t)
+	s := blindSet(t, `["atta:jobs.retry","atta:users.make",`+blindR2Obj(blindR2Edit, []string{"3", "1", "2"})+`]`)
+	want := blindR2JSON(t, s)
+	var wg sync.WaitGroup
+	errs := make(chan string, 64)
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				cov := s.Coverage(blindR2Edit)
+				list := cov.Resources()
+				if !slices.Equal(list, []string{"1", "2", "3"}) {
+					errs <- fmt.Sprintf("Coverage = %q", list)
+					return
+				}
+				list[0] = "changed"
+				admitted, refused, err := c.Admit(s)
+				if err != nil || len(refused) != 1 || admitted.Len() != 2 {
+					errs <- fmt.Sprintf("Admit = %d, %+v, %v", admitted.Len(), refused, err)
+					return
+				}
+				_ = fmt.Sprintf("%v %+v %v %v", s, admitted, cov, admitted.Grants())
+				_ = s.LogValue().String()
+				_ = cov.LogValue().String()
+				on, _ := permissions.MustRequire(blindR2Edit).On("2")
+				if !permissions.Allows(admitted, on) {
+					errs <- "admitted lost 2"
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
+	if got := blindR2JSON(t, s); got != want {
+		t.Errorf("the shared set changed: %s -> %s", want, got)
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Merging repeated grants: results and caps
+
+// NewSet "refuses ... a merge that takes one permission over MaxResources distinct resources
+// (ErrInvalidGrant, Too many resources); the last two carry the pair grant, the zero-based index
+// of the grant that failed, which for a merge is the later grant, the one that crossed the cap."
+// MaxResources is "as written in a grant and, after merging repeated grants, distinct in a set."
+func TestBlindRound2NewSetMergeCap(t *testing.T) {
+	a := blindGrant(t, blindR2Edit, blindIDs(512, "a")...)
+	retry := blindGrant(t, "atta:jobs.retry")
+	b := blindGrant(t, blindR2Edit, blindIDs(512, "b")...)
+	c0 := blindGrant(t, blindR2Edit, "c0")
+
+	s, err := permissions.NewSet(a, retry, b)
+	if err != nil {
+		t.Fatalf("1,024 distinct resources by merging: %v", err)
+	}
+	if s.Len() != 2 {
+		t.Errorf("Len = %d, want 2", s.Len())
+	}
+	if got := s.Coverage(blindR2Edit).Resources(); len(got) != 1024 || !slices.IsSorted(got) {
+		t.Errorf("merged list has %d resources (sorted %v), want 1,024", len(got), slices.IsSorted(got))
+	}
+	if _, err := permissions.NewSet(a, retry, b, a, b, retry); err != nil {
+		t.Errorf("repeats that add nothing at the cap: %v", err)
+	}
+	_, err = permissions.NewSet(a, retry, b, c0)
+	blindFault(t, err, permissions.ErrInvalidGrant, "reason", "Too many resources", "grant", "3",
+		"permission", blindR2Edit)
+	_, err = permissions.NewSet(a, retry, b, retry, retry, c0, a)
+	blindFault(t, err, permissions.ErrInvalidGrant, "reason", "Too many resources", "grant", "5")
+
+	full := blindGrant(t, blindR2Edit, blindIDs(1024, "x")...)
+	if _, err := permissions.NewSet(full, full, full); err != nil {
+		t.Errorf("a full grant repeated: %v", err)
+	}
+	cross := blindGrant(t, blindR2Edit, "x0", "x1", "y")
+	_, err = permissions.NewSet(full, retry, cross)
+	blindFault(t, err, permissions.ErrInvalidGrant, "reason", "Too many resources", "grant", "2")
+	blindNoToken(t, err, "x0", "x1", "\"y\"")
+
+	// The cap is per permission: two permissions full at once are fine.
+	fullOwn := blindGrant(t, "atta:agents.edit.own", blindIDs(1024, "x")...)
+	if s, err := permissions.NewSet(full, fullOwn); err != nil || s.Len() != 2 {
+		t.Errorf("two full permissions: Len %d, %v", s.Len(), err)
+	}
+
+	// 1,024 grants of one resource each reach the cap exactly.
+	singles := make([]permissions.Grant, 1024)
+	for i := range singles {
+		singles[i] = blindGrant(t, blindR2Edit, fmt.Sprintf("s%d", i))
+	}
+	s, err = permissions.NewSet(singles...)
+	if err != nil {
+		t.Fatalf("1,024 single grants: %v", err)
+	}
+	if got := s.Coverage(blindR2Edit).Resources(); len(got) != 1024 {
+		t.Errorf("1,024 single grants merged to %d resources", len(got))
+	}
+
+	// MaxGrants counts "as given": repeats of one grant count.
+	if s, err := permissions.NewSet(blindRepeatGrant(retry, permissions.MaxGrants)...); err != nil || s.Len() != 1 {
+		t.Errorf("MaxGrants repeats: Len %d, %v", s.Len(), err)
+	}
+	_, err = permissions.NewSet(blindRepeatGrant(retry, permissions.MaxGrants+1)...)
+	blindFault(t, err, permissions.ErrInvalidSet, "reason", "Too many grants")
+
+	_, err = permissions.NewSet(retry, a, permissions.Grant{})
+	blindFault(t, err, permissions.ErrInvalidGrant, "reason", "Zero grant", "grant", "2", "permission", blindAbsent)
+}
+
+// NewSet "merges grants with the same permission text (their resources are joined)", and the
+// Grants and MarshalJSON give "resources sorted and unique".
+func TestBlindRound2NewSetMergeJoins(t *testing.T) {
+	s, err := permissions.NewSet(
+		blindGrant(t, blindR2Edit, "7", "12"),
+		blindGrant(t, "atta:jobs.retry"),
+		blindGrant(t, blindR2Edit, "007", "7"),
+		blindGrant(t, "atta:jobs.retry"),
+		blindGrant(t, blindR2Edit, "-7"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"permission":"atta:agents.edit.selected","resources":["-7","007","12","7"]},"atta:jobs.retry"]`
+	if got := blindR2JSON(t, s); got != want {
+		t.Errorf("merged = %s\nwant     %s", got, want)
+	}
+	if gs := s.Grants(); len(gs) != 2 || !slices.Equal(gs[0].Resources(), []string{"-7", "007", "12", "7"}) {
+		t.Errorf("Grants = %v", gs)
+	}
+	// Merging is order-free: the same grants in any order give the same set.
+	s2, err := permissions.NewSet(
+		blindGrant(t, blindR2Edit, "-7"),
+		blindGrant(t, "atta:jobs.retry"),
+		blindGrant(t, blindR2Edit, "007", "7"),
+		blindGrant(t, blindR2Edit, "7", "12"),
+	)
+	if err != nil || blindR2JSON(t, s2) != want {
+		t.Errorf("reordered = %s, %v", blindR2JSON(t, s2), err)
+	}
+}
+
+// ParseSet: "Grants with the same permission text are merged, and the resource cap holds after
+// merging: the grant whose merge takes a permission over MaxResources distinct resources is Too
+// many resources with its own grant index (the later grant, the one that crossed), so every set
+// ParseSet returns marshals to a document ParseSet accepts." Step 3, Too many grants, comes before
+// step 4, the grants.
+func TestBlindRound2ParseSetMergeCap(t *testing.T) {
+	a := blindR2Obj(blindR2Edit, blindIDs(512, "a"))
+	b := blindR2Obj(blindR2Edit, blindIDs(512, "b"))
+	doc := `[` + a + `,"atta:jobs.retry",` + b + `]`
+	s, err := permissions.ParseSet([]byte(doc))
+	if err != nil {
+		t.Fatalf("1,024 distinct resources by merging: %v", err)
+	}
+	canon := blindR2JSON(t, s)
+	again, err := permissions.ParseSet([]byte(canon))
+	if err != nil {
+		t.Fatalf("the merged set's document is refused: %v", err)
+	}
+	if blindR2JSON(t, again) != canon {
+		t.Errorf("round trip changed the set")
+	}
+	if len(canon) > len(doc) {
+		t.Errorf("canonical form %d bytes, longer than its input %d", len(canon), len(doc))
+	}
+
+	if _, err := permissions.ParseSet([]byte(`[` + a + `,"atta:jobs.retry",` + b + `,` + a + `]`)); err != nil {
+		t.Errorf("a repeat that adds nothing at the cap: %v", err)
+	}
+	_, err = permissions.ParseSet([]byte(`[` + a + `,"atta:jobs.retry",` + b + `,` + blindR2Obj(blindR2Edit, []string{"c0"}) + `]`))
+	blindFault(t, err, permissions.ErrInvalidGrant, "reason", "Too many resources", "grant", "3",
+		"permission", blindR2Edit)
+	blindNoToken(t, err, "c0", "a1", "b1")
+
+	// 1,024 elements of one resource each: accepted, merged to one full grant.
+	items := make([]string, 1025)
+	for i := range items {
+		items[i] = blindR2Obj(blindR2Edit, []string{fmt.Sprintf("s%d", i)})
+	}
+	doc1024 := `[` + strings.Join(items[:1024], ",") + `]`
+	s, err = permissions.ParseSet([]byte(doc1024))
+	if err != nil {
+		t.Fatalf("1,024 single elements: %v", err)
+	}
+	if s.Len() != 1 || len(s.Coverage(blindR2Edit).Resources()) != 1024 {
+		t.Errorf("1,024 single elements: Len %d, %d resources", s.Len(), len(s.Coverage(blindR2Edit).Resources()))
+	}
+	canon = blindR2JSON(t, s)
+	if _, err := permissions.ParseSet([]byte(canon)); err != nil {
+		t.Errorf("merged canonical document refused: %v", err)
+	}
+	if len(canon) > len(doc1024) {
+		t.Errorf("canonical form %d bytes, longer than its input %d", len(canon), len(doc1024))
+	}
+	// 1,025 elements would also overflow the merge, but Too many grants is checked first.
+	_, err = permissions.ParseSet([]byte(`[` + strings.Join(items, ",") + `]`))
+	blindFault(t, err, permissions.ErrInvalidSet, "reason", "Too many grants")
+}
+
+// "A Grant, and a Set that is finished, are never written to." A merge grows a list "by being
+// copied once into room for twice its length", so a merged grant's list has spare room: building
+// two sets from it must not let one write into the other's (checked by value and by -race).
+func TestBlindRound2MergeNeverWritesSharedLists(t *testing.T) {
+	var seeds []permissions.Grant
+	for n := 1; n <= 40; n += 3 {
+		var gs []permissions.Grant
+		for i := 0; i < n; i++ {
+			gs = append(gs, blindGrant(t, blindR2Edit, fmt.Sprintf("m%d", i)))
+		}
+		s, err := permissions.NewSet(gs...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seeds = append(seeds, s.Grants()[0])
+		ps := blindSet(t, blindR2JSON(t, s))
+		seeds = append(seeds, ps.Grants()[0])
+	}
+	// Repeated resources in one grant are "kept once", so a grant may hold room past its length.
+	seeds = append(seeds, blindGrant(t, blindR2Edit, "d", "d", "d", "c", "c", "b"))
+	seeds = append(seeds, blindSet(t, `[`+blindR2Obj(blindR2Edit, []string{"q", "q", "q", "p"})+`,`+
+		blindR2Obj(blindR2Edit, []string{"o"})+`]`).Grants()[0])
+
+	for si, seed := range seeds {
+		before := seed.Resources()
+		const workers = 6
+		results := make([][]string, workers*2)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func(w int) {
+				defer wg.Done()
+				extra, _ := permissions.NewGrant(blindR2Edit, fmt.Sprintf("w%d", w))
+				first, _ := permissions.NewSet(seed, extra)
+				last, _ := permissions.NewSet(extra, seed)
+				results[2*w] = first.Coverage(blindR2Edit).Resources()
+				results[2*w+1] = last.Coverage(blindR2Edit).Resources()
+			}(w)
+		}
+		wg.Wait()
+		for i, got := range results {
+			want := append(slices.Clone(before), fmt.Sprintf("w%d", i/2))
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("seed %d, worker %d: merged = %q, want %q", si, i/2, got, want)
+			}
+		}
+		if after := seed.Resources(); !slices.Equal(after, before) {
+			t.Errorf("seed %d was written to: %q -> %q", si, before, after)
+		}
+		// Sequentially: the first set must keep its resource after the second is built.
+		x1, _ := permissions.NewGrant(blindR2Edit, "zz1")
+		x2, _ := permissions.NewGrant(blindR2Edit, "zz2")
+		s1, _ := permissions.NewSet(seed, x1)
+		s2, _ := permissions.NewSet(seed, x2)
+		l1 := s1.Coverage(blindR2Edit).Resources()
+		l2 := s2.Coverage(blindR2Edit).Resources()
+		if !slices.Contains(l1, "zz1") || slices.Contains(l1, "zz2") || !slices.Contains(l2, "zz2") || slices.Contains(l2, "zz1") {
+			t.Errorf("seed %d: two sets built from it share a list: %q and %q", si, l1, l2)
+		}
+	}
+}
+
+// "Merging costs no more than the grants themselves: a grant that adds no resource allocates
+// nothing, and a list grows by being copied once into room for twice its length." Counts move
+// under -race, so only shapes are checked: many repeats cost no more than two, and 1,024
+// one-resource grants cost a logarithmic, not linear, number of allocations.
+func TestBlindRound2MergeAllocations(t *testing.T) {
+	for _, base := range []permissions.Grant{
+		blindGrant(t, blindR2Edit, "1", "2", "3"),
+		blindGrant(t, "atta:jobs.retry"),
+		blindGrant(t, blindR2Edit, blindIDs(1024, "f")...),
+	} {
+		two := blindRepeatGrant(base, 2)
+		many := blindRepeatGrant(base, 1000)
+		a2 := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(two...) })
+		aN := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(many...) })
+		b2 := blindR2AllocBytes(func() { _, _ = permissions.NewSet(two...) })
+		bN := blindR2AllocBytes(func() { _, _ = permissions.NewSet(many...) })
+		t.Logf("%v: 2 repeats %.1f allocs (%d B), 1,000 repeats %.1f (%d B)", base, a2, b2, aN, bN)
+		if aN > a2 {
+			t.Errorf("%v: 1,000 repeats allocate %.1f times (%d B), more than 2 repeats' %.1f (%d B)",
+				base, aN, bN, a2, b2)
+		}
+	}
+	single := func(n int) []permissions.Grant {
+		gs := make([]permissions.Grant, n)
+		for i := range gs {
+			gs[i] = blindGrant(t, blindR2Edit, fmt.Sprintf("s%d", i))
+		}
+		return gs
+	}
+	g16, g1024 := single(16), single(1024)
+	a16 := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(g16...) })
+	a1024 := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(g1024...) })
+	t.Logf("16 single grants %.1f allocs, 1,024 single grants %.1f", a16, a1024)
+	if a1024 > a16+64 {
+		t.Errorf("1,024 one-resource grants allocate %.1f, 16 allocate %.1f: growth is not logarithmic", a1024, a16)
+	}
+}
+
+func blindR2AllocBytes(f func()) uint64 {
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// ParseSet step 3: "a hostile document the caps cut off costs a few times its size in memory; a
+// valid document of MaxDocumentBytes allocates up to about twenty times its size in all (measured:
+// ... 19.0 times with one-byte resources), and repeated grants add nothing to it". A measured
+// figure, so the bound here is generous and the ratio is logged.
+func TestBlindRound2ParseSetMemory(t *testing.T) {
+	const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+	var b strings.Builder
+	b.WriteString("[")
+	for i := 0; ; i++ {
+		var g strings.Builder
+		if i > 0 {
+			g.WriteString(",")
+		}
+		fmt.Fprintf(&g, `{"permission":"atta:d.a.s%d","resources":[`, i)
+		for j := 0; j < permissions.MaxResources; j++ {
+			if j > 0 {
+				g.WriteString(",")
+			}
+			g.WriteString(`"` + chars[j%len(chars):j%len(chars)+1] + `"`)
+		}
+		g.WriteString("]}")
+		if b.Len()+g.Len()+1 > permissions.MaxDocumentBytes {
+			break
+		}
+		b.WriteString(g.String())
+	}
+	b.WriteString("]")
+	valid := []byte(b.String())
+	if _, err := permissions.ParseSet(valid); err != nil {
+		t.Fatalf("the near-cap document is refused: %v", err)
+	}
+	n := blindR2AllocBytes(func() { _, _ = permissions.ParseSet(valid) })
+	ratio := float64(n) / float64(len(valid))
+	t.Logf("valid %d-byte document: %d bytes allocated, %.1f times its size", len(valid), n, ratio)
+	if ratio > 40 {
+		t.Errorf("a valid document allocates %.1f times its size, documented about twenty", ratio)
+	}
+
+	// Hostile: far more grants than MaxGrants, cut off by the cap.
+	var h strings.Builder
+	h.WriteString("[")
+	for h.Len() < permissions.MaxDocumentBytes-40 {
+		if h.Len() > 1 {
+			h.WriteString(",")
+		}
+		h.WriteString(`"atta:jobs.retry"`)
+	}
+	h.WriteString("]")
+	hostile := []byte(h.String())
+	_, err := permissions.ParseSet(hostile)
+	blindFault(t, err, permissions.ErrInvalidSet, "reason", "Too many grants")
+	n = blindR2AllocBytes(func() { _, _ = permissions.ParseSet(hostile) })
+	ratio = float64(n) / float64(len(hostile))
+	t.Logf("hostile %d-byte document: %d bytes allocated, %.1f times its size", len(hostile), n, ratio)
+	if ratio > 10 {
+		t.Errorf("a hostile document cut off by the caps allocates %.1f times its size, documented a few", ratio)
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Printing
+
+// blindR2Printables gives a Set of 5 grants, a Grant of 7 resources, a Requirement on one
+// resource and a Coverage of 6 resources, every resource ID starting with blindToken. The counts
+// 5, 6 and 7 appear in no permission text used here.
+func blindR2Printables(t *testing.T) (permissions.Set, permissions.Grant, permissions.Requirement, permissions.Coverage) {
+	t.Helper()
+	tok := func(from, n int) []string {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = blindToken + string(rune('A'+from+i))
+		}
+		return ids
+	}
+	g := blindGrant(t, "atta:agents.view.selected", tok(6, 7)...)
+	s, err := permissions.NewSet(
+		blindGrant(t, blindR2Edit, tok(0, 6)...), g,
+		blindGrant(t, "atta:jobs.retry"), blindGrant(t, "atta:teams.edit.all"), blindGrant(t, "atta:users.make"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Len() != 5 {
+		t.Fatalf("Len = %d, want 5", s.Len())
+	}
+	r := blindReq(t, blindR2Edit, blindToken+"R")
+	c := s.Coverage(blindR2Edit)
+	if c.Extent() != permissions.ExtentSome || len(c.Resources()) != 6 {
+		t.Fatalf("Coverage = %v %q", c.Extent(), c.Resources())
+	}
+	// The leak checks below must not pass vacuously: the IDs are really inside.
+	if !strings.Contains(blindR2JSON(t, s), blindToken) || !strings.Contains(r.Resource(), blindToken) {
+		t.Fatal("the printables hold no token")
+	}
+	return s, g, r, c
+}
+
+// Every verb but %p and %T, which the doc names as fmt's own, with flags, widths and precisions.
+var blindR2Verbs = []string{
+	"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "% x", "%#x", "% X", "%d", "%t", "%e", "%E", "%f",
+	"%g", "%G", "%c", "%U", "%#U", "%b", "%o", "%O", "%8v", "%-40s", "%.3s", "%.0v", "%08d", "%+q",
+	"%#q", "%10.2x", "%-+# 0v", "%[1]v", "%y", "%!", "%z",
+}
+
+// The forms of the token a leak could take: as text, in hex either case, and %q-escaped.
+var blindR2Leaks = []string{blindToken, "7a7a717839", "7A7A717839", "zzqx", "7a 7a 71 78 39", "7A 7A 71 78 39"}
+
+func blindR2NoLeak(t *testing.T, label, out string, extra ...string) {
+	t.Helper()
+	for _, l := range append(slices.Clone(blindR2Leaks), extra...) {
+		if strings.Contains(out, l) {
+			t.Errorf("%s printed %q, which holds %q", label, out, l)
+			return
+		}
+	}
+}
+
+type blindR2Holder struct {
+	S permissions.Set
+	G permissions.Grant
+	R permissions.Requirement
+	C permissions.Coverage
+}
+
+type blindR2PtrHolder struct {
+	S *permissions.Set
+	G *permissions.Grant
+	R *permissions.Requirement
+	C *permissions.Coverage
+}
+
+// Package doc, Printing: "Set, Grant, Requirement and Coverage print how many resources they hold,
+// never which, through every fmt verb that reaches their Format method and through log/slog."
+// Set.Format: "how many grants it holds, never which", so a set's output names no permission either.
+// Exceptions the doc names (an unexported field, %p, a Set nested in slog's JSON) are left out.
+func TestBlindRound2PrintingFmtNeverShowsResources(t *testing.T) {
+	s, g, r, c := blindR2Printables(t)
+	setExtra := []string{"atta", "agents", "jobs", "teams", "users"}
+	values := []struct {
+		label string
+		v     any
+		extra []string
+	}{
+		{"Set", s, setExtra}, {"*Set", &s, setExtra}, {"[]Set", []permissions.Set{s, s}, setExtra},
+		{"map[string]Set", map[string]permissions.Set{"k": s}, setExtra},
+		{"[1]Set", [1]permissions.Set{s}, setExtra},
+		{"Grant", g, nil}, {"*Grant", &g, nil}, {"[]Grant", s.Grants(), nil},
+		{"map[string]Grant", map[string]permissions.Grant{"k": g}, nil},
+		{"Requirement", r, nil}, {"*Requirement", &r, nil}, {"[]Requirement", []permissions.Requirement{r}, nil},
+		{"Coverage", c, nil}, {"*Coverage", &c, nil}, {"[]Coverage", []permissions.Coverage{c}, nil},
+		{"exported fields", blindR2Holder{s, g, r, c}, nil},
+		{"*exported fields", &blindR2Holder{s, g, r, c}, nil},
+		{"exported pointer fields", blindR2PtrHolder{&s, &g, &r, &c}, nil},
+		{"[]any", []any{s, g, r, c}, nil},
+		{"map[string]any", map[string]any{"s": s, "g": g, "r": r, "c": c}, nil},
+	}
+	for _, v := range values {
+		for _, verb := range blindR2Verbs {
+			blindR2NoLeak(t, v.label+" "+verb, fmt.Sprintf(verb, v.v), v.extra...)
+		}
+		blindR2NoLeak(t, v.label+" Sprint", fmt.Sprint(v.v), v.extra...)
+		blindR2NoLeak(t, v.label+" Sprintln", fmt.Sprintln(v.v, v.v), v.extra...)
+		// An extra argument fmt reports as %!(EXTRA ...) still goes through Format.
+		extraFormat := "x"
+		blindR2NoLeak(t, v.label+" EXTRA", fmt.Sprintf(extraFormat, v.v), v.extra...)
+		var buf bytes.Buffer
+		fmt.Fprintf(&buf, "%v|%+v|%#v", v.v, v.v, v.v)
+		blindR2NoLeak(t, v.label+" Fprintf", buf.String(), v.extra...)
+		blindR2NoLeak(t, v.label+" Errorf", fmt.Errorf("load: %v", v.v).Error(), v.extra...)
+	}
+}
+
+// %w is a verb fmt also handles before it looks for a Formatter: on a value that is not an error
+// it writes "%!w(" and the value printed while fmt is "erroring", which skips Format. The doc's
+// list of what "remain[s] the caller's" names %p and %T only, so a reader takes every other verb
+// as safe. Kept apart because the doc's wording ("every fmt verb that reaches their Format
+// method") can be read to exclude it.
+func TestBlindRound2PrintingWrapVerb(t *testing.T) {
+	s, g, r, c := blindR2Printables(t)
+	for label, v := range map[string]any{"Set": s, "Grant": g, "Requirement": r, "Coverage": c} {
+		// Formats held in variables, so vet's printf check (run by go test) lets the misuse through.
+		wrap, errorfWrap := "%w", "load: %w"
+		blindR2NoLeak(t, label+" Sprintf %w", fmt.Sprintf(wrap, v))
+		blindR2NoLeak(t, label+" Errorf %w", fmt.Errorf(errorfWrap, v).Error())
+	}
+}
+
+// Format "writes the ... text for every verb and flag": a reader takes that as one text whatever
+// the verb, flag, width or precision. Kept apart from the leak test because a Format that honors
+// widths would read the sentence differently.
+func TestBlindRound2PrintingSameTextEveryVerb(t *testing.T) {
+	s, g, r, c := blindR2Printables(t)
+	var zs permissions.Set
+	var zg permissions.Grant
+	var zr permissions.Requirement
+	var zc permissions.Coverage
+	for label, v := range map[string]any{"Set": s, "Grant": g, "Requirement": r, "Coverage": c,
+		"zero Set": zs, "zero Grant": zg, "zero Requirement": zr, "zero Coverage": zc} {
+		want := fmt.Sprintf("%v", v)
+		if want == "" || strings.Contains(want, "%!") {
+			t.Errorf("%s %%v = %q", label, want)
+		}
+		for _, verb := range blindR2Verbs {
+			if verb == "%!" || verb == "%[1]v" {
+				continue
+			}
+			if got := fmt.Sprintf(verb, v); got != want {
+				t.Errorf("%s: %s gives %q, %%v gives %q", label, verb, got, want)
+			}
+		}
+	}
+}
+
+// What each text holds. Grant.Format: "its permission and how many resources it covers";
+// Requirement.Format: "its permission and whether it is on one resource"; Coverage.Format: "its
+// extent and how many resources it lists"; Set.Format: "how many grants it holds".
+func TestBlindRound2PrintingContent(t *testing.T) {
+	s, g, r, c := blindR2Printables(t)
+	if out := fmt.Sprint(s); !strings.Contains(out, "5") {
+		t.Errorf("Set prints %q, without its 5 grants", out)
+	}
+	if out := fmt.Sprint(g); !strings.Contains(out, "atta:agents.view.selected") || !strings.Contains(out, "7") {
+		t.Errorf("Grant prints %q, want its permission and 7", out)
+	}
+	plain := fmt.Sprint(blindGrant(t, "atta:jobs.retry"))
+	if !strings.Contains(plain, "atta:jobs.retry") {
+		t.Errorf("Grant prints %q, without its permission", plain)
+	}
+	out := fmt.Sprint(r)
+	if !strings.Contains(out, blindR2Edit) {
+		t.Errorf("Requirement prints %q, without its permission", out)
+	}
+	if bare := fmt.Sprint(permissions.MustRequire(blindR2Edit)); bare == out {
+		t.Errorf("a requirement on a resource prints like one without: %q", out)
+	}
+	if out := strings.ToLower(fmt.Sprint(c)); !strings.Contains(out, "some") || !strings.Contains(out, "6") {
+		t.Errorf("Coverage prints %q, want its extent some and 6", out)
+	}
+	all := blindSet(t, `["atta:agents.edit.all"]`).Coverage(blindR2Edit)
+	if out := strings.ToLower(fmt.Sprint(all)); !strings.Contains(out, "all") {
+		t.Errorf("an all Coverage prints %q", out)
+	}
+	var zc permissions.Coverage
+	if out := strings.ToLower(fmt.Sprint(zc)); !strings.Contains(out, "none") {
+		t.Errorf("the zero Coverage prints %q", out)
+	}
+	// Two sets of one grant each but different resources print the same: never which.
+	a := blindSet(t, `[`+blindR2Obj(blindR2Edit, []string{"1"})+`]`)
+	b := blindSet(t, `[`+blindR2Obj(blindR2Edit, []string{"2"})+`]`)
+	if fmt.Sprint(a) != fmt.Sprint(b) || fmt.Sprint(a.Grants()[0]) != fmt.Sprint(b.Grants()[0]) ||
+		fmt.Sprint(a.Coverage(blindR2Edit)) != fmt.Sprint(b.Coverage(blindR2Edit)) {
+		t.Errorf("printing tells two resources apart: %v / %v", a.Grants()[0], b.Grants()[0])
+	}
+}
+
+// LogValue "is the set's text" (and the grant's, the requirement's, the coverage's): the same text
+// Format writes.
+func TestBlindRound2LogValueIsTheText(t *testing.T) {
+	s, g, r, c := blindR2Printables(t)
+	var zs permissions.Set
+	var zc permissions.Coverage
+	for label, v := range map[string]interface {
+		slog.LogValuer
+		fmt.Formatter
+	}{"Set": s, "Grant": g, "Requirement": r, "Coverage": c, "zero Set": zs, "zero Coverage": zc} {
+		lv := v.LogValue().Resolve()
+		if lv.Kind() != slog.KindString {
+			t.Errorf("%s LogValue kind %v, want a string", label, lv.Kind())
+		}
+		if got, want := lv.String(), fmt.Sprint(v); got != want {
+			t.Errorf("%s LogValue %q, Format %q", label, got, want)
+		}
+	}
+}
+
+// "... print how many resources they hold, never which, ... through log/slog." The doc's one
+// slog exception is a Set nested inside another value given to the JSON handler; everything else
+// here, both handlers, top level, groups, With, pointers, and the text handler's nested values,
+// must hold no ID.
+func TestBlindRound2PrintingSlog(t *testing.T) {
+	s, g, r, c := blindR2Printables(t)
+	setExtra := []string{"atta", "agents", "jobs", "teams", "users"}
+	for _, kind := range []string{"text", "json"} {
+		var buf bytes.Buffer
+		var h slog.Handler
+		if kind == "text" {
+			h = slog.NewTextHandler(&buf, nil)
+		} else {
+			h = slog.NewJSONHandler(&buf, nil)
+		}
+		log := slog.New(h)
+		log.Info("set", "set", s, "ptr", &s)
+		log.Info("set", slog.Any("set", s), slog.Group("g", "set", s))
+		log.With("set", s).Info("with")
+		log.WithGroup("w").Info("set", "set", s)
+		log.LogAttrs(nil, slog.LevelInfo, "attrs", slog.Any("set", s)) //nolint:staticcheck // nil context is fine for slog
+		setOut := buf.String()
+		blindR2NoLeak(t, kind+" Set", setOut, setExtra...)
+
+		buf.Reset()
+		log.Info("others", "grant", g, "req", r, "cov", c, "gp", &g, "rp", &r, "cp", &c)
+		log.Info("grouped", slog.Group("g", "grant", g, "req", r, "cov", c))
+		log.With("grant", g, "req", r, "cov", c).Info("with")
+		log.Info("nested", "grants", s.Grants(), "reqs", []permissions.Requirement{r},
+			"covs", []permissions.Coverage{c},
+			"holder", struct {
+				G permissions.Grant
+				R permissions.Requirement
+				C permissions.Coverage
+			}{g, r, c})
+		if kind == "text" {
+			// The text handler prints a nested value with fmt, which reaches Format.
+			log.Info("nested set", "sets", []permissions.Set{s}, "holder", blindR2Holder{s, g, r, c})
+		}
+		blindR2NoLeak(t, kind+" others", buf.String())
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Behind httpserver
+
+// blindR2Principal is httpserver's Principal as the doc describes it: Set.Can "fits httpserver's
+// Principal (Require("atta:jobs.retry"))". httpserver is not imported, to keep this module's
+// requirements as they are.
+type blindR2Principal interface{ Can(permission string) bool }
+
+var _ blindR2Principal = permissions.Set{}
+
+// "Its zero value is an empty set that allows nothing", which is why the authenticator "returns
+// nil, nil" and never a zero Set; "It reads each caller's set into a new value": decoding one
+// caller's set over another's keeps nothing of the first; and "this package's faults ... are all
+// InvalidArgument and would reach the client as a 400".
+func TestBlindRound2BehindHTTPServer(t *testing.T) {
+	var zero permissions.Set
+	var p blindR2Principal = zero
+	for _, text := range append(slices.Clone(blindR2Plain), blindR2Limited...) {
+		if p.Can(text) {
+			t.Errorf("a zero Set Can(%q)", text)
+		}
+	}
+	if zero.Coverage(blindR2Edit).Extent() != permissions.ExtentNone {
+		t.Errorf("a zero Set covers something")
+	}
+
+	type credential struct {
+		Sub   string          `json:"sub"`
+		Perms permissions.Set `json:"perms"`
+	}
+	var into credential
+	if err := json.Unmarshal([]byte(`{"sub":"a","perms":["atta:jobs.retry","atta:agents.edit.all"]}`), &into); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"sub":"b","perms":["atta:users.make"]}`), &into); err != nil {
+		t.Fatal(err)
+	}
+	if into.Perms.Can("atta:jobs.retry") || into.Perms.Coverage(blindR2Edit).Extent() != permissions.ExtentNone {
+		t.Errorf("caller b's set still holds caller a's grants: %s", blindR2JSON(t, into.Perms))
+	}
+	if !into.Perms.Can("atta:users.make") {
+		t.Errorf("caller b's set lost its own grant")
+	}
+
+	// Every fault of the package is InvalidArgument (Expected), which the authenticator must wrap.
+	c := blindCatalog(t)
+	var zc permissions.Catalog
+	_, _, zerr := zc.Admit(into.Perms)
+	_, perr := permissions.ParseSet([]byte(`[null]`))
+	_, gerr := permissions.NewGrant(blindR2Edit)
+	_, rerr := permissions.NewRequirement("atta:jobs.retry", "1")
+	_, xerr := permissions.Parse("atta:jobs.*")
+	cerr := c.Check(blindGrant(t, "atta:users.make"))
+	_, nerr := permissions.NewCatalog("all")
+	for _, err := range []error{zerr, perr, gerr, rerr, xerr, cerr, nerr} {
+		if err == nil || !fault.Is(err, fault.InvalidArgument) || !fault.Expected(err) {
+			t.Errorf("%v is not an InvalidArgument fault", err)
+		}
+	}
+
+	// Host passes Allows only the set Admit returned: a Principal built on it.
+	s := blindSet(t, `["atta:jobs.retry","atta:jobs.retry.all"]`)
+	admitted, refused, err := c.Admit(s)
+	if err != nil || len(refused) != 1 {
+		t.Fatalf("Admit = %+v, %v", refused, err)
+	}
+	p = admitted
+	if !p.Can("atta:jobs.retry") || p.Can("atta:jobs.retry.all") {
+		t.Errorf("the admitted principal: retry %v, retry.all %v", p.Can("atta:jobs.retry"), p.Can("atta:jobs.retry.all"))
 	}
 }
