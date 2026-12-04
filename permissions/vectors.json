@@ -1,6 +1,6 @@
 {
- "version": 1,
- "notes": "Shared test vectors for go.g3deon.com/pkgs/permissions and every other implementation (GodEye, Rust). Written from docs/superpowers/specs/2026-12-02-permissions-design.md before the code. 'error' names: invalid_permission, invalid_grant, invalid_set, invalid_requirement, invalid_catalog, not_in_catalog. A document that is not valid JSON, or whose bytes matter, is given as a string in 'raw'; otherwise as JSON in 'json'. Indexes are zero-based. 'caps' vectors are generated: kind 'grants' is a set of count strings \"atta:d.pN\" for N = 0..count-1 (decimal); 'resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[\"0\",...,\"count-1\"]}; 'merged_resources' is one such grant per entry of counts, all with permission \"atta:d.p.selected\", entry k holding the decimal resources offset..offset+count-1 where offset is the sum of the earlier counts, or 0 when 'overlap' is true; 'bytes' is the document \"[\" + (size-2) spaces + \"]\"; 'catalog_permissions' is a catalog of service \"atta\" with count permissions {\"name\":\"d.pN\",\"description\":\"x\"}. 'check_set' runs Catalog.CheckSet and names the failing grant's text in 'permission'. In 'resources', an invalid or non-limited permission text gives all=false and no resources. Round 2 (2026-12-03) adds these 'caps' kinds, all written without whitespace and with one comma between elements: 'repeated_grants' is a set of count copies of the string \"atta:d.p\"; 'repeated_resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[...]} holding count copies of \"7\"; 'grants_after_bad' is a set of count strings, the first \"atta:d.*\" and then \"atta:d.pN\" for N = 1..count-1; 'resources_after_bad' is one grant of \"atta:d.p.selected\" with count resources, the first \"*\" and then the decimal N for N = 1..count-1; 'grants_then_number' is the count strings \"atta:d.pN\" for N = 0..count-1 followed by one more element, the number 5; 'bytes_unclosed' is \"[\" followed by size-1 spaces. A valid 'caps' vector may give 'canonical', checked as in 'set'. 'resources' also pins the three-state answer (Set.Coverage in Go): 'all' true is the extent all; otherwise a non-empty 'resources' is the extent some with exactly those IDs in that order; otherwise it is the extent none. 'admit' runs Catalog.Admit: 'admitted' is the canonical JSON of the admitted set, and 'refused' lists, in canonical order (permission text, bytewise), the grants of the catalog's own service it refused, each with the reason Catalog.Check gives; grants of other services are in neither. Round 2 (N1) adds two 'caps' kinds that pin the text's checks before the count of resources: 'resources_bad_text' is one grant {\"permission\":\"atta:d.*\",\"resources\":[...]} holding the decimal resources 0..count-1; 'resources_scope_all' is the same with the permission \"atta:d.p.all\".",
+ "version": 2,
+ "notes": "Shared test vectors for go.g3deon.com/pkgs/permissions and every other implementation (GodEye, Rust). Written from docs/superpowers/specs/2026-12-02-permissions-design.md before the code. 'error' names: invalid_permission, invalid_grant, invalid_set, invalid_requirement, invalid_catalog, not_in_catalog. A document that is not valid JSON, or whose bytes matter, is given as a string in 'raw'; otherwise as JSON in 'json'. Indexes are zero-based. 'caps' vectors are generated: kind 'grants' is a set of count strings \"atta:d.pN\" for N = 0..count-1 (decimal); 'resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[\"0\",...,\"count-1\"]}; 'merged_resources' is one such grant per entry of counts, all with permission \"atta:d.p.selected\", entry k holding the decimal resources offset..offset+count-1 where offset is the sum of the earlier counts, or 0 when 'overlap' is true; 'bytes' is the document \"[\" + (size-2) spaces + \"]\"; 'catalog_permissions' is a catalog of service \"atta\" with count permissions {\"name\":\"d.pN\",\"description\":\"x\"}. 'check_set' runs Catalog.CheckSet and names the failing grant's text in 'permission'. In 'resources', an invalid or non-limited permission text gives all=false and no resources. Round 2 (2026-12-03) adds these 'caps' kinds, all written without whitespace and with one comma between elements: 'repeated_grants' is a set of count copies of the string \"atta:d.p\"; 'repeated_resources' is one grant {\"permission\":\"atta:d.p.selected\",\"resources\":[...]} holding count copies of \"7\"; 'grants_after_bad' is a set of count strings, the first \"atta:d.*\" and then \"atta:d.pN\" for N = 1..count-1; 'resources_after_bad' is one grant of \"atta:d.p.selected\" with count resources, the first \"*\" and then the decimal N for N = 1..count-1; 'grants_then_number' is the count strings \"atta:d.pN\" for N = 0..count-1 followed by one more element, the number 5; 'bytes_unclosed' is \"[\" followed by size-1 spaces. A valid 'caps' vector may give 'canonical', checked as in 'set'. 'resources' also pins the three-state answer (Set.Coverage in Go): 'all' true is the extent all; otherwise a non-empty 'resources' is the extent some with exactly those IDs in that order; otherwise it is the extent none. 'admit' runs Catalog.Admit: 'admitted' is the canonical JSON of the admitted set, and 'refused' lists, in canonical order (permission text, bytewise), the grants of the catalog's own service it refused, each with the reason Catalog.Check gives; grants of other services are in neither. Round 2 (N1) adds two 'caps' kinds that pin the text's checks before the count of resources: 'resources_bad_text' is one grant {\"permission\":\"atta:d.*\",\"resources\":[...]} holding the decimal resources 0..count-1; 'resources_scope_all' is the same with the permission \"atta:d.p.all\". Round 3 (2026-12-04) is version 2: the scope 'own' takes no resources, a grant may be a denial ({\"permission\":...,\"deny\":true}), and a set that was valid in version 1 with resources under the scope 'own' is now refused. In 'allows', 'owned' (absent is false) is what the owning service says of the requirement's resource (Requirement.Owned in Go), and it changes nothing for a requirement without a resource. 'denies' asks whether the set holds a denial that covers the requirement (Denies in Go); wherever 'denied' is true, 'allows' of the same set and requirement is false. 'coverage' pins Set.Coverage in full: 'extent' is one of none, some, all, own, 'some or own', 'own except', 'some or own except', 'all except' (Extent.String in Go); 'resources' is the listed IDs, never one the set denies, and 'except' the denied IDs, both sorted bytewise and empty when the extent has none; 'resources' (the group) stays as round 2 left it and holds only sets without own or denials. 'denied' asks what the set denies of the permission of a text, whatever it grants (Set.Denied in Go): 'all' true is the whole permission, and then 'resources' is empty; otherwise 'resources' is every ID the set denies under any list name of that permission, sorted bytewise; a text that is not a permission gives 'all' true, so that a mistyped text never reads as nothing denied. In 'check', a case's 'grant' may be a denial. In 'admit', the denials of the catalog's own service are always in 'admitted' and never in 'refused'. The canonical form of a set sorts by permission text and writes the grant before the denial of the same text; a denial is always an object, its keys in the order permission, resources, deny, and 'deny' is never written as false. New 'caps' kinds, written like the others: 'denied_resources' is one denial {\"permission\":\"atta:d.p.selected\",\"resources\":[\"0\",...,\"count-1\"],\"deny\":true}; 'merged_denied_resources' is 'merged_resources' with every grant a denial; 'grant_and_denial' is two elements, the grant of 'resources' and the denial of 'denied_resources', each with count resources; 'grants_and_denials' is count elements, element N the string \"atta:d.pN\" when N is even and {\"permission\":\"atta:d.pN\",\"deny\":true} when N is odd, N = 0..count-1; 'repeated_denials' is count copies of {\"permission\":\"atta:d.p\",\"deny\":true}; 'denied_scopes' is count denials {\"permission\":\"atta:d.p.sN\",\"resources\":[\"N\"],\"deny\":true} for N = 0..count-1; 'own_denied_resources' is 'denied_resources' with the permission \"atta:d.p.own\"; 'resources_scope_own' is 'resources_scope_all' with the permission \"atta:d.p.own\"; 'denied_resources_bad_deny' is 'denied_resources' with the number 1 as the value of deny.",
  "permission": [
   {
    "text": "atta:jobs.retry",
@@ -321,6 +321,27 @@
    "valid": false,
    "error": "invalid_permission",
    "reason": "Invalid character"
+  },
+  {
+   "text": "atta:agents.edit.own",
+   "valid": true,
+   "service": "atta",
+   "name": "agents.edit",
+   "scope": "own"
+  },
+  {
+   "text": "own:own.own",
+   "valid": true,
+   "service": "own",
+   "name": "own.own",
+   "scope": ""
+  },
+  {
+   "text": "own:own.own.own",
+   "valid": true,
+   "service": "own",
+   "name": "own.own",
+   "scope": "own"
   }
  ],
  "grant": [
@@ -521,6 +542,218 @@
    "valid": false,
    "error": "invalid_permission",
    "reason": "Too few segments"
+  },
+  {
+   "json": "atta:agents.edit.own",
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own"
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own",
+    "resources": [
+     "1"
+    ]
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own",
+    "resources": []
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.owned",
+    "resources": [
+     "1"
+    ]
+   },
+   "valid": true
+  },
+  {
+   "json": "atta:agents.edit.owned",
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "No resources"
+  },
+  {
+   "json": {
+    "permission": "atta:jobs.retry",
+    "deny": true
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.all",
+    "deny": true
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.selected",
+    "resources": [
+     "12",
+     "7"
+    ],
+    "deny": true
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:jobs.retry",
+    "deny": false
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.selected",
+    "resources": [
+     "12"
+    ],
+    "deny": false
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own",
+    "deny": false
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own",
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Own cannot be denied"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own",
+    "resources": [
+     "1"
+    ],
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Own cannot be denied"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own",
+    "resources": [],
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Own cannot be denied"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.own",
+    "resources": [
+     "1"
+    ],
+    "deny": false
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.selected",
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "No resources"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.selected",
+    "resources": [],
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "No resources"
+  },
+  {
+   "json": {
+    "permission": "atta:jobs.retry",
+    "resources": [
+     "1"
+    ],
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.all",
+    "resources": [
+     "1"
+    ],
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed"
+  },
+  {
+   "json": {
+    "permission": "atta:agents.edit.selected",
+    "resources": [
+     "12",
+     "*"
+    ],
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Invalid resource",
+   "resourceIndex": 1
+  },
+  {
+   "json": {
+    "permission": "atta:jobs.*",
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_permission",
+   "reason": "Invalid character"
+  },
+  {
+   "json": {
+    "permission": "atta:own.*.own",
+    "deny": true
+   },
+   "valid": false,
+   "error": "invalid_permission",
+   "reason": "Invalid character"
   }
  ],
  "set": [
@@ -946,6 +1179,315 @@
    "error": "invalid_permission",
    "reason": "Invalid character",
    "grant": 0
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true}]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"deny\":true,\"resources\":[\"7\",\"12\"],\"permission\":\"atta:agents.edit.selected\"}]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:agents.edit.selected\",\"resources\":[\"12\",\"7\"],\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":false}]",
+   "valid": true,
+   "canonical": "[\"atta:jobs.retry\"]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:agents.edit.selected\",\"resources\":[\"7\"],\"deny\":false}]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:agents.edit.selected\",\"resources\":[\"7\"]}]"
+  },
+  {
+   "raw": " [ { \"permission\" : \"atta:jobs.retry\" , \"deny\" : true } ] ",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":null}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":1}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":0}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":\"true\"}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":\"false\"}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":[true]}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":{}}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":True}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":TRUE}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":tru}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":truee}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true1}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":falsetrue}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\"}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"Deny\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"DENY\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"denied\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true,\"deny\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true,\"deny\":false}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":false,\"deny\":false}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"d\\u0065ny\":true}]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true,\"d\\u0065ny\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"d\\u0065ny\":false,\"deny\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"deny\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"deny\":true,\"resources\":[\"1\"]}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true,\"resources\":null}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[[\"atta:jobs.retry\",null,true]]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[[\"atta:agents.edit.selected\",[\"12\"],true]]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[[\"atta:jobs.retry\",true]]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[true]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":true}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[\"atta:jobs.retry\",{\"permission\":\"atta:jobs.retry\",\"deny\":true}]",
+   "valid": true,
+   "canonical": "[\"atta:jobs.retry\",{\"permission\":\"atta:jobs.retry\",\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true},\"atta:jobs.retry\"]",
+   "valid": true,
+   "canonical": "[\"atta:jobs.retry\",{\"permission\":\"atta:jobs.retry\",\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.b.selected\",\"resources\":[\"2\"],\"deny\":true},{\"permission\":\"atta:a.b.selected\",\"resources\":[\"1\",\"2\"],\"deny\":true},{\"permission\":\"atta:a.b.selected\",\"resources\":[\"3\",\"2\"]}]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:a.b.selected\",\"resources\":[\"2\",\"3\"]},{\"permission\":\"atta:a.b.selected\",\"resources\":[\"1\",\"2\"],\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.b.all\",\"deny\":true},{\"permission\":\"atta:a.b.all\",\"deny\":true},\"atta:a.b.all\"]",
+   "valid": true,
+   "canonical": "[\"atta:a.b.all\",{\"permission\":\"atta:a.b.all\",\"deny\":true}]"
+  },
+  {
+   "raw": "[{\"permission\":\"b:x.y\",\"deny\":true},\"c:x.y\",{\"permission\":\"a:x.y\",\"deny\":true},\"b:x.y\"]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"a:x.y\",\"deny\":true},\"b:x.y\",{\"permission\":\"b:x.y\",\"deny\":true},\"c:x.y\"]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.b\",\"deny\":false},\"atta:a.b\"]",
+   "valid": true,
+   "canonical": "[\"atta:a.b\"]"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.b.selected\",\"resources\":[\"7\"],\"deny\":true},{\"permission\":\"atta:a.b.teams\",\"resources\":[\"7\"],\"deny\":true}]",
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:a.b.selected\",\"resources\":[\"7\"],\"deny\":true},{\"permission\":\"atta:a.b.teams\",\"resources\":[\"7\"],\"deny\":true}]"
+  },
+  {
+   "raw": "[\"atta:agents.edit.own\",\"atta:agents.edit.own\",{\"permission\":\"atta:agents.edit.own\"}]",
+   "valid": true,
+   "canonical": "[\"atta:agents.edit.own\"]"
+  },
+  {
+   "raw": "[\"atta:agents.edit.own\",\"atta:agents.edit.all\",{\"permission\":\"atta:agents.edit.selected\",\"resources\":[\"1\"]}]",
+   "valid": true,
+   "canonical": "[\"atta:agents.edit.all\",\"atta:agents.edit.own\",{\"permission\":\"atta:agents.edit.selected\",\"resources\":[\"1\"]}]"
+  },
+  {
+   "raw": "[\"atta:jobs.retry\",{\"permission\":\"atta:agents.edit.own\",\"resources\":[\"1\"]}]",
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed",
+   "grant": 1
+  },
+  {
+   "raw": "[\"atta:jobs.retry\",{\"permission\":\"atta:agents.edit.own\",\"deny\":true}]",
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Own cannot be denied",
+   "grant": 1
+  },
+  {
+   "raw": "[{\"permission\":\"atta:agents.edit.own\",\"deny\":true},5]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.*\",\"deny\":1}]",
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.*\",\"deny\":true}]",
+   "valid": false,
+   "error": "invalid_permission",
+   "reason": "Invalid character",
+   "grant": 0
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.b.own\",\"resources\":[\"*\"],\"deny\":true},\"atta:a.*\"]",
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Own cannot be denied",
+   "grant": 0
+  },
+  {
+   "raw": "[{\"permission\":\"atta:a.b.selected\",\"resources\":[\"*\"],\"deny\":true}]",
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Invalid resource",
+   "grant": 0,
+   "resourceIndex": 0
   }
  ],
  "requirement": [
@@ -1019,6 +1561,25 @@
    "valid": false,
    "error": "invalid_permission",
    "reason": "No service"
+  },
+  {
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "valid": true
+  },
+  {
+   "permission": "atta:agents.edit.own",
+   "resource": "",
+   "valid": false,
+   "error": "invalid_requirement",
+   "reason": "Scope needs a resource"
+  },
+  {
+   "permission": "atta:agents.edit.own",
+   "resource": "*",
+   "valid": false,
+   "error": "invalid_requirement",
+   "reason": "Invalid resource"
   }
  ],
  "allows": [
@@ -1384,6 +1945,784 @@
    ],
    "permission": "atta:agents.edit.all",
    "resource": "",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": false,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "owned": false,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.teams",
+   "resource": "12",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all"
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": false,
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all"
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    },
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "8",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    },
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "8",
+   "owned": false,
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    },
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "owned": false,
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "8",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.read.own"
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "godeye:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit",
+   "resource": "",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.all",
+   "resource": "",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.all",
+   "resource": "",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit"
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:jobs.retry"
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.owned",
+     "resources": [
+      "12"
+     ]
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.edit.owned",
+   "resource": "12",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:jobs.retry",
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    }
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    }
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    },
+    "atta:jobs.cancel"
+   ],
+   "permission": "atta:jobs.cancel",
+   "resource": "",
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "godeye:jobs.retry",
+     "deny": true
+    },
+    "atta:jobs.retry"
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:jobs.retry",
+     "deny": false
+    }
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.all",
+   "resource": "",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    },
+    "atta:agents.edit.own",
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit",
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit",
+   "resource": "",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.all",
+   "resource": "",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "godeye:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.read.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "7",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.all",
+   "resource": "",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.teams",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "7",
+   "owned": false,
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "012",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "abc"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "ABC",
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12",
+      "7"
+     ]
+    },
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12",
+      "7"
+     ]
+    },
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "7",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "owned": true,
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "7",
+   "owned": true,
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.teams",
+     "resources": [
+      "12"
+     ]
+    },
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.teams",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    },
+    {
+     "permission": "atta:agents.edit.teams",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    },
+    {
+     "permission": "atta:agents.edit.teams",
+     "resources": [
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    },
+    {
+     "permission": "atta:agents.edit.teams",
+     "resources": [
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "7",
+   "allowed": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    },
+    {
+     "permission": "atta:agents.edit.teams",
+     "resources": [
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "8",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": true
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "godeye:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "allowed": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "7",
    "allowed": false
   }
  ],
@@ -2386,6 +3725,103 @@
    "field": "description",
    "index": 0,
    "reason": "Control character"
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "agents.edit",
+      "description": "Edit an agent",
+      "scopes": [
+       "all",
+       "own",
+       "selected"
+      ]
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "agents.edit",
+      "description": "Edit an agent",
+      "scopes": [
+       "own"
+      ]
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "service": "own",
+    "permissions": [
+     {
+      "name": "own.own",
+      "description": "x",
+      "scopes": [
+       "own"
+      ]
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "agents.edit",
+      "description": "x",
+      "scopes": [
+       "own",
+       "own"
+      ]
+     }
+    ]
+   },
+   "valid": false,
+   "error": "invalid_catalog",
+   "reason": "Repeated scope",
+   "field": "scopes",
+   "index": 0
+  },
+  {
+   "json": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "a.b",
+      "description": "x",
+      "deny": true
+     }
+    ]
+   },
+   "valid": false,
+   "error": "invalid_catalog",
+   "reason": "Malformed JSON"
+  },
+  {
+   "json": {
+    "service": "atta",
+    "deny": true,
+    "permissions": [
+     {
+      "name": "a.b",
+      "description": "x"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "invalid_catalog",
+   "reason": "Malformed JSON"
   }
  ],
  "check": [
@@ -2500,6 +3936,208 @@
      "reason": "Other service"
     }
    ]
+  },
+  {
+   "catalog": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "Retry a failed job"
+     },
+     {
+      "name": "agents.edit",
+      "description": "Edit an agent",
+      "scopes": [
+       "all",
+       "own",
+       "selected"
+      ]
+     },
+     {
+      "name": "agents.read",
+      "description": "Read agents",
+      "scopes": [
+       "selected"
+      ]
+     },
+     {
+      "name": "agents.view",
+      "description": "View agents",
+      "scopes": [
+       "own"
+      ]
+     }
+    ]
+   },
+   "cases": [
+    {
+     "grant": "atta:agents.edit.own",
+     "valid": true
+    },
+    {
+     "grant": "atta:agents.view.own",
+     "valid": true
+    },
+    {
+     "grant": "atta:agents.read.own",
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted"
+    },
+    {
+     "grant": "atta:jobs.retry.own",
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not allowed"
+    },
+    {
+     "grant": "atta:agents.view.all",
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted"
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.view.selected",
+      "resources": [
+       "1"
+      ]
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted"
+    },
+    {
+     "grant": {
+      "permission": "atta:jobs.retry",
+      "deny": true
+     },
+     "valid": true
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.edit.all",
+      "deny": true
+     },
+     "valid": true
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.read.all",
+      "deny": true
+     },
+     "valid": true
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.view.all",
+      "deny": true
+     },
+     "valid": true
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.edit.selected",
+      "resources": [
+       "1"
+      ],
+      "deny": true
+     },
+     "valid": true
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.read.selected",
+      "resources": [
+       "1"
+      ],
+      "deny": true
+     },
+     "valid": true
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.view.selected",
+      "resources": [
+       "1"
+      ],
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted"
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.edit.teams",
+      "resources": [
+       "1"
+      ],
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted"
+    },
+    {
+     "grant": {
+      "permission": "atta:jobs.retry.all",
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not allowed"
+    },
+    {
+     "grant": {
+      "permission": "atta:jobs.retry.selected",
+      "resources": [
+       "1"
+      ],
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not allowed"
+    },
+    {
+     "grant": {
+      "permission": "atta:agents.edit",
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope required"
+    },
+    {
+     "grant": {
+      "permission": "atta:jobs.cancel",
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Unknown permission"
+    },
+    {
+     "grant": {
+      "permission": "atta:zzz.y.all",
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Unknown permission"
+    },
+    {
+     "grant": {
+      "permission": "godeye:jobs.retry",
+      "deny": true
+     },
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Other service"
+    }
+   ]
   }
  ],
  "check_set": [
@@ -2566,6 +4204,119 @@
      "error": "not_in_catalog",
      "reason": "Scope not admitted",
      "permission": "atta:agents.read.all"
+    }
+   ]
+  },
+  {
+   "catalog": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "Retry a failed job"
+     },
+     {
+      "name": "agents.edit",
+      "description": "Edit an agent",
+      "scopes": [
+       "all",
+       "own",
+       "selected"
+      ]
+     },
+     {
+      "name": "agents.read",
+      "description": "Read agents",
+      "scopes": [
+       "selected"
+      ]
+     },
+     {
+      "name": "agents.view",
+      "description": "View agents",
+      "scopes": [
+       "own"
+      ]
+     }
+    ]
+   },
+   "cases": [
+    {
+     "granted": [
+      "atta:agents.edit.own",
+      {
+       "permission": "atta:agents.read.all",
+       "deny": true
+      },
+      {
+       "permission": "atta:jobs.retry",
+       "deny": true
+      },
+      {
+       "permission": "godeye:x.y.all",
+       "deny": true
+      }
+     ],
+     "valid": true
+    },
+    {
+     "granted": [
+      "atta:agents.edit.all",
+      {
+       "permission": "atta:agents.edit.teams",
+       "resources": [
+        "1"
+       ],
+       "deny": true
+      }
+     ],
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted",
+     "permission": "atta:agents.edit.teams"
+    },
+    {
+     "granted": [
+      {
+       "permission": "atta:agents.read.all",
+       "deny": true
+      },
+      "atta:agents.read.all"
+     ],
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted",
+     "permission": "atta:agents.read.all"
+    },
+    {
+     "granted": [
+      {
+       "permission": "godeye:x.y.all",
+       "deny": true
+      },
+      {
+       "permission": "atta:zzz.y",
+       "deny": true
+      },
+      "atta:agents.view.all"
+     ],
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Scope not admitted",
+     "permission": "atta:agents.view.all"
+    },
+    {
+     "granted": [
+      "atta:jobs.retry",
+      {
+       "permission": "atta:jobs.cancel",
+       "deny": true
+      }
+     ],
+     "valid": false,
+     "error": "not_in_catalog",
+     "reason": "Unknown permission",
+     "permission": "atta:jobs.cancel"
     }
    ]
   }
@@ -2756,6 +4507,96 @@
    "error": "invalid_grant",
    "reason": "Resources not allowed",
    "grant": 0
+  },
+  {
+   "kind": "denied_resources",
+   "count": 1024,
+   "valid": true
+  },
+  {
+   "kind": "denied_resources",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Too many resources",
+   "grant": 0
+  },
+  {
+   "kind": "merged_denied_resources",
+   "counts": [
+    512,
+    512
+   ],
+   "valid": true
+  },
+  {
+   "kind": "merged_denied_resources",
+   "counts": [
+    1024,
+    1
+   ],
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Too many resources",
+   "grant": 1
+  },
+  {
+   "kind": "grant_and_denial",
+   "count": 1024,
+   "valid": true
+  },
+  {
+   "kind": "grants_and_denials",
+   "count": 1024,
+   "valid": true
+  },
+  {
+   "kind": "grants_and_denials",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Too many grants"
+  },
+  {
+   "kind": "repeated_denials",
+   "count": 1024,
+   "valid": true,
+   "canonical": "[{\"permission\":\"atta:d.p\",\"deny\":true}]"
+  },
+  {
+   "kind": "repeated_denials",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Too many grants"
+  },
+  {
+   "kind": "denied_scopes",
+   "count": 1024,
+   "valid": true
+  },
+  {
+   "kind": "own_denied_resources",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Own cannot be denied",
+   "grant": 0
+  },
+  {
+   "kind": "resources_scope_own",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_grant",
+   "reason": "Resources not allowed",
+   "grant": 0
+  },
+  {
+   "kind": "denied_resources_bad_deny",
+   "count": 1025,
+   "valid": false,
+   "error": "invalid_set",
+   "reason": "Malformed JSON"
   }
  ],
  "admit": [
@@ -2921,6 +4762,1280 @@
      ]
     }
    ]
+  },
+  {
+   "catalog": {
+    "service": "atta",
+    "permissions": [
+     {
+      "name": "jobs.retry",
+      "description": "Retry a failed job"
+     },
+     {
+      "name": "agents.edit",
+      "description": "Edit an agent",
+      "scopes": [
+       "all",
+       "own",
+       "selected"
+      ]
+     },
+     {
+      "name": "agents.read",
+      "description": "Read agents",
+      "scopes": [
+       "selected"
+      ]
+     },
+     {
+      "name": "agents.view",
+      "description": "View agents",
+      "scopes": [
+       "own"
+      ]
+     }
+    ]
+   },
+   "cases": [
+    {
+     "granted": [
+      "atta:agents.edit.own",
+      "atta:agents.read.own",
+      "atta:agents.view.own"
+     ],
+     "admitted": "[\"atta:agents.edit.own\",\"atta:agents.view.own\"]",
+     "refused": [
+      {
+       "permission": "atta:agents.read.own",
+       "reason": "Scope not admitted"
+      }
+     ]
+    },
+    {
+     "granted": [
+      {
+       "permission": "atta:jobs.cancel",
+       "deny": true
+      },
+      {
+       "permission": "atta:agents.edit.teams",
+       "resources": [
+        "1"
+       ],
+       "deny": true
+      },
+      {
+       "permission": "atta:agents.view.selected",
+       "resources": [
+        "2"
+       ],
+       "deny": true
+      },
+      "atta:jobs.retry"
+     ],
+     "admitted": "[{\"permission\":\"atta:agents.edit.teams\",\"resources\":[\"1\"],\"deny\":true},{\"permission\":\"atta:agents.view.selected\",\"resources\":[\"2\"],\"deny\":true},{\"permission\":\"atta:jobs.cancel\",\"deny\":true},\"atta:jobs.retry\"]",
+     "refused": []
+    },
+    {
+     "granted": [
+      "atta:agents.read.all",
+      {
+       "permission": "atta:agents.read.all",
+       "deny": true
+      }
+     ],
+     "admitted": "[{\"permission\":\"atta:agents.read.all\",\"deny\":true}]",
+     "refused": [
+      {
+       "permission": "atta:agents.read.all",
+       "reason": "Scope not admitted"
+      }
+     ]
+    },
+    {
+     "granted": [
+      {
+       "permission": "godeye:agents.edit.all",
+       "deny": true
+      },
+      "atta:agents.edit.all",
+      {
+       "permission": "atta:agents.edit.selected",
+       "resources": [
+        "12"
+       ],
+       "deny": true
+      }
+     ],
+     "admitted": "[\"atta:agents.edit.all\",{\"permission\":\"atta:agents.edit.selected\",\"resources\":[\"12\"],\"deny\":true}]",
+     "refused": []
+    },
+    {
+     "granted": [
+      {
+       "permission": "godeye:agents.edit.all",
+       "deny": true
+      },
+      "godeye:agents.edit.own"
+     ],
+     "admitted": "[]",
+     "refused": []
+    },
+    {
+     "granted": [
+      "atta:jobs.retry.own",
+      {
+       "permission": "atta:jobs.retry",
+       "deny": true
+      }
+     ],
+     "admitted": "[{\"permission\":\"atta:jobs.retry\",\"deny\":true}]",
+     "refused": [
+      {
+       "permission": "atta:jobs.retry.own",
+       "reason": "Scope not allowed"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "denies": [
+  {
+   "granted": [],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "denied": false
+  },
+  {
+   "granted": [
+    "atta:jobs.cancel"
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    }
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "denied": true
+  },
+  {
+   "granted": [
+    "atta:jobs.retry",
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    }
+   ],
+   "permission": "atta:jobs.retry",
+   "resource": "",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    }
+   ],
+   "permission": "atta:jobs.cancel",
+   "resource": "",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    }
+   ],
+   "permission": "godeye:jobs.retry",
+   "resource": "",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:jobs.retry",
+     "deny": true
+    }
+   ],
+   "permission": "atta:jobs.retry.all",
+   "resource": "",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.all",
+   "resource": "",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit",
+   "resource": "",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "resource": "12",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "7",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.teams",
+   "resource": "12",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.own",
+   "resource": "12",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit.all",
+   "resource": "",
+   "denied": true
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.edit",
+   "resource": "",
+   "denied": false
+  },
+  {
+   "granted": [
+    "atta:agents.edit.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "7"
+     ]
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "8",
+   "denied": false
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "12"
+     ]
+    }
+   ],
+   "permission": "atta:agents.edit.selected",
+   "resource": "12",
+   "denied": false
+  }
+ ],
+ "coverage": [
+  {
+   "granted": [],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "7",
+      "12"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "some",
+   "resources": [
+    "12",
+    "7"
+   ],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all"
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own"
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "own",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own"
+   ],
+   "permission": "atta:agents.read.own",
+   "extent": "own",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own"
+   ],
+   "permission": "atta:agents.read.teams",
+   "extent": "own",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "7",
+      "12"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "some or own",
+   "resources": [
+    "12",
+    "7"
+   ],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "7",
+      "12"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.own",
+   "extent": "own",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.teams",
+     "resources": [
+      "1"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "own",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.own",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all"
+   ],
+   "permission": "atta:agents.read.own",
+   "extent": "all",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all except",
+   "resources": [],
+   "except": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.teams",
+   "extent": "all except",
+   "resources": [],
+   "except": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.own",
+   "extent": "all except",
+   "resources": [],
+   "except": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    },
+    {
+     "permission": "atta:agents.read.teams",
+     "resources": [
+      "7",
+      "12",
+      "1"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all except",
+   "resources": [],
+   "except": [
+    "1",
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all except",
+   "resources": [],
+   "except": [
+    "1"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.read.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1",
+      "2",
+      "3"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "some",
+   "resources": [
+    "1",
+    "3"
+   ],
+   "except": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1",
+      "2",
+      "3"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.teams",
+     "resources": [
+      "2",
+      "9"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "some",
+   "resources": [
+    "1",
+    "3"
+   ],
+   "except": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1",
+      "2"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1",
+      "2",
+      "3"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "own except",
+   "resources": [],
+   "except": [
+    "2"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.own",
+   "extent": "own except",
+   "resources": [],
+   "except": [
+    "2"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1",
+      "2"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "9",
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "some or own except",
+   "resources": [
+    "1"
+   ],
+   "except": [
+    "2",
+    "9"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "own except",
+   "resources": [],
+   "except": [
+    "2"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1",
+      "2"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.own",
+   "extent": "own except",
+   "resources": [],
+   "except": [
+    "2"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.read",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "godeye:agents.read.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "1"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "all",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own"
+   ],
+   "permission": "atta:agents.read.all",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own"
+   ],
+   "permission": "atta:agents.read",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.own"
+   ],
+   "permission": "atta:agents.read.*",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "godeye:agents.read.own"
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  },
+  {
+   "granted": [
+    "atta:agents.edit.own"
+   ],
+   "permission": "atta:agents.read.selected",
+   "extent": "none",
+   "resources": [],
+   "except": []
+  }
+ ],
+ "denied": [
+  {
+   "granted": [],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.teams",
+   "all": false,
+   "resources": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.own",
+   "all": false,
+   "resources": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.all",
+   "all": false,
+   "resources": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12",
+      "7"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "12"
+     ],
+     "deny": true
+    },
+    {
+     "permission": "atta:agents.read.teams",
+     "resources": [
+      "7",
+      "12",
+      "1"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": [
+    "1",
+    "12",
+    "7"
+   ]
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ]
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1",
+      "2"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": [
+    "1",
+    "2"
+   ]
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    {
+     "permission": "atta:agents.read.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": true,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.all",
+     "deny": true
+    },
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": true,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.all",
+   "all": true,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read.all",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read",
+   "all": true,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.read",
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all",
+    "atta:agents.read.own",
+    {
+     "permission": "atta:agents.read.selected",
+     "resources": [
+      "1"
+     ]
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "godeye:agents.read.selected",
+     "resources": [
+      "1"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    {
+     "permission": "atta:agents.edit.selected",
+     "resources": [
+      "1"
+     ],
+     "deny": true
+    }
+   ],
+   "permission": "atta:agents.read.selected",
+   "all": false,
+   "resources": []
+  },
+  {
+   "granted": [
+    "atta:agents.read.all"
+   ],
+   "permission": "atta:agents.read.*",
+   "all": true,
+   "resources": []
+  },
+  {
+   "granted": [],
+   "permission": "",
+   "all": true,
+   "resources": []
   }
  ]
 }

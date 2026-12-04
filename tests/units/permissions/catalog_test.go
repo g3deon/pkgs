@@ -448,3 +448,173 @@ func TestCatalog_ZeroValue(t *testing.T) {
 		t.Errorf("zero Catalog = %q %v, want empty", c.Service(), c.Permissions())
 	}
 }
+
+// A denial is held to the rules of the grant of the same text, except that a denial of scope all is
+// admitted on any permission declared with scopes, whether or not all is one of them (D5).
+func TestCatalog_Check_Denials(t *testing.T) {
+	t.Parallel()
+	c := mustCatalog(t, validCatalog)
+	tests := []struct {
+		name       string
+		givePerm   string
+		giveRes    []string
+		wantReason string
+	}{
+		{"an unscoped permission", "atta:jobs.retry", nil, ""},
+		{"scope all, declared", "atta:agents.edit.all", nil, ""},
+		{"scope all, not declared, on a permission with scopes", "atta:agents.read.all", nil, ""},
+		{"a declared list", "atta:agents.read.selected", []string{"1"}, ""},
+		{"another declared list", "atta:agents.edit.selected", []string{"1", "2"}, ""},
+		{"a list that is not declared", "atta:agents.edit.teams", []string{"1"}, "Scope not admitted"},
+		{"scope all on a permission without scopes", "atta:jobs.retry.all", nil, "Scope not allowed"},
+		{"a list on a permission without scopes", "atta:jobs.retry.selected", []string{"1"}, "Scope not allowed"},
+		{"no scope on a scoped permission", "atta:agents.read", nil, "Scope required"},
+		{"a name that is not declared", "atta:jobs.cancel", nil, "Unknown permission"},
+		{"a mistyped name, with scope all", "atta:agent.read.all", nil, "Unknown permission"},
+		{"another service", "godeye:jobs.retry", nil, "Other service"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := c.Check(mustDenial(t, tt.givePerm, tt.giveRes...))
+			if tt.wantReason == "" {
+				if err != nil {
+					t.Errorf("Check(deny %q) error = %v", tt.givePerm, err)
+				}
+				return
+			}
+			wantFault(t, err, permissions.ErrNotInCatalog, tt.wantReason, map[string]string{"permission": tt.givePerm})
+		})
+	}
+	// The same text as a grant is refused where its denial is admitted: only the denial of all differs.
+	wantFault(t, c.Check(mustGrant(t, "atta:agents.read.all")), permissions.ErrNotInCatalog, "Scope not admitted",
+		map[string]string{"permission": "atta:agents.read.all"})
+	// A catalog has no key for a denial.
+	_, err := permissions.ParseCatalog([]byte(`{"service":"atta","permissions":[{"name":"a.b","description":"x","deny":true}]}`))
+	wantFault(t, err, permissions.ErrInvalidCatalog, "Malformed JSON", nil)
+}
+
+func TestCatalog_CheckSet_Denials(t *testing.T) {
+	t.Parallel()
+	c := mustCatalog(t, validCatalog)
+	tests := []struct {
+		name       string
+		giveSet    string
+		wantReason string
+		wantPerm   string
+	}{
+		{"declared denials", `["atta:jobs.retry",{"permission":"atta:agents.read.all","deny":true},{"permission":"atta:agents.edit.selected","resources":["1"],"deny":true}]`, "", ""},
+		{"a refused denial that comes first", `[{"permission":"atta:agents.edit.teams","resources":["1"],"deny":true},"atta:zzz.y"]`, "Scope not admitted", "atta:agents.edit.teams"},
+		{"a refused denial that comes second", `["atta:agents.edit.all",{"permission":"atta:jobs.cancel","deny":true}]`, "Unknown permission", "atta:jobs.cancel"},
+		{"a refused denial before a refused grant", `["atta:jobs.zzz",{"permission":"atta:agents.edit.teams","resources":["1"],"deny":true}]`, "Scope not admitted", "atta:agents.edit.teams"},
+		{"a refused grant before a refused denial", `["atta:agents.edit",{"permission":"atta:jobs.cancel","deny":true}]`, "Scope required", "atta:agents.edit"},
+		{"the grant and the denial of one text, the grant first", `["atta:agents.read.all",{"permission":"atta:agents.read.all","deny":true}]`, "Scope not admitted", "atta:agents.read.all"},
+		{"another service has its own denials", `[{"permission":"godeye:x.y","deny":true},{"permission":"other:x.y.z","resources":["1"],"deny":true}]`, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := c.CheckSet(mustSet(t, tt.giveSet))
+			if tt.wantReason == "" {
+				if err != nil {
+					t.Errorf("CheckSet error = %v", err)
+				}
+				return
+			}
+			wantFault(t, err, permissions.ErrNotInCatalog, tt.wantReason, map[string]string{"permission": tt.wantPerm})
+		})
+	}
+}
+
+// Admit keeps every denial of its service, declared or not, and never lists one as refused: a denial
+// only takes access away, so dropping one the catalog no longer declares would give it back.
+func TestCatalog_Admit_KeepsEveryDenial(t *testing.T) {
+	t.Parallel()
+	c := mustCatalog(t, validCatalog)
+	set := mustSet(t, `[
+		"atta:agents.read.all",
+		{"permission":"atta:agents.read.selected","resources":["7"]},
+		{"permission":"atta:agents.read.all","deny":true},
+		{"permission":"atta:agents.edit.teams","resources":["1"],"deny":true},
+		{"permission":"atta:jobs.cancel","deny":true},
+		{"permission":"atta:agents.edit.selected","resources":["2"],"deny":true},
+		{"permission":"atta:jobs.retry.all","deny":true},
+		{"permission":"godeye:x.y","deny":true}
+	]`)
+	admitted, refused, err := c.Admit(set)
+	if err != nil {
+		t.Fatalf("Admit error = %v", err)
+	}
+	want := []string{
+		"atta:agents.edit.selected|2|deny",
+		"atta:agents.edit.teams|1|deny",
+		"atta:agents.read.all||deny",
+		"atta:agents.read.selected|7",
+		"atta:jobs.cancel||deny",
+		"atta:jobs.retry.all||deny",
+	}
+	if got := describe(admitted); !reflect.DeepEqual(got, want) {
+		t.Errorf("admitted = %q, want %q", got, want)
+	}
+	// Only the grant is refused, in Check's words.
+	if want := []permissions.Refused{{Permission: "atta:agents.read.all", Reason: "Scope not admitted"}}; !reflect.DeepEqual(refused, want) {
+		t.Errorf("refused = %+v, want %+v", refused, want)
+	}
+	// The admitted set denies, for the catalog's service, exactly what the set denies.
+	for _, req := range everyRequirement(t) {
+		if !strings.HasPrefix(req.Permission(), "atta:") {
+			continue
+		}
+		for _, owned := range []bool{false, true} {
+			r := req.Owned(owned)
+			if got, want := permissions.Denies(admitted, r), permissions.Denies(set, r); got != want {
+				t.Errorf("Denies(admitted, %q on %q) = %v, the set says %v", r.Permission(), r.Resource(), got, want)
+			}
+		}
+	}
+	// And its index is built: it was made by a set that has denials.
+	if !permissions.Denies(admitted, mustRequirement(t, "atta:agents.edit.selected", "2")) ||
+		!admitted.Denied("atta:agents.read.selected").All() {
+		t.Error("the admitted set lost the index of its denials")
+	}
+	if set.Len() != 8 {
+		t.Errorf("the set changed: %d entries", set.Len())
+	}
+}
+
+func TestCatalog_Admit_OtherServicesDenialsAreInNeither(t *testing.T) {
+	t.Parallel()
+	c := mustCatalog(t, validCatalog)
+	set := mustSet(t, `[
+		{"permission":"godeye:x.y","deny":true},
+		{"permission":"godeye:a.b.selected","resources":["1"],"deny":true},
+		{"permission":"attax:a.b","deny":true},
+		"atta:jobs.retry"
+	]`)
+	admitted, refused, err := c.Admit(set)
+	if err != nil {
+		t.Fatalf("Admit error = %v", err)
+	}
+	if got, want := describe(admitted), []string{"atta:jobs.retry|"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("admitted = %q, want %q", got, want)
+	}
+	if len(refused) != 0 {
+		t.Errorf("refused = %+v, want none", refused)
+	}
+	if permissions.Denies(admitted, mustRequirement(t, "godeye:x.y", "")) {
+		t.Error("the admitted set denies another service's permission")
+	}
+}
+
+func TestCatalog_ZeroCatalogRefusesDenials(t *testing.T) {
+	t.Parallel()
+	var zero permissions.Catalog
+	wantFault(t, zero.Check(mustDenial(t, "atta:jobs.retry")), permissions.ErrInvalidCatalog, "Zero catalog", nil)
+	set := mustSet(t, `[{"permission":"atta:jobs.retry","deny":true}]`)
+	wantFault(t, zero.CheckSet(set), permissions.ErrInvalidCatalog, "Zero catalog", nil)
+	admitted, refused, err := zero.Admit(set)
+	wantFault(t, err, permissions.ErrInvalidCatalog, "Zero catalog", nil)
+	if admitted.Len() != 0 || refused != nil {
+		t.Errorf("Admit = %v, %v, want the zero Set and nil", describe(admitted), refused)
+	}
+}

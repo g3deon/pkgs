@@ -165,12 +165,15 @@ func capsDocument(t testing.TB, v vector) []byte {
 			b.WriteString(`"` + strconv.Itoa(n) + `"`)
 		}
 		b.WriteString(`]}]`)
-	case "resources_bad_text", "resources_scope_all":
-		// One grant whose text is refused (a wildcard) or has no resources (scope all), holding the
-		// decimal resources 0..count-1: the text's checks come before the count of resources.
+	case "resources_bad_text", "resources_scope_all", "resources_scope_own":
+		// One grant whose text is refused (a wildcard) or has no resources (scope all or own), holding
+		// the decimal resources 0..count-1: the text's checks come before the count of resources.
 		permission := "atta:d.*"
-		if v.Kind == "resources_scope_all" {
+		switch v.Kind {
+		case "resources_scope_all":
 			permission = "atta:d.p.all"
+		case "resources_scope_own":
+			permission = "atta:d.p.own"
 		}
 		b.WriteString(`[{"permission":"` + permission + `","resources":[`)
 		for n := 0; n < v.Count; n++ {
@@ -186,6 +189,58 @@ func capsDocument(t testing.TB, v vector) []byte {
 			b.WriteString(`"atta:d.p` + strconv.Itoa(n) + `",`)
 		}
 		b.WriteString(`5]`)
+	case "denied_resources":
+		b.WriteString(`[` + deniedEntry("atta:d.p.selected", 0, v.Count, "true") + `]`)
+	case "own_denied_resources":
+		b.WriteString(`[` + deniedEntry("atta:d.p.own", 0, v.Count, "true") + `]`)
+	case "denied_resources_bad_deny":
+		b.WriteString(`[` + deniedEntry("atta:d.p.selected", 0, v.Count, "1") + `]`)
+	case "merged_denied_resources":
+		b.WriteByte('[')
+		offset := 0
+		for k, count := range v.Counts {
+			if k > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(deniedEntry("atta:d.p.selected", offset, count, "true"))
+			if !v.Overlap {
+				offset += count
+			}
+		}
+		b.WriteByte(']')
+	case "grant_and_denial":
+		b.WriteString(`[` + selectedGrant(0, v.Count) + `,` + deniedEntry("atta:d.p.selected", 0, v.Count, "true") + `]`)
+	case "grants_and_denials":
+		b.WriteByte('[')
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			if n%2 == 0 {
+				b.WriteString(`"atta:d.p` + strconv.Itoa(n) + `"`)
+			} else {
+				b.WriteString(`{"permission":"atta:d.p` + strconv.Itoa(n) + `","deny":true}`)
+			}
+		}
+		b.WriteByte(']')
+	case "repeated_denials":
+		b.WriteByte('[')
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`{"permission":"atta:d.p","deny":true}`)
+		}
+		b.WriteByte(']')
+	case "denied_scopes":
+		b.WriteByte('[')
+		for n := 0; n < v.Count; n++ {
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`{"permission":"atta:d.p.s` + strconv.Itoa(n) + `","resources":["` + strconv.Itoa(n) + `"],"deny":true}`)
+		}
+		b.WriteByte(']')
 	default:
 		t.Fatalf("caps kind %q has no generator here", v.Kind)
 	}
@@ -194,15 +249,25 @@ func capsDocument(t testing.TB, v vector) []byte {
 
 // selectedGrant is {"permission":"atta:d.p.selected","resources":[offset..offset+count-1]}.
 func selectedGrant(offset, count int) string {
+	return entryWithResources("atta:d.p.selected", offset, count, "")
+}
+
+// deniedEntry is {"permission":permission,"resources":[offset..offset+count-1],"deny":deny}, deny
+// being the text of the value so a vector can write one that is not a boolean.
+func deniedEntry(permission string, offset, count int, deny string) string {
+	return entryWithResources(permission, offset, count, `,"deny":`+deny)
+}
+
+func entryWithResources(permission string, offset, count int, tail string) string {
 	var b strings.Builder
-	b.WriteString(`{"permission":"atta:d.p.selected","resources":[`)
+	b.WriteString(`{"permission":"` + permission + `","resources":[`)
 	for n := 0; n < count; n++ {
 		if n > 0 {
 			b.WriteByte(',')
 		}
 		b.WriteString(`"` + strconv.Itoa(offset+n) + `"`)
 	}
-	b.WriteString(`]}`)
+	b.WriteString(`]` + tail + `}`)
 	return b.String()
 }
 

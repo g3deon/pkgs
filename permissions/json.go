@@ -1,8 +1,7 @@
 package permissions
 
 import (
-	"maps"
-	"slices"
+	"bytes"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -11,35 +10,42 @@ import (
 
 // ParseSet reads a set from JSON:
 //
-//	["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]}]
+//	["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]},
+//	 {"permission": "atta:agents.edit.selected", "resources": ["7"], "deny": true}]
 //
-// A grant is a string (a permission with no resources) or an object, so a document stays short when
-// it holds no lists. It reads in this order, and the first failure decides:
+// An entry is a string (a grant with no resources) or an object, so a document stays short when it
+// holds no lists; an object may carry "deny": true to be a denial. It reads in this order, and the
+// first failure decides:
 //
 //  1. more than MaxDocumentBytes: Too large;
 //  2. the structure of the whole document, all of it as Malformed JSON: invalid JSON, invalid UTF-8,
 //     a byte order mark, a \u escape of a lone surrogate, trailing data, a top level that is not an
-//     array, an element that is neither a string nor an object, a key other than permission and
-//     resources (case-sensitive, compared after unescaping), a repeated key, a missing permission,
-//     a value of the wrong JSON type, null included;
+//     array, an element that is neither a string nor an object, a key other than permission,
+//     resources and deny (case-sensitive, compared after unescaping), a repeated key, a missing
+//     permission, a value of the wrong JSON type, null included, and a deny that is not the literal
+//     true or false (false is the same as no key);
 //  3. more than MaxGrants elements: Too many grants. The reader still scans the whole structure (so
 //     Malformed JSON outranks every cap) but keeps no more than cap + 1 elements of any list (the
 //     grants of a set, the resources of a grant), so a hostile document the caps cut off costs a
 //     few times its size in memory; a valid document of MaxDocumentBytes allocates up to about
 //     twenty times its size in all (measured: 13.4 times with every grant full of decimal IDs, 19.0
-//     times with one-byte resources), and repeated grants add nothing to it;
-//  4. each grant from the left, as NewGrant checks it, with the pair grant (its zero-based index).
+//     times with one-byte resources), and repeated grants add nothing to it; denials add under one
+//     (19.2 times for 1 MiB of denials of 1,024 one-byte IDs, 19.8 for 512 list names of 36 shared
+//     IDs), so it is still about twenty;
+//  4. each entry from the left, as NewGrant or NewDenial checks it, with the pair grant (its
+//     zero-based index).
 //
 // The structure goes first and has one reason so that two JSON libraries never disagree on which
 // structural problem they saw first. encoding/json cannot read it, because it folds the case of keys,
 // keeps the last of two equal keys and turns a lone surrogate into U+FFFD, so the document is walked
 // by a small reader of its own that accepts only this grammar.
 //
-// Grants with the same permission text are merged, and the resource cap holds after merging: the
-// grant whose merge takes a permission over MaxResources distinct resources is Too many resources with
-// its own grant index (the later grant, the one that crossed), so every set ParseSet returns marshals
-// to a document ParseSet accepts. A set meets the catalog separately: Catalog.CheckSet when Com assigns
-// it, Catalog.Admit when Host loads it.
+// Entries with the same permission text and the same kind (grants with grants, denials with denials)
+// are merged, and the resource cap holds after merging: the entry whose merge takes a permission over
+// MaxResources distinct resources is Too many resources with its own grant index (the later entry, the
+// one that crossed), so every set ParseSet returns marshals to a document ParseSet accepts. A set
+// meets the catalog separately: Catalog.CheckSet when an issuer assigns it, Catalog.Admit when an
+// enforcer loads it.
 func ParseSet(data []byte) (Set, error) {
 	if len(data) > MaxDocumentBytes {
 		return Set{}, fault.New(ErrInvalidSet, "reason", reasonTooLarge)
@@ -56,7 +62,7 @@ func ParseSet(data []byte) (Set, error) {
 	}
 	b := newBuild(len(raws))
 	for i, r := range raws {
-		g, p := buildGrant(r.permission, r.resources, r.hasResources)
+		g, p := buildGrant(r.permission, r.resources, r.hasResources, r.deny)
 		if p == nil {
 			p = b.add(g)
 		}
@@ -67,35 +73,42 @@ func ParseSet(data []byte) (Set, error) {
 	return b.set(), nil
 }
 
-// MarshalJSON writes the canonical form: grants sorted by permission text, resources sorted and
-// unique, a grant without resources as a plain string, an object's keys in the order permission,
-// resources, no whitespace and no escapes (every valid text and resource is ASCII that JSON writes as
-// it is). The canonical form is never longer than the ParseSet input it came from.
+// MarshalJSON writes the canonical form: entries sorted by permission text (bytewise) and, for one
+// text, the grant before the denial; resources sorted and unique; a grant without resources as a plain
+// string; an object's keys in the order permission, resources, deny; deny written only as true, so a
+// denial is always an object; no whitespace and no escapes (every valid text and resource is ASCII
+// that JSON writes as it is). The canonical form is never longer than the ParseSet input it came from.
 func (s Set) MarshalJSON() ([]byte, error) {
 	out := []byte{'['}
-	for i, text := range slices.Sorted(maps.Keys(s.grants)) {
+	for i, e := range s.entries() {
 		if i > 0 {
 			out = append(out, ',')
 		}
-		resources := s.grants[text]
-		if len(resources) == 0 {
+		if len(e.resources) == 0 && !e.denial {
 			out = append(out, '"')
-			out = append(out, text...)
+			out = append(out, e.text...)
 			out = append(out, '"')
 			continue
 		}
 		out = append(out, `{"permission":"`...)
-		out = append(out, text...)
-		out = append(out, `","resources":[`...)
-		for j, r := range resources {
-			if j > 0 {
-				out = append(out, ',')
+		out = append(out, e.text...)
+		out = append(out, '"')
+		if len(e.resources) > 0 {
+			out = append(out, `,"resources":[`...)
+			for j, r := range e.resources {
+				if j > 0 {
+					out = append(out, ',')
+				}
+				out = append(out, '"')
+				out = append(out, r...)
+				out = append(out, '"')
 			}
-			out = append(out, '"')
-			out = append(out, r...)
-			out = append(out, '"')
+			out = append(out, ']')
 		}
-		out = append(out, `]}`...)
+		if e.denial {
+			out = append(out, `,"deny":true`...)
+		}
+		out = append(out, '}')
 	}
 	return append(out, ']'), nil
 }
@@ -120,6 +133,8 @@ type rawGrant struct {
 	permission   string
 	resources    []string
 	hasResources bool
+	// deny is the value of the key deny; false is the same as no key.
+	deny bool
 }
 
 // scanSet reads the structure of a set document: it accepts exactly the grammar of ParseSet and
@@ -151,9 +166,17 @@ func (s *scanner) grant() (rawGrant, bool) {
 		g.permission = permission
 		return g, ok
 	}
-	var seenPermission bool
+	var seenPermission, seenDeny bool
 	ok := s.object(func(key string) bool {
 		switch key {
+		case "deny":
+			if seenDeny {
+				return false
+			}
+			seenDeny = true
+			var ok bool
+			g.deny, ok = s.boolean()
+			return ok
 		case "permission":
 			if seenPermission {
 				return false
@@ -218,6 +241,23 @@ func (s *scanner) consume(c byte) bool {
 func (s *scanner) atEnd() bool {
 	s.skipSpace()
 	return s.pos == len(s.data)
+}
+
+// boolean reads the literal true or false and nothing else: null, a number, a string and a capital are
+// refused, and so is a literal glued to what follows it (the object's reader wants a comma or a brace
+// next), which is what serde's bool refuses too.
+func (s *scanner) boolean() (value, ok bool) {
+	s.skipSpace()
+	rest := s.data[s.pos:]
+	switch {
+	case bytes.HasPrefix(rest, []byte("true")):
+		s.pos += len("true")
+		return true, true
+	case bytes.HasPrefix(rest, []byte("false")):
+		s.pos += len("false")
+		return false, true
+	}
+	return false, false
 }
 
 // array reads [ element, element ]; element reads one value and says whether it was well formed.

@@ -24,8 +24,8 @@ type Permission struct {
 //
 // so a text has one spelling: no capitals, no spaces, no hyphen, no wildcard, and nothing is
 // trimmed or folded, which keeps every implementation from disagreeing on a normalization. The
-// word all is reserved as a service, a domain or an action; as a scope it means every resource of
-// the permission (see Allows).
+// word all is reserved as a service, a domain or an action; as a scope, all means every resource of
+// the permission and own the resources the caller owns (see Allows), and any other word is a list.
 //
 // The first rule broken, in the order of the design, decides the fault's reason: Empty, Too long (over
 // 127 bytes), Invalid character (the whole text is scanned, so a capital, a star or a non-ASCII byte
@@ -133,6 +133,32 @@ func checkSegment(s string) string {
 }
 
 func isReserved(segment string) bool { return segment == "all" }
+
+// scopeKind is what a scope is, decided by its word alone: allows reads no catalog, so the kind must be
+// readable from the text of a grant. all and own are the two words with a kind of their own; every
+// other word is a list.
+type scopeKind uint8
+
+const (
+	kindNone scopeKind = iota // no scope
+	kindAll
+	kindOwn
+	kindList
+)
+
+// kind is the kind of the permission's scope.
+func (p Permission) kind() scopeKind {
+	if p.scopeDot == 0 {
+		return kindNone
+	}
+	switch p.text[p.scopeDot+1:] {
+	case "all":
+		return kindAll
+	case "own":
+		return kindOwn
+	}
+	return kindList
+}
 
 // String is the exact text; a valid text has one spelling, so parsing it again gives the same
 // Permission.

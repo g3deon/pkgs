@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"regexp"
-	"slices"
 	"testing"
 
 	"go.g3deon.com/pkgs/fault"
@@ -123,7 +122,7 @@ func FuzzParseSet(f *testing.F) {
 }
 
 func FuzzAllows(f *testing.F) {
-	f.Fuzz(func(t *testing.T, doc, permission, resource, extra, extraResource string) {
+	f.Fuzz(func(t *testing.T, doc, permission, resource, extra, extraResource string, owned, deny bool) {
 		set, err := permissions.ParseSet([]byte(doc))
 		if err != nil {
 			return
@@ -142,33 +141,61 @@ func FuzzAllows(f *testing.F) {
 		if err != nil {
 			t.Fatalf("NewRequirement accepted %q but Parse did not: %v", permission, err)
 		}
+		req = req.Owned(owned)
 		got := permissions.Allows(set, req)
-		if want := oracleAllows(set, p, resource); got != want {
-			t.Fatalf("set %v: Allows(%q on %q) = %v, the table says %v", describe(set), permission, resource, got, want)
+		if want := oracleAllows(set, p, resource, req.IsOwned()); got != want {
+			t.Fatalf("set %v: Allows(%q on %q, owned %v) = %v, the table says %v", describe(set), permission, resource, owned, got, want)
+		}
+		denies := permissions.Denies(set, req)
+		if want := oracleDenies(set, p, resource); denies != want {
+			t.Fatalf("set %v: Denies(%q on %q) = %v, the table says %v", describe(set), permission, resource, denies, want)
+		}
+		if denies && got {
+			t.Fatalf("set %v: %q on %q is denied and allowed", describe(set), permission, resource)
 		}
 		if resource == "" && set.Can(permission) != got {
 			t.Fatalf("Can(%q) = %v, Allows = %v", permission, set.Can(permission), got)
 		}
-		if scope := p.Scope(); scope != "" && scope != "all" {
-			c := set.Coverage(permission)
-			covered := c.Extent() == permissions.ExtentAll || (c.Extent() == permissions.ExtentSome && slices.Contains(c.Resources(), resource))
-			if covered != got {
-				t.Fatalf("Coverage(%q) = %v %q but Allows(%q) = %v", permission, c.Extent(), c.Resources(), resource, got)
+		// Property 7: for a resource scope, Coverage's Covers is Allows, and Denied's Covers is Denies.
+		if resource != "" {
+			if c := set.Coverage(permission); c.Covers(resource, req.IsOwned()) != got {
+				t.Fatalf("set %v: Coverage(%q) = %v, Covers(%q, owned %v) = %v, Allows = %v", describe(set), permission, c.Extent(), resource, owned, c.Covers(resource, req.IsOwned()), got)
 			}
-			if (c.Extent() == permissions.ExtentSome) != (len(c.Resources()) > 0) || !slices.IsSorted(c.Resources()) {
-				t.Fatalf("Coverage(%q) = %v %q", permission, c.Extent(), c.Resources())
+			if d := set.Denied(permission); d.Covers(resource) != denies {
+				t.Fatalf("set %v: Denied(%q).Covers(%q) = %v, Denies = %v", describe(set), permission, resource, d.Covers(resource), denies)
 			}
 		}
-		// Adding a grant never takes a permission away, a limited one (extra on extraResource) included.
+		// Ownership only adds, and a set with no own grant ignores it.
+		if notOwned := permissions.Allows(set, req.Owned(false)); notOwned && !permissions.Allows(set, req.Owned(true)) {
+			t.Fatalf("set %v: Owned(true) took away %q on %q", describe(set), permission, resource)
+		}
+
+		// Properties 1 to 3, with one more entry (extra on extraResource, a denial when deny): grants only
+		// add, denials only take, and a denial wins.
 		var extraResources []string
 		if extraResource != "" {
 			extraResources = []string{extraResource}
 		}
-		if g, err := permissions.NewGrant(extra, extraResources...); err == nil && got {
-			bigger, err := permissions.NewSet(append(set.Grants(), g)...)
-			if err == nil && !permissions.Allows(bigger, req) {
-				t.Fatalf("adding %q to %v took away %q on %q", extra, describe(set), permission, resource)
-			}
+		build := permissions.NewGrant
+		if deny {
+			build = permissions.NewDenial
+		}
+		entry, err := build(extra, extraResources...)
+		if err != nil {
+			return
+		}
+		bigger, err := permissions.NewSet(append(set.Grants(), entry)...)
+		if err != nil {
+			return
+		}
+		after := permissions.Allows(bigger, req)
+		switch {
+		case !deny && got && !after:
+			t.Fatalf("adding the grant %q to %v took away %q on %q", extra, describe(set), permission, resource)
+		case deny && !got && after:
+			t.Fatalf("adding the denial %q to %v gave %q on %q", extra, describe(set), permission, resource)
+		case denies && after:
+			t.Fatalf("%q on %q is denied by %v and allowed after adding %q", permission, resource, describe(set), extra)
 		}
 	})
 }

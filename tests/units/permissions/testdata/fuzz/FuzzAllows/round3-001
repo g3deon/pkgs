@@ -1,0 +1,8 @@
+go test fuzz v1
+string("[\"atta:agents.edit.own\"]")
+string("atta:agents.edit.own")
+string("12")
+string("atta:jobs.retry")
+string("")
+bool(true)
+bool(false)

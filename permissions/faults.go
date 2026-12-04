@@ -3,7 +3,7 @@ package permissions
 import "go.g3deon.com/pkgs/fault"
 
 // Module 918. All six come from a caller's input or a program's wrong call, so all are the caller's
-// to fix. A denial is not a fault: Allows answers with a bool, and the HTTP edge turns a false into
+// to fix. A refusal by Allows is not a fault: Allows answers with a bool, and the HTTP edge turns a false into
 // httpserver's ErrPermissionDenied.
 //
 // No pair holds a text that was refused or a resource ID: a permission text is named only once it
@@ -37,6 +37,7 @@ const (
 	reasonTooManyResources    = "Too many resources"
 	reasonInvalidResource     = "Invalid resource"
 	reasonZeroGrant           = "Zero grant"
+	reasonOwnCannotBeDenied   = "Own cannot be denied"
 
 	reasonTooLarge      = "Too large"
 	reasonMalformedJSON = "Malformed JSON"

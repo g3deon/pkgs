@@ -1,6 +1,6 @@
 package permissions
 
-// The caps are constants, not settings: every implementation (Go here, Rust in GodEye) must refuse
+// The caps are constants, not settings: every implementation (this one, and any other) must refuse
 // the same documents, so a program cannot loosen one. vectors.json pins each of them at its edge.
 const (
 	// MaxGrants is how many grants a set document may hold, counted as written, repeats included.

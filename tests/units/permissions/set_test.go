@@ -24,6 +24,16 @@ func mustGrant(t testing.TB, permission string, resources ...string) permissions
 	return g
 }
 
+// mustDenial builds a denial the test knows is valid.
+func mustDenial(t testing.TB, permission string, resources ...string) permissions.Grant {
+	t.Helper()
+	g, err := permissions.NewDenial(permission, resources...)
+	if err != nil {
+		t.Fatalf("NewDenial(%q, %q) error = %v", permission, resources, err)
+	}
+	return g
+}
+
 // mustSet parses a set document that the test knows is valid.
 func mustSet(t testing.TB, doc string) permissions.Set {
 	t.Helper()
@@ -38,7 +48,11 @@ func mustSet(t testing.TB, doc string) permissions.Set {
 func describe(set permissions.Set) []string {
 	var out []string
 	for _, g := range set.Grants() {
-		out = append(out, g.Permission().String()+"|"+strings.Join(g.Resources(), ","))
+		text := g.Permission().String() + "|" + strings.Join(g.Resources(), ",")
+		if g.IsDenial() {
+			text += "|deny"
+		}
+		out = append(out, text)
 	}
 	return out
 }
@@ -189,13 +203,15 @@ func TestNewSet_MergingNeverWritesToAGrant(t *testing.T) {
 	t.Parallel()
 	const permission = "atta:a.b.selected"
 	g1, g2 := mustGrant(t, permission, "1", "3"), mustGrant(t, permission, "2")
-	s1, err := permissions.NewSet(g1, g2)
+	d1, d2 := mustDenial(t, permission, "5"), mustDenial(t, permission, "6")
+	s1, err := permissions.NewSet(g1, g2, d1, d2)
 	if err != nil {
 		t.Fatalf("NewSet error = %v", err)
 	}
 	before, _ := json.Marshal(s1)
 	extra := mustGrant(t, permission, "0")
-	grants := append(s1.Grants(), extra)
+	extraDenial := mustDenial(t, permission, "7")
+	grants := append(s1.Grants(), extra, extraDenial)
 
 	var wg sync.WaitGroup
 	for range 8 {
@@ -207,7 +223,7 @@ func TestNewSet_MergingNeverWritesToAGrant(t *testing.T) {
 				t.Errorf("NewSet error = %v", err)
 				return
 			}
-			if got := describe(s2); !reflect.DeepEqual(got, []string{permission + "|0,1,2,3"}) {
+			if got := describe(s2); !reflect.DeepEqual(got, []string{permission + "|0,1,2,3", permission + "|5,6,7|deny"}) {
 				t.Errorf("Grants() = %q", got)
 			}
 		}()
@@ -224,7 +240,7 @@ func TestNewSet_MergingNeverWritesToAGrant(t *testing.T) {
 	for name, tt := range map[string]struct {
 		grant permissions.Grant
 		want  string
-	}{"g1": {g1, "[1 3]"}, "g2": {g2, "[2]"}, "extra": {extra, "[0]"}} {
+	}{"g1": {g1, "[1 3]"}, "g2": {g2, "[2]"}, "extra": {extra, "[0]"}, "d1": {d1, "[5]"}, "d2": {d2, "[6]"}, "extraDenial": {extraDenial, "[7]"}} {
 		if got := fmt.Sprint(tt.grant.Resources()); got != tt.want {
 			t.Errorf("%s resources = %s, want %s", name, got, tt.want)
 		}
@@ -256,6 +272,121 @@ func TestNewSet_MergeEqualsTheSortedUnion(t *testing.T) {
 		got := set.Grants()
 		if len(got) != 1 || !slices.Equal(got[0].Resources(), want) {
 			t.Fatalf("round %d: resources = %v, want %v", round, got, want)
+		}
+	}
+}
+
+func TestNewSet_KeepsAGrantAndADenialOfOneText(t *testing.T) {
+	t.Parallel()
+	for name, entries := range map[string][]permissions.Grant{
+		"grant first":  {mustGrant(t, "atta:agents.edit.all"), mustDenial(t, "atta:agents.edit.all")},
+		"denial first": {mustDenial(t, "atta:agents.edit.all"), mustGrant(t, "atta:agents.edit.all")},
+	} {
+		set, err := permissions.NewSet(entries...)
+		if err != nil {
+			t.Fatalf("%s: NewSet error = %v", name, err)
+		}
+		if set.Len() != 2 {
+			t.Errorf("%s: Len() = %d, want 2", name, set.Len())
+		}
+		// Canonical order: for one text, the grant before the denial.
+		if got, want := describe(set), []string{"atta:agents.edit.all|", "atta:agents.edit.all||deny"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: Grants() = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestNewSet_MergesDenialsWithDenialsOnly(t *testing.T) {
+	t.Parallel()
+	const permission = "atta:a.b.selected"
+	set, err := permissions.NewSet(
+		mustGrant(t, permission, "1"),
+		mustDenial(t, permission, "2"),
+		mustDenial(t, permission, "3", "2"),
+		mustGrant(t, permission, "4"),
+	)
+	if err != nil {
+		t.Fatalf("NewSet error = %v", err)
+	}
+	want := []string{permission + "|1,4", permission + "|2,3|deny"}
+	if got := describe(set); !reflect.DeepEqual(got, want) {
+		t.Errorf("Grants() = %q, want %q", got, want)
+	}
+}
+
+func TestNewSet_DenialsCountAsGrants(t *testing.T) {
+	t.Parallel()
+	entries := make([]permissions.Grant, 0, permissions.MaxGrants+1)
+	for i := 0; i < permissions.MaxGrants; i++ {
+		if i%2 == 0 {
+			entries = append(entries, mustGrant(t, "atta:d.p"+itoa(i)))
+		} else {
+			entries = append(entries, mustDenial(t, "atta:d.p"+itoa(i)))
+		}
+	}
+	set, err := permissions.NewSet(entries...)
+	if err != nil {
+		t.Fatalf("NewSet(1,024 entries, half denials) error = %v", err)
+	}
+	if set.Len() != permissions.MaxGrants {
+		t.Errorf("Len() = %d, want %d", set.Len(), permissions.MaxGrants)
+	}
+	entries = append(entries, mustDenial(t, "atta:d.extra"))
+	_, err = permissions.NewSet(entries...)
+	wantFault(t, err, permissions.ErrInvalidSet, "Too many grants", map[string]string{"grant": "-"})
+}
+
+func TestNewSet_DenialMergeOverTheCapNamesTheLaterEntry(t *testing.T) {
+	t.Parallel()
+	first := make([]string, permissions.MaxResources)
+	for i := range first {
+		first[i] = "a" + itoa(i)
+	}
+	const permission = "atta:a.b.selected"
+	_, err := permissions.NewSet(mustDenial(t, permission, first...), mustDenial(t, permission, "new"))
+	wantFault(t, err, permissions.ErrInvalidGrant, "Too many resources", map[string]string{"grant": "1", "permission": permission})
+
+	// A grant of the same text and a full list does not count against the denial: they are kept apart.
+	set, err := permissions.NewSet(mustGrant(t, permission, first...), mustDenial(t, permission, first...), mustDenial(t, permission, first[0]))
+	if err != nil {
+		t.Fatalf("a grant and a denial of 1,024 resources each error = %v", err)
+	}
+	if set.Len() != 2 {
+		t.Errorf("Len() = %d, want 2", set.Len())
+	}
+	// And a grant over the cap after a denial of the same text names its own index.
+	_, err = permissions.NewSet(mustDenial(t, permission, "x"), mustGrant(t, permission, first...), mustGrant(t, permission, "new"))
+	wantFault(t, err, permissions.ErrInvalidGrant, "Too many resources", map[string]string{"grant": "2"})
+}
+
+func TestNewSet_OrderDoesNotMatter(t *testing.T) {
+	t.Parallel()
+	entries := []permissions.Grant{
+		mustGrant(t, "atta:jobs.retry"),
+		mustDenial(t, "atta:jobs.retry"),
+		mustGrant(t, "atta:agents.edit.own"),
+		mustGrant(t, "atta:agents.edit.all"),
+		mustDenial(t, "atta:agents.edit.all"),
+		mustGrant(t, "atta:agents.edit.selected", "1", "2"),
+		mustDenial(t, "atta:agents.edit.selected", "2", "3"),
+		mustGrant(t, "atta:agents.edit.selected", "9"),
+		mustDenial(t, "atta:agents.edit.teams", "7"),
+		mustDenial(t, "godeye:x.y"),
+	}
+	want, err := json.Marshal(mustNewSet(t, entries...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewPCG(21, 22))
+	for range 20 {
+		shuffled := slices.Clone(entries)
+		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+		got, err := json.Marshal(mustNewSet(t, shuffled...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(want) {
+			t.Fatalf("shuffled entries marshal to %s, want %s", got, want)
 		}
 	}
 }

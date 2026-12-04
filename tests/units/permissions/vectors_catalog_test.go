@@ -174,7 +174,7 @@ func TestVectors_EveryGroupHasARunner(t *testing.T) {
 		"version": true, "notes": true,
 		"permission": true, "grant": true, "set": true, "requirement": true, "allows": true,
 		"resources": true, "catalog": true, "check": true, "check_set": true, "caps": true,
-		"admit": true,
+		"admit": true, "denies": true, "coverage": true, "denied": true,
 	}
 	var missing []string
 	for name := range loadVectors(t) {
@@ -192,6 +192,9 @@ func TestVectors_EveryGroupHasARunner(t *testing.T) {
 		"repeated_grants": true, "repeated_resources": true, "grants_after_bad": true,
 		"resources_after_bad": true, "grants_then_number": true, "bytes_unclosed": true,
 		"resources_bad_text": true, "resources_scope_all": true,
+		"denied_resources": true, "merged_denied_resources": true, "grant_and_denial": true,
+		"grants_and_denials": true, "repeated_denials": true, "denied_scopes": true,
+		"own_denied_resources": true, "resources_scope_own": true, "denied_resources_bad_deny": true,
 	}
 	var caps []vector
 	var raw json.RawMessage = loadVectors(t)["caps"]

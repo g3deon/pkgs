@@ -34,6 +34,13 @@ type vector struct {
 	All        bool            `json:"all"`
 	Resources  []string        `json:"resources"`
 
+	// round 3 (version 2): what the owning service says of the requirement's resource (allows), whether
+	// a denial covers the requirement (denies), and the extent and denied IDs of a coverage.
+	Owned  bool     `json:"owned"`
+	Denied bool     `json:"denied"`
+	Extent string   `json:"extent"`
+	Except []string `json:"except"`
+
 	// check and check_set
 	Catalog json.RawMessage `json:"catalog"`
 	Cases   []vectorCase    `json:"cases"`
@@ -86,8 +93,8 @@ func loadVectors(t testing.TB) map[string]json.RawMessage {
 		t.Fatalf("decode %s: %v", vectorsPath, err)
 	}
 	var version int
-	if err := json.Unmarshal(file["version"], &version); err != nil || version != 1 {
-		t.Fatalf("vectors version = %s, want 1", file["version"])
+	if err := json.Unmarshal(file["version"], &version); err != nil || version != 2 {
+		t.Fatalf("vectors version = %s, want 2", file["version"])
 	}
 	return file
 }

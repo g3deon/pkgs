@@ -1,7 +1,6 @@
 package permissions
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -12,8 +11,10 @@ import (
 
 // Definition is one permission a service declares: a local name (domain.action, the service is the
 // catalog's), what it is for, and the scopes a grant of it may carry. Without scopes the permission
-// has the shape with no scope; with scopes, a grant must name one of them. The scope all is declared
-// like any other, and means every resource of the permission (see Allows).
+// has the shape with no scope; with scopes, a grant must name one of them. The scopes all and own are
+// declared like any other: all means every resource of the permission and own the resources the caller
+// owns (see Allows); any other word is a list. A catalog declares no denials: what may be denied
+// follows from what may be granted (see Check).
 //
 // Every scope of one permission selects the same kind of resource, the one its domain names
 // (agents.edit.all and agents.edit.selected both act on agents). A different kind of resource is a
@@ -25,11 +26,11 @@ type Definition struct {
 	Scopes      []string
 }
 
-// Catalog is what one service says it understands: the permissions Com may assign. It is immutable
-// and its zero value declares nothing and has no service, which is what a failed load that was ignored
-// leaves behind. It refuses everything, so Host cannot skip the catalog by accident: Check, CheckSet
-// and Admit return ErrInvalidCatalog with the reason Zero catalog (and no other pair), a zero Grant
-// included.
+// Catalog is what one service says it understands: the permissions an issuer may assign. It is
+// immutable and its zero value declares nothing and has no service, which is what a failed load that
+// was ignored leaves behind. It refuses everything, so an enforcer cannot skip the catalog by accident:
+// Check, CheckSet and Admit return ErrInvalidCatalog with the reason Zero catalog (and no other pair),
+// a zero Grant included.
 type Catalog struct {
 	service     string
 	definitions []Definition
@@ -150,14 +151,22 @@ func (c Catalog) Permissions() []Definition {
 	return out
 }
 
-// Check says whether Com may assign the grant, or why not, as ErrNotInCatalog with the pairs
+// Check says whether an issuer may assign the grant, or why not, as ErrNotInCatalog with the pairs
 // permission and reason. The first rule broken decides: Other service, Unknown permission (the name
 // is not declared), Scope not allowed (a scope on a permission declared without scopes), Scope
 // required (no scope on one declared with scopes), Scope not admitted (a scope the definition does not
 // list). A zero Grant is ErrInvalidGrant, Zero grant, on a catalog that has a service; the zero
 // Catalog refuses every grant, a zero one included, as ErrInvalidCatalog with the reason Zero catalog.
 //
-// The check is by permission and scope only: the resources of a limited grant are Com's own data and
+// A denial is held to the rules of the grant of the same text, with one exception: the denial of scope
+// all needs the permission to declare scopes, not to declare all, because it is the only way to deny a
+// whole scoped permission. For a permission declared with scopes own and selected, the denial of
+// ...all is admitted, the denial of ...selected with resources is admitted, the denial of ...teams is
+// Scope not admitted; on a permission declared without scopes it is Scope not allowed, as the grant is;
+// and a denial of a name the catalog does not declare is Unknown permission, which catches a mistyped
+// denial before it protects nothing.
+//
+// The check is by permission and scope only: the resources of a list are the issuer's own data and
 // are not looked up here.
 func (c Catalog) Check(g Grant) error {
 	if c.service == "" {
@@ -167,15 +176,15 @@ func (c Catalog) Check(g Grant) error {
 	if p.text == "" {
 		return fault.New(ErrInvalidGrant, "reason", reasonZeroGrant)
 	}
-	if reason := c.refusal(p); reason != "" {
+	if reason := c.refusal(p, g.deny); reason != "" {
 		return fault.New(ErrNotInCatalog, "permission", p.text, "reason", reason)
 	}
 	return nil
 }
 
-// refusal is why the catalog does not admit a permission that parsed, in Check's order, or "" when
-// it does. It reads the permission only, never a grant's resources.
-func (c Catalog) refusal(p Permission) string {
+// refusal is why the catalog does not admit a grant (or, when deny, a denial) of a permission that
+// parsed, in Check's order, or "" when it does. It reads the permission only, never the resources.
+func (c Catalog) refusal(p Permission, deny bool) string {
 	if p.Service() != c.service {
 		return reasonOtherService
 	}
@@ -189,79 +198,97 @@ func (c Catalog) refusal(p Permission) string {
 		return reasonScopeNotAllowed
 	case len(scopes) > 0 && scope == "":
 		return reasonScopeRequired
+	case deny && scope == "all":
+		// The only way to deny a whole scoped permission: it needs scopes, not all among them.
+		return ""
 	case scope != "" && !slices.Contains(scopes, scope):
 		return reasonScopeNotAdmitted
 	}
 	return ""
 }
 
-// CheckSet checks the grants of the catalog's own service, in canonical order, and returns the first
-// failure as Check gives it (its pair permission names the grant). Grants of other services are not
-// its business. The zero Catalog refuses every set, the empty one included, as ErrInvalidCatalog with
-// the reason Zero catalog, so a program that ignored a failed load does not pass a set unchecked.
+// CheckSet checks the grants and the denials of the catalog's own service, in canonical order, and
+// returns the first failure as Check gives it (its pair permission names the entry). Entries of other
+// services are not its business. It is nil exactly when Check accepts every entry of the service. The
+// zero Catalog refuses every set, the empty one included, as ErrInvalidCatalog with the reason Zero
+// catalog, so a program that ignored a failed load does not pass a set unchecked.
 //
-// It refuses a whole set over one grant, which is what Com wants when it assigns one: Com checks a
-// whole set with it; Host, which must not refuse a caller over one stale grant, uses Admit.
+// It refuses a whole set over one entry, which is what an issuer wants when it assigns one: it checks a
+// whole set with it; an enforcer, which must not refuse a caller over one stale grant, uses Admit.
 func (c Catalog) CheckSet(s Set) error {
 	if c.service == "" {
 		return catalogFault("", -1, reasonZeroCatalog, "")
 	}
 	prefix := c.service + ":"
-	for _, text := range slices.Sorted(maps.Keys(s.grants)) {
-		if !strings.HasPrefix(text, prefix) {
+	for _, e := range s.entries() {
+		if !strings.HasPrefix(e.text, prefix) {
 			continue
 		}
-		p, _ := parsePermission(text)
-		if err := c.Check(Grant{permission: p, resources: s.grants[text]}); err != nil {
+		if err := c.Check(e.grant()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Refused is a grant a catalog did not admit: its permission text, which parsed and is a catalog
-// word, and the reason Check gives (Unknown permission, Scope not allowed, Scope required or Scope
-// not admitted). It never holds a resource, so it is safe to log.
+// Refused is a grant a catalog did not admit (never a denial: Admit keeps those): its permission text,
+// which parsed and is a catalog word, and the reason Check gives (Unknown permission, Scope not
+// allowed, Scope required or Scope not admitted). It never holds a resource, so it is safe to log.
 type Refused struct {
 	Permission string
 	Reason     string
 }
 
-// Admit is what Host calls on a set it loaded: it keeps the grants the catalog admits and lists the
-// ones it refuses. CheckSet refuses the whole set over one grant, so a catalog that dropped a scope
-// would lock out every user who still holds it, and the easy way out is to skip the check; Admit
+// Admit is what an enforcer calls on a set it loaded: it keeps the grants the catalog admits and lists
+// the ones it refuses. CheckSet refuses the whole set over one entry, so a catalog that dropped a scope
+// would lock out every subject who still holds it, and the easy way out is to skip the check; Admit
 // drops the grant and keeps the caller.
 //
-// The grants are walked in canonical order. A grant of another service is in neither result: it is
-// not this catalog's to admit, so a Host that serves two services admits with each catalog and joins
-// the two sets. A grant Check accepts is in admitted with its resources; any other is one Refused,
-// so refused is in canonical order and nil when there is none. CheckSet(s) is nil exactly when Admit
-// refuses nothing, and otherwise names refused[0]; admitted never allows what s does not.
+// The entries are walked in canonical order. An entry of another service is in neither result: it is
+// not this catalog's to admit, so an enforcer that serves two services admits with each catalog and
+// joins the two sets (a denial only ever touches requirements of its own service, so nothing is lost
+// between them). A grant Check accepts is in admitted with its resources; any other grant is one
+// Refused, so refused is in canonical order and nil when there is none. Admit keeps every denial of the
+// catalog's service, declared or not, and never lists one as refused: a denial can only take access
+// away, and dropping one a catalog no longer declares would give back what it took.
+//
+// So admitted never allows what s does not, and denies, for the catalog's service, exactly what s
+// denies. CheckSet(s) is nil exactly when Check accepts every entry of the service; when it is nil,
+// Admit refuses nothing, and the grants Admit refuses are exactly the grants Check refuses.
 //
 // err is only ErrInvalidCatalog with the reason Zero catalog (and no other pair), on the zero
-// Catalog, and then admitted is the zero Set and refused nil. Host passes to Allows only the Set
-// Admit returned: Allows reads no catalog, and scope all is the one grant that reaches past its own
-// text.
+// Catalog, and then admitted is the zero Set and refused nil. An enforcer passes to Allows only the Set
+// Admit returned: Allows reads no catalog, and scope all and scope own are the two that reach past
+// their own text.
 func (c Catalog) Admit(s Set) (admitted Set, refused []Refused, err error) {
 	if c.service == "" {
 		return Set{}, nil, catalogFault("", -1, reasonZeroCatalog, "")
 	}
 	prefix := c.service + ":"
 	kept := make(map[string][]string, len(s.grants))
-	for _, text := range slices.Sorted(maps.Keys(s.grants)) {
-		if !strings.HasPrefix(text, prefix) {
+	var keptDenials map[string][]string
+	for _, e := range s.entries() {
+		if !strings.HasPrefix(e.text, prefix) {
+			continue
+		}
+		if e.denial {
+			// A denial only takes access away: it stays whether the catalog declares it or not.
+			if keptDenials == nil {
+				keptDenials = make(map[string][]string)
+			}
+			keptDenials[e.text] = e.resources
 			continue
 		}
 		// The text parsed when the grant was built, so it parses again.
-		p, _ := parsePermission(text)
-		if reason := c.refusal(p); reason != "" {
-			refused = append(refused, Refused{Permission: text, Reason: reason})
+		p, _ := parsePermission(e.text)
+		if reason := c.refusal(p, false); reason != "" {
+			refused = append(refused, Refused{Permission: e.text, Reason: reason})
 			continue
 		}
 		// The list is shared with s: both are immutable, and a later NewSet copies before it grows.
-		kept[text] = s.grants[text]
+		kept[e.text] = e.resources
 	}
-	return Set{grants: kept}, refused, nil
+	return newSet(kept, keptDenials), refused, nil
 }
 
 // checkName is the rule of a definition's name, domain.action.

@@ -68,6 +68,37 @@ func TestParseSet_Malformed(t *testing.T) {
 		{"a malformed document hides a bad permission", "[\"atta:jobs.*\", \"oops]"},
 		{"a malformed element after a bad permission", "[\"atta:jobs.*\", 5]"},
 		{"a bad element after the cap", "[" + strings.Repeat("\"a:b.c\",", permissions.MaxGrants+1) + "5]"},
+		// The key deny: the literal true or false and nothing else, at most once (rows 6 to 26 and 30 to 37 of
+		// the set table of the plan; rows 27 to 29 hold an escape and stay in the vectors).
+		{"deny null", `[{"permission":"atta:jobs.retry","deny":null}]`},
+		{"deny 1", `[{"permission":"atta:jobs.retry","deny":1}]`},
+		{"deny 0", `[{"permission":"atta:jobs.retry","deny":0}]`},
+		{"deny the string true", `[{"permission":"atta:jobs.retry","deny":"true"}]`},
+		{"deny the string false", `[{"permission":"atta:jobs.retry","deny":"false"}]`},
+		{"deny an array", `[{"permission":"atta:jobs.retry","deny":[true]}]`},
+		{"deny an object", `[{"permission":"atta:jobs.retry","deny":{}}]`},
+		{"deny True", `[{"permission":"atta:jobs.retry","deny":True}]`},
+		{"deny TRUE", `[{"permission":"atta:jobs.retry","deny":TRUE}]`},
+		{"deny tru", `[{"permission":"atta:jobs.retry","deny":tru}]`},
+		{"deny truee", `[{"permission":"atta:jobs.retry","deny":truee}]`},
+		{"deny true1", `[{"permission":"atta:jobs.retry","deny":true1}]`},
+		{"deny falsetrue", `[{"permission":"atta:jobs.retry","deny":falsetrue}]`},
+		{"deny with no value", `[{"permission":"atta:jobs.retry","deny":}]`},
+		{"deny with no colon", `[{"permission":"atta:jobs.retry","deny"}]`},
+		{"Deny", `[{"permission":"atta:jobs.retry","Deny":true}]`},
+		{"DENY", `[{"permission":"atta:jobs.retry","DENY":true}]`},
+		{"denied", `[{"permission":"atta:jobs.retry","denied":true}]`},
+		{"deny twice true", `[{"permission":"atta:jobs.retry","deny":true,"deny":true}]`},
+		{"deny true then false", `[{"permission":"atta:jobs.retry","deny":true,"deny":false}]`},
+		{"deny twice false", `[{"permission":"atta:jobs.retry","deny":false,"deny":false}]`},
+		{"deny with no permission", `[{"deny":true}]`},
+		{"deny and resources with no permission", `[{"deny":true,"resources":["1"]}]`},
+		{"deny true with resources null", `[{"permission":"atta:jobs.retry","deny":true,"resources":null}]`},
+		{"the array a serde struct of three fields reads, null", `[["atta:jobs.retry",null,true]]`},
+		{"the same with resources", `[["atta:agents.edit.selected",["12"],true]]`},
+		{"an array of two", `[["atta:jobs.retry",true]]`},
+		{"a bare true", `[true]`},
+		{"a permission that is true", `[{"permission":true}]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,6 +123,12 @@ func TestParseSet_Accepts(t *testing.T) {
 		{"an escaped key", `[{"\u0070\u0065rmission":"a:b.c"}]`, `["a:b.c"]`},
 		{"escaped letters in the value", `["\u0061:b.c"]`, `["a:b.c"]`},
 		{"an empty object key order", `[{"resources":["2","1"],"permission":"a:b.c.d"}]`, `[{"permission":"a:b.c.d","resources":["1","2"]}]`},
+		{"deny false is no key", `[{"permission":"a:b.c","deny":false},{"permission":"a:b.d.e","resources":["1"],"deny":false}]`, `["a:b.c",{"permission":"a:b.d.e","resources":["1"]}]`},
+		{"the keys in the order deny, resources, permission", `[{"deny":true,"resources":["2","1"],"permission":"a:b.c.d"}]`, `[{"permission":"a:b.c.d","resources":["1","2"],"deny":true}]`},
+		{"a denial is always an object", `[{"permission":"a:b.c","deny":true}]`, `[{"permission":"a:b.c","deny":true}]`},
+		{"a grant then a denial of one text, in either order", `[{"permission":"a:b.c","deny":true},"a:b.c"]`, `["a:b.c",{"permission":"a:b.c","deny":true}]`},
+		{"own without resources", `["a:b.c.own",{"permission":"a:b.c.own"}]`, `["a:b.c.own"]`},
+		{"an escaped deny key", `[{"permission":"a:b.c","d` + `\` + `u0065ny":true}]`, `[{"permission":"a:b.c","deny":true}]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -130,6 +167,20 @@ func TestParseSet_SemanticFaultsNameTheGrant(t *testing.T) {
 			map[string]string{"grant": "0"}},
 		{"a bad resource", `["a:b.c",{"permission":"a:b.c.d","resources":["1","!"]}]`, "invalid_grant", "Invalid resource",
 			map[string]string{"grant": "1", "resourceIndex": "1"}},
+		{"own with resources", `["a:b.c",{"permission":"a:b.c.own","resources":["1"]}]`, "invalid_grant", "Resources not allowed",
+			map[string]string{"grant": "1", "permission": "a:b.c.own"}},
+		{"an empty list on own", `[{"permission":"a:b.c.own","resources":[]}]`, "invalid_grant", "Resources not allowed",
+			map[string]string{"grant": "0"}},
+		{"own cannot be denied", `["a:b.c",{"permission":"a:b.c.own","deny":true}]`, "invalid_grant", "Own cannot be denied",
+			map[string]string{"grant": "1", "permission": "a:b.c.own"}},
+		{"own denied with resources is still own", `[{"permission":"a:b.c.own","resources":["*"],"deny":true}]`, "invalid_grant", "Own cannot be denied",
+			map[string]string{"grant": "0"}},
+		{"a denial of a list needs resources", `[{"permission":"a:b.c.d","deny":true}]`, "invalid_grant", "No resources",
+			map[string]string{"grant": "0"}},
+		{"a denial with a bad resource", `[{"permission":"a:b.c.d","resources":["1","*"],"deny":true}]`, "invalid_grant", "Invalid resource",
+			map[string]string{"grant": "0", "resourceIndex": "1"}},
+		{"a denial with a bad text", `[{"permission":"a:b.*","deny":true}]`, "invalid_permission", "Invalid character",
+			map[string]string{"grant": "0"}},
 		{"a NUL in a permission", `["a:b.c\u0000"]`, "invalid_permission", "Invalid character",
 			map[string]string{"grant": "0"}},
 		{"the first bad grant decides", `["a:b.*",{"permission":"a:b.c","resources":["1"]}]`, "invalid_permission", "Invalid character",
@@ -189,6 +240,21 @@ func TestSet_MarshalJSON(t *testing.T) {
 	got, err = json.Marshal(&set)
 	if err != nil || string(got) != want {
 		t.Errorf("Marshal(&set) = %s, %v, want %s", got, err, want)
+	}
+}
+
+func TestSet_MarshalJSON_Denials(t *testing.T) {
+	t.Parallel()
+	set := mustSet(t, `[{"permission":"b:x.y","deny":true},"b:x.y","a:x.y.own",{"permission":"a:x.y.selected","resources":["7","1"],"deny":true},{"permission":"a:x.y.selected","resources":["9"]},"a:x.y.all",{"permission":"a:x.y.all","deny":true}]`)
+	got, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sorted by text, bytewise, and for one text the grant before the denial; a denial is an object whose
+	// keys are permission, resources, deny.
+	want := `["a:x.y.all",{"permission":"a:x.y.all","deny":true},"a:x.y.own",{"permission":"a:x.y.selected","resources":["9"]},{"permission":"a:x.y.selected","resources":["1","7"],"deny":true},"b:x.y",{"permission":"b:x.y","deny":true}]`
+	if string(got) != want {
+		t.Errorf("Marshal = %s, want %s", got, want)
 	}
 }
 
@@ -283,6 +349,7 @@ func TestSet_RoundTripIsAFixedPoint(t *testing.T) {
 		`[]`,
 		`["a:b.c"]`,
 		` [ "z:b.c" , {"resources":["b","a","b"],"permission":"a:b.c.d"}, "a:b.c.all" ] `,
+		`[{"deny":true,"permission":"a:b.c"},"a:b.c",{"deny":true,"resources":["b","a"],"permission":"a:b.c.d"},"a:b.c.own"]`,
 	}
 	for _, doc := range docs {
 		first, err := json.Marshal(mustSet(t, doc))
