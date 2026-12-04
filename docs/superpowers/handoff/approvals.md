@@ -859,3 +859,14 @@ As in the design's "Open for the founder", every item built on its default:
     list such a key); a code change would be one more body rule, shared by `Review` and `Next`.
 
 The design's "Open for the founder" lists the same 25 items (security review M-7).
+
+### After the validation of I-2 and I-3 (2026-12-04)
+
+An Opus validator passed `084a62f`: 400,000 signed cases gave the same result and fault from the old
+and new `Next`, 20,000 from `OpenGenesis`; `Review` matched `Next` on every body and an independent oracle
+on every `Change`; 32 mutants, 31 killed by the unit tests. The lead closed its four minor points: a
+test for a key gaining only `approve` (the surviving mutant), `Review`'s doc on size faults (the same
+fault for any body an envelope can carry), the fingerprint's encoding and full comparison in the
+design, and `ReviewGenesis(deployment, body)` with `Change.Digest`, `FromActiveAdmins` and
+`ToActiveAdmins`, so the genesis ceremony uses the package instead of its own reader.
+

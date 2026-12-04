@@ -9,10 +9,14 @@ import (
 
 // Change is what a successor body does to the manifest it follows: the whole of it, as the body's own
 // bytes say it, for an administrator to read before signing. Anything the body does that is not in
-// Change is a rule Next refuses.
+// Change is a rule Next refuses, except the order in which keys are listed, which means nothing. For a
+// genesis (ReviewGenesis) the "from" side is zero and every key is in Added.
 type Change struct {
 	FromVersion, ToVersion     uint64
 	FromThreshold, ToThreshold int
+	// FromActiveAdmins and ToActiveAdmins count the active keys with the use "admin" before and after:
+	// keep at least ToThreshold + 1, so a threshold of live keys is never one lost passkey away.
+	FromActiveAdmins, ToActiveAdmins int
 	// Added are the keys the body lists that the head does not, in the body's order.
 	Added []AddedKey
 	// Revoked are the IDs of keys active in the head and revoked in the body, in the body's order.
@@ -24,6 +28,9 @@ type Change struct {
 	// Challenge is what each administrator's passkey must sign for this body, the same 32 bytes Next
 	// verifies the signatures against: SHA-256("g3deon.approvals.v1.manifest\x00" || body).
 	Challenge [32]byte
+	// Digest is the body's digest: what the next manifest's "previous" names, what the caller records
+	// as its head, and, for a genesis, the pin set as Config.GenesisDigest.
+	Digest [32]byte
 }
 
 // AddedKey is a key the body introduces.
@@ -52,9 +59,10 @@ type UsesChange struct {
 // and must already be canonical; its deployment, version (greater than m's and at most 1000 above
 // it), "previous" (m's digest), threshold, keys (none removed, reactivated or changed, no public key
 // reused, at least two active administrators, a threshold within them) and uses are all judged. A
-// refusal is the ErrManifest Next returns for that body, with the same "reason" and "version" pairs;
-// a body that is empty or longer than a manifest may be is "Invalid body encoding", as the envelope
-// that carried it would be. m nil is ErrInvalidCall, argument "m". Review keeps no state, reads no
+// refusal is the ErrManifest Next returns for that body, with the same "reason" and "version" pairs,
+// for any body an envelope can carry (about 384 KiB, as base64 inside 512 KiB); beyond that Next says
+// "Too long", and Review says "Invalid body encoding" for an empty body or one over 512 KiB and judges
+// the rules otherwise. No body Review accepts is too long for an envelope. m nil is ErrInvalidCall, argument "m". Review keeps no state, reads no
 // signature and has no effect.
 //
 // Review is for the administrators' tool, not for Atta or Host. The tool must run on a device, and
@@ -77,17 +85,14 @@ func (m *Manifest) Review(body []byte) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
-	c := Change{
-		FromVersion: m.version, ToVersion: next.version,
-		FromThreshold: m.threshold, ToThreshold: next.threshold,
-		Challenge: bodyChallenge(body),
-	}
+	c := describe(next, body)
+	c.FromVersion, c.FromThreshold, c.FromActiveAdmins = m.version, m.threshold, activeAdmins(m)
+	c.Added = nil
 	for _, k := range next.keys {
 		old, listed := m.key(k.id)
 		switch {
 		case !listed:
-			fp := sha256.Sum256(k.raw[:])
-			c.Added = append(c.Added, AddedKey{ID: k.id, Uses: usesOf(k), Fingerprint: hex.EncodeToString(fp[:]), Revoked: k.revoked})
+			c.Added = append(c.Added, addedKey(k))
 		default:
 			if k.revoked && !old.revoked {
 				c.Revoked = append(c.Revoked, k.id)
@@ -98,6 +103,57 @@ func (m *Manifest) Review(body []byte) (Change, error) {
 		}
 	}
 	return c, nil
+}
+
+// ReviewGenesis checks an unsigned genesis body (version 1, no "previous") for deployment with the
+// rules OpenGenesis applies to a body, and describes it: every key in Added with its fingerprint, the
+// threshold, the active administrators, the challenge its signers sign and the digest to pin as
+// Config.GenesisDigest. A refusal is the ErrManifest OpenGenesis returns for that body once pinned and
+// signed. It is for the genesis ceremony, under the same conditions as Review: each administrator runs
+// it on their own device, from code Atta neither serves nor builds, and confirms every fingerprint
+// with its holder and the digest with every other administrator, out of band, before signing.
+func ReviewGenesis(deployment string, body []byte) (Change, error) {
+	if len(body) < 1 || len(body) > maxManifest {
+		return Change{}, manifestFault(mReasonBodyEncoding, 0)
+	}
+	m, previous, err := readBody(deployment, bodyDigest(body), body)
+	if err != nil {
+		return Change{}, err
+	}
+	if m.version != 1 {
+		return Change{}, manifestFault(mReasonNotGenesis, m.version)
+	}
+	if previous != nil {
+		return Change{}, manifestFault(mReasonPreviousNotAllowed, m.version)
+	}
+	return describe(m, body), nil
+}
+
+// describe is the "to" side of a Change: m as the body describes it, every key listed as added.
+func describe(m *Manifest, body []byte) Change {
+	c := Change{
+		ToVersion: m.version, ToThreshold: m.threshold, ToActiveAdmins: activeAdmins(m),
+		Challenge: bodyChallenge(body), Digest: bodyDigest(body),
+	}
+	for _, k := range m.keys {
+		c.Added = append(c.Added, addedKey(k))
+	}
+	return c
+}
+
+func addedKey(k manifestKey) AddedKey {
+	fp := sha256.Sum256(k.raw[:])
+	return AddedKey{ID: k.id, Uses: usesOf(k), Fingerprint: hex.EncodeToString(fp[:]), Revoked: k.revoked}
+}
+
+func activeAdmins(m *Manifest) int {
+	n := 0
+	for _, k := range m.keys {
+		if k.admin && !k.revoked {
+			n++
+		}
+	}
+	return n
 }
 
 // usesOf lists a key's uses in the fixed order "admin", "approve".

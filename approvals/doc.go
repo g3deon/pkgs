@@ -124,9 +124,12 @@
 //
 // Manifest.Review checks an unsigned successor body against the head with the very body rules Next
 // applies (they share one function, so they cannot drift) and returns a Change: the versions and
-// thresholds, the keys added (each with the SHA-256 fingerprint of its public key, in lowercase hex),
-// revoked and given other uses, and the challenge each administrator's passkey must sign, which is the
-// one Next verifies; a refusal is the ErrManifest Next gives for that body. The package never builds a
+// thresholds, the active administrators before and after, the keys added (each with the SHA-256
+// fingerprint of its 65-byte uncompressed public point, in lowercase hex), revoked and given other
+// uses, the challenge each administrator's passkey must sign, which is the one Next verifies, and the
+// body's digest; a refusal is the ErrManifest Next gives for that body (for any body an envelope can
+// carry). ReviewGenesis does the same for an unsigned genesis body, every key in Added and the digest
+// to pin as Config.GenesisDigest. The package never builds a
 // manifest and never signs: Review is for the administrators' tool, which runs on a device and in code
 // that Atta does not serve, shows the Change to each administrator on their own device against their
 // own copy of the head, and signs only the Change.Challenge of the body that administrator reviewed,
@@ -134,7 +137,7 @@
 // because a passkey's prompt shows only the RP ID and Next accepts every body that obeys the rules. Keep
 // one administrator key per person, on separate accounts or hardware keys (the threshold counts keys,
 // not people), at least threshold + 1 of them, and see the design's "Manifest signing and enrollment"
-// for the genesis ceremony, which Review does not cover (a genesis has no head).
+// for the genesis ceremony, where each administrator runs ReviewGenesis.
 //
 // A manifest is an envelope, at most 512 KiB, whose body is base64url inside it, so the body is at most
 // about 384 KiB (512 KiB x 3/4, less the signatures):

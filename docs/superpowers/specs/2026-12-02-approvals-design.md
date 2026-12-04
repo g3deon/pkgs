@@ -551,7 +551,7 @@ default is what is written here.
 1. **The manifest tool is protocol code.** It builds every body (a `g3` command in G3deon's tools
    repository), and is written, tested, fuzzed and reviewed to the standard of this package: the same
    review against a checklist, before the first genesis. It uses `approvals` (`Review`,
-   `jcs.Canonicalize`) rather than its own reader or canonical form.
+   `ReviewGenesis`, `jcs.Canonicalize`) rather than its own reader or canonical form.
 2. **It runs on a device, and from code, that Atta does not serve and does not build.** An
    administrator's tool shows what its code chooses to show; if Atta (or anything deployed with it)
    supplies that code or its page, the review below defends nothing (row G2).
@@ -565,9 +565,12 @@ default is what is written here.
    reviewed**, computed on their device: never a challenge received from a server. If the signing
    ceremony runs in a browser, its code is the tool's, not Atta's (G2).
 5. **A new key's fingerprint is confirmed out of band with its holder** before anyone signs: the
-   holder reads the SHA-256 fingerprint of the public key from their own device and tells it to the
+   holder reads the fingerprint of the public key from their own device and tells it to the
    administrators by voice or in person, and each administrator compares it with the `Added`
-   fingerprint of their own `Review`. Not through Atta, and not through any channel an attacker who
+   fingerprint of their own `Review`. The fingerprint is the SHA-256 of the key's 65-byte uncompressed
+   P-256 point (`0x04 || X || Y`), as 64 lowercase hexadecimal characters: never a hash of another
+   encoding (the DER `SubjectPublicKeyInfo` a browser returns hashes differently), and compared in full,
+   all 64 characters, read in groups of four; a match on a prefix or a suffix is not a match. Not through Atta, and not through any channel an attacker who
    controls the registration channel could also reach.
 6. **Registration output is never relayed through Atta unverified** (§13.4.4: a man in the middle can
    replace the registered public key). The holder registers on their own device, in a ceremony whose
@@ -575,14 +578,15 @@ default is what is written here.
 7. **One administrator key per person**, each on a separate passkey account (no two in one sync
    account) or, better, on separate hardware keys, and **at least threshold + 1 active administrators**
    (security review M-6; D4). The manifest counts keys, not people, so this is the only thing that makes
-   a threshold of 2 mean two holders. The administrators keep a record, outside the manifest and not
+   a threshold of 2 mean two holders. `Change.ToActiveAdmins` shows the count a body leaves; a body
+   that leaves fewer than `ToThreshold + 1` is not signed. The administrators keep a record, outside the manifest and not
    in Atta, of which person holds which key ID and fingerprint. Administrator keys never log in
    (residual risk 1).
 8. **The head is agreed before anyone signs**: the administrators compare, by voice, the version and
    digest of the head each of them holds, so a stale or forked head is noticed before it is built on
    (residual risks 4 and 9).
 
-**The genesis ceremony** (version 1; no head exists, so `Review` does not apply):
+**The genesis ceremony** (version 1; no head exists, so each administrator runs `ReviewGenesis`):
 
 1. The administrators (at least three for a threshold of 2: threshold + 1) are named, each a
    different person; the deployment ID, the RP ID and the origins are chosen (items 1 and 23), and the
@@ -595,11 +599,11 @@ default is what is written here.
    administrators.
 4. The tool builds the version 1 body from the public keys it was given (deployment, threshold,
    each key's ID, `alg`, public key, status and uses, no `previous`) in canonical form.
-5. Each administrator, independently, on their own device, lists the body's keys (ID, uses,
-   fingerprint) and its threshold from the body's bytes and compares each fingerprint with the one its
-   holder read aloud in steps 2 and 3; and computes the body's digest (SHA-256 of the manifest-body tag
-   and the body, the value `Config.GenesisDigest` pins) with the tool and reads it aloud: all digests are
-   equal.
+5. Each administrator, independently, on their own device, runs `ReviewGenesis` on the body's bytes:
+   it applies the body rules `OpenGenesis` applies and lists the keys (ID, uses, fingerprint), the
+   threshold, the active administrators and the digest (`Change.Digest`, the value `Config.GenesisDigest`
+   pins). Each compares every fingerprint in full with the one its holder read aloud in steps 2 and 3,
+   and reads the digest aloud: all digests are equal.
 6. At least the threshold of administrators sign the manifest challenge of that body, each on their own
    device, with user verification, in a ceremony whose code Atta does not serve.
 7. Whoever installs Host sets `Config.GenesisDigest` to the digest the administrators agreed in step

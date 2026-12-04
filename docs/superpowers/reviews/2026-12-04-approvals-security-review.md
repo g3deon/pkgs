@@ -236,6 +236,11 @@ for the pilot; the code is unchanged). Not done: the manifest tool itself, and a
 (`Review` needs a head). `FuzzManifestReview` ran 10 minutes (1,580,948 executions, no finding) and 11
 body-rule mutants were killed by both the `Review` and the `Next` tests.
 
+Follow-up (2026-12-04, validation of I-2 and I-3, an Opus reviewer): **PASS**, no blocker or important
+finding. Its four minor points were closed by the lead: `ReviewGenesis` for the genesis ceremony,
+`Change.Digest` and the active-administrator counts, the fingerprint's exact encoding and full comparison
+in the design, a test for a key gaining only `approve`, and `Review`'s doc on size faults.
+
 #### I-3. The app is the trust anchor of residual risk 2, and the design does not say who serves it
 
 **Where.** Design, residual risk 2 (lines 72-83) and the threat table's "compromised Atta" row

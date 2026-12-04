@@ -47,6 +47,9 @@ func TestReview_DescribesTheChange(t *testing.T) {
 	want := approvals.Change{
 		FromVersion: 1, ToVersion: 5,
 		FromThreshold: 2, ToThreshold: 3,
+		// k_a1, k_a2, k_a3 and k_both, then k_p1 made an admin and k_adm4 added.
+		FromActiveAdmins: 4, ToActiveAdmins: 6,
+		Digest: fixture.BodyDigest(body),
 		Added: []approvals.AddedKey{
 			{ID: "k_p3", Uses: []string{"approve"}, Fingerprint: fingerprint(authn.PublicKey(newKey))},
 			{ID: "k_adm4", Uses: []string{"admin"}, Fingerprint: fingerprint(authn.PublicKey(newAdmin))},
