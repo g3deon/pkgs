@@ -291,9 +291,11 @@ index of denials, are in "Performance".
    hostile 1 MiB document the caps cut off allocates at most four times its size. A valid one
    allocates up to about twenty times its size in all, as `memory_test.go` measures it (the
    growth of `TotalAlloc`): 13.4 times with every grant full of decimal IDs, 19.0 times with
-   one-byte resources, and repeated grants add nothing to it. *(round 3)* Denials do not change
-   the bound: a prototype measured 19.1 times for 1,024 denials of 100 resources each under 1,024
-   list names of one permission, the document that makes the index of denials largest;
+   one-byte resources, and repeated grants add nothing to it. *(round 3)* Denials add a little: the
+   round 3 review measured 20.2 times for 1 MiB of denials of 1,024 one-byte IDs and 20.9 for 512
+   list names of 36 shared IDs (101 KiB), so the figure is **about twenty-one with denials**, inside
+   the 24 times the tests allow (the prototype's 19.1 times for 1,024 denials of 100 resources each
+   was not the worst shape);
 4. each entry left to right, as `NewGrant` or `NewDenial` checks it; the fault is that entry's own
    (`ErrInvalidPermission` or `ErrInvalidGrant`) with the pair `grant` (zero-based index).
 

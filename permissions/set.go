@@ -160,7 +160,8 @@ func (b *build) set() Set { return newSet(b.grants.m, b.denials.m) }
 //
 // So repeated entries add nothing to what ParseSet allocates: a valid document of MaxDocumentBytes
 // allocates up to about twenty times its size in all (measured: 13.4 times with every grant full of
-// decimal IDs, 19.0 times with one-byte resources), whatever repeats it holds.
+// decimal IDs, 19.0 times with one-byte resources, about twenty-one with denials: 20.2 and 20.9 for the
+// two shapes of tests/units/permissions/memory_test.go), whatever repeats it holds.
 func (b *build) add(g Grant) *problem {
 	text := g.permission.text
 	if text == "" {
