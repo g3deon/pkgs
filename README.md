@@ -36,6 +36,7 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `objectstore` | Bytes under a key, streaming both ways: the `Store` interface, an in-memory store and the conformance suite every driver passes |
 | `objectstore/local` | A directory as an object store, which cannot be made to touch anything outside its root |
 | `objectstore/s3` | Any S3-compatible store (tested on MinIO), on minio-go |
+| `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON, and a pure `Allows` that denies by default; vectors shared with Rust |
 
 ## Tests
 
@@ -624,7 +625,7 @@ go get go.g3deon.com/pkgs/fault@v0.1.0
 go get go.g3deon.com/pkgs/httpserver@v0.1.0
 ```
 
-Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), and `ids` and `currency`, which are not tagged yet.
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), and `ids`, `currency` and `permissions`, which are not tagged yet.
 
 ## Usage
 
