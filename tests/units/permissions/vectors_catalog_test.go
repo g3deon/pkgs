@@ -174,7 +174,7 @@ func TestVectors_EveryGroupHasARunner(t *testing.T) {
 		"version": true, "notes": true,
 		"permission": true, "grant": true, "set": true, "requirement": true, "allows": true,
 		"resources": true, "catalog": true, "check": true, "check_set": true, "caps": true,
-		"admit": true,
+		"admit": true, "denies": true,
 	}
 	var missing []string
 	for name := range loadVectors(t) {

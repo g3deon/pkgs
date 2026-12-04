@@ -49,14 +49,37 @@ func TestVectors_Allows(t *testing.T) {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			t.Parallel()
 			set := setOfVector(t, v.Granted)
-			req := mustRequirement(t, v.Permission, v.Resource)
+			req := mustRequirement(t, v.Permission, v.Resource).Owned(v.Owned)
 			if got := permissions.Allows(set, req); got != v.Allowed {
-				t.Errorf("Allows(%s, %q on %q) = %v, want %v", v.Granted, v.Permission, v.Resource, got, v.Allowed)
+				t.Errorf("Allows(%s, %q on %q, owned %v) = %v, want %v", v.Granted, v.Permission, v.Resource, v.Owned, got, v.Allowed)
 			}
 			// Can is Allows for a requirement with no resource.
 			if v.Resource == "" {
 				if got := set.Can(v.Permission); got != v.Allowed {
 					t.Errorf("Can(%q) = %v, want %v", v.Permission, got, v.Allowed)
+				}
+			}
+		})
+	}
+}
+
+// TestVectors_Denies runs the 'denies' group: whether a denial covers the requirement (Denies in Go).
+// Wherever it does, Allows of the same set and requirement is false, owned or not.
+func TestVectors_Denies(t *testing.T) {
+	t.Parallel()
+	for i, v := range vectorGroup(t, "denies") {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			set := setOfVector(t, v.Granted)
+			req := mustRequirement(t, v.Permission, v.Resource)
+			if got := permissions.Denies(set, req); got != v.Denied {
+				t.Errorf("Denies(%s, %q on %q) = %v, want %v", v.Granted, v.Permission, v.Resource, got, v.Denied)
+			}
+			if v.Denied {
+				for _, owned := range []bool{false, true} {
+					if permissions.Allows(set, req.Owned(owned)) {
+						t.Errorf("Denies is true but Allows(%s, %q on %q, owned %v) is too", v.Granted, v.Permission, v.Resource, owned)
+					}
 				}
 			}
 		})

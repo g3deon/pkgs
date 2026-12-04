@@ -269,3 +269,49 @@ func TestParseSet_AValidDocumentCostsAtMostTwentyFourTimesItsSize(t *testing.T) 
 		})
 	}
 }
+
+// The index of denials is built once, when the set is, and its cost follows the document: 1,024 denials
+// of one permission under 1,024 list names, 100 resources each, is the document that makes it largest
+// (every list name is another list to copy into the permission's one).
+func TestParseSet_TheIndexOfDenialsFollowsTheDocument(t *testing.T) {
+	var b strings.Builder
+	b.WriteByte('[')
+	for n := 0; n < 1024; n++ {
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"permission":"a:b.c.s` + itoa(n) + `","resources":[`)
+		for r := 0; r < 100; r++ {
+			if r > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`"` + itoa(r*1024+n) + `"`)
+		}
+		b.WriteString(`],"deny":true}`)
+	}
+	b.WriteByte(']')
+	doc := []byte(b.String())
+	if len(doc) != 865701 {
+		t.Fatalf("document = %d bytes, want 865701", len(doc))
+	}
+	var set permissions.Set
+	var err error
+	got := allocated(func() { set, err = permissions.ParseSet(doc) })
+	t.Logf("allocated %d bytes for a %d-byte document (%.1f times)", got, len(doc), float64(got)/float64(len(doc)))
+	if err != nil {
+		t.Fatalf("ParseSet error = %v", err)
+	}
+	if limit := uint64(24 * len(doc)); got > limit {
+		t.Errorf("allocated %d bytes for a %d-byte document, want at most %d", got, len(doc), limit)
+	}
+	// The index holds every ID under every name: any of them denies the requirement of any scope.
+	for _, probe := range []struct {
+		scope, resource string
+		want            bool
+	}{{"s0", "0", true}, {"s0", "1023", true}, {"zz", "102399", true}, {"own", "5", true}, {"s7", "999999999", false}} {
+		req := mustRequirement(t, "a:b.c."+probe.scope, probe.resource)
+		if got := permissions.Denies(set, req); got != probe.want {
+			t.Errorf("Denies(%s on %s) = %v, want %v", probe.scope, probe.resource, got, probe.want)
+		}
+	}
+}

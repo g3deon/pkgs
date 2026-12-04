@@ -16,13 +16,91 @@ import (
 var (
 	vocabServices  = []string{"atta", "godeye"}
 	vocabNames     = []string{"agents.edit", "agents.read", "jobs.retry", "teams.edit"}
-	vocabScopes    = []string{"", "all", "selected", "teams"}
+	vocabScopes    = []string{"", "all", "own", "selected", "teams"}
 	vocabResources = []string{"1", "2", "7", "12", "abc", "ABC"}
 )
 
-// oracleAllows is the design's table written the slowest way, from the public accessors only (it
-// never looks at how Set stores anything): a walk over every grant.
-func oracleAllows(set permissions.Set, required permissions.Permission, resource string) bool {
+// isList says whether a scope is a list: any word but none, all and own.
+func isList(scope string) bool { return scope != "" && scope != "all" && scope != "own" }
+
+// sameName says whether two permissions are the same service and the same domain.action, whatever
+// their scopes.
+func sameName(a, b permissions.Permission) bool {
+	return a.Service() == b.Service() && a.Name() == b.Name()
+}
+
+// oracleDenied is the "denied by" column of the design's table written the slowest way, from the
+// public accessors only (it never looks at how Set stores anything): a walk over every denial.
+func oracleDenied(set permissions.Set, required permissions.Permission, resource string) bool {
+	scope := required.Scope()
+	for _, g := range set.Grants() {
+		if !g.IsDenial() {
+			continue
+		}
+		have := g.Permission()
+		switch {
+		case scope == "": // a denial of the exact text
+			if have.String() == required.String() {
+				return true
+			}
+		case scope == "all": // a denial of all, or any denial of resources of the permission
+			if sameName(have, required) && (have.Scope() == "all" || (isList(have.Scope()) && len(g.Resources()) > 0)) {
+				return true
+			}
+		default: // all, or resources that hold the one asked, under any list name
+			if sameName(have, required) && (have.Scope() == "all" || (isList(have.Scope()) && slices.Contains(g.Resources(), resource))) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// oracleDenies is oracleDenied, and true as well for the requirements nothing can satisfy: a resource
+// scope with no resource. (The zero Requirement has no Permission to give the oracle.)
+func oracleDenies(set permissions.Set, required permissions.Permission, resource string) bool {
+	if scope := required.Scope(); (scope == "own" || isList(scope)) && resource == "" {
+		return true
+	}
+	return oracleDenied(set, required, resource)
+}
+
+// oracleAllows is the design's table written the slowest way, from the public accessors only: not
+// denied, and a grant satisfies it.
+func oracleAllows(set permissions.Set, required permissions.Permission, resource string, owned bool) bool {
+	if oracleDenies(set, required, resource) {
+		return false
+	}
+	scope := required.Scope()
+	for _, g := range set.Grants() {
+		if g.IsDenial() {
+			continue
+		}
+		have := g.Permission()
+		switch {
+		case scope == "" || scope == "all":
+			if have.String() == required.String() {
+				return true
+			}
+		default:
+			if !sameName(have, required) {
+				continue
+			}
+			switch {
+			case have.Scope() == "all", owned && have.Scope() == "own":
+				return true
+			case isList(scope) && have.String() == required.String() && slices.Contains(g.Resources(), resource):
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// round2Allows is round 2's rule, kept as it was: grants only, scope all, the exact text, and a list
+// under its own name. Property 6 compares the code with it for the sets and requirements where the new
+// words do not appear.
+func round2Allows(set permissions.Set, required permissions.Permission, resource string) bool {
 	scope := required.Scope()
 	for _, g := range set.Grants() {
 		have := g.Permission()
@@ -32,7 +110,7 @@ func oracleAllows(set permissions.Set, required permissions.Permission, resource
 				return true
 			}
 		default:
-			if have.Service() == required.Service() && have.Name() == required.Name() && have.Scope() == "all" {
+			if sameName(have, required) && have.Scope() == "all" {
 				return true
 			}
 			if have.String() == required.String() && slices.Contains(g.Resources(), resource) {
@@ -59,7 +137,7 @@ func randomGrant(t testing.TB, rng *rand.Rand) permissions.Grant {
 		t.Fatal(err)
 	}
 	var resources []string
-	if scope := p.Scope(); scope != "" && scope != "all" {
+	if isList(p.Scope()) {
 		for n := 1 + rng.IntN(4); n > 0; n-- {
 			resources = append(resources, vocabResources[rng.IntN(len(vocabResources))])
 		}
@@ -138,18 +216,38 @@ func requirementPermission(t testing.TB, r permissions.Requirement) permissions.
 	return p
 }
 
+// ownedBoth is the requirement as asked by a service that says the caller does not own the resource,
+// and as asked by one that says it does. A requirement without a resource has one form.
+func ownedBoth(r permissions.Requirement) []permissions.Requirement {
+	return []permissions.Requirement{r.Owned(false), r.Owned(true)}
+}
+
 func TestProperty_AllowsMatchesTheTable(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
 	reqs := everyRequirement(t)
-	for round := 0; round < 300; round++ {
-		set := mustNewSet(t, randomGrants(t, rng, 8)...)
+	denied := 0
+	for round := 0; round < 400; round++ {
+		set := mustNewSet(t, randomEntries(t, rng, 8)...)
 		for _, req := range reqs {
-			want := oracleAllows(set, requirementPermission(t, req), req.Resource())
-			if got := permissions.Allows(set, req); got != want {
-				t.Fatalf("set %v: Allows(%q on %q) = %v, want %v", describe(set), req.Permission(), req.Resource(), got, want)
+			p := requirementPermission(t, req)
+			for _, r := range ownedBoth(req) {
+				wantAllows := oracleAllows(set, p, req.Resource(), r.IsOwned())
+				if got := permissions.Allows(set, r); got != wantAllows {
+					t.Fatalf("set %v: Allows(%q on %q, owned %v) = %v, want %v", describe(set), req.Permission(), req.Resource(), r.IsOwned(), got, wantAllows)
+				}
+				wantDenies := oracleDenies(set, p, req.Resource())
+				if got := permissions.Denies(set, r); got != wantDenies {
+					t.Fatalf("set %v: Denies(%q on %q) = %v, want %v", describe(set), req.Permission(), req.Resource(), got, wantDenies)
+				}
+				if wantDenies {
+					denied++
+				}
 			}
 		}
+	}
+	if denied == 0 {
+		t.Fatal("no generated requirement was denied: the property tested nothing")
 	}
 }
 
@@ -158,23 +256,124 @@ func TestProperty_EmptyDeniesEverything(t *testing.T) {
 	var zero permissions.Set
 	empty := mustNewSet(t)
 	for _, req := range everyRequirement(t) {
-		if permissions.Allows(zero, req) || permissions.Allows(empty, req) {
-			t.Fatalf("an empty set allows %q on %q", req.Permission(), req.Resource())
+		for _, r := range ownedBoth(req) {
+			if permissions.Allows(zero, r) || permissions.Allows(empty, r) {
+				t.Fatalf("an empty set allows %q on %q", req.Permission(), req.Resource())
+			}
 		}
 	}
 }
 
-func TestProperty_Monotone(t *testing.T) {
+// grantsOf is the set of the grants of s alone, as Set.Grants tells them.
+func grantsOf(t testing.TB, s permissions.Set) permissions.Set {
+	t.Helper()
+	var grants []permissions.Grant
+	for _, g := range s.Grants() {
+		if !g.IsDenial() {
+			grants = append(grants, g)
+		}
+	}
+	return mustNewSet(t, grants...)
+}
+
+// satisfiable says whether some grant could satisfy the requirement: not the zero one, and not a
+// resource scope without a resource.
+func satisfiable(r permissions.Requirement) bool {
+	if r.Permission() == "" {
+		return false
+	}
+	p, err := permissions.Parse(r.Permission())
+	if err != nil {
+		return false
+	}
+	return !(p.Scope() == "own" || isList(p.Scope())) || r.Resource() != ""
+}
+
+// The properties of the design's "Properties" that need no Coverage: 1 to 5 and 9.
+func TestProperty_GrantsAndDenials(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(3, 4))
 	reqs := everyRequirement(t)
 	for round := 0; round < 300; round++ {
-		grants := randomGrants(t, rng, 6)
-		small := mustNewSet(t, grants...)
-		bigger := mustNewSet(t, append(slices.Clone(grants), randomGrant(t, rng), randomGrant(t, rng))...)
+		entries := randomEntries(t, rng, 6)
+		s := mustNewSet(t, entries...)
+		extra := randomEntry(t, rng)
+		bigger := mustNewSet(t, append(slices.Clone(entries), extra)...)
+		grants := grantsOf(t, s)
+		shuffled := slices.Clone(entries)
+		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+		reordered := mustNewSet(t, shuffled...)
 		for _, req := range reqs {
-			if permissions.Allows(small, req) && !permissions.Allows(bigger, req) {
-				t.Fatalf("adding grants to %v took away %q on %q", describe(small), req.Permission(), req.Resource())
+			for _, r := range ownedBoth(req) {
+				before, after := permissions.Allows(s, r), permissions.Allows(bigger, r)
+				where := func() string {
+					return "set " + strings.Join(describe(s), " ") + ", entry " + strings.Join(describe(mustNewSet(t, extra)), " ") + ", " + r.Permission() + " on " + r.Resource()
+				}
+				// 1. Grants only add.
+				if !extra.IsDenial() && before && !after {
+					t.Fatalf("property 1: adding a grant took away %s", where())
+				}
+				// 2. Denials only take.
+				if extra.IsDenial() && !before && after {
+					t.Fatalf("property 2: adding a denial gave %s", where())
+				}
+				// 3. A denial wins.
+				if permissions.Denies(s, r) && after {
+					t.Fatalf("property 3: a denied requirement is allowed after adding an entry: %s", where())
+				}
+				// 4. A set is its grants minus its denials.
+				if before != (permissions.Allows(grants, r) && !permissions.Denies(s, r)) {
+					t.Fatalf("property 4: Allows(%s) = %v is not its grants minus its denials", where(), before)
+				}
+				if satisfiable(r) && permissions.Denies(grants, r) {
+					t.Fatalf("property 4: a set of grants only denies %s", where())
+				}
+				// 9. Order does not matter.
+				if permissions.Allows(reordered, r) != before || permissions.Denies(reordered, r) != permissions.Denies(s, r) {
+					t.Fatalf("property 9: the order of the entries changed the answer on %s", where())
+				}
+			}
+			// 5. Ownership only adds, and a set with no own grant ignores it.
+			notOwned, owned := permissions.Allows(s, req.Owned(false)), permissions.Allows(s, req.Owned(true))
+			if notOwned && !owned {
+				t.Fatalf("property 5: Owned(true) took away %q on %q from %v", req.Permission(), req.Resource(), describe(s))
+			}
+			hasOwn := false
+			for _, g := range s.Grants() {
+				hasOwn = hasOwn || (!g.IsDenial() && g.Permission().Scope() == "own")
+			}
+			if !hasOwn && notOwned != owned {
+				t.Fatalf("property 5: ownership changed %q on %q for a set with no own grant: %v", req.Permission(), req.Resource(), describe(s))
+			}
+		}
+	}
+}
+
+// Property 6: round 2 is the rule without the new words. For a set with no denial and no own grant and
+// a requirement that is not owned and not of scope own, Allows answers as round 2 did.
+func TestProperty_Round2IsTheRuleWithoutTheNewWords(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(31, 32))
+	reqs := everyRequirement(t)
+	for round := 0; round < 300; round++ {
+		var grants []permissions.Grant
+		for _, g := range randomGrants(t, rng, 8) {
+			if g.Permission().Scope() != "own" {
+				grants = append(grants, g)
+			}
+		}
+		set := mustNewSet(t, grants...)
+		for _, req := range reqs {
+			p := requirementPermission(t, req)
+			if p.Scope() == "own" {
+				continue
+			}
+			want := round2Allows(set, p, req.Resource())
+			if got := permissions.Allows(set, req); got != want {
+				t.Fatalf("set %v: Allows(%q on %q) = %v, round 2 says %v", describe(set), req.Permission(), req.Resource(), got, want)
+			}
+			if permissions.Denies(set, req) != !satisfiable(req) {
+				t.Fatalf("set %v: Denies(%q on %q) is true for a set without denials", describe(set), req.Permission(), req.Resource())
 			}
 		}
 	}

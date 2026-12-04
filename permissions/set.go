@@ -19,6 +19,65 @@ type Set struct {
 	// other shapes). A grant and a denial of one text are both kept, each in its own map.
 	grants  map[string][]string
 	denials map[string][]string
+	// index is built once, when the set is, and only when it holds a denial: for a permission without a
+	// scope its own text, for one with scopes its all text (service:domain.action.all), it says what the
+	// set denies of it, the whole or the sorted IDs. It is what Allows, Denies and Set.Denied read.
+	index map[string]denial
+}
+
+// newSet is a Set of the two maps, with the index of its denials.
+func newSet(grants, denials map[string][]string) Set {
+	return Set{grants: grants, denials: denials, index: buildIndex(denials)}
+}
+
+// buildIndex reads the denials into the index of a Set. A permission denied under one list name shares
+// that list; under several, the lists are counted, copied into one list of their total, sorted and
+// compacted, once per permission, so the cost follows the document and never the square of the number of
+// names. A whole denial (a denial of the text without a scope, or of scope all) leaves no IDs.
+func buildIndex(denials map[string][]string) map[string]denial {
+	if len(denials) == 0 {
+		return nil
+	}
+	index := make(map[string]denial, len(denials))
+	var more map[string][][]string // the lists after the first one of a permission
+	for text, ids := range denials {
+		// The text parsed when the denial was built, so it parses again.
+		p, _ := parsePermission(text)
+		switch p.kind() {
+		case kindNone, kindAll:
+			index[text] = denial{all: true}
+		case kindList:
+			key := p.text[:p.scopeDot] + ".all"
+			switch have, ok := index[key]; {
+			case !ok:
+				index[key] = denial{ids: ids}
+			case have.all:
+			default:
+				if more == nil {
+					more = make(map[string][][]string)
+				}
+				more[key] = append(more[key], ids)
+			}
+		}
+	}
+	for key, lists := range more {
+		have := index[key]
+		if have.all {
+			continue
+		}
+		total := len(have.ids)
+		for _, l := range lists {
+			total += len(l)
+		}
+		joined := make([]string, 0, total)
+		joined = append(joined, have.ids...)
+		for _, l := range lists {
+			joined = append(joined, l...)
+		}
+		slices.Sort(joined)
+		index[key] = denial{ids: slices.Compact(joined)}
+	}
+	return index
 }
 
 // NewSet merges entries of the same kind with the same permission text (their resources are joined):
@@ -80,7 +139,7 @@ func newBuild(size int) *build {
 	return &build{grants: side{m: make(map[string][]string)}, size: size, full: firstFull}
 }
 
-func (b *build) set() Set { return Set{grants: b.grants.m, denials: b.denials.m} }
+func (b *build) set() Set { return newSet(b.grants.m, b.denials.m) }
 
 // add puts g into the build, joining its resources with those of an entry of its kind already there.
 // The cap holds after merging, so every Set ParseSet returns marshals to a document ParseSet accepts.
