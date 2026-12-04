@@ -48,15 +48,14 @@ One cell per test, one box per package: green passes, grey is pending, red fails
 
 Every package has a benchmark module under [tests/bench](tests/bench); `just bench-readme` runs them
 all and redraws the tables below (the raw output is [docs/bench/raw.txt](docs/bench/raw.txt)), one
-section per package. Where a package was measured against other Go libraries (go-money and
+collapsible block per package. Where a package was measured against other Go libraries (go-money and
 `x/text` for `currency`, Fiber and `net/http` for `httpserver`, the Redis clients for `kvstore`...),
-the section opens with their times side by side on the benchmarks they share. PostgreSQL's,
+its block opens with a comparison of their times on the benchmarks they share, then a table per
+library or sub-package. PostgreSQL's,
 RabbitMQ's and S3's run against a local server in Docker (S3's against MinIO).
 
 <!-- bench:start -->
 Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
-
-### autoenv
 
 <details><summary><b>autoenv</b> (6 benchmarks)</summary>
 
@@ -71,8 +70,6 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
-### config
-
 <details><summary><b>config</b> (5 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -85,7 +82,9 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 </details>
 
-### currency
+<details><summary><b>currency</b> (38 benchmarks)</summary>
+
+#### Comparison
 
 Time per operation of each candidate (fastest in bold; — not measured):
 
@@ -104,7 +103,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `AmountParse` | — | 22.5 ns | **6.10 ns** | — |
 | `AmountJSONRoundTrip` | — | 960 ns | **472 ns** | — |
 
-<details><summary><b>currency/cgo</b> (4 benchmarks)</summary>
+#### currency/cgo
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -113,9 +112,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `NumericMiss` | 14.6 ns | 0 B | 0 |
 | `AlphaMiss` | 15.0 ns | 0 B | 0 |
 
-</details>
-
-<details><summary><b>currency/gomoney</b> (13 benchmarks)</summary>
+#### currency/gomoney
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -133,9 +130,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `AmountParse` | 22.5 ns | 16 B | 1 |
 | `AmountJSONRoundTrip` | 960 ns | 1017 B | 25 |
 
-</details>
-
-<details><summary><b>currency/pkgs</b> (17 benchmarks)</summary>
+#### currency/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -157,9 +152,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `AmountParse` | 6.10 ns | 0 B | 0 |
 | `AmountJSONRoundTrip` | 472 ns | 376 B | 8 |
 
-</details>
-
-<details><summary><b>currency/xtext</b> (4 benchmarks)</summary>
+#### currency/xtext
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -169,8 +162,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `AlphaMiss` | 14.5 ns | 0 B | 0 |
 
 </details>
-
-### database
 
 <details><summary><b>database</b> (31 benchmarks)</summary>
 
@@ -210,8 +201,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### encryption
-
 <details><summary><b>encryption</b> (11 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -230,8 +219,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### fault
-
 <details><summary><b>fault</b> (8 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -247,8 +234,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### fieldmask
-
 <details><summary><b>fieldmask</b> (7 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -263,7 +248,9 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### httpserver
+<details><summary><b>httpserver</b> (18 benchmarks)</summary>
+
+#### Comparison
 
 Time per operation of each candidate (fastest in bold; — not measured):
 
@@ -276,7 +263,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Engine/ErrorPath/Serial` | **22.7 µs** | 28.0 µs | 25.2 µs |
 | `Engine/ErrorPath/Parallel` | **9.97 µs** | 11.0 µs | 10.3 µs |
 
-<details><summary><b>httpserver/fiber</b> (6 benchmarks)</summary>
+#### httpserver/fiber
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -287,9 +274,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Engine/ErrorPath/Serial` | 22.7 µs | 297 B | 11 |
 | `Engine/ErrorPath/Parallel` | 9.97 µs | 298 B | 11 |
 
-</details>
-
-<details><summary><b>httpserver/nethttp</b> (6 benchmarks)</summary>
+#### httpserver/nethttp
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -300,9 +285,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Engine/ErrorPath/Serial` | 28.0 µs | 2.71 KiB | 36 |
 | `Engine/ErrorPath/Parallel` | 11.0 µs | 2.72 KiB | 36 |
 
-</details>
-
-<details><summary><b>httpserver/pkgs</b> (6 benchmarks)</summary>
+#### httpserver/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -314,8 +297,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Engine/ErrorPath/Parallel` | 10.3 µs | 1.48 KiB | 26 |
 
 </details>
-
-### ids
 
 <details><summary><b>ids</b> (8 benchmarks)</summary>
 
@@ -332,7 +313,9 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### kvstore
+<details><summary><b>kvstore</b> (72 benchmarks)</summary>
+
+#### Comparison
 
 Time per operation of each candidate (fastest in bold; — not measured):
 
@@ -355,7 +338,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `IncrementParallel/redis` | 20.7 µs | **15.0 µs** | 15.9 µs | 22.5 µs |
 | `IncrementParallel/valkey` | 20.8 µs | 16.2 µs | 15.9 µs | **15.6 µs** |
 
-<details><summary><b>kvstore/goredis</b> (16 benchmarks)</summary>
+#### kvstore/goredis
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -376,9 +359,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `IncrementParallel/redis` | 20.7 µs | 427 B | 14 |
 | `IncrementParallel/valkey` | 20.8 µs | 427 B | 14 |
 
-</details>
-
-<details><summary><b>kvstore/memory</b> (8 benchmarks)</summary>
+#### kvstore/memory
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -391,9 +372,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `SetIfAbsentParallel` | 288 ns | 94 B | 2 |
 | `IncrementParallel` | 222 ns | 8 B | 1 |
 
-</details>
-
-<details><summary><b>kvstore/redis</b> (16 benchmarks)</summary>
+#### kvstore/redis
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -414,9 +393,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `IncrementParallel/redis` | 15.0 µs | 40 B | 1 |
 | `IncrementParallel/valkey` | 16.2 µs | 57 B | 1 |
 
-</details>
-
-<details><summary><b>kvstore/rueidis</b> (16 benchmarks)</summary>
+#### kvstore/rueidis
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -437,9 +414,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `IncrementParallel/redis` | 15.9 µs | 44 B | 1 |
 | `IncrementParallel/valkey` | 15.9 µs | 58 B | 1 |
 
-</details>
-
-<details><summary><b>kvstore/valkeygo</b> (16 benchmarks)</summary>
+#### kvstore/valkeygo
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -462,8 +437,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### logger
-
 <details><summary><b>logger</b> (8 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -479,8 +452,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### messaging
-
 <details><summary><b>messaging</b> (6 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -493,8 +464,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `RabbitMQ/PublishParallel` | 73.3 µs | 4.11 KiB | 97 |
 
 </details>
-
-### notify
 
 <details><summary><b>notify</b> (13 benchmarks)</summary>
 
@@ -516,7 +485,9 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### objectstore
+<details><summary><b>objectstore</b> (46 benchmarks)</summary>
+
+#### Comparison
 
 Time per operation of each candidate (fastest in bold; — not measured):
 
@@ -534,7 +505,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `S3/Stat` | 178 µs | **166 µs** |
 | `S3/List100` | **4.13 ms** | 5.10 ms |
 
-<details><summary><b>objectstore/awssdk</b> (11 benchmarks)</summary>
+#### objectstore/awssdk
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -550,9 +521,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `S3/Stat` | 178 µs | 34.8 KiB | 467 |
 | `S3/List100` | 4.13 ms | 251 KiB | 6041 |
 
-</details>
-
-<details><summary><b>objectstore/miniogo</b> (11 benchmarks)</summary>
+#### objectstore/miniogo
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -568,9 +537,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `S3/Stat` | 166 µs | 13.6 KiB | 185 |
 | `S3/List100` | 5.10 ms | 491 KiB | 8602 |
 
-</details>
-
-<details><summary><b>objectstore/pkgs</b> (16 benchmarks)</summary>
+#### objectstore/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -591,9 +558,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `LocalStat` | 19.3 µs | 1.16 KiB | 17 |
 | `LocalList100` | 123 µs | 18.6 KiB | 529 |
 
-</details>
-
-<details><summary><b>objectstore/s3driver</b> (8 benchmarks)</summary>
+#### objectstore/s3driver
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -607,8 +572,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `S3Driver/List100` | 5.10 ms | 486 KiB | 8600 |
 
 </details>
-
-### password
 
 <details><summary><b>password</b> (10 benchmarks)</summary>
 
@@ -626,8 +589,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Hash_parallelCap16` | 3.53 ms | 19.0 MiB | 33 |
 
 </details>
-
-### permissions
 
 <details><summary><b>permissions</b> (44 benchmarks)</summary>
 
@@ -680,8 +641,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### postgres
-
 <details><summary><b>postgres</b> (5 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
@@ -694,7 +653,9 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### snowflake
+<details><summary><b>snowflake</b> (12 benchmarks)</summary>
+
+#### Comparison
 
 Time per operation of each candidate (fastest in bold; — not measured):
 
@@ -707,7 +668,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Parse` | **19.2 ns** | 25.8 ns |
 | `Format` | **16.9 ns** | 17.7 ns |
 
-<details><summary><b>snowflake/bwmarrin</b> (6 benchmarks)</summary>
+#### snowflake/bwmarrin
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -718,9 +679,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Parse` | 19.2 ns | 0 B | 0 |
 | `Format` | 16.9 ns | 24 B | 1 |
 
-</details>
-
-<details><summary><b>snowflake/pkgs</b> (6 benchmarks)</summary>
+#### snowflake/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -733,7 +692,9 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 </details>
 
-### sqlite
+<details><summary><b>sqlite</b> (15 benchmarks)</summary>
+
+#### Comparison
 
 Time per operation of each candidate (fastest in bold; — not measured):
 
@@ -745,7 +706,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Driver/Tx` | **18.8 µs** | 23.1 µs | 21.5 µs |
 | `Driver/Open` | **233 µs** | 251 µs | 266 µs |
 
-<details><summary><b>sqlite/mattn</b> (5 benchmarks)</summary>
+#### sqlite/mattn
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -755,9 +716,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Driver/Tx` | 18.8 µs | 2.19 KiB | 70 |
 | `Driver/Open` | 233 µs | 4.02 KiB | 92 |
 
-</details>
-
-<details><summary><b>sqlite/modernc</b> (5 benchmarks)</summary>
+#### sqlite/modernc
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -767,9 +726,7 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Driver/Tx` | 23.1 µs | 1.69 KiB | 57 |
 | `Driver/Open` | 251 µs | 8.53 KiB | 158 |
 
-</details>
-
-<details><summary><b>sqlite/ncruces</b> (5 benchmarks)</summary>
+#### sqlite/ncruces
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -780,8 +737,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Driver/Open` | 266 µs | 31.9 KiB | 604 |
 
 </details>
-
-### telemetry
 
 <details><summary><b>telemetry</b> (9 benchmarks)</summary>
 
@@ -798,8 +753,6 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `Propagator_inject` | 57.1 ns | 64 B | 1 |
 
 </details>
-
-### turso
 
 <details><summary><b>turso</b> (5 benchmarks)</summary>
 

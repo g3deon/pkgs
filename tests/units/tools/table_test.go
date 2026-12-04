@@ -42,12 +42,10 @@ func TestRender_MissingCPU_SaysSo(t *testing.T) {
 	}
 }
 
-func TestRender_OneSectionPerPackageWithADetailsBlockPerLabel(t *testing.T) {
+func TestRender_OneCollapsibleBlockPerPackage(t *testing.T) {
 	out := string(benchtable.Render(sampleReport(), "go1.26.0", "2026-11-30"))
 
 	want := `Measured on Apple M5, darwin/arm64, go1.26.0, 2026-11-30, median of 5 runs.
-
-### fault
 
 <details><summary><b>fault</b> (2 benchmarks)</summary>
 
@@ -58,9 +56,7 @@ func TestRender_OneSectionPerPackageWithADetailsBlockPerLabel(t *testing.T) {
 
 </details>
 
-### sqlite
-
-<details><summary><b>sqlite/mattn</b> (1 benchmark)</summary>
+<details><summary><b>sqlite</b> (1 benchmark)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -117,7 +113,9 @@ func TestRender_CandidatesOfOnePackageAreComparedSideBySide(t *testing.T) {
 
 	out := string(benchtable.Render(rep, "go1.26.0", "2026-11-30"))
 
-	want := `### currency
+	want := `<details><summary><b>currency</b> (6 benchmarks)</summary>
+
+#### Comparison
 
 Time per operation of each candidate (fastest in bold; — not measured):
 
@@ -126,13 +124,15 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | ` + "`NumericHit`" + ` | 566 ns | 3.05 ns | **1.84 ns** |
 | ` + "`AmountNew`" + ` | 15.2 ns | **1.63 ns** | — |
 
-<details><summary><b>currency/gomoney</b> (2 benchmarks)</summary>
+#### currency/gomoney
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
 `
 	if !strings.Contains(out, want) {
 		t.Fatalf("got:\n%s\nwant it to contain:\n%s", out, want)
 	}
-	if strings.Count(out, "### currency") != 1 || strings.Count(out, "<details>") != 3 {
-		t.Fatalf("want one section with three tables:\n%s", out)
+	if strings.Count(out, "<details>") != 1 || strings.Count(out, "#### currency/") != 3 || !strings.HasSuffix(out, "|\n\n</details>\n") {
+		t.Fatalf("want one block holding a subtitle per library:\n%s", out)
 	}
 }
 
@@ -167,7 +167,7 @@ func TestRender_NothingSharedMeansNoComparison(t *testing.T) {
 
 	out := string(benchtable.Render(rep, "go1.26.0", "2026-11-30"))
 
-	if strings.Contains(out, "Time per operation") || strings.Count(out, "### objectstore") != 1 {
+	if strings.Contains(out, "Time per operation") || strings.Contains(out, "#### Comparison") || strings.Count(out, "#### objectstore/") != 2 {
 		t.Fatalf("got:\n%s", out)
 	}
 }

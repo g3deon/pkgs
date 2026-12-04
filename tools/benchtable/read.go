@@ -1,6 +1,6 @@
 // Package benchtable turns the output of `go test -bench . -benchmem -count N`, run in many
-// modules and concatenated, into the Markdown the README shows: a section per package, the
-// candidates it was measured against side by side, and a collapsible table per benchmark package,
+// modules and concatenated, into the Markdown the README shows: a collapsible block per package
+// holding the candidates it was measured against side by side and a table per benchmark package,
 // every benchmark at the median of its runs.
 package benchtable
 

@@ -7,10 +7,11 @@ import (
 	"strings"
 )
 
-// Render writes the Markdown: a line naming the machine, then a section per package (the label's
-// first segment). A package whose labels are libraries measured on the same benchmarks opens with a
-// table of their times side by side; then each label has its own collapsible table. The blank lines
-// around tables and inside <details> are what makes GitHub draw them.
+// Render writes the Markdown: a line naming the machine, then one collapsible block per package
+// (the label's first segment). A package measured on its own holds its table; one with several
+// labels holds, under subtitles, the candidates' times side by side when they share benchmarks, and
+// then each label's table. The blank lines around tables, headings and inside <details> are what
+// makes GitHub draw them.
 func Render(rep Report, goVersion, date string) []byte {
 	var b bytes.Buffer
 	cpu := rep.CPU
@@ -19,11 +20,25 @@ func Render(rep Report, goVersion, date string) []byte {
 	}
 	fmt.Fprintf(&b, "Measured on %s, %s/%s, %s, %s, median of %d runs.\n", cpu, rep.GOOS, rep.GOARCH, goVersion, date, rep.Runs)
 	for _, group := range sections(rep.Packages) {
-		fmt.Fprintf(&b, "\n### %s\n", section(group[0].Label))
-		compare(&b, group)
+		n := 0
 		for _, p := range group {
-			details(&b, p)
+			n += len(p.Benchmarks)
 		}
+		noun := "benchmarks"
+		if n == 1 {
+			noun = "benchmark"
+		}
+		fmt.Fprintf(&b, "\n<details><summary><b>%s</b> (%d %s)</summary>\n", section(group[0].Label), n, noun)
+		if len(group) == 1 {
+			table(&b, group[0])
+		} else {
+			compare(&b, group)
+			for _, p := range group {
+				fmt.Fprintf(&b, "\n#### %s\n", p.Label)
+				table(&b, p)
+			}
+		}
+		b.WriteString("\n</details>\n")
 	}
 	return b.Bytes()
 }
@@ -47,17 +62,11 @@ func sections(packages []Package) [][]Package {
 	return out
 }
 
-func details(b *bytes.Buffer, p Package) {
-	noun := "benchmarks"
-	if len(p.Benchmarks) == 1 {
-		noun = "benchmark"
-	}
-	fmt.Fprintf(b, "\n<details><summary><b>%s</b> (%d %s)</summary>\n\n", p.Label, len(p.Benchmarks), noun)
-	b.WriteString("| Benchmark | Time/op | Bytes/op | Allocs/op |\n|---|---:|---:|---:|\n")
+func table(b *bytes.Buffer, p Package) {
+	b.WriteString("\n| Benchmark | Time/op | Bytes/op | Allocs/op |\n|---|---:|---:|---:|\n")
 	for _, bm := range p.Benchmarks {
 		fmt.Fprintf(b, "| `%s` | %s | %s | %d |\n", bm.Name, FormatTime(bm.Time), FormatBytes(bm.Bytes), int64(math.Round(bm.Allocs)))
 	}
-	b.WriteString("\n</details>\n")
 }
 
 // compare writes the times of the benchmarks that two or more of a package's labels ran, one column
@@ -99,7 +108,7 @@ func compare(b *bytes.Buffer, group []Package) {
 		return
 	}
 
-	b.WriteString("\nTime per operation of each candidate (fastest in bold; — not measured):\n\n| Benchmark |")
+	b.WriteString("\n#### Comparison\n\nTime per operation of each candidate (fastest in bold; — not measured):\n\n| Benchmark |")
 	for _, i := range cols {
 		fmt.Fprintf(b, " `%s` |", strings.TrimPrefix(group[i].Label, section(group[i].Label)+"/"))
 	}
