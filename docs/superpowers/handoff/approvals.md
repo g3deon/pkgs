@@ -224,7 +224,7 @@ Nothing: `just check` already runs every module with a `go.mod`, the benchmark m
 **"State":** add one line (the founder's tag decision decides "Merged; tagged" or "not tagged yet"):
 
 ```markdown
-`approvals` (21, 2026-12-02; design in `docs/superpowers/specs/2026-12-02-approvals-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by a Sonnet agent, fuzzed (seven targets: 2 minutes each on the first build and again after the second review round, 1 minute each after the first), blind-tested (38 tests) and fixed after two Opus review rounds; **not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
+`approvals` (21, 2026-12-02; design in `docs/superpowers/specs/2026-12-02-approvals-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by a Sonnet agent, fuzzed (ten targets, one hour each on an idle Linux VM on 2026-12-04, no finding), blind-tested (38 tests) and fixed after two Opus review rounds; **not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
 ```
 
 **The packages table:** add a row (the number is the lead's: 21 here, after `currency` 20):
@@ -529,6 +529,34 @@ corpus file under `testdata/fuzz/`. The engine's early failure of the first `Fuz
 the failing `FuzzDecodeAgreement` run (it read `$?` after a command substitution); the logs, not that
 column, are the record, and the script was fixed for the second round.
 
+### One-hour fuzz runs (2026-12-04)
+
+The auditor's recommendation, done. Snapshot `1a64844` (`git archive` of `approvals`, `fault` and
+`tests/units/approvals`) on an otherwise idle Linux VM (instance-20261130-2315: Oracle Cloud, 2 arm64 CPUs,
+10 GB, Go 1.26.0 linux/arm64, so 2 fuzz workers). The script ran the unit tests first (all passing on
+Linux), then each target alone, `go test -run '^$' -fuzz '^<Target>$' -fuzztime 1h`, in series from
+2026-12-03 22:09 to 2026-12-04 08:09 UTC. Full logs, `summary.tsv` and the script are in
+`.superpowers/approvals/fuzz-1h/`; execs are the last `fuzz: elapsed` line of each log.
+
+| Target | Package | Execs | New corpus entries | Exit | Findings |
+|---|---|---|---|---|---|
+| `FuzzParseReceipt` | `approvals` | 114,755,779 | 308 | 0 | none |
+| `FuzzVerify` | `approvals` | 99,896,448 | 298 | 0 | none |
+| `FuzzManifest` | `approvals` | 82,814,688 | 272 | 0 | none |
+| `FuzzVerifyFields` | `approvals` | 28,473,342 | 480 | 0 | none |
+| `FuzzParse` | `jcs` | 166,909,766 | 316 | 0 | none |
+| `FuzzCanonicalize` | `jcs` | 154,378,808 | 499 | 0 | none |
+| `FuzzDecodeAgreement` | `jcs` | 161,398,474 | 459 | 0 | none |
+| `FuzzCompareUTF16` | `jcs` | 128,755,241 | 288 | 0 | none |
+| `FuzzClientData` | `webauthn` | 40,497,092 | 298 | 0 | none |
+| `FuzzAuthenticatorData` | `webauthn` | 36,917,337 | 9 | 0 | none |
+
+Every log ends `PASS` / `ok`; no log has a `FAIL` line; no file was written under any `testdata/fuzz/`
+during the run (the script copied the two existing `jcs` seed directories as `found-*`; they are the
+committed seeds, byte-identical). The early engine failure of the first build's `FuzzParseReceipt` did not
+recur. Exec rates are lower than the Apple M5 runs (2 workers against 10); `FuzzManifest` spent its first
+seconds at a few execs per second (baseline signing) before reaching tens of thousands per second.
+
 ### Test counts after the audit
 
 From `go test -race -count=1 -v` on 2026-12-03 (Go 1.26.0), all passing: `tests/units/approvals` 110
@@ -561,8 +589,7 @@ a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 
 
 ### Pending
 
-- The auditor recommends one hour per fuzz target on an idle machine before the pilot; the runs above
-  are 10 minutes (30 for `FuzzParseReceipt`) on a machine that was also running other work. Left to do.
+- Done 2026-12-04: one hour per fuzz target on an idle machine ("One-hour fuzz runs" below).
 - The unexplained early `FAIL` of the first `FuzzParseReceipt` run (question 5 above) ends in the engine
   without a corpus file; the paths that do that are `worker.go` lines 141, 145, 168 and 176 and
   `fuzz.go` line 249 of the Go standard library's `internal/fuzz`. If it recurs, read those paths first: a failure with no `testdata/fuzz/<Target>/` file is the engine's, not the target's.
