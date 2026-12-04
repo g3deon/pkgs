@@ -120,7 +120,7 @@ func ExampleSet_Can() {
 	fmt.Println(granted.Can("atta:jobs.retry"))
 	fmt.Println(granted.Can("atta:jobs.cancel"))
 	// A limited permission needs a resource, so a route checks it inside its handler with Allows,
-	// after loading that resource within the caller's organization (package doc, Behind httpserver).
+	// after loading that resource within the caller's tenant (package doc, Behind an HTTP edge).
 	fmt.Println(granted.Can("atta:agents.edit.selected"))
 	// Output:
 	// true
@@ -141,7 +141,7 @@ func ExampleSet_Coverage() {
 	for _, text := range []string{"atta:agents.read.selected", "atta:users.read.selected", "atta:jobs.read.selected"} {
 		switch coverage := granted.Coverage(text); coverage.Extent() {
 		case permissions.ExtentAll:
-			fmt.Println(text, "all: no filter by ID, the organization's filter stays")
+			fmt.Println(text, "all: no filter by ID, the tenant's filter stays")
 		case permissions.ExtentAllExcept:
 			fmt.Println(text, "all except:", coverage.Except())
 		case permissions.ExtentSome:
@@ -191,7 +191,7 @@ func ExampleCatalog_Check() {
 	for _, text := range []string{"atta:jobs.retry", "atta:jobs.cancel", "atta:agents.edit", "atta:agents.edit.teams", "godeye:jobs.retry"} {
 		grant, err := permissions.NewGrant(text, "1")
 		if err != nil {
-			// jobs.retry takes no resources: Com builds it without any.
+			// jobs.retry takes no resources: the issuer builds it without any.
 			grant, _ = permissions.NewGrant(text)
 		}
 		fmt.Println(text, catalog.Check(grant) == nil)
@@ -207,7 +207,7 @@ func ExampleCatalog_Check() {
 func ExampleCatalog_CheckSet() {
 	catalog, _ := permissions.NewCatalog("atta",
 		permissions.Definition{Name: "agents.read", Description: "Read agents", Scopes: []string{"selected"}})
-	// A set built when the catalog still declared all: CheckSet refuses it whole, which is what Com wants.
+	// A set built when the catalog still declared all: CheckSet refuses it whole, which is what an issuer wants.
 	granted := mustSetForExample(`["atta:agents.read.all"]`)
 	fmt.Println(catalog.CheckSet(granted))
 	// Output: 91806 The permission is not in the catalog permission=atta:agents.read.all reason=Scope not admitted
@@ -217,7 +217,7 @@ func ExampleCatalog_Admit() {
 	catalog, _ := permissions.NewCatalog("atta",
 		permissions.Definition{Name: "jobs.retry", Description: "Retry a failed job"},
 		permissions.Definition{Name: "agents.read", Description: "Read agents", Scopes: []string{"selected"}})
-	// A set built when the catalog still declared "all": Host keeps the rest and logs the refusal. A
+	// A set built when the catalog still declared "all": an enforcer keeps the rest and logs the refusal. A
 	// denial of a permission the catalog no longer declares stays: it only takes access away.
 	granted := mustSetForExample(`[
 		"atta:agents.read.all",
