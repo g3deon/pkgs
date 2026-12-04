@@ -102,7 +102,7 @@ To be filled.
 | `90411` | `ErrMigrationChanged` | `FailedPrecondition` | An applied migration was changed or removed |
 | `90412` | `ErrMigrate` | `Internal` | A migration failed |
 
-The engines (`database/sqlite`, `database/postgres`, `database/turso`) share module 904 and define no codes of their own.
+The engines (`database/sqlite`, `database/postgres`, `database/turso`, `database/libsql`) share module 904 and define no codes of their own.
 
 ### 905 snowflake
 

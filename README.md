@@ -21,6 +21,7 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `database` + `qb` | Engine-independent SQL storage: dialects, migrations, common errors, a query builder |
 | `database/sqlite` | The SQLite engine |
 | `database/turso` | The Turso engine, on a local file |
+| `database/libsql` | The libSQL engine, on a remote database: Turso Cloud or `sqld` over http(s) |
 | `database/postgres` | The PostgreSQL engine |
 | `telemetry` | OpenTelemetry traces, metrics and logs over OTLP, off by default |
 | `snowflake` | 64-bit time-sortable IDs, unique across nodes |
@@ -849,7 +850,8 @@ id := snowflake.ID(gen.Next())
 | [Designs](docs/superpowers/) | A design and a plan for each package |
 | `just check` | Format, vet and test every module with `-race` |
 | `just progress` | Redraw the test picture above |
-| `just integration` | Integration tests (PostgreSQL's only with `POSTGRES_TEST_URL`, S3's only with `OBJECTSTORE_S3_TEST_URL`) |
+| `just integration` | Integration tests (PostgreSQL's only with `POSTGRES_TEST_URL`, libSQL's only with `LIBSQL_TEST_URL`, S3's only with `OBJECTSTORE_S3_TEST_URL`) |
+| `just integration-libsql` | The libSQL integration tests against a throwaway `sqld` in Docker |
 | `just integration-s3` | The S3 integration tests against a throwaway MinIO in Docker |
 | `just bench <package>` | One package's benchmarks, with its gates |
 | `just bench-readme` | Every benchmark, into the tables above |

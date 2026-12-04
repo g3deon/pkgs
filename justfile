@@ -201,7 +201,7 @@ _bench-splice $README $TABLE="":
     ' "$README" > "$out"
     cat "$out" > "$README"
 
-# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; Redis/Valkey only with REDIS_TEST_URL or VALKEY_TEST_URL; RabbitMQ only with RABBITMQ_TEST_URL; S3 only with OBJECTSTORE_S3_TEST_URL).
+# Run every integration module under tests/integration (SQLite on temporary files; PostgreSQL only with POSTGRES_TEST_URL; libSQL only with LIBSQL_TEST_URL; Redis/Valkey only with REDIS_TEST_URL or VALKEY_TEST_URL; RabbitMQ only with RABBITMQ_TEST_URL; S3 only with OBJECTSTORE_S3_TEST_URL).
 integration:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -211,6 +211,11 @@ integration:
             tests/integration/postgres)
                 if [ -z "${POSTGRES_TEST_URL:-}" ]; then
                     echo "   skipped: needs PostgreSQL (just integration-postgres starts one)"
+                    continue
+                fi ;;
+            tests/integration/libsql)
+                if [ -z "${LIBSQL_TEST_URL:-}" ]; then
+                    echo "   skipped: needs sqld (just integration-libsql starts one)"
                     continue
                 fi ;;
             tests/integration/redis)
@@ -289,6 +294,23 @@ integration-s3:
     curl -sf -o /dev/null "http://127.0.0.1:${port}/minio/health/ready"
     export OBJECTSTORE_S3_TEST_URL="http://${user}:${pass}@127.0.0.1:${port}"
     cd tests/integration/s3 && go test -race -count=1 -tags integration ./...
+
+# Run the libSQL integration tests against a throwaway sqld in Docker (an image pinned by digest: sqld 0.24.33, the one the engine is tested against).
+integration-libsql:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image='ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67'
+    name="pkgs-libsql-test-$$"
+    docker run -d --rm --name "$name" -p 127.0.0.1::8080 "$image" >/dev/null
+    trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+    port=$(docker port "$name" 8080/tcp | head -1 | sed 's/.*://')
+    for _ in $(seq 1 60); do
+        curl -sf -o /dev/null "http://127.0.0.1:${port}/health" && break
+        sleep 1
+    done
+    curl -sf -o /dev/null "http://127.0.0.1:${port}/health"
+    export LIBSQL_TEST_URL="http://127.0.0.1:${port}"
+    cd tests/integration/libsql && go test -race -count=1 -tags integration ./...
 
 # Run kvstore's driver tests against a throwaway Redis and a throwaway Valkey in Docker.
 integration-redis redis="8.12.0-alpine" valkey="9.2.1-alpine":
