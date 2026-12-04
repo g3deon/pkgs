@@ -1,7 +1,6 @@
 package permissions
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -157,6 +156,14 @@ func (c Catalog) Permissions() []Definition {
 // list). A zero Grant is ErrInvalidGrant, Zero grant, on a catalog that has a service; the zero
 // Catalog refuses every grant, a zero one included, as ErrInvalidCatalog with the reason Zero catalog.
 //
+// A denial is held to the rules of the grant of the same text, with one exception: the denial of scope
+// all needs the permission to declare scopes, not to declare all, because it is the only way to deny a
+// whole scoped permission. For a permission declared with scopes own and selected, the denial of
+// ...all is admitted, the denial of ...selected with resources is admitted, the denial of ...teams is
+// Scope not admitted; on a permission declared without scopes it is Scope not allowed, as the grant is;
+// and a denial of a name the catalog does not declare is Unknown permission, which catches a mistyped
+// denial before it protects nothing.
+//
 // The check is by permission and scope only: the resources of a limited grant are Com's own data and
 // are not looked up here.
 func (c Catalog) Check(g Grant) error {
@@ -167,15 +174,15 @@ func (c Catalog) Check(g Grant) error {
 	if p.text == "" {
 		return fault.New(ErrInvalidGrant, "reason", reasonZeroGrant)
 	}
-	if reason := c.refusal(p); reason != "" {
+	if reason := c.refusal(p, g.deny); reason != "" {
 		return fault.New(ErrNotInCatalog, "permission", p.text, "reason", reason)
 	}
 	return nil
 }
 
-// refusal is why the catalog does not admit a permission that parsed, in Check's order, or "" when
-// it does. It reads the permission only, never a grant's resources.
-func (c Catalog) refusal(p Permission) string {
+// refusal is why the catalog does not admit a grant (or, when deny, a denial) of a permission that
+// parsed, in Check's order, or "" when it does. It reads the permission only, never the resources.
+func (c Catalog) refusal(p Permission, deny bool) string {
 	if p.Service() != c.service {
 		return reasonOtherService
 	}
@@ -189,6 +196,9 @@ func (c Catalog) refusal(p Permission) string {
 		return reasonScopeNotAllowed
 	case len(scopes) > 0 && scope == "":
 		return reasonScopeRequired
+	case deny && scope == "all":
+		// The only way to deny a whole scoped permission: it needs scopes, not all among them.
+		return ""
 	case scope != "" && !slices.Contains(scopes, scope):
 		return reasonScopeNotAdmitted
 	}
@@ -207,12 +217,11 @@ func (c Catalog) CheckSet(s Set) error {
 		return catalogFault("", -1, reasonZeroCatalog, "")
 	}
 	prefix := c.service + ":"
-	for _, text := range slices.Sorted(maps.Keys(s.grants)) {
-		if !strings.HasPrefix(text, prefix) {
+	for _, e := range s.entries() {
+		if !strings.HasPrefix(e.text, prefix) {
 			continue
 		}
-		p, _ := parsePermission(text)
-		if err := c.Check(Grant{permission: p, resources: s.grants[text]}); err != nil {
+		if err := c.Check(e.grant()); err != nil {
 			return err
 		}
 	}
@@ -248,20 +257,29 @@ func (c Catalog) Admit(s Set) (admitted Set, refused []Refused, err error) {
 	}
 	prefix := c.service + ":"
 	kept := make(map[string][]string, len(s.grants))
-	for _, text := range slices.Sorted(maps.Keys(s.grants)) {
-		if !strings.HasPrefix(text, prefix) {
+	var keptDenials map[string][]string
+	for _, e := range s.entries() {
+		if !strings.HasPrefix(e.text, prefix) {
+			continue
+		}
+		if e.denial {
+			// A denial only takes access away: it stays whether the catalog declares it or not.
+			if keptDenials == nil {
+				keptDenials = make(map[string][]string)
+			}
+			keptDenials[e.text] = e.resources
 			continue
 		}
 		// The text parsed when the grant was built, so it parses again.
-		p, _ := parsePermission(text)
-		if reason := c.refusal(p); reason != "" {
-			refused = append(refused, Refused{Permission: text, Reason: reason})
+		p, _ := parsePermission(e.text)
+		if reason := c.refusal(p, false); reason != "" {
+			refused = append(refused, Refused{Permission: e.text, Reason: reason})
 			continue
 		}
 		// The list is shared with s: both are immutable, and a later NewSet copies before it grows.
-		kept[text] = s.grants[text]
+		kept[e.text] = e.resources
 	}
-	return Set{grants: kept}, refused, nil
+	return newSet(kept, keptDenials), refused, nil
 }
 
 // checkName is the rule of a definition's name, domain.action.

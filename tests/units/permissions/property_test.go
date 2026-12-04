@@ -477,7 +477,7 @@ func TestProperty_CoverageAgreesWithAllows(t *testing.T) {
 	rng := rand.New(rand.NewPCG(11, 12))
 	resources := append([]string{"zz-stranger"}, vocabResources...)
 	for round := 0; round < 400; round++ {
-		set := mustNewSet(t, randomGrants(t, rng, 10)...)
+		set := mustNewSet(t, randomEntries(t, rng, 10)...)
 		for _, service := range vocabServices {
 			for _, name := range vocabNames {
 				for _, scope := range []string{"selected", "teams", "own"} {
@@ -520,7 +520,7 @@ func TestProperty_DeniedAgreesWithDenies(t *testing.T) {
 	rng := rand.New(rand.NewPCG(15, 16))
 	resources := append([]string{"zz-stranger"}, vocabResources...)
 	for round := 0; round < 400; round++ {
-		set := mustNewSet(t, randomGrants(t, rng, 10)...)
+		set := mustNewSet(t, randomEntries(t, rng, 10)...)
 		for _, service := range vocabServices {
 			for _, name := range vocabNames {
 				for _, scope := range []string{"selected", "teams", "own"} {
@@ -599,7 +599,7 @@ func TestProperty_CheckSetReportsTheFirstFailureInCanonicalOrder(t *testing.T) {
 	rng := rand.New(rand.NewPCG(17, 18))
 	failures := 0
 	for round := 0; round < 300; round++ {
-		set := mustNewSet(t, randomGrants(t, rng, 8)...)
+		set := mustNewSet(t, randomEntries(t, rng, 8)...)
 		wantFirst := ""
 		for _, g := range set.Grants() { // canonical order
 			if g.Permission().Service() == "atta" && catalog.Check(g) != nil {
@@ -624,10 +624,11 @@ func TestProperty_CheckSetReportsTheFirstFailureInCanonicalOrder(t *testing.T) {
 	}
 }
 
-// Admit and CheckSet agree, and what Admit keeps is safe to hand to Allows: CheckSet is nil exactly
-// when nothing is refused and otherwise names the first refusal; admitting twice changes nothing;
-// the admitted set never allows what the original did not; and every grant of the catalog's service
-// is either admitted or refused.
+// Property 10: Admit and CheckSet agree, and what Admit keeps is safe to hand to Allows. CheckSet is the
+// first entry (grant or denial) of the catalog's service that Check refuses, in canonical order; refused
+// is exactly the grants Check refuses, in that order; every entry of the service is admitted or
+// refused, and only grants are refused; the admitted set allows nothing the original did not and
+// denies, for the service, exactly what the original denies; admitting twice changes nothing.
 func TestProperty_AdmitAgreesWithCheckSet(t *testing.T) {
 	t.Parallel()
 	var wide []permissions.Definition
@@ -649,50 +650,83 @@ func TestProperty_AdmitAgreesWithCheckSet(t *testing.T) {
 			t.Fatal(err)
 		}
 		rng := rand.New(rand.NewPCG(19, 20))
-		refusals := 0
-		for round := 0; round < 300; round++ {
-			set := mustNewSet(t, randomGrants(t, rng, 8)...)
+		refusals, deniedRefusals := 0, 0
+		for round := 0; round < 400; round++ {
+			set := mustNewSet(t, randomEntries(t, rng, 10)...)
 			admitted, refused, err := catalog.Admit(set)
 			if err != nil {
 				t.Fatalf("%s: Admit(%v) error = %v", name, describe(set), err)
 			}
-			checkErr := catalog.CheckSet(set)
-			switch {
-			case len(refused) == 0 && checkErr != nil:
-				t.Fatalf("%s: %v: nothing refused but CheckSet = %v", name, describe(set), checkErr)
-			case len(refused) > 0:
-				refusals++
-				if checkErr == nil || pairsOf(checkErr)["permission"] != refused[0].Permission || pairsOf(checkErr)["reason"] != refused[0].Reason {
-					t.Fatalf("%s: %v: refused[0] = %+v but CheckSet = %v", name, describe(set), refused[0], checkErr)
+			// What Check says of each entry of the service, in canonical order.
+			var wantRefused []permissions.Refused
+			var firstFault error
+			ours := 0
+			for _, g := range set.Grants() {
+				if g.Permission().Service() != "atta" {
+					continue
 				}
+				ours++
+				checkErr := catalog.Check(g)
+				if checkErr == nil {
+					continue
+				}
+				if firstFault == nil {
+					firstFault = checkErr
+				}
+				if g.IsDenial() {
+					deniedRefusals++
+					continue
+				}
+				wantRefused = append(wantRefused, permissions.Refused{Permission: g.Permission().String(), Reason: pairsOf(checkErr)["reason"]})
 			}
-			if err := catalog.CheckSet(admitted); err != nil {
-				t.Fatalf("%s: CheckSet(admitted %v) = %v", name, describe(admitted), err)
+			if len(refused) != len(wantRefused) || (len(refused) > 0 && !reflect.DeepEqual(refused, wantRefused)) {
+				t.Fatalf("%s: %v: refused = %+v, the grants Check refuses are %+v", name, describe(set), refused, wantRefused)
 			}
+			refusals += len(refused)
+			checkSetErr := catalog.CheckSet(set)
+			switch {
+			case firstFault == nil && checkSetErr != nil:
+				t.Fatalf("%s: %v: Check accepts every entry but CheckSet = %v", name, describe(set), checkSetErr)
+			case firstFault != nil && (checkSetErr == nil ||
+				pairsOf(checkSetErr)["permission"] != pairsOf(firstFault)["permission"] ||
+				pairsOf(checkSetErr)["reason"] != pairsOf(firstFault)["reason"]):
+				t.Fatalf("%s: %v: CheckSet = %v, the first entry Check refuses gives %v", name, describe(set), checkSetErr, firstFault)
+			}
+			if checkSetErr == nil && len(refused) != 0 {
+				t.Fatalf("%s: %v: CheckSet is nil but Admit refused %+v", name, describe(set), refused)
+			}
+			// Admit(admitted) is admitted.
 			again, againRefused, err := catalog.Admit(admitted)
 			if err != nil || len(againRefused) != 0 || !reflect.DeepEqual(describe(again), describe(admitted)) {
 				t.Fatalf("%s: Admit(admitted %v) = %v, %v, %v", name, describe(admitted), describe(again), againRefused, err)
 			}
+			for _, g := range admitted.Grants() {
+				if !g.IsDenial() {
+					if err := catalog.Check(g); err != nil {
+						t.Fatalf("%s: admitted %v holds the grant %s that Check refuses: %v", name, describe(admitted), g.Permission(), err)
+					}
+				}
+			}
 			if !slices.IsSortedFunc(refused, func(a, b permissions.Refused) int { return strings.Compare(a.Permission, b.Permission) }) {
 				t.Fatalf("%s: refused %+v is not in canonical order", name, refused)
 			}
-			ours := 0
-			for _, g := range set.Grants() {
-				if g.Permission().Service() == "atta" {
-					ours++
-				}
-			}
 			if admitted.Len()+len(refused) != ours {
-				t.Fatalf("%s: %v: %d admitted + %d refused, want %d grants of atta", name, describe(set), admitted.Len(), len(refused), ours)
+				t.Fatalf("%s: %v: %d admitted + %d refused, want %d entries of atta", name, describe(set), admitted.Len(), len(refused), ours)
 			}
 			for _, req := range reqs {
-				if permissions.Allows(admitted, req) && !permissions.Allows(set, req) {
-					t.Fatalf("%s: admitted %v allows %q on %q, the set %v does not", name, describe(admitted), req.Permission(), req.Resource(), describe(set))
+				for _, owned := range []bool{false, true} {
+					r := req.Owned(owned)
+					if permissions.Allows(admitted, r) && !permissions.Allows(set, r) {
+						t.Fatalf("%s: admitted %v allows %q on %q, the set %v does not", name, describe(admitted), r.Permission(), r.Resource(), describe(set))
+					}
+					if strings.HasPrefix(r.Permission(), "atta:") && permissions.Denies(admitted, r) != permissions.Denies(set, r) {
+						t.Fatalf("%s: Denies(%q on %q) differs between admitted %v and the set %v", name, r.Permission(), r.Resource(), describe(admitted), describe(set))
+					}
 				}
 			}
 		}
-		if refusals == 0 {
-			t.Fatalf("%s: no generated set had a refused grant: the property tested nothing", name)
+		if refusals == 0 || deniedRefusals == 0 {
+			t.Fatalf("%s: %d refused grants and %d refused denials: the property tested too little", name, refusals, deniedRefusals)
 		}
 	}
 }

@@ -205,11 +205,13 @@ func ExampleCatalog_Admit() {
 	catalog, _ := permissions.NewCatalog("atta",
 		permissions.Definition{Name: "jobs.retry", Description: "Retry a failed job"},
 		permissions.Definition{Name: "agents.read", Description: "Read agents", Scopes: []string{"selected"}})
-	// A set built when the catalog still declared "all": Host keeps the rest and logs the refusal.
+	// A set built when the catalog still declared "all": Host keeps the rest and logs the refusal. A
+	// denial of a permission the catalog no longer declares stays: it only takes access away.
 	granted := mustSetForExample(`[
 		"atta:agents.read.all",
 		{"permission": "atta:agents.read.selected", "resources": ["12"]},
 		"atta:jobs.retry",
+		{"permission": "atta:agents.edit.selected", "resources": ["3"], "deny": true},
 		"godeye:x.y"
 	]`)
 	admitted, refused, err := catalog.Admit(granted)
@@ -219,7 +221,7 @@ func ExampleCatalog_Admit() {
 		fmt.Println(r.Permission, r.Reason)
 	}
 	// Output:
-	// [{"permission":"atta:agents.read.selected","resources":["12"]},"atta:jobs.retry"] <nil>
+	// [{"permission":"atta:agents.edit.selected","resources":["3"],"deny":true},{"permission":"atta:agents.read.selected","resources":["12"]},"atta:jobs.retry"] <nil>
 	// atta:agents.read.all Scope not admitted
 }
 
