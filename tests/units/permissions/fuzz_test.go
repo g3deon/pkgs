@@ -156,6 +156,15 @@ func FuzzAllows(f *testing.F) {
 		if resource == "" && set.Can(permission) != got {
 			t.Fatalf("Can(%q) = %v, Allows = %v", permission, set.Can(permission), got)
 		}
+		// Property 7: for a resource scope, Coverage's Covers is Allows, and Denied's Covers is Denies.
+		if resource != "" {
+			if c := set.Coverage(permission); c.Covers(resource, req.IsOwned()) != got {
+				t.Fatalf("set %v: Coverage(%q) = %v, Covers(%q, owned %v) = %v, Allows = %v", describe(set), permission, c.Extent(), resource, owned, c.Covers(resource, req.IsOwned()), got)
+			}
+			if d := set.Denied(permission); d.Covers(resource) != denies {
+				t.Fatalf("set %v: Denied(%q).Covers(%q) = %v, Denies = %v", describe(set), permission, resource, d.Covers(resource), denies)
+			}
+		}
 		// Ownership only adds, and a set with no own grant ignores it.
 		if notOwned := permissions.Allows(set, req.Owned(false)); notOwned && !permissions.Allows(set, req.Owned(true)) {
 			t.Fatalf("set %v: Owned(true) took away %q on %q", describe(set), permission, resource)

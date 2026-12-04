@@ -469,32 +469,70 @@ func TestProperty_CanEqualsAllows(t *testing.T) {
 	}
 }
 
-// Coverage and Allows say the same thing: for every limited text and resource, Allows is true exactly
-// when the extent is all, or some and the list holds the resource.
+// Property 7: Coverage and Allows say the same thing. For every limited text, resource and ownership,
+// Covers is Allows of the requirement; the lists are sorted, hold no repeat, and never meet; Resources is
+// nil when the extent has no list and Except when it has no denied IDs.
 func TestProperty_CoverageAgreesWithAllows(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(11, 12))
-	for round := 0; round < 300; round++ {
-		set := mustNewSet(t, randomGrants(t, rng, 8)...)
+	resources := append([]string{"zz-stranger"}, vocabResources...)
+	for round := 0; round < 400; round++ {
+		set := mustNewSet(t, randomGrants(t, rng, 10)...)
 		for _, service := range vocabServices {
 			for _, name := range vocabNames {
-				for _, scope := range []string{"selected", "teams"} {
+				for _, scope := range []string{"selected", "teams", "own"} {
 					text := service + ":" + name + "." + scope
 					c := set.Coverage(text)
-					resources := c.Resources()
-					if c.Extent() != permissions.ExtentSome && resources != nil {
-						t.Fatalf("Coverage(%q) = %v with resources %q", text, c.Extent(), resources)
+					listed, except := c.Resources(), c.Except()
+					for _, ids := range [][]string{listed, except} {
+						if !slices.IsSorted(ids) || len(slices.Compact(slices.Clone(ids))) != len(ids) {
+							t.Fatalf("set %v: Coverage(%q) lists %q, not sorted without repeats", describe(set), text, ids)
+						}
 					}
-					if c.Extent() == permissions.ExtentSome && len(resources) == 0 {
-						t.Fatalf("Coverage(%q) = some with no resources", text)
+					for _, id := range listed {
+						if slices.Contains(except, id) {
+							t.Fatalf("set %v: Coverage(%q) lists %q and excepts it", describe(set), text, id)
+						}
 					}
-					if !slices.IsSorted(resources) {
-						t.Fatalf("Coverage(%q) = %q, not sorted", text, resources)
+					hasList := c.Extent() == permissions.ExtentSome || c.Extent() == permissions.ExtentSomeOrOwn || c.Extent() == permissions.ExtentSomeOrOwnExcept
+					hasExcept := c.Extent() == permissions.ExtentOwnExcept || c.Extent() == permissions.ExtentSomeOrOwnExcept || c.Extent() == permissions.ExtentAllExcept
+					if hasList != (len(listed) > 0) || hasExcept != (len(except) > 0) || (!hasList && listed != nil) || (!hasExcept && except != nil) {
+						t.Fatalf("set %v: Coverage(%q) = %v, %q, %q", describe(set), text, c.Extent(), listed, except)
 					}
-					for _, resource := range vocabResources {
-						want := c.Extent() == permissions.ExtentAll || (c.Extent() == permissions.ExtentSome && slices.Contains(resources, resource))
-						if got := permissions.Allows(set, mustRequirement(t, text, resource)); got != want {
-							t.Fatalf("set %v: Allows(%q on %q) = %v, Coverage says %v %q", describe(set), text, resource, got, c.Extent(), resources)
+					for _, resource := range resources {
+						for _, owned := range []bool{false, true} {
+							if got, want := c.Covers(resource, owned), allowsOn(t, set, text, resource, owned); got != want {
+								t.Fatalf("set %v: Coverage(%q) = %v %q %q, Covers(%q, owned %v) = %v, Allows = %v", describe(set), text, c.Extent(), listed, except, resource, owned, got, want)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Property 8: Denied says what Denies says. For every resource scope and resource, Denied.Covers is
+// Denies; All is true exactly for a denial of the whole permission (and for a text that is no
+// permission); Resources is sorted without repeats and empty when All is true.
+func TestProperty_DeniedAgreesWithDenies(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(15, 16))
+	resources := append([]string{"zz-stranger"}, vocabResources...)
+	for round := 0; round < 400; round++ {
+		set := mustNewSet(t, randomGrants(t, rng, 10)...)
+		for _, service := range vocabServices {
+			for _, name := range vocabNames {
+				for _, scope := range []string{"selected", "teams", "own"} {
+					text := service + ":" + name + "." + scope
+					d := set.Denied(text)
+					ids := d.Resources()
+					if !slices.IsSorted(ids) || len(slices.Compact(slices.Clone(ids))) != len(ids) || (d.All() && ids != nil) {
+						t.Fatalf("set %v: Denied(%q) = all %v, %q", describe(set), text, d.All(), ids)
+					}
+					for _, resource := range resources {
+						if got, want := d.Covers(resource), deniesOn(t, set, text, resource, false); got != want {
+							t.Fatalf("set %v: Denied(%q).Covers(%q) = %v, Denies = %v", describe(set), text, resource, got, want)
 						}
 					}
 				}

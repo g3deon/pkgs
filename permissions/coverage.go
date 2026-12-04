@@ -4,6 +4,9 @@ import "slices"
 
 // Extent says how much of a permission's resources a set covers. Its zero value is ExtentNone, so a
 // value nobody set covers nothing.
+//
+// A handler branches on it with a switch whose default answers nothing. One written for the first three
+// values reaches the default on a set with own or a denial, and shows less than it could, never more.
 type Extent uint8
 
 const (
@@ -14,15 +17,37 @@ const (
 	// ExtentAll covers every resource of the kind: drop the filter by resource ID, and only that one.
 	// The service's own bounds, the caller's organization first, still apply.
 	ExtentAll
+	// ExtentOwn covers the resources the caller owns, by the service's own rule of ownership.
+	ExtentOwn
+	// ExtentSomeOrOwn covers the resources Coverage.Resources lists and the ones the caller owns.
+	ExtentSomeOrOwn
+	// ExtentOwnExcept covers the resources the caller owns, except the IDs Coverage.Except lists.
+	ExtentOwnExcept
+	// ExtentSomeOrOwnExcept covers the resources Coverage.Resources lists, and the ones the caller owns
+	// that Coverage.Except does not list.
+	ExtentSomeOrOwnExcept
+	// ExtentAllExcept covers every resource of the kind except the IDs Coverage.Except lists.
+	ExtentAllExcept
 )
 
-// String is "none", "some" or "all"; any other value is "none".
+// String is "none", "some", "all", "own", "some or own", "own except", "some or own except" or "all
+// except"; any other value is "none".
 func (e Extent) String() string {
 	switch e {
 	case ExtentSome:
 		return "some"
 	case ExtentAll:
 		return "all"
+	case ExtentOwn:
+		return "own"
+	case ExtentSomeOrOwn:
+		return "some or own"
+	case ExtentOwnExcept:
+		return "own except"
+	case ExtentSomeOrOwnExcept:
+		return "some or own except"
+	case ExtentAllExcept:
+		return "all except"
 	}
 	return "none"
 }
@@ -31,54 +56,176 @@ func (e Extent) String() string {
 // value covers nothing. It prints how many resources it holds and never which (see Format).
 type Coverage struct {
 	extent Extent
-	// resources is the set's own sorted list, held only for ExtentSome and never handed out: Resources
-	// returns a copy.
-	resources []string
+	// listed is the IDs of a list the set grants, without the ones it denies, and except the IDs it
+	// denies of the permission, both sorted. They may be the set's own arrays and are never handed out:
+	// Resources and Except return copies.
+	listed, except []string
 }
 
 // Coverage answers, for a limited permission service:domain.action.scope, how much of its resources
-// the set covers, in three states that cannot be confused. It is the filter a "list what I may see"
-// handler needs:
+// the set covers. It is the filter a "list what I may see" handler needs, asked with the text of the
+// resource scope the route's requirement has: the scope of a list (selected) or own.
 //
-//   - ExtentAll: the set holds service:domain.action.all, even if it also lists resources under the
-//     limited scope, which scope all covers. The handler drops its filter by resource ID and keeps
-//     every other bound of its query, the caller's organization first: all means every resource
-//     the caller's organization holds, never every row of the table.
-//   - ExtentSome: otherwise, the set holds a grant of exactly that text. Coverage.Resources are its
-//     IDs, sorted bytewise: the handler filters by exactly those. A handler that turns them into
-//     another type skips the ones that do not convert, and if none is left it has nothing.
-//   - ExtentNone: otherwise, and for a text that is invalid, has no scope or has the scope all. The
-//     handler answers an empty list and runs no query.
+// With W the set denying service:domain.action.all, A the set granting it, O the set granting
+// service:domain.action.own, D the IDs the set denies under any list name of the permission and L the IDs
+// it lists under the asked scope that are not in D (none when the scope is own):
 //
-// For every resource, Allows is true exactly when the extent is all, or some and the list holds it.
+//	W, or none of A, L, O              ExtentNone            nothing: answer an empty list, run no query
+//	A, D empty                         ExtentAll             no filter by resource
+//	A, D not empty                     ExtentAllExcept       id NOT IN (Except)
+//	O, L empty, D empty                ExtentOwn             owner = caller
+//	O, L empty, D not empty            ExtentOwnExcept       owner = caller AND id NOT IN (Except)
+//	O, L not empty, D empty            ExtentSomeOrOwn       id IN (Resources) OR owner = caller
+//	O, L not empty, D not empty        ExtentSomeOrOwnExcept id IN (Resources) OR (owner = caller AND id NOT IN (Except))
+//	L not empty, no A, no O            ExtentSome            id IN (Resources)
+//
+// A text that is invalid, has no scope or has the scope all covers nothing. A handler drops its filter
+// by resource ID only for ExtentAll and ExtentAllExcept, and keeps every other bound of its query, the
+// caller's organization first: all means every resource the caller's organization holds, never every
+// row of the table. "owner = caller" is the service's own rule of ownership, the same one it passes to
+// Requirement.Owned.
+//
+// For every resource and ownership, Coverage.Covers is Allows of the requirement of the same text.
 func (s Set) Coverage(permission string) Coverage {
 	p, reason := parsePermission(permission)
 	if reason != "" {
 		return Coverage{}
 	}
-	if scope := p.Scope(); scope == "" || scope == "all" {
+	kind := p.kind()
+	if kind != kindOwn && kind != kindList {
 		return Coverage{}
 	}
-	if _, ok := s.grants[p.text[:p.scopeDot]+".all"]; ok {
-		return Coverage{extent: ExtentAll}
+	prefix := p.text[:p.scopeDot]
+	d := s.index[prefix+".all"]
+	if d.all {
+		return Coverage{}
 	}
-	if resources := s.grants[permission]; len(resources) > 0 {
-		return Coverage{extent: ExtentSome, resources: resources}
+	_, all := s.grants[prefix+".all"]
+	_, own := s.grants[prefix+".own"]
+	var listed []string
+	if kind == kindList {
+		listed = withoutAny(s.grants[permission], d.ids)
+	}
+	switch {
+	case all && len(d.ids) == 0:
+		return Coverage{extent: ExtentAll}
+	case all:
+		return Coverage{extent: ExtentAllExcept, except: d.ids}
+	case own && len(listed) == 0 && len(d.ids) == 0:
+		return Coverage{extent: ExtentOwn}
+	case own && len(listed) == 0:
+		return Coverage{extent: ExtentOwnExcept, except: d.ids}
+	case own && len(d.ids) == 0:
+		return Coverage{extent: ExtentSomeOrOwn, listed: listed}
+	case own:
+		return Coverage{extent: ExtentSomeOrOwnExcept, listed: listed, except: d.ids}
+	case len(listed) > 0:
+		return Coverage{extent: ExtentSome, listed: listed}
 	}
 	return Coverage{}
+}
+
+// withoutAny is the sorted list without the elements of the sorted list drop, the list itself when it
+// holds none of them (so it is the set's own array, never changed), and nil when nothing is left.
+func withoutAny(list, drop []string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	if len(drop) == 0 || countMissing(drop, list) == len(list) {
+		return list
+	}
+	kept := make([]string, 0, len(list))
+	for _, r := range list {
+		if _, found := slices.BinarySearch(drop, r); !found {
+			kept = append(kept, r)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
 }
 
 // Extent is how much the set covers.
 func (c Coverage) Extent() Extent { return c.extent }
 
-// Resources returns the IDs the set covers, sorted bytewise, as a new copy on every call the caller
-// may change. It is nil unless the extent is ExtentSome, so the extent is ExtentSome exactly when
-// the list is not empty. Nil means nothing for ExtentNone and, for ExtentAll, every resource of the kind
-// within the service's bounds, the caller's organization first, so a handler branches on Extent first and never reads an empty list as
-// "no filter".
+// Resources returns the IDs the set lists, sorted bytewise, as a new copy on every call the caller may
+// change; never one the set denies. It is not nil exactly for the three extents with "some" in their
+// name. A handler branches on Extent first and never reads a nil list as "no filter".
 func (c Coverage) Resources() []string {
-	if c.extent != ExtentSome {
-		return nil
+	switch c.extent {
+	case ExtentSome, ExtentSomeOrOwn, ExtentSomeOrOwnExcept:
+		return slices.Clone(c.listed)
 	}
-	return slices.Clone(c.resources)
+	return nil
 }
+
+// Except returns the IDs the set denies of the permission, under any of its list names, sorted
+// bytewise, as a new copy on every call the caller may change. It is not nil exactly for the three
+// extents with "except" in their name. A handler that turns the IDs into another type skips the ones
+// that do not convert: an ID that names no resource denies none.
+func (c Coverage) Except() []string {
+	switch c.extent {
+	case ExtentOwnExcept, ExtentSomeOrOwnExcept, ExtentAllExcept:
+		return slices.Clone(c.except)
+	}
+	return nil
+}
+
+// Covers says whether the coverage includes one resource, given whether the caller owns it (what the
+// service would pass to Requirement.Owned). It is Allows of the requirement the coverage was asked with
+// on that resource, for a handler that already holds the rows and filters them in memory. It allocates
+// nothing.
+func (c Coverage) Covers(resource string, owned bool) bool {
+	if c.extent == ExtentNone {
+		return false
+	}
+	if _, denied := slices.BinarySearch(c.except, resource); denied {
+		return false
+	}
+	switch c.extent {
+	case ExtentAll, ExtentAllExcept:
+		return true
+	case ExtentOwn, ExtentOwnExcept:
+		return owned
+	}
+	if _, listed := slices.BinarySearch(c.listed, resource); listed {
+		return true
+	}
+	return owned && c.extent != ExtentSome
+}
+
+// Denied is what a set denies of one permission, whatever it grants: the answer of Set.Denied. Its zero
+// value denies nothing. It never prints a resource (see Format).
+type Denied struct {
+	d denial
+}
+
+// Denied answers what the set denies of the permission of a text, under any scope: All is true when it
+// denies the whole permission (a denial of the text without a scope, or of scope all) and then
+// Resources is empty; otherwise Resources is every ID the set denies under any list name of the
+// permission. A text that is not a valid permission gives All true, so a mistyped text never reads as
+// "nothing denied". A handler that accepts either of two requirements asks it of each (or Denies) before
+// it asks Allows of either; see Denies.
+func (s Set) Denied(permission string) Denied {
+	p, reason := parsePermission(permission)
+	if reason != "" {
+		return Denied{d: denial{all: true}}
+	}
+	switch p.kind() {
+	case kindNone, kindAll:
+		return Denied{d: s.index[permission]}
+	}
+	return Denied{d: s.index[p.text[:p.scopeDot]+".all"]}
+}
+
+// All says whether the whole permission is denied.
+func (d Denied) All() bool { return d.d.all }
+
+// Resources returns the denied IDs, sorted bytewise, as a new copy on every call the caller may change.
+// It is nil when All is true or nothing is denied.
+func (d Denied) Resources() []string { return slices.Clone(d.d.ids) }
+
+// Covers says whether the resource is denied: always when All is true, otherwise when the IDs hold it.
+// It allocates nothing.
+func (d Denied) Covers(resource string) bool { return d.d.covers(resource) }

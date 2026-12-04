@@ -119,23 +119,52 @@ func ExampleSet_Can() {
 func ExampleSet_Coverage() {
 	granted := mustSetForExample(`[
 		{"permission": "atta:agents.read.selected", "resources": ["7", "12"]},
-		"atta:users.read.all"
+		"atta:agents.read.own",
+		{"permission": "atta:agents.read.selected", "resources": ["12"], "deny": true},
+		"atta:users.read.all",
+		{"permission": "atta:users.read.selected", "resources": ["3"], "deny": true}
 	]`)
-	// A handler that lists what the caller may see asks for the coverage and answers each state apart.
+	// A handler that lists what the caller may see asks for the coverage and answers each of the eight
+	// extents apart; the default answers nothing, so a new extent never shows more than it should.
 	for _, text := range []string{"atta:agents.read.selected", "atta:users.read.selected", "atta:jobs.read.selected"} {
 		switch coverage := granted.Coverage(text); coverage.Extent() {
 		case permissions.ExtentAll:
 			fmt.Println(text, "all: no filter by ID, the organization's filter stays")
+		case permissions.ExtentAllExcept:
+			fmt.Println(text, "all except:", coverage.Except())
 		case permissions.ExtentSome:
 			fmt.Println(text, "some:", coverage.Resources())
+		case permissions.ExtentOwn:
+			fmt.Println(text, "own: only what the caller owns")
+		case permissions.ExtentSomeOrOwn:
+			fmt.Println(text, "some or own:", coverage.Resources())
+		case permissions.ExtentOwnExcept:
+			fmt.Println(text, "own except:", coverage.Except())
+		case permissions.ExtentSomeOrOwnExcept:
+			fmt.Println(text, "some or own except:", coverage.Resources(), coverage.Except())
 		default:
 			fmt.Println(text, "none: answer an empty list and run no query")
 		}
 	}
 	// Output:
-	// atta:agents.read.selected some: [12 7]
-	// atta:users.read.selected all: no filter by ID, the organization's filter stays
+	// atta:agents.read.selected some or own except: [7] [12]
+	// atta:users.read.selected all except: [3]
 	// atta:jobs.read.selected none: answer an empty list and run no query
+}
+
+func ExampleSet_Denied() {
+	granted := mustSetForExample(`[
+		{"permission": "atta:agents.read.selected", "resources": ["12"], "deny": true},
+		{"permission": "atta:teams.read.all", "deny": true}
+	]`)
+	// What a set denies of a permission, under every scope: the IDs, or the whole permission.
+	fmt.Println(granted.Denied("atta:agents.read.own").Resources())
+	fmt.Println(granted.Denied("atta:teams.read.selected").All())
+	fmt.Println(granted.Denied("atta:jobs.retry").All())
+	// Output:
+	// [12]
+	// true
+	// false
 }
 
 func ExampleCatalog_Check() {

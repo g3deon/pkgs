@@ -47,7 +47,7 @@ func (r Requirement) describe() string {
 // describe is what a Coverage prints: its extent and, for some, how many resources it lists.
 func (c Coverage) describe() string {
 	if c.extent == ExtentSome {
-		return "permissions.Coverage{some, resources: " + strconv.Itoa(len(c.resources)) + "}"
+		return "permissions.Coverage{some, resources: " + strconv.Itoa(len(c.listed)) + "}"
 	}
 	return "permissions.Coverage{" + c.extent.String() + "}"
 }
