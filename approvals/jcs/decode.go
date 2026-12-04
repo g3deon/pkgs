@@ -27,6 +27,9 @@ const (
 	reasonTagName       = "Tag name"
 	reasonTagOption     = "Tag option"
 	reasonStreaming     = "Streaming decoder"
+	reasonEmbedTag      = "Unexported embed tag"
+	reasonEmbedPointer  = "Unexported embed pointer"
+	reasonPanic         = "Decoder panic"
 )
 
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
@@ -112,7 +115,15 @@ const (
 // caller (ErrInvalidCall, argument=v, and a "reason" of "Array target", "Map key not a string", "Map key decoder", "Promoted decoder",
 // "Inexact number target", "String option target", "Number target", "Tag name", "Tag option" or
 // "Streaming decoder").
-func Decode(doc []byte, maxBytes int, v any) error {
+func Decode(doc []byte, maxBytes int, v any) (err error) {
+	// encoding/json lets a panic raised by a decoder or by reflect through. Whatever the cause (a
+	// type this package did not foresee, a custom UnmarshalJSON), it is the caller's call that cannot be
+	// served, and the panic's text, which could quote the document, is not used.
+	defer func() {
+		if recover() != nil {
+			err = fault.New(codes.ErrInvalidCall, "argument", "v", "reason", reasonPanic)
+		}
+	}()
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fault.New(codes.ErrInvalidCall, "argument", "v")
@@ -131,7 +142,11 @@ func Decode(doc []byte, maxBytes int, v any) error {
 		return fault.New(ErrInvalidArgs, "reason", reason)
 	}
 	fresh := reflect.New(rv.Type().Elem())
-	dec := json.NewDecoder(bytes.NewReader(doc))
+	// encoding/json reads the canonical bytes of the document (the ones ArgsHash hashes), not the bytes
+	// received: a decoder that reads raw bytes (time.Time's UnmarshalJSON, a json.RawMessage, a custom
+	// UnmarshalJSON) would otherwise see one value in as many spellings as the document has, and
+	// the two toolchains disagree on some (Go 1.27 unescapes "Z" before it parses a time, Go 1.26 does not).
+	dec := json.NewDecoder(bytes.NewReader(root.Canonical()))
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(fresh.Interface()); err != nil {
@@ -203,6 +218,18 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 			tag := f.Tag.Get("json")
 			if !f.IsExported() && !f.Anonymous || tag == "-" {
 				continue
+			}
+			// An unexported embedded field is read one way by v1 (a tag name makes it a field of that
+			// name) and another by v2 (a type with a marshal or unmarshal method, or IsZero with
+			// omitzero, is dropped), and encoding/json can allocate no unexported embedded pointer: its
+			// member panics in reflect or is refused. None of that is a reading to rely on.
+			if !f.IsExported() {
+				if name, _, _ := strings.Cut(tag, ","); name != "" {
+					return reasonEmbedTag
+				}
+				if f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct {
+					return reasonEmbedPointer
+				}
 			}
 			if reason := checkTag(tag); reason != "" {
 				return reason
