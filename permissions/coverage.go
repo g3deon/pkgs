@@ -202,11 +202,13 @@ type Denied struct {
 }
 
 // Denied answers what the set denies of the permission of a text, under any scope: All is true when it
-// denies the whole permission (a denial of the text without a scope, or of scope all) and then
-// Resources is empty; otherwise Resources is every ID the set denies under any list name of the
-// permission. A text that is not a valid permission gives All true, so a mistyped text never reads as
-// "nothing denied". A handler that accepts either of two requirements asks it of each (or Denies) before
-// it asks Allows of either; see Denies.
+// denies the whole permission and then Resources is empty. For a scoped text that is a denial of
+// service:domain.action.all; for a text without a scope, a denial of that same text. The two are
+// different permissions, as in Allows: a denial of the text without a scope never touches its scoped
+// texts, and a denial of scope all never touches the text without a scope. Otherwise Resources is
+// every ID the set denies under any list name of the permission. A text that is not a valid permission
+// gives All true, so a mistyped text never reads as "nothing denied". A handler that accepts either of
+// two requirements asks it of each (or Denies) before it asks Allows of either; see Denies.
 func (s Set) Denied(permission string) Denied {
 	p, reason := parsePermission(permission)
 	if reason != "" {
