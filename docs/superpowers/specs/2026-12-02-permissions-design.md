@@ -81,8 +81,11 @@ default was accepted as it stood (rulings, item 10).
 
 ### Decisions the designer took within the rulings *(round 3)*
 
-The rulings left these to the designer. Each is built as written here and each is the founder's to
-overturn; the last column says what overturning it costs.
+The rulings left these to the designer. Each is built as written here; the last column says what
+overturning it costs. The founder confirmed (2026-12-04) the four that depart from a ruling or a
+recommendation: D5 (a denial is held to the catalog on assignment, never dropped on load), `own`
+cannot be denied, the room of a build (all of it up to 128 entries, small past that) and vectors
+version 2; and, in the analysis, the revocation floor with an outbox in Com.
 
 | # | Decision | Why | To overturn |
 |---|---|---|---|

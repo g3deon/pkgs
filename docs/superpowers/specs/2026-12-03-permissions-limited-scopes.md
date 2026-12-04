@@ -44,8 +44,9 @@ stood (rulings, item 10).
 3. **How long a removed grant may keep working.** *(ruling 5)* **Revocation is guaranteed**: once
    the event of a change is handled, no older set is served, even when the event and a lookup race.
    Host keeps a version floor in `kvstore` beside the cache ("Revocation", which also says why
-   the floor is compared for equality). The 60-second TTL stays as the bound for the one case
-   nothing else covers, an event that never arrives.
+   the floor is compared for equality). An event that never arrives is closed by an **outbox in
+   Com** (founder, 2026-12-04): the event is written in the transaction of the change and
+   published from there, so it can be late but not lost; the 60-second TTL stays as a backstop.
 4. **Com is unreachable and the cache has no entry.** *(ruling 6)* Host refuses the call with its
    own `Unavailable` fault (503).
 5. **Hierarchies (a team's agents).** Kept: not in the package; the service that owns the
@@ -79,8 +80,8 @@ stood (rulings, item 10).
     the same guard.
 17. **A role that holds `all` and is bound on a list.** *(ruling 8)* Com refuses it, both ways.
 
-*(round 3)* Four things follow from `own` and denials that no ruling names; each is built on the
-default given and is the founder's to change:
+*(round 3)* Four things follow from `own` and denials that no ruling names; the founder accepted
+each default (2026-12-04):
 
 - **N1. A role that holds `own` and is bound on a list.** `own` has no list either, so the binding
   would show two agents and grant every agent the user owns. Default: Com refuses it as it refuses
@@ -437,7 +438,7 @@ alive when a floor moves or expires.
 What it does not cover, and what does: an event that **never arrives** (Com crashed between its
 commit and the publish). Then the 60-second TTL is the bound. Com closes that by writing the event
 in the transaction of the change and publishing it from there (an outbox), so that an event can be
-late but not lost; it is Com's to build.
+late but not lost. The founder ruled for it (2026-12-04): Com builds the outbox.
 
 ### What can go wrong
 
@@ -445,7 +446,7 @@ late but not lost; it is Com's to build.
 |---|---|
 | An event arrives while a lookup is in flight | the lookup stores its answer with the old floor; the next request sees the floor moved, discards it and looks up again |
 | Two events for one user are handled out of order, or at once | the floor changes each time, so every earlier entry is discarded; its version is the greater one unless the two handlers wrote at the same instant, and then only the check of a lagging Com is weaker, until the next event |
-| The event is lost, or Com crashed after the commit | the entry expires within the TTL (60 s); an outbox in Com removes the case |
+| The event is lost, or Com crashed after the commit | cannot happen with Com's outbox (ruled 2026-12-04): the event is late, not lost; the TTL (60 s) is the backstop |
 | An event is delivered twice | the floor changes twice; an entry stored between the two is looked up once more |
 | `kvstore` is down | Host asks Com on every call; slower, still correct |
 | Com is down, entry present and its floor current | the entry is used until it expires |
