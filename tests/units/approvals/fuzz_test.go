@@ -3,6 +3,7 @@ package approvals_test
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -151,6 +152,66 @@ func FuzzManifest(f *testing.F) {
 		if m, err := w.m.Next(w.v, b); err == nil {
 			if m.Version() != 2 || m.Digest() != v2Digest {
 				t.Fatalf("Next accepted another manifest: version %d digest %x", m.Version(), m.Digest())
+			}
+		}
+	})
+}
+
+// FuzzManifestReview compares Review with Next on one mutated body. The test authenticator signs every
+// input with the head's own administrators (the fuzzer cannot sign), so the signatures are always
+// valid and the only thing that can refuse the manifest is its body: Review and Next must then agree on
+// every body, the same acceptance and, for a refusal, the same fault with the same pairs, and an
+// accepted body's Change must name the version Next gives and the challenge the signatures are over.
+// Seeds are f.Add at run time, from the same builders as the unit tests.
+func FuzzManifestReview(f *testing.F) {
+	w := newWorld(f)
+	g := genesisKeys()
+	p := w.m.Digest()
+	prev := b64(p[:])
+	seeds := [][]byte{
+		nextBody(w.m, 2, 2, w.v2Keys()...),
+		nextBody(w.m, 5, 3, changeKeys()...),
+		nextBody(w.m, 1001, 2, g...),
+		nextBody(w.m, 1002, 2, g...),
+		w.body,
+		nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(doc) doc { return nil })...),
+		nextBody(w.m, 2, 2, mapKeys(g, "k_old", func(d doc) doc { d["status"] = "active"; return d })...),
+		nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(d doc) doc { d["publicKey"] = b64(authn.PublicKey(hostCred)); return d })...),
+		nextBody(w.m, 2, 2, with(g, fixture.KeyEntry("k_new", oldKey, "active", "approve"))...),
+		nextBody(w.m, 2, 5, g...),
+		nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin"}; return d })...),
+		fixture.Canonical(fixture.BodyDoc(deployment, 2, b64(make([]byte, 32)), 2, g...)),
+		fixture.Canonical(fixture.BodyDoc(deployment, 2, "", 2, g...)),
+		fixture.Canonical(fixture.BodyDoc("mejia-test", 2, prev, 2, g...)),
+		[]byte(strings.Replace(string(nextBody(w.m, 2, 2, g...)), `"deployment":`, ` "deployment" : `, 1)),
+		[]byte(`{"a":1,"a":2}`), []byte(`{}`), []byte(`null`), nil,
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		// A body the envelope could not carry within its limit is outside the comparison.
+		if len(b) > 64<<10 {
+			t.Skip()
+		}
+		c, errR := w.m.Review(b)
+		next, errN := w.m.Next(w.v, fixture.Envelope(b, sign12...))
+		switch {
+		case (errR == nil) != (errN == nil):
+			t.Fatalf("Review error = %v, Next error = %v, for body %q", errR, errN, b)
+		case errR != nil:
+			if errR.Error() != errN.Error() {
+				t.Fatalf("Review: %q, Next: %q, for body %q", errR, errN, b)
+			}
+			if !reflect.DeepEqual(c, approvals.Change{}) || next != nil {
+				t.Fatalf("a refusal returned a value: %+v, %v", c, next)
+			}
+		default:
+			if c.FromVersion != w.m.Version() || c.ToVersion != next.Version() {
+				t.Fatalf("Change versions %d -> %d, Next gives %d -> %d", c.FromVersion, c.ToVersion, w.m.Version(), next.Version())
+			}
+			if want := fixture.ManifestChallenge(b); !bytes.Equal(c.Challenge[:], want) {
+				t.Fatalf("Change.Challenge = %x, want %x", c.Challenge, want)
 			}
 		}
 	})
