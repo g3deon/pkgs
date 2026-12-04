@@ -535,8 +535,10 @@ A list that joins **two** coverages also asks `Set.Denied` of each ("Two require
 
 **`Covers`** is the same answer for one resource: `c.Covers(r, owned)` is true exactly when
 `Allows(set, requirement.On(r).Owned(owned))` is, for the requirement of the text `Coverage` was
-asked with. It is for a handler that already holds the rows (a short list, a batch) and filters
-them in memory, and it is what ties `Coverage` to `Allows` in the properties. No allocation.
+asked with. For a string that is not a resource ID (an empty one, a URN: `On` refuses it, so no
+requirement exists) it is false, and so it equals `Allows` of what `On` returned for every string.
+It is for a handler that already holds the rows (a short list, a batch) and filters them in
+memory, and it is what ties `Coverage` to `Allows` in the properties. No allocation.
 
 `Coverage` of the text `s:d.a.own` is how a permission that declares only `all` and `own` is
 listed: its answers are `ExtentNone`, `ExtentOwn`, `ExtentOwnExcept`, `ExtentAll` and

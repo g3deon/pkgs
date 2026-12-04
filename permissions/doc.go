@@ -143,7 +143,8 @@
 // handler branches on Extent with a switch whose default answers nothing: one written before an extent
 // existed reaches the default on a set that has it, and shows less than it could, never more. Covers is
 // the same answer for one resource, for a handler that already holds the rows and filters them in
-// memory: Covers(r, owned) is Allows of the requirement of the same text on r.
+// memory: Covers(r, owned) is Allows of the requirement of the same text on r, and false for an r that
+// is no resource ID (an empty one, a URN), which no requirement can name.
 //
 // # JSON
 //

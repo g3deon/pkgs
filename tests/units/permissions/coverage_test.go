@@ -2,6 +2,7 @@ package permissions_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.g3deon.com/pkgs/permissions"
@@ -229,6 +230,41 @@ func TestCoverage_Covers(t *testing.T) {
 	}
 }
 
+// A string the resource rule refuses is no resource: there is no requirement on it (On fails and Allows
+// of what it returns is false), so Covers is false whatever the extent and the ownership, and it is Allows
+// for every string. Review round 3, N2.
+func TestCoverage_CoversRefusesWhatIsNotAResource(t *testing.T) {
+	t.Parallel()
+	sets := map[string]string{
+		"all":         `["atta:a.b.all"]`,
+		"own":         `["atta:a.b.own"]`,
+		"all except":  `["atta:a.b.all",{"permission":"atta:a.b.selected","resources":["2"],"deny":true}]`,
+		"own except":  `["atta:a.b.own",{"permission":"atta:a.b.selected","resources":["2"],"deny":true}]`,
+		"some or own": `["atta:a.b.own",{"permission":"atta:a.b.selected","resources":["1"]}]`,
+	}
+	notResources := []string{"", "urn:x:1", "a b", "7/8", "é", "a\x00", strings.Repeat("a", 65)}
+	edit := permissions.MustRequire("atta:a.b.selected")
+	for name, document := range sets {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			set := mustSet(t, document)
+			c := set.Coverage("atta:a.b.selected")
+			for _, r := range notResources {
+				onR, err := edit.On(r)
+				if err == nil {
+					t.Fatalf("On(%q) accepted it, the test needs a string that is not a resource", r)
+				}
+				for _, owned := range []bool{false, true} {
+					want := permissions.Allows(set, onR.Owned(owned))
+					if got := c.Covers(r, owned); got != want || got {
+						t.Errorf("%s: Covers(%q, owned %v) = %v, want %v (Allows of what On returned)", c.Extent(), r, owned, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 // Not parallel: testing.AllocsPerRun panics in a parallel test.
 func TestCoverage_CoversDoesNotAllocate(t *testing.T) {
 	set := mustSet(t, `["atta:a.b.own",{"permission":"atta:a.b.selected","resources":["1","3"]},{"permission":"atta:a.b.selected","resources":["2"],"deny":true}]`)
@@ -236,7 +272,13 @@ func TestCoverage_CoversDoesNotAllocate(t *testing.T) {
 	if c.Extent() != permissions.ExtentSomeOrOwnExcept {
 		t.Fatalf("extent = %v", c.Extent())
 	}
-	if n := testing.AllocsPerRun(100, func() { c.Covers("1", false); c.Covers("2", true); c.Covers("9", true) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() {
+		c.Covers("1", false)
+		c.Covers("2", true)
+		c.Covers("9", true)
+		c.Covers("urn:x:1", true) // refused by the resource rule
+		c.Covers("", true)
+	}); n != 0 {
 		t.Errorf("Covers allocates %v times per call, want 0", n)
 	}
 }

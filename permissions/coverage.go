@@ -88,7 +88,8 @@ type Coverage struct {
 // caller" is the service's own rule of ownership, the same one it passes to
 // Requirement.Owned.
 //
-// For every resource and ownership, Coverage.Covers is Allows of the requirement of the same text.
+// For every resource ID and ownership, Coverage.Covers is Allows of the requirement of the same text on
+// it, and it is false for a string that is no resource ID, as there is no such requirement.
 func (s Set) Coverage(permission string) Coverage {
 	p, reason := parsePermission(permission)
 	if reason != "" {
@@ -177,10 +178,12 @@ func (c Coverage) Except() []string {
 
 // Covers says whether the coverage includes one resource, given whether the caller owns it (what the
 // service would pass to Requirement.Owned). It is Allows of the requirement the coverage was asked with
-// on that resource, for a handler that already holds the rows and filters them in memory. It allocates
+// on that resource, for a handler that already holds the rows and filters them in memory, and it is so
+// for every string: one that is not a resource ID (not 1 to 64 bytes of A-Za-z0-9_-, as an empty ID or a
+// URN) has no such requirement, since Requirement.On refuses it, so it is never covered. It allocates
 // nothing.
 func (c Coverage) Covers(resource string, owned bool) bool {
-	if c.extent == ExtentNone {
+	if c.extent == ExtentNone || !validResource(resource) {
 		return false
 	}
 	if _, denied := slices.BinarySearch(c.except, resource); denied {
