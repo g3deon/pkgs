@@ -32,9 +32,9 @@ The "Versions are tagged" sentence at the end of "Install" lists the untagged mo
 ## 3. The progress picture
 
 After merging, on a machine with cgo: `just progress`, then commit `docs/progress.svg`.
-`permissions` is one box with every test of `tests/units/permissions` (148 `Test` functions, 163
-top-level results with the examples and the fuzz seeds, 1,301 with subtests at the time of the handoff;
-49 of the top-level functions are `TestBlind*`, 353 results with their subtests).
+`permissions` is one box with every test of `tests/units/permissions` (173 `Test` functions, 188
+top-level results with the examples and the fuzz seeds, 1,353 with subtests at the time of the handoff;
+73 of the top-level functions are `TestBlind*`: 49 from round 1 and 24 `TestBlindRound2*`).
 
 ## 4. The benchmark tables
 
@@ -60,16 +60,17 @@ limited scope whose grant carries resource IDs (`{"permission":"atta:agents.edit
 (`Catalog.CheckSet`, which refuses a whole set over one grant, is Com's). Strict
 JSON reader (keys after unescaping, duplicates, surrogates, BOM all `Malformed JSON`) so serde and Go agree;
 `permissions/vectors.json` is the contract GodEye passes too. Faults of module `918`. Designed and coordinated
-by Opus, built by Sonnet with TDD, design and code reviewed by Opus (two rounds), blind-tested (49 tests, all
-passing; one edited after the zero-catalog rule changed). Round 2 (2026-12-03; analysis in
+by Opus, built by Sonnet with TDD, design and code reviewed by Opus (two rounds), blind-tested in two rounds (73 tests, all
+passing; round 2 found a merge that allocated by input count, fixed, and three blind tests were edited
+by the coordinator, each after the design changed: the zero catalog, `Coverage`, and `%w`). Round 2 (2026-12-03; analysis in
 `docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, plan in
 `docs/superpowers/plans/2026-12-03-permissions-round2.md`) answers how limited scopes work in practice and
 fixes the security review's findings: `Set.Coverage` (three states: none, some with the IDs, all) replaces
 `Set.Resources`, `Catalog.Admit` is how Host loads a set, `Format` and `LogValue` make `Set`, `Grant`,
-`Requirement` and `Coverage` print counts and never a resource ID (`%p` and a `Set` nested in another value
+`Requirement` and `Coverage` print counts and never a resource ID (`%p`, `%w` and a `Set` nested in another value
 given to slog's JSON handler stay the caller's), merging repeats costs no more than the grants, and tokens
 carry identity only: a set is one user's in one organization, looked up in Com and cached, not carried in
-a header, and a handler loads what it acts on within the caller's organization before `Allows`. The analysis keeps 16
+a header, and a handler loads what it acts on within the caller's organization before `Allows`. The analysis keeps 17
 items open for the founder (storage in Com, cache time, deleted and created resources, hierarchies...), and
 the design's 19 open items, 4 of them round 2's, stand on their defaults until the founder rules. Not merged
 or tagged.

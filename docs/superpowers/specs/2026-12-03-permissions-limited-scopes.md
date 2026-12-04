@@ -87,7 +87,8 @@ Each item has a default, which is what the plan and this document follow, and a 
 17. **A role that holds `all` and is bound on a list.** `all` has no list, so "Editor on agents 12
     and 7", where Editor holds `atta:agents.edit.all`, would grant every agent of the organization
     while the binding shows two. Default: Com refuses it both ways, in the transaction: a binding
-    with resources of a kind for which its role holds `all` of that permission, and a role edit
+    with resources of a kind for which its role holds the `all` scope of a permission on that kind
+    (`atta:agents.edit.all` beside a list of agents), and a role edit
     that adds `all` to a role whose bindings list resources of that kind. Alternative: allow it and
     show the binding as "all" in the console. Recommendation: refuse; what the screen shows is
     what the user gets.
@@ -204,8 +205,13 @@ item 10 merges), checks the result with `Catalog.CheckSet` and writes it with `M
 limited permission whose binding lists no resource of its kind gives no grant at all: a limited
 grant with no resources does not exist. Because merging can cross the cap (two bindings of 600
 agents each), Com builds the set **when the binding is written**, inside the transaction, and
-refuses the change if `NewSet` does (item 9); a set that cannot be built at read time would lock
-the user out of everything.
+refuses the change if `NewSet` does (item 9), and a role edit is checked the same way (section
+"What the business asks of it", Roles). A set can still fail to build at read time: a binding
+and a role edit committed concurrently, each checked alone, or a cap lowered later. Then the read
+path never fails whole: Com leaves out the one permission whose list crosses the cap, or, when the
+document passes 512 KiB, the limited grants with the longest lists until it fits, answers the rest
+and raises an alarm. Com serializes the checks per organization (a lock on the organization's row
+in the transaction) so the concurrent case is rare, not only caught.
 
 ### Measured
 

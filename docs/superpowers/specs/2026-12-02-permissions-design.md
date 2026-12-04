@@ -347,8 +347,9 @@ says so (no code changes for them):
   inside, because `fmt` cannot call a method through an unexported field;
 - `fmt` handles `%p`, `%T` and `%w` before it looks for a `Formatter`, so `%p`, or `%w` (in
   `fmt.Sprintf`, or in `fmt.Errorf`, which wraps only an error) on a `Set`, `Grant`, `Requirement` or
-  `Coverage` prints the raw fields, IDs included; `go vet` flags both when the format is a constant
-  (`%T`, which prints the type, is harmless);
+  `Coverage` prints the raw fields, IDs included; `go vet` flags `%w` when the format is a constant,
+  but not `%p`, which it accepts on any type with a `Format` method (`%T`, which prints the type, is
+  harmless);
 - a `Set` **nested inside another value** (a slice, a map, an exported field) given to `slog`'s JSON
   handler is written through `MarshalJSON`, as its document, IDs included.
 
