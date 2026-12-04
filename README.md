@@ -692,7 +692,7 @@ go get go.g3deon.com/pkgs/fault@v0.1.0
 go get go.g3deon.com/pkgs/httpserver@v0.1.0
 ```
 
-Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), and `ids`, `currency` and `permissions`, which are not tagged yet.
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), and `ids` and `currency`, which are not tagged yet.
 
 ## Usage
 

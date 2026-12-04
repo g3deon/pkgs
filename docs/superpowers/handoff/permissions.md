@@ -8,8 +8,8 @@ parallel branches; the text to paste is below. Paste by merging into what `main`
 replacing a file.
 
 **Done:** rounds 1-2 were merged to `main` 2026-12-03 and round 3 (`own`, denials) 2026-12-04, each with
-the pastes below (README, CLAUDE.md, the progress picture, the benchmark tables). Left: the tag
-`permissions/v0.1.0`, which GodEye copies the vectors from (section 6).
+the pastes below (README, CLAUDE.md, the progress picture, the benchmark tables). Tagged
+`permissions/v0.1.0` 2026-12-04 (at `a79c65f`); GodEye copies the vectors from it (section 6).
 
 Design: `docs/superpowers/specs/2026-12-02-permissions-design.md` (status **decided**: the founder ruled
 on every open item on 2026-12-04). Plan:
@@ -30,8 +30,8 @@ Under the last package row, in the same format:
 | `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON with the scopes `all`, `own` and resource lists and explicit denials, and a pure `Allows` that denies by default; vectors shared with Rust |
 ```
 
-The "Versions are tagged" sentence at the end of "Install" lists the untagged modules: add
-`permissions` to that list (as of `3459ce9` it names `ids` and `currency`).
+The "Versions are tagged" sentence at the end of "Install" lists the untagged modules; since the tag
+`permissions/v0.1.0` (2026-12-04) `permissions` is no longer one of them.
 
 ## 3. The progress picture
 

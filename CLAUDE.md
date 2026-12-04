@@ -77,7 +77,7 @@ Fourteen modules are built, reviewed, merged and tagged `<module>/v0.1.0`: `faul
 `encryption`, `autoenv`, `config`, `fieldmask`, `httpserver`, `database` (with `qb`),
 `database/sqlite`, `database/turso`, `database/postgres`, `telemetry`, `snowflake` and `password`;
 `messaging` and `messaging/rabbitmq` were tagged `v0.1.0` on 2026-12-01, and `objectstore`,
-`objectstore/local` and `objectstore/s3` on 2026-12-02 (see below).
+`objectstore/local` and `objectstore/s3` on 2026-12-02, and `permissions` on 2026-12-04 (see below).
 Every package module requires its siblings at `v0.1.0` with no `replace`; the test modules keep
 theirs. The repository is `github.com/g3deon/pkgs`, public (founder, 2026-11-29), so `go get` needs
 no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and `go get
@@ -189,7 +189,8 @@ organization before `Allows`. Three rounds: designed by Opus (rounds 1-2) and Fa
 Opus, built by Sonnet with TDD, reviewed by Opus and by Fable for security, blind-tested in three rounds (98 tests,
 all passing), fuzzed on Windows (round 2: about 182 million executions; round 3: about 287 million, 15 minutes
 a target; no failure). Every open item was decided by the founder on 2026-12-04 (the design's status). Merged
-to `main` 2026-12-03 (rounds 1-2) and 2026-12-04 (round 3), not tagged: GodEye copies the vectors at the tag.
+to `main` 2026-12-03 (rounds 1-2) and 2026-12-04 (round 3), and tagged
+`permissions/v0.1.0` 2026-12-04 (at `a79c65f`), the tag GodEye copies the vectors from.
 
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
 package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
@@ -342,5 +343,3 @@ In the order proposed for building (a package comes after those it imports); the
   17. `Secret` is a struct around a pointer, not a string type, so a `Config` literal uses `NewSecret`;
   18. `s3.Open` takes a context and `local.Open` does not; `Close` differs by driver;
   19. `s3` retries minio-go's own list (`ExpiredToken` is tried 3 times), documented exactly.
-- `permissions`: every open item is decided (founder, 2026-12-04; the design's status); left is the
-  tag `permissions/v0.1.0`, from which GodEye copies the vectors.
