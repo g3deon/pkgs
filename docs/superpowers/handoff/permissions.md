@@ -61,8 +61,9 @@ limited scope whose grant carries resource IDs (`{"permission":"atta:agents.edit
 JSON reader (keys after unescaping, duplicates, surrogates, BOM all `Malformed JSON`) so serde and Go agree;
 `permissions/vectors.json` is the contract GodEye passes too. Faults of module `918`. Designed and coordinated
 by Opus, built by Sonnet with TDD, design and code reviewed by Opus (two rounds), blind-tested in two rounds (73 tests, all
-passing; round 2 found a merge that allocated by input count, fixed, and three blind tests were edited
-by the coordinator, each after the design changed: the zero catalog, `Coverage`, and `%w`). Round 2 (2026-12-03; analysis in
+passing; round 2 found that building a set sized its map by the number of grants given, fixed; the
+coordinator made three edits, over five blind tests, each after the design changed: the zero
+catalog, `Coverage`, and `%w`). Round 2 (2026-12-03; analysis in
 `docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, plan in
 `docs/superpowers/plans/2026-12-03-permissions-round2.md`) answers how limited scopes work in practice and
 fixes the security review's findings: `Set.Coverage` (three states: none, some with the IDs, all) replaces

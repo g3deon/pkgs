@@ -96,12 +96,12 @@ shasum -a 256 permissions/vectors.json
 a81df9991b2b531a77fab15392961aabf0e56ac651d0a401ffb6b938f412ac1a  permissions/vectors.json
 ```
 
-*After the build:* N1's two `caps` kinds (`.superpowers/apply_vectors_n1.py`) made it
-`23a00f41ae8ecd7933e7cbb220e4600c74f17bb7f2986124aea0e22ea8a815ce` (60,541 bytes).
-
 The groups then hold: `permission` 52, `grant` 21, `set` 70, `requirement` 11, `allows` 36,
 `resources` 14, `catalog` 59, `check` 1, `check_set` 1, `caps` 23, `admit` 1 (59,928 bytes in
 all).
+
+*After the build:* N1's two `caps` kinds (`.superpowers/apply_vectors_n1.py`) made `caps` 25 and the
+file `23a00f41ae8ecd7933e7cbb220e4600c74f17bb7f2986124aea0e22ea8a815ce` (60,541 bytes).
 
 The designer ran every vector below against the package at `a8e9dd7` with a runner of its own:
 all of `set`, `catalog`, `caps` and `resources` pass with no change to the package, and the

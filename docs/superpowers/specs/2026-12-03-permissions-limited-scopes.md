@@ -210,8 +210,11 @@ refuses the change if `NewSet` does (item 9), and a role edit is checked the sam
 and a role edit committed concurrently, each checked alone, or a cap lowered later. Then the read
 path never fails whole: Com leaves out the one permission whose list crosses the cap, or, when the
 document passes 512 KiB, the limited grants with the longest lists until it fits, answers the rest
-and raises an alarm. Com serializes the checks per organization (a lock on the organization's row
-in the transaction) so the concurrent case is rare, not only caught.
+and raises an alarm. Com serializes the checks: each transaction first updates the `user_grant_version`
+rows of every user it touches, before it reads and rebuilds their sets. An `UPDATE` blocks a
+concurrent one on the same rows in `READ COMMITTED` and `REPEATABLE READ` alike (measured on
+PostgreSQL 18.7; a lock read with `SELECT ... FOR UPDATE` would not be enough under `REPEATABLE
+READ`), so the concurrent case is prevented, and the read-path rule only catches what remains.
 
 ### Measured
 

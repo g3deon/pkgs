@@ -208,11 +208,11 @@ func TestNewSet_RepeatsOfAGrantAllocateNothing(t *testing.T) {
 			two, many := repeat(2), repeat(1000)
 			a2 := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(two...) })
 			aN := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(many...) })
-			// Bytes get a margin: TotalAlloc also counts a stray runtime block now and then (a 16-byte
-			// one made this flaky); a list sized by the 1,000 grants would cost kilobytes.
+			// Bytes get a margin: TotalAlloc also counts a stray runtime block now and then (16 bytes,
+			// never more in 8,760 measurements); 256 B still catches one byte per grant given.
 			b2 := allocated(func() { _, _ = permissions.NewSet(two...) })
 			bN := allocated(func() { _, _ = permissions.NewSet(many...) })
-			if aN > a2 || bN > b2+1024 {
+			if aN > a2 || bN > b2+256 {
 				t.Errorf("1,000 repeats allocate %.0f times (%d B), 2 repeats %.0f (%d B): want no more", aN, bN, a2, b2)
 			}
 		})
