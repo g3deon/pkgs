@@ -4269,7 +4269,9 @@ func TestBlindRound3BuildCosts(t *testing.T) {
 		two, thousand := blindRepeatGrant(g, 2), blindRepeatGrant(g, 1000)
 		a2, b2 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(two...) })
 		a1000, b1000 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(thousand...) })
-		if a1000 > a2 || b1000 > b2*1.1+64 {
+		// Allocations per call are whole numbers; a fraction is the runtime's (one stray 16-byte
+		// allocation in 50 runs on CI's Linux), so the margin is under one allocation per call.
+		if a1000 >= a2+1 || b1000 > b2*1.1+64 {
 			t.Errorf("%v: a thousand copies allocate %v times, %v bytes; two copies %v times, %v bytes", g, a1000, b1000, a2, b2)
 		}
 	}
@@ -4283,7 +4285,7 @@ func TestBlindRound3BuildCosts(t *testing.T) {
 	}
 	a2, b2 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(both[:2]...) })
 	a1000, b1000 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(both...) })
-	if a1000 > a2 || b1000 > b2*1.1+64 {
+	if a1000 >= a2+1 || b1000 > b2*1.1+64 {
 		t.Errorf("a thousand alternating copies: %v times %v bytes; two: %v times %v bytes", a1000, b1000, a2, b2)
 	}
 	for _, deny := range []bool{false, true} {
