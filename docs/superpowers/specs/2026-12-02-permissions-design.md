@@ -206,6 +206,12 @@ func NewDenial(permission string, resources ...string) (Grant, error)
 func (g Grant) IsDenial() bool
 ```
 
+**Resource IDs are exact text, and that cuts both ways** (round 3 review, N3): in round 2 a spelling
+that did not match lost a grant, which refuses; now it loses a denial, which allows. A denial
+protects only if its issuer writes the ID exactly as the service passes it to `On`: a denial of
+`"007"` does not touch the resource the service calls `"7"`, and an `all` grant allows it. `NewDenial`'s
+comment and `doc.go` say so, with the canonical form of the ID (D13).
+
 | A denial of | Denies |
 |---|---|
 | `s:d.a` (no scope) | the requirement `s:d.a` |
@@ -238,7 +244,8 @@ a document `ParseSet` accepts. A zero `Grant` passed to `NewSet` is `ErrInvalidG
 `Zero grant`.
 
 `Set.Grants()` returns grants and denials in canonical order (below) and `Set.Len()` is their
-number. A set is the same whatever order its entries were given in.
+number. Denials are among the grants: a caller that rebuilds a set with `NewGrant` over them turns
+each denial into a grant, and checks `IsDenial` and calls `NewDenial` for those. A set is the same whatever order its entries were given in.
 
 `Grant`, `Set`, `Permission` and `Requirement` are structs with unexported fields; their zero values
 are valid and deny everything (a zero `Set` is empty, a zero `Requirement` is never allowed), and
@@ -428,7 +435,7 @@ What a set denies of a permission, **whatever it grants**, is its own question:
 
 ```go
 // Denied is what a set denies of one permission, whatever it grants: the answer of Set.Denied.
-// Its zero value denies nothing.
+// Its zero value denies nothing: the one zero value of the package that is permissive.
 type Denied struct{ /* unexported: the whole permission, or the sorted IDs */ }
 
 func (s Set) Denied(permission string) Denied
@@ -436,6 +443,11 @@ func (d Denied) All() bool            // the whole permission is denied
 func (d Denied) Resources() []string  // the IDs denied, sorted bytewise, a copy; nil when All
 func (d Denied) Covers(resource string) bool
 ```
+
+`Resources()` is nil both when `All()` is true and when nothing is denied, so a handler tests
+`All()` **first** and never reads a nil list as "nothing denied" (round 3 review, N1): a list that
+writes `AND id NOT IN (:denied)` from `Resources()` alone lists every agent of a permission that is
+denied whole. The API stays as D7 decided it.
 
 `Set.Denied` takes a permission's text. For one with a scope, whatever the scope's word, `All()`
 is true when the set denies `s:d.a.all`, and otherwise `Resources()` is every ID it denies under

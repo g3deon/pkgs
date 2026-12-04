@@ -325,7 +325,8 @@ func (e entry) grant() Grant {
 
 // Grants returns the grants and the denials in canonical order: sorted by permission text bytewise
 // and, for one text, the grant before the denial. It is the order MarshalJSON writes. An empty set
-// gives nil.
+// gives nil. Denials are among the grants (see Grant.IsDenial): rebuilding a set from them with NewGrant
+// would turn each denial into a grant.
 func (s Set) Grants() []Grant {
 	entries := s.entries()
 	if len(entries) == 0 {

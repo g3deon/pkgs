@@ -50,6 +50,11 @@ func NewGrant(permission string, resources ...string) (Grant, error) {
 // NewDenial is NewGrant for a denial: a grant that takes access away. It checks the text, then the
 // scope own, which cannot be denied (Own cannot be denied, whatever resources are given), then the
 // resources as NewGrant does. A denial always wins over every grant of the set it is in.
+//
+// Resources are exact text, and a denial protects only a resource whose ID the issuer writes exactly as
+// the service passes it to Requirement.On: a denial of "007" does not touch the resource the service
+// calls "7", and an all grant allows it. A spelling that does not match loses a denial, which allows;
+// it loses a grant too, which refuses, so denials need the one canonical form of the ID more than grants.
 func NewDenial(permission string, resources ...string) (Grant, error) {
 	g, p := buildGrant(permission, resources, len(resources) > 0, true)
 	if p != nil {
@@ -58,7 +63,9 @@ func NewDenial(permission string, resources ...string) (Grant, error) {
 	return g, nil
 }
 
-// IsDenial says whether the grant is a denial.
+// IsDenial says whether the grant is a denial. Set.Grants returns denials among the grants, so a caller
+// that copies a set entry by entry with NewGrant turns each denial into a grant: it checks IsDenial and
+// calls NewDenial for those.
 func (g Grant) IsDenial() bool { return g.deny }
 
 // Permission is the grant's permission.

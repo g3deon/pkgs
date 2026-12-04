@@ -201,8 +201,10 @@ func (c Coverage) Covers(resource string, owned bool) bool {
 	return owned && c.extent != ExtentSome
 }
 
-// Denied is what a set denies of one permission, whatever it grants: the answer of Set.Denied. Its zero
-// value denies nothing. It never prints a resource (see Format).
+// Denied is what a set denies of one permission, whatever it grants: the answer of Set.Denied. Unlike
+// every other zero value of the package, its zero value is the permissive one: it denies nothing, so a
+// Denied that was never asked for is "nothing denied". A handler always gets one from Set.Denied and tests
+// All before it reads Resources. It never prints a resource (see Format).
 type Denied struct {
 	d denial
 }
@@ -231,7 +233,9 @@ func (s Set) Denied(permission string) Denied {
 func (d Denied) All() bool { return d.d.all }
 
 // Resources returns the denied IDs, sorted bytewise, as a new copy on every call the caller may change.
-// It is nil when All is true or nothing is denied.
+// It is nil both when All is true (everything is denied) and when nothing is denied, so a handler tests
+// All first and never reads a nil list as "nothing denied": a filter built from Resources alone lists
+// everything of a permission that is denied whole.
 func (d Denied) Resources() []string { return slices.Clone(d.d.ids) }
 
 // Covers says whether the resource is denied: always when All is true, otherwise when the IDs hold it.

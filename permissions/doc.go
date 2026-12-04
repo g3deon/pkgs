@@ -25,7 +25,7 @@
 //
 //	all        every resource of the permission; takes no resources
 //	own        the resources the caller owns; takes no resources
-//	any other  a list: the grant carries the IDs of the resources it covers (selected, teams)
+//	any other  a list: the grant carries the IDs of the resources it covers (selected, pinned)
 //
 // A scope that needs a resource in a requirement, own or a list, is a resource scope. Every scope of
 // one permission selects the same kind of resource, the one its domain names (agents.edit.selected and
@@ -38,7 +38,9 @@
 //
 // A Grant is a permission and, for a list, 1 to 1,024 resource IDs of 1 to 64 bytes of A-Za-z0-9_-
 // (compared as exact text: "7" and "007" are two resources). The scopes all and own and a permission
-// without a scope take none.
+// without a scope take none. Exact text cuts both ways: a lost spelling loses a grant, which refuses, but
+// it loses a denial too, which allows. A denial protects only if its issuer writes the ID exactly as the
+// service passes it to Requirement.On ("007" does not deny the resource the service calls "7").
 //
 // A denial (NewDenial, in JSON "deny": true) is a grant that takes access away: the same text and the
 // same resources, marked. What each shape of denial denies:
@@ -87,8 +89,8 @@
 // scope when the requirement is owned). Everything else is refused: an empty set, the zero Requirement,
 // another service, another list's name. A list or an own grant never satisfies all nor a requirement
 // without a scope, a list never answers an own requirement, and a grant without a scope never satisfies
-// a scoped requirement. Adding a grant never turns an allowed requirement into a refused one, and
-// adding a denial never turns a refused one into an allowed one.
+// a scoped requirement. Adding a grant that is not a denial never turns an allowed requirement into a
+// refused one, and adding a denial never turns a refused one into an allowed one.
 //
 // Allows reads no catalog. A list, or a grant without a scope, can only satisfy a requirement with
 // exactly its own text, so a grant the catalog would refuse is harmless; scope all and scope own are the
@@ -118,7 +120,8 @@
 // what a set denies only where it matters to its own extent, so a set that denies agent 12 and grants
 // no agent has an empty Coverage while the team's coverage would show agent 12. Set.Denied is what a set
 // denies of a permission whatever it grants: All, or the sorted IDs. The handler answers an empty list
-// when either Denied is All, and otherwise leaves out the IDs of both.
+// when either Denied is All (tested first: Resources is nil both then and when nothing is denied), and
+// otherwise leaves out the IDs of both.
 //
 // # Lists
 //
