@@ -247,7 +247,8 @@ either way. With `resource_id text` the same million rows are 60,235,776 and 62,
   JOIN binding b ON b.role_id = rp.role_id
   WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope = 'all'
     AND b.org_id = :org_id AND p.retired_at IS NULL;
-  -- :org_id is agent 12's organization, in both halves: no binding reaches further
+  -- :org_id, in both halves, is the organization the auditor asks about (Com does not know
+  -- agent 12's; the caller, Atta's console, gives it): no binding reaches further
   ```
 
   The second half is why the audit lives in Com: only Com knows who holds `all`.

@@ -81,6 +81,12 @@
 // a set Com sent is Com's bug, so Host's own Internal; and when Com did not answer, Host's own
 // Unavailable, never an empty set.
 //
+// One rule is the handler's. Allows and Can know no organization: a grant of scope all, or of a
+// permission without a scope, names no resource, so it reaches as far as the service lets it. A
+// handler loads what the call acts on within the caller's organization first (a resource of another
+// organization is not found) and only then asks Allows; a route guarded by Require does the same
+// with whatever its action touches. A set is one user's in one organization, never across them.
+//
 // # Faults
 //
 // Every failure is a fault of module 918 (see docs/ERRORS.md): ErrInvalidPermission, ErrInvalidGrant,
@@ -91,8 +97,9 @@
 //
 // # Usage
 //
-// Host reads the user's set, then a route or a handler asks for what the call needs; the first rule
-// broken decides a fault.
+// Host reads the user's set, then a route or a handler asks for what the call needs, on resources it
+// loaded within the caller's organization (see Behind httpserver); the first rule broken decides a
+// fault.
 //
 //	granted, err := permissions.ParseSet([]byte(`["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]}]`))
 //	fmt.Println(granted.Len(), err)

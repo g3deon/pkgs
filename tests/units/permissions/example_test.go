@@ -107,7 +107,8 @@ func ExampleSet_Can() {
 	granted := mustSetForExample(`["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12"]}]`)
 	fmt.Println(granted.Can("atta:jobs.retry"))
 	fmt.Println(granted.Can("atta:jobs.cancel"))
-	// A limited permission needs a resource, so a route checks it inside its handler with Allows.
+	// A limited permission needs a resource, so a route checks it inside its handler with Allows,
+	// after loading that resource within the caller's organization (package doc, Behind httpserver).
 	fmt.Println(granted.Can("atta:agents.edit.selected"))
 	// Output:
 	// true

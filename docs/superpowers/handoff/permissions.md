@@ -68,7 +68,8 @@ fixes the security review's findings: `Set.Coverage` (three states: none, some w
 `Set.Resources`, `Catalog.Admit` is how Host loads a set, `Format` and `LogValue` make `Set`, `Grant`,
 `Requirement` and `Coverage` print counts and never a resource ID (`%p` and a `Set` nested in another value
 given to slog's JSON handler stay the caller's), merging repeats costs no more than the grants, and tokens
-carry identity only: a set is looked up in Com and cached, not carried in a header. The analysis keeps 16
+carry identity only: a set is one user's in one organization, looked up in Com and cached, not carried in
+a header, and a handler loads what it acts on within the caller's organization before `Allows`. The analysis keeps 16
 items open for the founder (storage in Com, cache time, deleted and created resources, hierarchies...), and
 the design's 19 open items, 4 of them round 2's, stand on their defaults until the founder rules. Not merged
 or tagged.
@@ -88,9 +89,12 @@ arrays accepted for structs, lone surrogates).
 
 ## 7. Host (round 2)
 
-Host loads a caller's set with `ParseSet` and then `Catalog.Admit` (one catalog per service it serves,
+A set is one user's in one organization (the analysis's item 7): the cache key, the event and the
+principal carry the organization. Host loads a caller's set with `ParseSet` and then `Catalog.Admit` (one catalog per service it serves,
 the admitted sets joined), never `CheckSet`: a grant the catalog refuses is dropped and reported by its
 reason, and the caller keeps the rest. Only the admitted set reaches `Allows`. A handler that lists what a
 caller may see asks `Set.Coverage` and answers each state apart (`ExtentNone` is an empty answer with no
 query, never "no filter"). The authenticator rules (no credential is `nil, nil`, wrapped faults) are in
-`doc.go`, "Behind httpserver".
+`doc.go`, "Behind httpserver", with the handler's rule: `Allows` and `Can` know no organization, so a
+handler loads what it acts on within the caller's organization before it asks, and a list keeps its
+organization filter even for `ExtentAll`.

@@ -149,7 +149,8 @@ func Allows(granted Set, required Requirement) bool {
 // permission, so a Set fits httpserver.Principal (Require("atta:jobs.retry")). It parses its text on
 // each call, which is cheap and allocates nothing. A limited text such as atta:agents.edit.selected
 // always gives false, because it needs a resource: a route checks a limited scope inside its handler
-// with Allows.
+// with Allows. Neither knows the organization: the handler loads what it acts on within the caller's
+// organization first (see the package doc, Behind httpserver).
 func (s Set) Can(permission string) bool {
 	p, reason := parsePermission(permission)
 	if reason != "" {

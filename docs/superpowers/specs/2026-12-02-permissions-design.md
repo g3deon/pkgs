@@ -251,7 +251,8 @@ in the table's order.
 text is not a valid requirement, so a `Set` fits `httpserver.Principal` (`Require("atta:jobs.retry")`).
 It parses its text on each call (cheap: no allocation); a limited text such as
 `atta:agents.edit.selected` always gives false, since it needs a resource: a route checks a limited
-scope inside its handler with `Allows`. For package-level constants, `MustRequire(permission)`
+scope inside its handler with `Allows`, after loading the resource within the caller's
+organization (see "Behind `httpserver`"). For package-level constants, `MustRequire(permission)`
 panics on an invalid text only; given a limited text it returns a requirement with no resource,
 which `Allows` denies, and `Requirement.On(resource) (Requirement, error)` returns a copy for one
 resource, checked as `NewRequirement` checks it (`On` on an unscoped or `all` requirement is
@@ -360,6 +361,14 @@ states them:
   as a 400. A set that came with the credential is the caller's bad credential: Host's own
   `Unauthenticated`. A set Com sent is Com's bug: Host's own `Internal`. Com did not answer: Host's
   own `Unavailable`, never an empty set, which would answer 403 and hide the outage.
+
+One rule is the handler's, and `doc.go` states it too: **`Allows` and `Can` know no organization.**
+A grant of scope `all`, or of a permission without a scope, names no resource, so it reaches as far
+as the service lets it. A handler loads what the call acts on within the caller's organization
+first (a resource of another organization is not found) and only then asks `Allows`; a route
+guarded by `Require` does the same with whatever its action touches; a list keeps its filter by
+organization whatever `Coverage` says. A set is one user's in one organization
+(`2026-12-03-permissions-limited-scopes.md`, item 7).
 
 ## Faults (module 918)
 
