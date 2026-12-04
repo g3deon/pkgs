@@ -36,8 +36,9 @@ are trusted.
 **Non-goals:** signing anything (the person's passkey signs; the app runs the WebAuthn ceremony);
 issuing or storing challenges, consumed nonces or counters (Atta and Host keep their own; the package
 returns what they must record); registering passkeys and extracting their keys (the app, at
-enrollment); building and signing manifests (a `g3` command in G3deon's tools repository, later);
-users, roles, permissions (the app and Host); a second factor (reserved, below); attestation.
+enrollment); building and signing manifests (a `g3` command in G3deon's tools repository, later,
+under the requirements of "Manifest signing and enrollment"; the package's part is `Manifest.Review`,
+which checks and describes an unsigned body); users, roles, permissions (the app and Host); a second factor (reserved, below); attestation.
 **Anti-goals:** an external cryptography or CBOR dependency; a default that skips a check; a fault,
 log or error text that carries a signature, a public key, a challenge, a nonce, arguments or
 evidence; a decoder that accepts two readings of one document; any state or I/O inside the package.
@@ -52,9 +53,12 @@ than the one the person approved.
 | A compromised Host credential (the machine's own key) | Sign anything with an ordinary ECDSA key, including fake authenticator data with UV set | Approve | Only keys the manifest lists with use `approve` can approve; the manifest is signed by administrators' passkeys and Host's key is never one; a signature with no WebAuthn envelope is malformed |
 | A network attacker between Atta, the app and Host | Replay, reorder, delay, swap receipts between proposals or Hosts | Reuse a receipt, or move it to another action or Host | One-use nonce recorded by each verifier, short lifetime checked against the verifier's clock with a maximum TTL of its own, every action field and the Host bound in the challenge |
 | A phishing site | Run a WebAuthn ceremony on its own origin | Obtain an assertion valid for our RP ID | The authenticator scopes the credential to the RP ID; the verifier checks `rpIdHash` and an exact origin list |
-| One administrator's lost passkey | Sign one manifest | Change the manifest alone | A manifest needs `threshold` (≥ 2) distinct active admin keys of the previous manifest |
+| One administrator key lost or compromised (a key is not a person) | Sign one manifest | Change the manifest alone | A manifest needs `threshold` (≥ 2) distinct active admin keys of the previous manifest. The manifest counts keys, not people or authenticators, and no attestation is checked: two administrator passkeys in one sync account, or two keys enrolled by one person, meet a threshold of 2 with one compromise (security review M-6). What makes two keys two holders is the enrollment rule of "Manifest signing and enrollment": one administrator key per person, on separate accounts or separate hardware keys, and threshold + 1 administrators kept |
 | A stale or rolled-back manifest | Re-trust a revoked key | Be accepted | Version strictly increasing, each manifest bound to its predecessor's digest; Host replays its chain from the pinned genesis |
-| A compromised Atta | Build any proposal and statement, replay old receipts, show the person anything | Make Host execute without a person's fresh signature for that Host | Host verifies with its own manifest chain, nonce set, clock and recomputed argument and evidence hashes. **Not covered** by this package: Atta showing the person one action while the challenge commits to another (residual risk 2), and Atta, which issues login challenges for the RP ID, passing a manifest challenge to two administrators as a "login" to obtain a threshold-signed manifest that adds a key of its own with use `approve`, which is permanent control of a Host (residual risk 1, which covers manifests) |
+| A compromised Atta | Build any proposal and statement, replay old receipts, show the person anything | Make Host execute without a person's fresh signature for that Host | Host verifies with its own manifest chain, nonce set, clock and recomputed argument and evidence hashes. **Not covered** by this package: Atta showing the person one action while the challenge commits to another (residual risk 2), and Atta, which issues login challenges for the RP ID, passing a manifest challenge to two administrators as a "login" to obtain a threshold-signed manifest that adds a key of its own with use `approve`, which is permanent control of a Host (residual risk 1, which covers manifests). The defense of residual risk 2 is code in the app, so it holds only while Atta does not serve that code (row G2) |
+| **G1** Whoever builds a manifest body or enrolls a key: the manifest tool, the workstation it runs on, Atta or any channel that relays a registration | Put a key of its own, a changed use or a changed threshold in a body that two honest administrators then sign in a genuine ceremony; replace a public key between the registration ceremony and the body (WebAuthn L3 §13.4.4) | Get a key trusted that its holder did not enroll, or a change into a manifest that no administrator read | Not a defense of the signature: a passkey's prompt shows only the RP ID, and `Next` accepts every body that obeys the rules. The defense is the procedure in "Manifest signing and enrollment": the tool is protocol code, run on a device and from code Atta does not serve; each administrator runs `Manifest.Review` on their own device against their own copy of the head and reads the `Change` before signing; every added key's fingerprint is confirmed out of band with its holder; registration output is never relayed through Atta unverified. The package checks a body and describes it; it cannot make anyone read it (security review I-2) |
+| **G2** Whoever serves the approval ceremony's code (web or native); script running on any configured origin | Show the person one action and have the passkey sign another; do the same to an administrator signing a manifest | Obtain an approval or a manifest signature for what the person did not see | The boundary of residual risk 2: the ceremony's code is built and served independently of Atta, from an origin Atta does not serve, with no third-party script and a strict Content Security Policy, or is a native app with its own release path. Every origin in `Config.Origins` (up to 16) is a place where script could run, so each is held to the same rule. WebAuthn L3 §13.4.8: "Any malicious code executing on an origin within the scope of a Relying Party's public key credentials has the potential to invalidate any and all security guarantees WebAuthn may provide." Founder items 1 and 23 (security review I-3) |
+| **G3** The approver's or administrator's device, and the passkey provider or sync account behind it | Take over a cloud account that syncs the passkey and obtain the key, with user verification on the attacker's own device; run malware where the person approves | Approve, or sign a manifest, as someone else | Not by this package: synced passkeys are accepted and no attestation is checked (residual risks 5 and 6), and counters detect nothing for them (security review M-4; a manifest signature's counter is discarded). What limits the damage: for an approval, only revoking the key in a later manifest (residual risks 4 and 9); for a manifest, the threshold of distinct holders, which holds only if the administrators' keys sit in different accounts or on different hardware keys (row above, M-6) |
 
 Residual risks, stated for the review:
 
@@ -77,10 +81,22 @@ Residual risks, stated for the review:
    Until that port exists, a compromised Atta can obtain approvals for actions the person did not see.
    The port is required before the pilot and (audit D2) has its own strict reader, never `JSON.parse`
    (the `refused` vectors fail a reader built on it); displays and hashes from the same parsed tree;
-   shows the canonical document; and refuses a ceremony whose `issuedAt` is far from the device clock
-   or whose lifetime exceeds `MaxTTL`. (Observed on Node v24.19.0: a long-lived process mis-parsed
-   `"\\n"` keys after a prior parse, 14 of 49,645 random documents and none in fresh processes;
-   browsers not checked.) **Open for the founder** (item 2).
+   shows the canonical document, **escaping control, format and bidirectional characters visibly, in
+   values and in names** (a right-to-left override or a NUL in a string is valid, hashed as it is and
+   would otherwise display as something else; RFC 8785 §3.1 keeps strings "as is", so the duty is the
+   display's: security review M-5); reads member names exactly, never folded; and refuses a ceremony
+   whose `issuedAt` is far from the device clock or whose lifetime exceeds `MaxTTL`. (Observed on Node
+   v24.19.0: a long-lived process mis-parsed `"\\n"` keys after a prior parse, 14 of 49,645 random
+   documents and none in fresh processes; browsers not checked.) **The boundary (security review
+   I-3): this defense is code in the approval app, so it holds only if that code does not come from
+   what it defends against.** The approval ceremony's code, web or native, is built and served
+   independently of Atta (and of any infrastructure deployed with Atta), from an origin that Atta does
+   not serve, with no third-party script and a strict Content Security Policy; or it is a native app
+   with its own release path. If Atta, or anything deployed with it, serves the page that runs the
+   ceremony, the port is served by the attacker and defends nothing; the same holds for script
+   injected into any origin in `Config.Origins` (WebAuthn L3 §13.4.8, quoted in the threat table's row
+   G2). The dedicated RP ID and origin that item 1 recommends are the natural place for it. **Open for
+   the founder** (items 2, 23 and 1).
 3. **`issuedAt` is Atta's word.** An authenticator has no clock, so nothing ties `issuedAt` to when the
    person signed. A compromised Atta could issue `issuedAt` in the future, collect the signature now
    and use it later. Defense in the app (refuse to start a ceremony whose `issuedAt` is far from its
@@ -467,9 +483,29 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error)
 // Next accepts the manifest that follows m. Host keeps every manifest it accepted and, at start,
 // replays them from the genesis with OpenGenesis and Next; it never reopens a stored manifest alone.
 func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error)
+// Review checks an UNSIGNED successor body against the head m with every body rule Next applies and
+// no signature, and describes it (security review I-2). It is for the administrators' tool.
+func (m *Manifest) Review(body []byte) (Change, error)
 func (m *Manifest) Version() uint64
 func (m *Manifest) Digest() [32]byte
+
+type Change struct {
+	FromVersion, ToVersion     uint64
+	FromThreshold, ToThreshold int
+	Added       []AddedKey    // ID, Uses ("admin", "approve"), Fingerprint (SHA-256 of the 65-byte point, hex), Revoked
+	Revoked     []string      // key IDs active in the head and revoked in the body
+	UsesChanged []UsesChange  // key IDs whose uses differ: ID, From, To
+	Challenge   [32]byte      // what each administrator's passkey signs: the challenge Next verifies
+}
 ```
+
+`Next` and `Review` share one function for every rule about the body (`Next` = `Review`'s checks plus
+the signatures), so what is reviewed is exactly what `Next` will judge, and the same body gives the
+same `ErrManifest` (same `reason` and `version`) from both. `Change` lists exactly what a body can do
+to a manifest: its version and threshold, the keys it adds, the keys it revokes and the uses it
+changes (a key that gains `admin` can sign the next manifest, which is as grave as adding one); nothing
+else is possible, because every other change is a rule `Next` refuses. A genesis has no head to be
+reviewed against: `Review` does not cover version 1 (see the genesis ceremony below).
 
 Rules (`ErrManifest`, pairs `reason` and `version` once read; reasons are a closed list the plan
 fixes):
@@ -498,6 +534,98 @@ fixes):
 
 Revoked keys stay listed forever, so a manifest grows; 1024 keys is the cap of a deployment's life
 in v1.
+
+## Manifest signing and enrollment
+
+(Security review I-2, M-6.) A manifest signature is a passkey assertion over the SHA-256 of body bytes,
+and the passkey's prompt shows the RP ID and nothing else. The package cannot defend what an
+administrator signs or which public key is enrolled: `Next` accepts every body that obeys the rules, so
+a body built by a compromised tool or workstation, or listing a public key that was substituted in
+transit at registration (WebAuthn L3 §13.4.4), is accepted once two honest administrators sign it in a
+genuine ceremony, and the outcome is permanent control of a Host. What defends it is a procedure, and
+this section is its requirements (threat-table row G1). It is **Open for the founder** (item 24); the
+default is what is written here.
+
+**Requirements.**
+
+1. **The manifest tool is protocol code.** It builds every body (a `g3` command in G3deon's tools
+   repository), and is written, tested, fuzzed and reviewed to the standard of this package: the same
+   review against a checklist, before the first genesis. It uses `approvals` (`Review`,
+   `jcs.Canonicalize`) rather than its own reader or canonical form.
+2. **It runs on a device, and from code, that Atta does not serve and does not build.** An
+   administrator's tool shows what its code chooses to show; if Atta (or anything deployed with it)
+   supplies that code or its page, the review below defends nothing (row G2).
+3. **Each successor is built by the tool and reviewed by each administrator, independently.** Every
+   administrator runs `Review` on the unsigned body, against their own copy of the head, on their own
+   device, and reads the `Change` (versions, thresholds, keys added with their fingerprints, keys
+   revoked, uses changed) before signing. The body travels by any channel, because it is untrusted
+   until each administrator has reviewed it; the administrator's own copy of the head is the chain
+   they replayed with `OpenGenesis` and `Next`, never one Atta handed over without replay.
+4. **The challenge the passkey signs is the `Change.Challenge` of the body that administrator
+   reviewed**, computed on their device: never a challenge received from a server. If the signing
+   ceremony runs in a browser, its code is the tool's, not Atta's (G2).
+5. **A new key's fingerprint is confirmed out of band with its holder** before anyone signs: the
+   holder reads the SHA-256 fingerprint of the public key from their own device and tells it to the
+   administrators by voice or in person, and each administrator compares it with the `Added`
+   fingerprint of their own `Review`. Not through Atta, and not through any channel an attacker who
+   controls the registration channel could also reach.
+6. **Registration output is never relayed through Atta unverified** (§13.4.4: a man in the middle can
+   replace the registered public key). The holder registers on their own device, in a ceremony whose
+   code is not Atta's (G2), and the fingerprint check of requirement 5 is the verification.
+7. **One administrator key per person**, each on a separate passkey account (no two in one sync
+   account) or, better, on separate hardware keys, and **at least threshold + 1 active administrators**
+   (security review M-6; D4). The manifest counts keys, not people, so this is the only thing that makes
+   a threshold of 2 mean two holders. The administrators keep a record, outside the manifest and not
+   in Atta, of which person holds which key ID and fingerprint. Administrator keys never log in
+   (residual risk 1).
+8. **The head is agreed before anyone signs**: the administrators compare, by voice, the version and
+   digest of the head each of them holds, so a stale or forked head is noticed before it is built on
+   (residual risks 4 and 9).
+
+**The genesis ceremony** (version 1; no head exists, so `Review` does not apply):
+
+1. The administrators (at least three for a threshold of 2: threshold + 1) are named, each a
+   different person; the deployment ID, the RP ID and the origins are chosen (items 1 and 23), and the
+   tool is installed on a device Atta does not serve.
+2. Each administrator, on their own device and in a ceremony whose code Atta does not serve, registers
+   a passkey on the approval origin and takes its public key (the 65-byte point) from the registration
+   output on that device. Each reads their own key's fingerprint (SHA-256 of the 65-byte point, lowercase
+   hex) aloud, in person or by voice, to all the others.
+3. Each approver key to be listed is enrolled the same way, its holder's fingerprint confirmed to the
+   administrators.
+4. The tool builds the version 1 body from the public keys it was given (deployment, threshold,
+   each key's ID, `alg`, public key, status and uses, no `previous`) in canonical form.
+5. Each administrator, independently, on their own device, lists the body's keys (ID, uses,
+   fingerprint) and its threshold from the body's bytes and compares each fingerprint with the one its
+   holder read aloud in steps 2 and 3; and computes the body's digest (SHA-256 of the manifest-body tag
+   and the body, the value `Config.GenesisDigest` pins) with the tool and reads it aloud: all digests are
+   equal.
+6. At least the threshold of administrators sign the manifest challenge of that body, each on their own
+   device, with user verification, in a ceremony whose code Atta does not serve.
+7. Whoever installs Host sets `Config.GenesisDigest` to the digest the administrators agreed in step
+   5, out of band, never taking it from Atta (residual risk 10). Each administrator keeps their own copy
+   of the signed genesis. Host opens it with `OpenGenesis`.
+
+**Every later manifest** (a key enrolled or revoked, uses or the threshold changed):
+
+1. The administrators agree, outside Atta, on the change to make (who is enrolled, who is revoked, why).
+2. The tool builds the successor body from the head: the next version, `previous` the head's digest, the
+   head's keys unchanged except for what was agreed.
+3. Requirement 8: head version and digest compared. Then each signing administrator runs `Review` on
+   the body, reads the `Change` and checks it is the change agreed: nothing added, revoked or changed
+   that was not agreed, the threshold as agreed, no key with `admin` that should have `approve` only.
+4. Each added key's fingerprint is confirmed with its holder (requirement 5).
+5. Each administrator signs the `Change.Challenge` they reviewed (requirement 4); the signatures are
+   gathered into the envelope by any channel (a bad signature is refused by `Next`).
+6. Host receives the envelope and applies it with `Next`, persisting the new head (residual risk 9);
+   the administrators compare the new head's digest.
+
+**What this does not do.** `Review` cannot tell an honest key from a substituted one (the fingerprint
+confirmation does), cannot make an administrator read the `Change` (the procedure does), and does not
+cover the genesis. An administrator's device and passkey provider remain an attack surface (G3). A
+key that holds both `approve` and `admin` (item 5) is a passkey used every day for approvals that
+can also sign a manifest: the reviewer recommends refusing it for the pilot (item 25); the code still
+allows it.
 
 ## Config
 
@@ -616,7 +744,9 @@ approver's key ID (`ErrSignature`).
 
 **Fuzzing:** `FuzzParse` (never panics; an accepted document's canonical form is a fixed point and
 parses again), `FuzzCanonicalize`, `FuzzParseReceipt`, `FuzzClientData`, `FuzzAuthenticatorData`,
-`FuzzManifest`, and `FuzzVerify`, seeded with a valid receipt: a mutated receipt that still verifies
+`FuzzManifest`, `FuzzManifestReview` (`Review` against `Next` on mutated bodies the test authenticator
+signs with valid signatures: the same acceptance, and the same fault with the same pairs for a refusal)
+and `FuzzVerify`, seeded with a valid receipt: a mutated receipt that still verifies
 must have the same statement, key ID and WebAuthn bytes as one of the seeds (canonical inputs have one
 encoding). Seeds in `testdata/fuzz` so `just check` runs them; each target also runs with `-fuzz` for
 at least 2 minutes before the final review, and the durations go in the handoff.
@@ -649,10 +779,12 @@ at least 2 minutes before the final review, and the durations go in the handoff.
     acting; never keyed on signature bytes.
 11. The manifest: genesis pinned out of band; chain by `previous`; signers from the signing set;
     threshold in the signed body, ≥ 2; removal, reactivation, key change and key reuse refused; Host
-    replays its chain at start.
-12. Residual risks 1 (login confusion, approvals and manifests), 2 (what the person sees), 3
-    (`issuedAt`), 8 (the caller's records), 9 (forks, including by since-revoked admins), 10 (genesis):
-    accepted or mitigated.
+    replays its chain at start; `Review` and `Next` share one function for every body rule.
+12. Residual risks 1 (login confusion, approvals and manifests), 2 (what the person sees, with the
+    boundary that the app's code is not served by Atta), 3 (`issuedAt`), 8 (the caller's records), 9
+    (forks, including by since-revoked admins), 10 (genesis), and the threat-table rows G1 (who builds a
+    body or enrolls a key: "Manifest signing and enrollment"), G2 (who serves the app's code) and G3
+    (the device and the passkey account): accepted or mitigated.
 13. Faults and logs carry no secret, key, challenge, nonce, signature, argument or evidence.
 14. Fuzzing durations and findings.
 15. Time: the verifier's own clock, maximum TTL and skew bound.
@@ -662,12 +794,16 @@ at least 2 minutes before the final review, and the durations go in the handoff.
 1. Login-challenge confusion, which covers manifest signing as well (residual risk 1): accepted risk
    (default), or a separate RP ID / credentials for approvals and manifests. Recommendation of the
    pre-pilot audit: a dedicated RP ID on an origin that never runs a login ceremony and is not served
-   by Atta; at minimum dedicated admin credentials that never log in. Rule before the pilot.
+   by Atta; at minimum dedicated admin credentials that never log in. Rule before the pilot. Decide it
+   together with item 23: the dedicated RP ID and origin are also where the app's code is served from.
 2. What the person sees: the app must recompute the challenge from what it displays; a TypeScript
-   port of the canonical form and the statement is needed before the pilot (not in this package).
+   port of the canonical form and the statement is needed before the pilot (not in this package), and
+   its display escapes control, format and bidirectional characters visibly, in values and names
+   (security review M-5). Where that code is served from is item 23.
 3. Numbers in arguments: canonical integers within ±(2^53-1) only (default); no floats.
 4. Approvals inside a cross-origin iframe: refused (default).
-5. "No roles": keys carry uses (`approve`, `admin`); whether one key may hold both (default: allowed).
+5. "No roles": keys carry uses (`approve`, `admin`); whether one key may hold both (default: allowed;
+   see item 25).
 6. Android native origins (`android:apk-key-hash:`) accepted when configured (default: allowed by
    syntax, only if listed).
 7. `http://localhost` origins for development: refused (default).
@@ -678,6 +814,61 @@ at least 2 minutes before the final review, and the durations go in the handoff.
     approval per Host.
 12. A signature counter that does not increase is refused (default), or only reported.
 13. Module number 919.
+
+Items 14 to 22 are copied from the handoff (`docs/superpowers/handoff/approvals.md`), which has kept
+the list since the fix rounds and the pre-pilot audit; the two lists agree (security review M-7). Items
+23 to 25 are new (security review I-2 and I-3). Each is built on its default until the founder rules.
+
+14. Arguments never contain `null` (refused by `ArgsHash` and `Decode`): absent means absent. This
+    constrains every capability's argument schema.
+15. A manifest version may step by at most 1000 (so a version at the ceiling cannot freeze revocations).
+16. Single-label hosts are refused as RP ID and origin (`localhost` included); development uses a
+    two-label name such as `app.localhost`.
+17. Replay and counter are the caller's: `Verify` is pure, so Atta and Host must each record the nonce
+    (until `NonceRetention`) and the counter atomically with the decision to act. `Verify` alone accepts
+    a replayed receipt. This is the design, not a default, and it is the first thing to check in each
+    caller.
+18. Fixed, not configurable (the task asked for configurable pending decisions): the second factor
+    (reserved and refused), integers only, cross-origin refused, `localhost` refused. Each is a check a
+    per-deployment setting could loosen, so v1 keeps them fixed; say which should become settings.
+19. Superseded: `Decode` now refuses names that are not exact (security review I-1). It used to match
+    member names regardless of case with the default "one reading still holds"; a member whose name
+    differs from its struct field's JSON name only in case is now `ErrInvalidArgs` reason `Name not
+    exact`. The app still shows the canonical arguments, and must look names up exactly (D2).
+20. **Login-challenge confusion covers manifest signing** (audit D1, residual risk 1). A manifest
+    signature is checked with the same RP ID, origins and `webauthn.get` as a login, so whoever issues
+    login challenges for that RP ID can have two administrators sign a manifest that adds its own
+    `approve` key (permanent control of a Host). Rule before the pilot. Default: accepted risk.
+    Recommendation: a dedicated RP ID for approvals and manifest signing, on an origin that never runs a
+    login ceremony and is not served by Atta; at minimum, dedicated admin credentials that never log in.
+    This extends item 1.
+21. **A maximum staleness for manifests** (audit D4). Manifests have no expiry, so a Host that stops
+    receiving them trusts the last one for ever. Decide a maximum age for the pilot (the package has no
+    clock rule for it; Host would refuse to run past it). Built on no default.
+22. **Related origins are not supported in v1** (audit S8). An https origin outside the RP ID's scope
+    (neither the RP ID nor a subdomain of it) is refused with `Invalid origin`; before S8 it was
+    accepted. The stricter reading is the default; WebAuthn §5.11 related origins could loosen it if a
+    deployment needs one, and the founder may.
+23. **Open for the founder: who builds and serves the approval app's code** (security review I-3, threat
+    row G2). The defense of residual risk 2 is code in the app, so it defends nothing if Atta, or
+    infrastructure deployed with it, serves the ceremony's page. Lead's default and recommendation: a
+    dedicated origin under a dedicated RP ID (item 1), built and deployed separately from Atta, with a
+    strict Content Security Policy and no third-party script; or a native app with its own release path.
+    A gate with the TypeScript port (item 2): the port may be built in the one place where it cannot
+    help if this is left open.
+24. **Open for the founder: the manifest signing and enrollment procedure** (security review I-2 and
+    M-6, threat row G1). Lead's default and recommendation: the requirements, the genesis ceremony and
+    the successor procedure of "Manifest signing and enrollment" as written (the tool is protocol code
+    run where Atta does not serve; each administrator runs `Review` on their own device; fingerprints
+    confirmed out of band; one administrator key per person on separate accounts or hardware keys;
+    threshold + 1 administrators). A gate for the first genesis.
+25. **Open for the founder: one key holding both `approve` and `admin`** (security review, section 6;
+    extends item 5). Today it is allowed, and the code stays as it is. Lead's default: allowed, as
+    today. Reviewer's recommendation, recorded here: refuse it for the pilot, because a passkey used
+    every day for approvals should not also be able to sign a manifest and, with item 1 open, it
+    doubles what one confused ceremony can do. The procedure of item 24 can enforce it without a code
+    change (the tool refuses to list such a key); a code change would be a new refusal in the body
+    rules, shared by `Review` and `Next`.
 
 ## Changes after review
 
@@ -742,6 +933,14 @@ unchanged:
   (`argument=want.Nonce`, `want.IssuedAt` or `want.ExpiresAt`, the first unset in that order) in step 1,
   before the receipt is read. A nonce bound without the times was the call the audit's S1 reproduction
   showed passing with times 30 days off.
+
+### Security review follow-up (Claude Fable 5.2, 2026-12-04): I-2, I-3, M-5, M-6, M-7
+
+- **`Manifest.Review`** (I-2): an unsigned successor body checked with `Next`'s own body rules (one shared
+  function) and described as a `Change`; the package stays verify-only. New section "Manifest signing
+  and enrollment", threat rows G1, G2 and G3, the "one administrator key" row corrected (M-6), the
+  boundary of residual risk 2 (I-3) and the display requirement of the port (M-5).
+- **"Open for the founder"** now lists the 25 items of the handoff (M-7): 14 to 22 copied, 23 to 25 new.
 
 ### Pre-pilot security audit (Claude Fable 5.2, 2026-12-03)
 

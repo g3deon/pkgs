@@ -20,7 +20,8 @@ packages:
   strict decoder (`Decode`).
 - `approvals/webauthn`: `VerifyAssertion`, one WebAuthn Level 3 section 7.2 assertion, ES256 on P-256.
 - `approvals`: `Statement` (`Bytes`, `Challenge`), `ArgsHash`, `EvidenceHash`, `Config`, `NewVerifier`,
-  `ParseReceipt`, `Verify`, `CheckCounter`, the manifest (`OpenGenesis`, `Next`, `Version`, `Digest`).
+  `ParseReceipt`, `Verify`, `CheckCounter`, the manifest (`OpenGenesis`, `Next`, `Review`, `Version`,
+  `Digest`; `Review` and its `Change` types came with the security review's I-2, below).
 - Faults of module **919** defined once in `approvals/internal/codes`, exposed under the same values by
   the three packages.
 - Tests in `tests/units/approvals` (own module; packages `approvals_test`, `jcs_test`, `webauthn_test`,
@@ -580,6 +581,7 @@ output of each is `.superpowers/approvals/fuzz-<Target>.log` and the exec counts
 | `FuzzCompareUTF16` | `0993b4f` | 10 min | 243,351,644 | none |
 | `FuzzParseReceipt` | `0993b4f` | 30 min | 572,097,929 | none |
 | `FuzzDecodeExactNames` | `65fb186` | 10 min | 20,926,456 | none (security review I-1; run on a Windows machine, Go 1.27.4, while another job used it, so the rate is lower than the rows above). With the check disabled in a scratch copy, 11 of the 14 new `TestDecodeNames_*` tests and 7 of its 12 seeds fail (the rest accept exact names). |
+| `FuzzManifestReview` | `7dda188` | 10 min | 1,580,948 | none (security review I-2; a `git archive` snapshot on the same Windows machine, Go 1.27.4 default, 8 workers, while mutants ran beside it; the rate is low because every input is signed twice by the test authenticator, so the figure is executions of a signed `Next` and a `Review` each. 160 corpus entries in the cache, none written to `testdata/fuzz/`; log kept outside the repository) |
 
 After the findings above, the last run of each of the four targets passed with no finding and no new
 corpus file under `testdata/fuzz/`. The engine's early failure of the first `FuzzParseReceipt` run
@@ -624,6 +626,104 @@ a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 
 `-race`; run without it for the figures). `just check` from the worktree root passes
 (`.superpowers/approvals/just-check-4.log`). The "Results" table at the top of this file is as of fix round 2.
 
+### Test counts after the security review's I-2 (2026-12-04)
+
+From `go test -count=1 -v ./...` on Go 1.27.4 windows/amd64, default setting, all passing (the same
+counts on `GOEXPERIMENT=nojsonv2`, which passes too): `tests/units/approvals` 120 functions, 764 with
+subtests (nine new: eight `TestReview_*` and `FuzzManifestReview`; 38 of the functions are blind tests,
+and three seeds skip on purpose); `tests/units/approvals/jcs` 73, 538; `.../webauthn` 12, 127;
+`.../internal/authn` 4, 4; `.../internal/fixture` 3, 3. The "Test counts after the audit" above are as
+of 2026-12-03 and the `jcs` rows grew with security review I-1.
+
+### Security review follow-up: I-2, I-3, M-5, M-6, M-7 (2026-12-04)
+
+Ruled by the lead after the pre-pilot security review (`docs/superpowers/reviews/2026-12-04-approvals-security-review.md`).
+Tests first, then code, then docs; commits `e55024c` (tests, red: the units module did not compile),
+`7dda188` (code) and the docs commit that follows them.
+
+**Code (I-2): `Manifest.Review`.** The package stays verify-only.
+
+```go
+func (m *Manifest) Review(body []byte) (Change, error)
+
+type Change struct {
+	FromVersion, ToVersion     uint64
+	FromThreshold, ToThreshold int
+	Added       []AddedKey   // ID, Uses (["admin","approve"] subset, that order), Fingerprint, Revoked
+	Revoked     []string     // keys active in the head and revoked in the body
+	UsesChanged []UsesChange // ID, From, To
+	Challenge   [32]byte     // SHA-256("g3deon.approvals.v1.manifest\x00" || body), what Next verifies
+}
+```
+
+`Review` parses an unsigned successor body with the same reader and applies every body rule `Next`
+applies (deployment, canonical form, version greater and at most 1000 above, `previous` the head's
+digest, threshold, no key removed, reactivated or changed, no public key reused, at least two active
+administrators, a threshold within them, uses), and checks no signature. `Next` was refactored so both
+call one function, `(*Manifest).successor`: `Next` = envelope, signatures, `successor`; `Review` =
+`successor` plus the description. `readBody` and `bodyRules`, which were methods of `Verifier` only to
+reach its deployment and genesis, are now plain functions of those two values, which a `Manifest`
+already holds. The challenge is `bodyChallenge`, the function `checkSigners` uses; nothing is
+duplicated. Faults are `Next`'s, same `reason` and `version` pairs; `m` nil is `ErrInvalidCall`
+(`argument=m`).
+
+Deviations from the ruling, each stated:
+- **`UsesChanged` is in `Change`**, which the ruling did not list. A body may change a listed key's uses
+  (the code and a `TestNext_Valid` subtest allow it), so an approver can become an administrator
+  without being "added", and the review's own recommended action names "uses changed". Without it a
+  `Change` would not describe the body exactly.
+- **`AddedKey.Revoked`** says a key is listed already revoked (allowed, harmless); it is then in
+  `Added`, not in `Revoked`.
+- **A body of 0 bytes or over 512 KiB is `Invalid body encoding`** from `Review`, with no version pair,
+  as the envelope that carried it would be (`Next`: `bytesOf` 1 to 512 KiB). A body over about 384 KiB
+  cannot travel inside a 512 KiB envelope at all, where `Next` says `Too long`; the fuzz target keeps
+  inputs at or under 64 KiB, so that difference is outside its comparison and documented here.
+- **The genesis is not covered**: it has no head. The design's genesis ceremony compares digests and
+  fingerprints by voice instead. A `ReviewGenesis` could be added if the founder wants one.
+- **Fingerprint**: the plain SHA-256 of the 65-byte uncompressed point, lowercase hex, with no domain
+  tag (what a person can recompute with any tool); it is a display value, not signed.
+
+Tests (`tests/units/approvals/manifest_review_test.go`, `FuzzManifestReview` in `fuzz_test.go`):
+- A valid successor gives the exact `Change` (two keys added with fingerprints, a revocation, a uses
+  change, threshold 2 to 3, version 1 to 5), and signatures over `Change.Challenge` are accepted by
+  `Next`, which returns the version the `Change` named; signatures over another body's challenge are not.
+- A table of 42 bodies that `Next` refuses for a body reason (the rules of `TestManifest_BodyRules` and
+  `TestNext_Refusals`, plus version jump, threshold 1 and 17, an empty body): `Review` returns the same
+  fault, and `Next` on the same body with valid signatures returns the same text. A table of accepted
+  bodies runs through both. Change cases: nothing changed, a revocation, an already revoked key not
+  reported, a key added revoked, uses order, admin stripped, a later head; a nil manifest; no signature
+  needed; faults hold no key, fingerprint or body bytes.
+- `FuzzManifestReview`: a mutated body, signed by the test authenticator with the head's two
+  administrators; `Review` and `Next` must both accept or both refuse with the same fault, and an
+  accepted body's `Change` names `Next`'s version and the challenge of the body. Seeds by `f.Add`.
+  **10 minutes on the default setting, 1,580,948 executions, no finding** (table above).
+- Before the code, the units module did not compile (`Review`, `Change`, `AddedKey` and `UsesChange`
+  undefined); after it, all the tests pass on Go 1.27.4 default and `GOEXPERIMENT=nojsonv2`.
+- **Mutation check** in a scratch copy of the committed code, one body rule dropped at a time from the
+  shared function, the `Review` tests and the `Next` tests (`TestNext*`, `TestManifest*`,
+  `TestOpenGenesis*`) run for each: 11 mutants (version not greater, version jump, `previous`, key
+  removed, key changed, key reactivated, threshold above the admins, the minimum threshold, duplicate
+  public key, wrong deployment, canonical body), **all 11 killed by both suites** (the `Review` suite by
+  `TestReview_RefusesWhatNextRefuses` in every case, and by `TestReview_OnALaterHead` and
+  `TestReview_ErrorsNeverHoldTheSecrets` in two). The first run of two mutants did not compile (an unused
+  variable), so they were redone in a form that compiles and then killed.
+
+**Design (I-2, I-3, M-5, M-6, M-7)**, in `docs/superpowers/specs/2026-12-02-approvals-design.md`:
+a new section "Manifest signing and enrollment" (eight requirements, the genesis ceremony and the
+procedure for each later manifest); the threat table's rows **G1** (who builds a body or enrolls a key)
+and **G3** (the device and the passkey account) added, **G2** (who serves the app's code) added with the
+boundary stated in the threat model and in residual risk 2, and the "one administrator's lost passkey"
+row corrected (keys are not people, M-6); the port's display requirement (M-5) in residual risk 2;
+"Open for the founder" now lists 25 items (M-7: 14 to 22 copied from this file, 23 to 25 new). `doc.go`'s
+"The manifest" documents `Review` and the procedure.
+
+Questions for the lead:
+1. `UsesChanged` and `AddedKey.Revoked` are additions to the ruled `Change`; keep or drop?
+2. Is a `ReviewGenesis` wanted? Today the genesis ceremony relies on digest and fingerprint comparison
+   by voice and on each administrator listing the body's keys with the tool.
+3. Item 25 would be a one-line body rule if the founder accepts the reviewer's recommendation; it
+   would be shared by `Review` and `Next` by construction.
+
 ### Caller requirements and founder items from the audit (D1 to D4, copied)
 
 - **D1, founder:** login-challenge confusion covers manifests. Rule before the pilot. Recommendation: a
@@ -636,7 +736,12 @@ a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 
   a prior parse, 14 of 49,645 mismatches, none in fresh processes; browsers unverified. The executor and
   the display read member names exactly, never folded: Go's `jcs.Decode` now refuses a name that differs
   from its field's only in case (security review I-1), so a port that matched names without regard to
-  case would read what Go refuses.
+  case would read what Go refuses. Added by the security review: the display **escapes control, format and
+  bidirectional characters visibly, in values and in names** (M-5: a right-to-left override or a NUL is
+  valid, hashed as it is and would display as something else), and **the app's code is built and served
+  independently of Atta** (I-3: from an origin Atta does not serve, no third-party script, a strict
+  Content Security Policy; or a native app with its own release path), because a port served by the
+  attacker defends nothing (founder item 23).
 - **D3, Atta and Host records:** nonce set-if-absent and counter compare-and-set in one transaction with
   the decision to act; decide what a failed execution does to a consumed nonce; unique Host and
   deployment IDs per RP ID; the executor decodes exactly `Expected.Args` with `jcs.Decode`; counter rule:
@@ -646,7 +751,11 @@ a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 
 - **D4, Host manifest head:** persist the head (version, digest); never call `Next` on an older manifest;
   pass the head as `trust`; pin a head checkpoint out of band beside the genesis and refuse to run until
   the replayed chain reaches it; keep at least threshold + 1 active admins. Founder: manifests have no
-  expiry; decide a maximum staleness for the pilot (item 21 below).
+  expiry; decide a maximum staleness for the pilot (item 21 below). Added by the security review (I-2,
+  M-6): the manifest tool each administrator uses calls `Manifest.Review` on their own device against
+  their own copy of the head and shows the `Change` before anything is signed; the administrators' keys
+  are one per person, on separate accounts or hardware keys (the design's "Manifest signing and
+  enrollment", founder item 24).
 
 ### Pending
 
@@ -692,7 +801,7 @@ As in the design's "Open for the founder", every item built on its default:
    is what it is tested against).
 3. Numbers in arguments: canonical integers within plus or minus (2^53-1) only; no floats.
 4. Approvals inside a cross-origin iframe: refused.
-5. "No roles": keys carry uses (`approve`, `admin`); one key may hold both.
+5. "No roles": keys carry uses (`approve`, `admin`); one key may hold both (see item 25).
 6. Android native origins (`android:apk-key-hash:`) accepted when configured.
 7. `http://localhost` origins for development: refused.
 8. The second factor: `factors` and the suite are reserved and refused.
@@ -730,3 +839,23 @@ As in the design's "Open for the founder", every item built on its default:
     (neither the RP ID nor a subdomain of it) is refused with `Invalid origin`; before S8 it was accepted.
     The stricter reading is the default; WebAuthn §5.11 related origins could loosen it if a deployment
     needs one, and the founder may.
+23. **Open for the founder: who builds and serves the approval app's code** (security review I-3). The
+    defense of residual risk 2 is code in the app, so it defends nothing if Atta, or infrastructure
+    deployed with it, serves the ceremony's page (WebAuthn L3 section 13.4.8: malicious code on any origin
+    in scope can invalidate every guarantee). Lead's default and recommendation: a dedicated origin
+    under a dedicated RP ID (item 1), built and deployed separately from Atta, with a strict Content
+    Security Policy and no third-party script; or a native app with its own release path. A gate with
+    the TypeScript port (item 2).
+24. **Open for the founder: the manifest signing and enrollment procedure** (security review I-2, M-6).
+    Lead's default and recommendation: the design's new section "Manifest signing and enrollment" as
+    written (the tool is protocol code run where Atta does not serve; each administrator runs
+    `Manifest.Review` on their own device and reads the `Change`; every added key's fingerprint is
+    confirmed out of band; one administrator key per person on separate accounts or hardware keys;
+    threshold + 1 administrators; the genesis ceremony step by step). A gate for the first genesis.
+25. **Open for the founder: one key holding both `approve` and `admin`** (security review section 6;
+    extends item 5). Today allowed, and the code stays as it is. Lead's default: allowed. Reviewer's
+    recommendation, recorded: refuse it for the pilot, since a passkey used every day for approvals
+    should not also sign a manifest. The procedure of item 24 can enforce it (the tool refuses to
+    list such a key); a code change would be one more body rule, shared by `Review` and `Next`.
+
+The design's "Open for the founder" lists the same 25 items (security review M-7).

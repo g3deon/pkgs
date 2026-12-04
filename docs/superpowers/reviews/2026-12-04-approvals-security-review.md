@@ -221,6 +221,21 @@ challenge recomputed from it; a new key's fingerprint is confirmed out of band w
 anyone signs; the genesis ceremony is written down. The manifest tool is protocol code and needs the
 same review as this package.
 
+**Follow-up.** Done, pending validation: `Manifest.Review(body) (Change, error)` (tests e55024c, code
+7dda188, docs in the next commit on the branch) checks an unsigned successor body against the head with
+the body rules `Next` applies, through one shared function, and returns the keys added (each with its
+SHA-256 fingerprint), revoked and given other uses, the versions and thresholds and the challenge `Next`
+verifies; the package stays verify-only. The design has a new section "Manifest signing and enrollment"
+(requirements, the genesis ceremony step by step, the procedure for each later manifest: each
+administrator runs `Review` on their own device against their own copy of the head, fingerprints are
+confirmed out of band, registration output is never relayed through Atta unverified, one administrator
+key per person on separate accounts or hardware keys with threshold + 1 administrators, the tool is
+protocol code with the same review), threat rows G1 and G3 (and G2), the "lost passkey" row corrected
+(M-6), and founder items 24 and 25 (item 25 records your recommendation to refuse a key with both uses
+for the pilot; the code is unchanged). Not done: the manifest tool itself, and a review of a genesis
+(`Review` needs a head). `FuzzManifestReview` ran 10 minutes (1,580,948 executions, no finding) and 11
+body-rule mutants were killed by both the `Review` and the `Next` tests.
+
 #### I-3. The app is the trust anchor of residual risk 2, and the design does not say who serves it
 
 **Where.** Design, residual risk 2 (lines 72-83) and the threat table's "compromised Atta" row
@@ -244,6 +259,17 @@ served independently of Atta, with no third-party script and a strict Content Se
 a native app with its own release path. Decide it together with founder item 1: the dedicated RP ID
 and origin recommended there are the natural place for it. Until it is stated, the port required
 before the pilot may be built in the one place where it cannot help.
+
+**Follow-up.** Written, pending the founder's ruling (docs in the commit after 7dda188): the design's
+threat model and residual risk 2 now state the boundary (the approval ceremony's code, web or native, is
+built and served independently of Atta, from an origin Atta does not serve, with no third-party script and
+a strict Content Security Policy, or is a native app with its own release path), the threat table has row
+G2 (whoever serves the app's code; script on any configured origin, with the §13.4.8 quotation), and it is
+tied to founder item 1 and to the new item 23 (who builds and serves the approval app's code; default and
+recommendation: a dedicated origin under a dedicated RP ID, built and deployed separately from Atta). The
+port's requirements in the handoff's D2 and the design gain M-5 (the display escapes control, format and
+bidirectional characters visibly, in values and names). No code changed for this finding: the boundary is
+the founder's decision.
 
 ### Minor
 
