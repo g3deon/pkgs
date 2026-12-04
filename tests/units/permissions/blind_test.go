@@ -363,7 +363,7 @@ func TestBlindNewGrantValid(t *testing.T) {
 		{"sorted and unique", "atta:agents.edit.selected", []string{"7", "12", "7"}, []string{"12", "7"}},
 		{"exact text: 7, 007 and -7 are three", "atta:agents.edit.selected", []string{"7", "007", "-7"}, []string{"-7", "007", "7"}},
 		{"case is kept", "atta:agents.edit.selected", []string{"b", "B", "a"}, []string{"B", "a", "b"}},
-		{"every allowed character", "atta:agents.edit.own", []string{"AZaz09_-"}, []string{"AZaz09_-"}},
+		{"every allowed character", "atta:agents.edit.picked", []string{"AZaz09_-"}, []string{"AZaz09_-"}},
 		{"64 bytes", "atta:agents.edit.selected", []string{strings.Repeat("x", 64)}, []string{strings.Repeat("x", 64)}},
 		{"1024 repeats are one", "atta:agents.edit.selected", strings.Split(strings.Repeat("1,", 1024)[:2047], ","), []string{"1"}},
 	}
@@ -487,7 +487,7 @@ func TestBlindNewSet(t *testing.T) {
 		{"1025 grants as given, repeats included", blindRepeatGrant(retry, permissions.MaxGrants+1), permissions.ErrInvalidSet, []string{"reason", "Too many grants"}, 0},
 		{"merge at the cap", []permissions.Grant{big, blindGrant(t, "atta:agents.edit.selected", "r0", "r1023")}, fault.Code{}, nil, 1},
 		{"merge over the cap", []permissions.Grant{big, retry, blindGrant(t, "atta:agents.edit.selected", "r0", "new")}, permissions.ErrInvalidGrant, []string{"reason", "Too many resources", "grant", "2", "permission", "atta:agents.edit.selected"}, 0},
-		{"same IDs under another scope do not merge", []permissions.Grant{big, blindGrant(t, "atta:agents.edit.own", "new")}, fault.Code{}, nil, 2},
+		{"same IDs under another scope do not merge", []permissions.Grant{big, blindGrant(t, "atta:agents.edit.picked", "new")}, fault.Code{}, nil, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1039,7 +1039,7 @@ func TestBlindAllowsMonotone(t *testing.T) {
 		blindGrant(t, "atta:agents.edit.all"),
 		blindGrant(t, "atta:agents.edit.selected", "1", "2"),
 		blindGrant(t, "atta:agents.edit.selected", "3"),
-		blindGrant(t, "atta:agents.edit.own", "1"),
+		blindGrant(t, "atta:agents.edit.picked", "1"),
 		blindGrant(t, "atta:jobs.retry.all"),
 		blindGrant(t, "com:agents.edit.all"),
 		blindGrant(t, "atta:teams.edit.selected", "1"),
@@ -1052,7 +1052,7 @@ func TestBlindAllowsMonotone(t *testing.T) {
 		blindReq(t, "atta:agents.edit.selected", "1"),
 		blindReq(t, "atta:agents.edit.selected", "3"),
 		blindReq(t, "atta:agents.edit.selected", "4"),
-		blindReq(t, "atta:agents.edit.own", "1"),
+		blindReq(t, "atta:agents.edit.picked", "1"),
 		blindReq(t, "atta:teams.edit.selected", "1"),
 		blindReq(t, "com:agents.edit.selected", "1"),
 		permissions.MustRequire("atta:agents.edit.selected"),
@@ -1180,7 +1180,7 @@ func TestBlindSetCoverage(t *testing.T) {
 		{"permission":"atta:agents.edit.selected","resources":["12","3"]},
 		"atta:teams.edit.all",
 		{"permission":"atta:teams.edit.selected","resources":["1"]},
-		{"permission":"atta:agents.view.own","resources":["5"]},
+		{"permission":"atta:agents.view.picked","resources":["5"]},
 		"atta:jobs.retry"
 	]`)
 	tests := []struct {
@@ -1487,7 +1487,7 @@ func TestBlindCatalogCheck(t *testing.T) {
 		{"scope on unscoped", blindGrant(t, "atta:jobs.retry.all"), permissions.ErrNotInCatalog, []string{"reason", "Scope not allowed", "permission", "atta:jobs.retry.all"}},
 		{"limited scope on unscoped", blindGrant(t, "atta:jobs.retry.selected", "1"), permissions.ErrNotInCatalog, []string{"reason", "Scope not allowed"}},
 		{"no scope on scoped", blindGrant(t, "atta:agents.edit"), permissions.ErrNotInCatalog, []string{"reason", "Scope required", "permission", "atta:agents.edit"}},
-		{"undeclared scope", blindGrant(t, "atta:agents.edit.own", "1"), permissions.ErrNotInCatalog, []string{"reason", "Scope not admitted", "permission", "atta:agents.edit.own"}},
+		{"undeclared scope", blindGrant(t, "atta:agents.edit.picked", "1"), permissions.ErrNotInCatalog, []string{"reason", "Scope not admitted", "permission", "atta:agents.edit.picked"}},
 		{"all not declared", blindGrant(t, "atta:agents.view.all"), permissions.ErrNotInCatalog, []string{"reason", "Scope not admitted"}},
 		{"zero grant", permissions.Grant{}, permissions.ErrInvalidGrant, []string{"reason", "Zero grant", "permission", blindAbsent}},
 	}
@@ -1505,7 +1505,7 @@ func TestBlindCatalogCheck(t *testing.T) {
 		})
 	}
 	// "No fault carries ... a resource ID."
-	err := c.Check(blindGrant(t, "atta:agents.edit.own", blindToken))
+	err := c.Check(blindGrant(t, "atta:agents.edit.picked", blindToken))
 	blindNoToken(t, err, blindToken)
 }
 
@@ -1536,7 +1536,7 @@ func TestBlindCatalogCheckSet(t *testing.T) {
 		{"empty", `[]`, nil},
 		{"other services ignored", `["com:anything.here","com:agents.edit.all","atta:jobs.retry","zz:x.y.all"]`, nil},
 		{"canonical order decides", `["atta:zz.top","atta:jobs.retry.all","atta:agents.edit"]`, []string{"reason", "Scope required", "permission", "atta:agents.edit"}},
-		{"second in canonical order", `["atta:jobs.retry",{"permission":"atta:jobs.retry.own","resources":["1"]},"atta:jobs.retry.all"]`, []string{"reason", "Scope not allowed", "permission", "atta:jobs.retry.all"}},
+		{"second in canonical order", `["atta:jobs.retry",{"permission":"atta:jobs.retry.picked","resources":["1"]},"atta:jobs.retry.all"]`, []string{"reason", "Scope not allowed", "permission", "atta:jobs.retry.all"}},
 		{"a dropped all is refused at load", `["atta:agents.view.all"]`, []string{"reason", "Scope not admitted", "permission", "atta:agents.view.all"}},
 		{"unknown after other services", `["a:b.c","atta:x.y","b:c.d"]`, []string{"reason", "Unknown permission", "permission", "atta:x.y"}},
 	}
@@ -1595,7 +1595,7 @@ var blindR2Plain = []string{
 }
 
 var blindR2Limited = []string{
-	"atta:agents.edit.selected", "atta:agents.edit.own", "atta:agents.view.selected",
+	"atta:agents.edit.selected", "atta:agents.edit.picked", "atta:agents.view.selected",
 	"atta:jobs.retry.selected", "other:agents.edit.selected",
 }
 
@@ -1680,7 +1680,7 @@ func TestBlindRound2ExtentString(t *testing.T) {
 	}
 	for e, want := range map[permissions.Extent]string{
 		permissions.ExtentNone: "none", permissions.ExtentSome: "some", permissions.ExtentAll: "all",
-		3: "none", 4: "none", 200: "none", 255: "none",
+		8: "none", 9: "none", 200: "none", 255: "none",
 	} {
 		if got := e.String(); got != want {
 			t.Errorf("Extent(%d).String() = %q, want %q", uint8(e), got, want)
@@ -1715,7 +1715,7 @@ func TestBlindRound2CoverageZero(t *testing.T) {
 // for a text that is invalid, has no scope or has the scope all."
 func TestBlindRound2CoverageStates(t *testing.T) {
 	sel := func(ids ...string) string { return blindR2Obj(blindR2Edit, ids) }
-	own := func(ids ...string) string { return blindR2Obj("atta:agents.edit.own", ids) }
+	own := func(ids ...string) string { return blindR2Obj("atta:agents.edit.picked", ids) }
 	cases := []struct {
 		name, doc, text string
 		extent          permissions.Extent
@@ -1733,7 +1733,7 @@ func TestBlindRound2CoverageStates(t *testing.T) {
 			permissions.ExtentAll, nil},
 		{"all covers any scope name", `["atta:agents.edit.all"]`, "atta:agents.edit.own",
 			permissions.ExtentAll, nil},
-		{"own scope on its own", `[` + own("1") + `]`, "atta:agents.edit.own", permissions.ExtentSome,
+		{"own scope on its own", `[` + own("1") + `]`, "atta:agents.edit.picked", permissions.ExtentSome,
 			[]string{"1"}},
 		{"another scope name", `[` + own("1") + `]`, blindR2Edit, permissions.ExtentNone, nil},
 		{"unscoped grant of the same name", `["atta:agents.edit"]`, blindR2Edit, permissions.ExtentNone, nil},
@@ -2194,7 +2194,7 @@ func TestBlindRound2NewSetMergeCap(t *testing.T) {
 	blindNoToken(t, err, "x0", "x1", "\"y\"")
 
 	// The cap is per permission: two permissions full at once are fine.
-	fullOwn := blindGrant(t, "atta:agents.edit.own", blindIDs(1024, "x")...)
+	fullOwn := blindGrant(t, "atta:agents.edit.picked", blindIDs(1024, "x")...)
 	if s, err := permissions.NewSet(full, fullOwn); err != nil || s.Len() != 2 {
 		t.Errorf("two full permissions: Len %d, %v", s.Len(), err)
 	}
