@@ -24,6 +24,9 @@ const (
 	reasonPromoted      = "Promoted decoder"
 	reasonMapKeyDecoder = "Map key decoder"
 	reasonNameNotExact  = "Name not exact"
+	reasonTagName       = "Tag name"
+	reasonTagOption     = "Tag option"
+	reasonStreaming     = "Streaming decoder"
 )
 
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
@@ -38,9 +41,11 @@ const (
 //     exact", security review I-1): encoding/json matches names to fields without regard to case
 //     (Unicode simple folding), so {"AMOUNTMINOR":999999} filled a field tagged "amountMinor" while a
 //     map target, or any reader that looks names up exactly, saw no such name. The JSON name is the
-//     tag's name if the json tag gives one, else the Go field name, and a field promoted from an
-//     embedded struct follows encoding/json's dominance rules (the shallowest wins, at one depth a
-//     tagged field wins, an ambiguous name is dropped). The check goes through struct fields, slice
+//     tag's name if the json tag gives a valid one (see "Tag name" below), else the Go field name, and
+//     a field promoted from an embedded struct follows encoding/json's dominance rules (the shallowest
+//     wins, at one depth a tagged field wins, an ambiguous name is dropped). A member's name is
+//     compared after unescaping, as the reader decodes it: {"amountMinor":1} is the name
+//     amountMinor and is accepted, like {"amountMinor":1}. The check goes through struct fields, slice
 //     elements, map values and pointers. A map target keeps every key as written, and an any field
 //     receives maps with the document's own names, so neither is checked; nor is a type with its own
 //     UnmarshalJSON or UnmarshalText, which reads its value as its author wrote it. A member that
@@ -72,9 +77,28 @@ const (
 //     "aGVsbG9=" (non-zero trailing bits) both read as "hello", and [104,105] fills a []byte as well
 //     as a base64 string does. The documents hash differently, so the person approved one of them:
 //     compare decoded bytes, never assume the document was the usual spelling;
+//   - a json tag that encoding/json could read two ways is refused at the type level, before the document
+//     is looked at ("Tag name", "Tag option", "Streaming decoder"). A tag name that is not a valid tag
+//     name (letters, digits and !#$%&()*+-./:;<=>?@[]^_{|}~ and space; "-" is spelled "-,") is "Tag
+//     name": encoding/json v1 ignores it and uses the Go name, json v2 reads the name up to the first
+//     comma or quote ("in\"valid" is "in") and accepts "x€" as it stands. A tag option other than
+//     omitempty and omitzero is "Tag option" (",embed", ",inline", "case:ignore", "format:x", an unknown one, an empty
+//     one): v2 honours some of them (",embed" promotes a struct's fields and makes a map field a
+//     catch-all that DisallowUnknownFields does not stop) and v1 ignores them all. ",string" keeps
+//     "String option target". The tag "-" and the name "-" given by "-," are fine. A type with a method
+//     named UnmarshalJSONFrom, own, promoted from an embedded type or on a pointer receiver, anywhere in
+//     the target, is "Streaming decoder": Go 1.27's encoding/json calls it and Go 1.26's never does, so
+//     one document would be read by two decoders. No exception, embedded or plain field;
 //   - null anywhere in the document is refused (ErrInvalidArgs, reason "Null"), because encoding/json
 //     leaves a non-pointer field unchanged on null, so a value preset in the target would be run
 //     without the person having seen it; absent means absent.
+//
+// Toolchains: on Go 1.27 encoding/json runs on json v2 in v1 mode (GOEXPERIMENT=nojsonv2 gives the classic
+// v1 back, and Go 1.26, the module's directive, is v1). v2 reads some struct tags another way and ignores
+// tag errors, and the field set computed here is v1's. The refusals above are what keep both readings
+// equal: for every type Decode accepts, v1 and v2 have the same fields under the same names, and a member
+// reads into the same field on either. The tests run on both settings, with a differential check against
+// encoding/json on thousands of generated types.
 //
 // The document is decoded into a fresh zero value of v's type and copied into *v only on success, so a
 // refused document never leaves v half written, and *v's previous value is not a default: whatever
@@ -86,7 +110,8 @@ const (
 // the document. A v that is not a non-nil pointer, or whose type holds an array or a map keyed by a
 // non-string, a float32, a complex number, a ",string" field or a json.Number, is a bug in the
 // caller (ErrInvalidCall, argument=v, and a "reason" of "Array target", "Map key not a string", "Map key decoder", "Promoted decoder",
-// "Inexact number target", "String option target" or "Number target").
+// "Inexact number target", "String option target", "Number target", "Tag name", "Tag option" or
+// "Streaming decoder").
 func Decode(doc []byte, maxBytes int, v any) error {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
@@ -125,6 +150,17 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 		return ""
 	}
 	seen[t] = true
+	// json.Number is refused for its own reason on every toolchain: Go 1.27 gives it a UnmarshalJSONFrom
+	// method, which would otherwise hide that reason there.
+	if t == jsonNumber {
+		return reasonNumberTarget
+	}
+	// Go 1.27's encoding/json calls a UnmarshalJSONFrom method, which Go 1.26 never looks at: the same
+	// document would be read by two decoders depending on the toolchain. Any such type is refused,
+	// embedded or not, before anything else is asked of it (a pointer is looked through: the type it points to is asked).
+	if t.Kind() != reflect.Pointer && hasStreamingDecoder(t) {
+		return reasonStreaming
+	}
 	// A struct embedding a type with a decoder gets that decoder promoted: encoding/json then calls it
 	// for the whole struct and the struct's other fields stay zero with no error. Refused: the
 	// struct's author wrote no decoder. (A struct that declares its own as well is refused too; name
@@ -141,9 +177,6 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	if hasDecoder(t) {
 		return ""
 	}
-	if t == jsonNumber {
-		return reasonNumberTarget
-	}
 	switch t.Kind() {
 	case reflect.Array:
 		return reasonArrayTarget
@@ -154,6 +187,9 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			return reasonMapKey
+		}
+		if hasStreamingDecoder(t.Key()) {
+			return reasonStreaming
 		}
 		// encoding/json passes each key through the key type's own text decoder, which could read
 		// two members as one key ("k" and "k "), so the person approved two entries and one runs.
@@ -168,12 +204,38 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 			if !f.IsExported() && !f.Anonymous || tag == "-" {
 				continue
 			}
-			if _, options, _ := strings.Cut(tag, ","); hasOption(options, "string") {
-				return reasonStringOption
+			if reason := checkTag(tag); reason != "" {
+				return reason
 			}
 			if reason := checkTarget(f.Type, seen); reason != "" {
 				return reason
 			}
+		}
+	}
+	return ""
+}
+
+// checkTag returns the reason a json struct tag must be refused, "" when encoding/json reads it the same way
+// on every toolchain. Go 1.27 runs encoding/json on json v2 in v1 mode: v2 ignores a tag error where v1
+// falls back to the Go name, parses a tag name by its own rules (to the first comma, quote or backslash,
+// so "in\"valid" is "in") and honours options v1 does not know (",embed" promotes a struct's fields or
+// makes a map a catch-all, "case:ignore" folds names). So the name must be a valid v1 tag name or empty
+// (empty keeps the Go name; "-," names a field "-", which both read alike) and the only options are
+// omitempty and omitzero, which change what is written and never what is read. ",string" has its own
+// reason, since it changes how a value is read. The tag "-" is handled by the caller: no field.
+func checkTag(tag string) string {
+	name, options, _ := strings.Cut(tag, ",")
+	if name != "" && !validTagName(name) {
+		return reasonTagName
+	}
+	if hasOption(options, "string") {
+		return reasonStringOption
+	}
+	for options != "" {
+		var o string
+		o, options, _ = strings.Cut(options, ",")
+		if o != "omitempty" && o != "omitzero" {
+			return reasonTagOption
 		}
 	}
 	return ""
@@ -201,6 +263,20 @@ var (
 func hasDecoder(t reflect.Type) bool {
 	pt := reflect.PointerTo(t)
 	return pt.Implements(jsonUnmarshaler) || pt.Implements(textUnmarshaler)
+}
+
+// streamingMethod is the name of Go 1.27's json v2 streaming decoder method (UnmarshalJSONFrom).
+const streamingMethod = "UnmarshalJSONFrom"
+
+// hasStreamingDecoder reports whether t, or a pointer to t, has a method named UnmarshalJSONFrom: its own,
+// or one promoted from an embedded type. It goes by the name, whatever the signature, so no import of
+// json v2 is needed and the answer is the same on every toolchain.
+func hasStreamingDecoder(t reflect.Type) bool {
+	if _, ok := t.MethodByName(streamingMethod); ok {
+		return true
+	}
+	_, ok := reflect.PointerTo(t).MethodByName(streamingMethod)
+	return ok
 }
 
 // promotesDecoder reports whether embedding a field of type t gives the outer struct a decoder: t

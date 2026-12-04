@@ -139,10 +139,8 @@ func newNameSet(t reflect.Type) *nameSet {
 				if tag == "-" {
 					continue
 				}
+				// checkTarget has refused every tag whose name is not valid, so a name here is valid or empty.
 				name, _, _ := strings.Cut(tag, ",")
-				if !validTagName(name) {
-					name = ""
-				}
 				index := make([]int, len(f.index)+1)
 				copy(index, f.index)
 				index[len(f.index)] = i
