@@ -476,16 +476,30 @@ creator to keep an agent after giving it away adds it to a list, as before.
 A scope never selects another kind of resource (design, "Scopes"), so "the agents of team 3" is a
 permission on teams: `atta:teams.edit_agents.selected` with resource `3`. Atta owns both agents
 and teams, has already loaded agent 12 within the caller's organization to act on it, and asks
-about both. *(round 3)* It asks `Denies` first: a denial wins inside one `Allows`, and `a || b`
-alone would let the team's grant through a denial of agent 12.
+about both when the agent has a team. *(round 3)* It asks `Denies` first: a denial wins inside one
+`Allows`, and `a || b` alone would let the team's grant through a denial of agent 12. An agent
+with no team has no team requirement: `On("")` fails, and the zero requirement it would leave is
+refused and vetoed by design, so a handler that kept it would answer 403 to everyone, a holder of
+`agents.edit.all` included. It asks about the team only when there is one.
 
 ```go
 onAgent, _ := editAgent.On(agent.ID)                    // atta:agents.edit.selected
 onAgent = onAgent.Owned(agent.OwnerID == caller.UserID)
-onTeam, _ := editTeamAgents.On(agent.TeamID)            // atta:teams.edit_agents.selected
 granted := caller.Granted
-if permissions.Denies(granted, onAgent) || permissions.Denies(granted, onTeam) { /* 403 */ }
-if !permissions.Allows(granted, onAgent) && !permissions.Allows(granted, onTeam) { /* 403 */ }
+required := []permissions.Requirement{onAgent}
+if agent.TeamID != "" { // an agent without a team has no team requirement
+	onTeam, err := editTeamAgents.On(agent.TeamID) // atta:teams.edit_agents.selected
+	if err != nil { /* 500: a team ID that is not a resource is bad data */ }
+	required = append(required, onTeam)
+}
+for _, r := range required {
+	if permissions.Denies(granted, r) { /* 403 */ }
+}
+allowed := false
+for _, r := range required {
+	allowed = allowed || permissions.Allows(granted, r)
+}
+if !allowed { /* 403 */ }
 ```
 
 A list of agents is the union of two coverages, in one query: the agents `agents.read` covers, or
@@ -502,8 +516,13 @@ if noAgent.All() || noTeam.All() {
 }
 // WHERE org_id = :org
 //   AND (<the filter of agents.read's coverage> OR team_id IN (<teams.read_agents' coverage>))
-//   AND id NOT IN (noAgent.Resources()) AND team_id NOT IN (noTeam.Resources())
+//   AND id NOT IN (noAgent.Resources())
+//   AND (team_id IS NULL OR team_id NOT IN (noTeam.Resources()))
 ```
+
+The second exclusion keeps the rows with no team: `team_id NOT IN (…)` is NULL, not true, for a NULL
+`team_id`, and the row would vanish from the list once any team is denied while the route, which has
+no team requirement for it, still allows it.
 
 That is the same answer the route on one agent gives with `Denies`, row by row.
 Com never expands a team into agent IDs: it does not own membership, the list would be stale the
