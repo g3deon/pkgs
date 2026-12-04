@@ -89,8 +89,10 @@ func buildIndex(denials map[string][]string) map[string]denial {
 // NewSet may marshal to more than MaxDocumentBytes; MarshalJSON writes it anyway.
 //
 // Merging costs no more than the entries themselves: an entry that adds no resource allocates
-// nothing, and a list grows by being copied once into room for twice its length. A Grant, and a Set
-// that is finished, are never written to.
+// nothing, and a list grows by being copied once into room for twice its length. A list of at most 128
+// entries, the ordinary set, gets its map with room for all of them at once; a longer one starts small
+// and is given room as it meets new permissions, so a thousand copies of one grant allocate what two
+// do. A Grant, and a Set that is finished, are never written to.
 func NewSet(grants ...Grant) (Set, error) {
 	if len(grants) > MaxGrants {
 		return Set{}, fault.New(ErrInvalidSet, "reason", reasonTooManyGrants)
@@ -118,25 +120,30 @@ type side struct {
 type build struct {
 	grants, denials side
 	// size is how many entries the build may be given, the most distinct permissions it can hold;
-	// full is the number of permissions at which the map of grants is rebuilt with more room.
+	// full is the number of permissions at which the map of grants is rebuilt with more room, or -1
+	// when it is not rebuilt again.
 	size, full int
 }
 
-// firstFull is the number of distinct permissions the map holds before the first rebuild: a set that
-// small lets the map grow by itself.
-const firstFull = 32
+// presizeMax is the most entries a set may be given and still be an ordinary one: its map of grants is
+// made with room for all of them at once, which costs the map and nothing to grow it. firstRoom is how
+// many distinct permissions a longer list is read before its map is given more room.
+const (
+	presizeMax = 128
+	firstRoom  = 8
+)
 
-// growStep is how much a build's map is made larger each time its distinct permissions fill it.
-const growStep = 8
-
-// newBuild starts a build for at most size entries. The map of grants starts without room and grows by
-// itself up to firstFull permissions; past that, each time the distinct permissions fill it, it is
-// rebuilt with room for growStep times as many (never more than size). So a thousand copies of one
-// grant allocate what two do, a set of 1,024 distinct permissions is built with two rebuilds, and what
-// the map holds is at most growStep times the distinct permissions, never what the input count says.
-// The map of denials is made on the first denial.
-func newBuild(size int) *build {
-	return &build{grants: side{m: make(map[string][]string)}, size: size, full: firstFull}
+// newBuild starts a build for at most size entries. It is a value, so it stays on the stack. A list of
+// at most presizeMax entries gets its map of grants with room for all of them at once. A longer one
+// starts without room; when the map holds firstRoom permissions it is rebuilt with room for presizeMax,
+// and when it holds presizeMax, with room for size. So a thousand copies of one grant allocate what two
+// do, and a set of 1,024 distinct permissions is built with two rebuilds. The map of denials is made on
+// the first denial, without room, and grows by itself.
+func newBuild(size int) build {
+	if size <= presizeMax {
+		return build{grants: side{m: make(map[string][]string, size)}, size: size, full: -1}
+	}
+	return build{grants: side{m: make(map[string][]string)}, size: size, full: firstRoom}
 }
 
 func (b *build) set() Set { return newSet(b.grants.m, b.denials.m) }
@@ -199,12 +206,14 @@ func (b *build) add(g Grant) *problem {
 // insert stores a grant the build does not hold yet, first giving the map room when it is full.
 func (b *build) insert(text string, resources []string) {
 	if len(b.grants.m) == b.full {
-		b.full *= growStep
-		if room := min(b.full, b.size); room > len(b.grants.m) {
-			bigger := make(map[string][]string, room)
-			maps.Copy(bigger, b.grants.m)
-			b.grants.m = bigger
+		room, next := presizeMax, presizeMax
+		if b.full == presizeMax {
+			room, next = b.size, -1
 		}
+		b.full = next
+		bigger := make(map[string][]string, room)
+		maps.Copy(bigger, b.grants.m)
+		b.grants.m = bigger
 	}
 	b.grants.m[text] = resources
 }

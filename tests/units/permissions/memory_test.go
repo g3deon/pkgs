@@ -315,3 +315,75 @@ func TestParseSet_TheIndexOfDenialsFollowsTheDocument(t *testing.T) {
 		}
 	}
 }
+
+// distinctGrants is n grants without resources, atta:d.pN for N = 0..n-1.
+func distinctGrants(t *testing.T, n int) []permissions.Grant {
+	t.Helper()
+	gs := make([]permissions.Grant, n)
+	for i := range gs {
+		gs[i] = mustGrant(t, "atta:d.p"+itoa(i))
+	}
+	return gs
+}
+
+// An ordinary set, up to 128 entries, gets the map of its grants at once: NewSet allocates what making
+// that map allocates, and a few bytes more. Each size measures its own baseline, so no figure depends on
+// the Go version.
+func TestNewSet_AnOrdinarySetGetsItsMapAtOnce(t *testing.T) {
+	for _, n := range []int{10, 100, 128} {
+		t.Run(itoa(n), func(t *testing.T) {
+			gs := distinctGrants(t, n)
+			var sink map[string][]string
+			baseAllocs := testing.AllocsPerRun(20, func() { sink = make(map[string][]string, n) })
+			baseBytes := allocated(func() { sink = make(map[string][]string, n) })
+			_ = sink
+			gotAllocs := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(gs...) })
+			gotBytes := allocated(func() { _, _ = permissions.NewSet(gs...) })
+			if gotAllocs > baseAllocs || gotBytes > baseBytes+64 {
+				t.Errorf("NewSet of %d distinct grants allocates %.0f times (%d B), make(map, %d) %.0f (%d B): want no more than the same count and 64 B more",
+					n, gotAllocs, gotBytes, n, baseAllocs, baseBytes)
+			}
+		})
+	}
+}
+
+// A long list is not given room for what it holds but for the distinct permissions it meets: copies of
+// one grant allocate what two do, however many there are.
+func TestNewSet_ALongListFollowsItsDistinctPermissions(t *testing.T) {
+	g := mustGrant(t, "atta:d.p")
+	repeat := func(n int) []permissions.Grant {
+		gs := make([]permissions.Grant, n)
+		for i := range gs {
+			gs[i] = g
+		}
+		return gs
+	}
+	two := repeat(2)
+	a2 := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(two...) })
+	b2 := allocated(func() { _, _ = permissions.NewSet(two...) })
+	for _, n := range []int{129, 1000} {
+		many := repeat(n)
+		aN := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(many...) })
+		bN := allocated(func() { _, _ = permissions.NewSet(many...) })
+		if aN > a2 || bN > b2+256 {
+			t.Errorf("%d copies allocate %.0f times (%d B), 2 copies %.0f (%d B): want no more than the same count and 256 B more", n, aN, bN, a2, b2)
+		}
+	}
+}
+
+// A short list of repeats is given room for all its entries, and no more: 128 copies of one grant
+// allocate at most what making a map for 128 does, and 64 bytes.
+func TestNewSet_AShortListOfRepeatsWastesAtMostItsOwnRoom(t *testing.T) {
+	g := mustGrant(t, "atta:d.p")
+	gs := make([]permissions.Grant, 128)
+	for i := range gs {
+		gs[i] = g
+	}
+	var sink map[string][]string
+	baseBytes := allocated(func() { sink = make(map[string][]string, 128) })
+	_ = sink
+	gotBytes := allocated(func() { _, _ = permissions.NewSet(gs...) })
+	if gotBytes > baseBytes+64 {
+		t.Errorf("128 copies allocate %d B, make(map, 128) %d B: want at most 64 B more", gotBytes, baseBytes)
+	}
+}
