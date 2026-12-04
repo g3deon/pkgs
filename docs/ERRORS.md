@@ -305,7 +305,7 @@ Both codes reach clients as they are.
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
 | `91801` | `ErrInvalidPermission` | `InvalidArgument` | Invalid permission | `reason`: `Empty`, `Too long`, `Invalid character`, `No service`, `Too many colons`, `Too few segments`, `Too many segments`, `Empty segment`, `Segment too long`, `Segment must start with a letter`, `Reserved word`; `grant` (zero-based) inside a set; never the text |
-| `91802` | `ErrInvalidGrant` | `InvalidArgument` | Invalid grant | `permission` (absent for `Zero grant`), `reason`: `Resources not allowed`, `No resources`, `Too many resources`, `Invalid resource`, `Zero grant`; `resourceIndex` (with `Invalid resource`); `grant` (zero-based) inside a set; never a resource |
+| `91802` | `ErrInvalidGrant` | `InvalidArgument` | Invalid grant | `permission` (absent for `Zero grant`), `reason`: `Resources not allowed`, `No resources`, `Too many resources`, `Invalid resource`, `Zero grant`, `Own cannot be denied` (a denial of the scope `own`); `resourceIndex` (with `Invalid resource`); `grant` (zero-based) inside a set; never a resource |
 | `91803` | `ErrInvalidSet` | `InvalidArgument` | Invalid permission set | `reason`: `Too large`, `Malformed JSON`, `Too many grants` |
 | `91804` | `ErrInvalidRequirement` | `InvalidArgument` | Invalid permission requirement | `permission`, `reason`: `Resource without a scope`, `Resource with scope all`, `Scope needs a resource`, `Invalid resource`; a text that is not a permission is `91801` |
 | `91805` | `ErrInvalidCatalog` | `InvalidArgument` | Invalid permission catalog | `field` (`service`, `permissions`, `name`, `description`, `scopes`; absent for `Too large`, `Malformed JSON` and `Zero catalog`), `index` (the permission's, when there is one), `reason`, `name` (once the name is valid); `reason`: `Too large`, `Malformed JSON`, `Zero catalog` (a zero `Catalog`'s `Check`, `CheckSet` or `Admit`, with no other pair), `Empty segment`, `Invalid character`, `Segment too long`, `Segment must start with a letter`, `Reserved word` (`all` as the service, or as a name's domain or action; as a scope it is allowed), `No permissions`, `Too many permissions`, `Empty`, `Too long`, `Not domain.action`, `Repeated name`, `Control character`, `Too many scopes` (over 32 scopes in one permission), `Repeated scope` |
@@ -314,8 +314,9 @@ Both codes reach clients as they are.
 A permission text is named in a pair only once it parsed, since it is then a catalog word and not
 personal data; a refused text, a resource ID and a description never appear. All six are the
 caller's to fix and none is a program's fault at runtime except through a wrong constant. A denial
-is not a fault: `Allows` is a bool, and the HTTP edge answers a false with `httpserver`'s
-`90105`. The reasons are also the strings `permissions/vectors.json` pins, so another
-implementation (GodEye, in Rust) refuses with the same words.
+that `Catalog.Check` refuses is `91806` with the reasons a grant gets; a bad value of the key `deny`
+is `Malformed JSON`. A refusal by `Allows` is not a fault: `Allows` is a bool, and the HTTP edge
+answers a false with `httpserver`'s `90105`. The reasons are also the strings
+`permissions/vectors.json` pins, so another implementation refuses with the same words.
 `Catalog.Admit` reports a refused grant as text (the permission and one of `91806`'s reasons) and returns
 only `91805` with `Zero catalog`.

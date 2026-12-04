@@ -8,24 +8,36 @@ import (
 )
 
 func Example() {
-	granted, err := permissions.ParseSet([]byte(`["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]}]`))
+	granted, err := permissions.ParseSet([]byte(`["atta:jobs.retry", "atta:agents.edit.own",
+		{"permission": "atta:agents.edit.selected", "resources": ["12", "7"]},
+		{"permission": "atta:agents.edit.selected", "resources": ["7"], "deny": true}]`))
 	fmt.Println(granted.Len(), err)
 
 	fmt.Println(permissions.Allows(granted, permissions.MustRequire("atta:jobs.retry")))
 
 	edit := permissions.MustRequire("atta:agents.edit.selected")
-	for _, id := range []string{"12", "8"} {
+	for _, id := range []string{"12", "7", "8"} {
 		onAgent, _ := edit.On(id) // an error only for an id that is not 1 to 64 of A-Za-z0-9_-
 		fmt.Println(id, permissions.Allows(granted, onAgent))
 	}
 
+	// The service says who owns the resource it loaded; an own grant answers for the caller's own, and a
+	// denial wins over it.
+	onEight, _ := edit.On("8")
+	onSeven, _ := edit.On("7")
+	fmt.Println("8 owned", permissions.Allows(granted, onEight.Owned(true)))
+	fmt.Println("7 owned", permissions.Allows(granted, onSeven.Owned(true)))
+
 	_, err = permissions.Parse("atta:jobs.*")
 	fmt.Println(err)
 	// Output:
-	// 2 <nil>
+	// 4 <nil>
 	// true
 	// 12 true
+	// 7 false
 	// 8 false
+	// 8 owned true
+	// 7 owned false
 	// 91801 Invalid permission reason=Invalid character
 }
 
@@ -82,7 +94,7 @@ func ExampleAllows() {
 		{"atta:agents.read.selected", "999"}, // all covers any resource of its permission
 		{"atta:agents.edit.selected", "12"},  // a listed resource
 		{"atta:agents.edit.selected", "13"},  // an unlisted one
-		{"atta:agents.edit.all", ""},         // a limited grant never satisfies all
+		{"atta:agents.edit.all", ""},         // a list never satisfies all
 		{"atta:agents.read", ""},             // all never satisfies a requirement without a scope
 		{"godeye:jobs.retry", ""},            // another service
 	} {
@@ -231,4 +243,63 @@ func mustSetForExample(doc string) permissions.Set {
 		panic(err)
 	}
 	return set
+}
+
+func ExampleNewDenial() {
+	// A denial is a grant marked as one, and it always wins: here agent 7 is denied under every scope of
+	// the permission, though a grant of scope all would otherwise reach it.
+	denial, err := permissions.NewDenial("atta:agents.read.selected", "7")
+	fmt.Println(denial.IsDenial(), err)
+	all, _ := permissions.NewGrant("atta:agents.read.all")
+	granted, _ := permissions.NewSet(all, denial)
+	read := permissions.MustRequire("atta:agents.read.selected")
+	for _, id := range []string{"6", "7"} {
+		onAgent, _ := read.On(id)
+		fmt.Println(id, permissions.Allows(granted, onAgent))
+	}
+	// own is the one scope that cannot be denied: whether the caller owns a resource is what the service
+	// says at the check, so a denial of it would fail open whenever a handler forgot to say it.
+	_, err = permissions.NewDenial("atta:agents.read.own")
+	fmt.Println(err)
+	// Output:
+	// true <nil>
+	// 6 true
+	// 7 false
+	// 91802 Invalid grant permission=atta:agents.read.own reason=Own cannot be denied
+}
+
+func ExampleRequirement_Owned() {
+	granted := mustSetForExample(`["atta:agents.edit.own"]`)
+	edit := permissions.MustRequire("atta:agents.edit.selected")
+	onAgent, _ := edit.On("12")
+	// What own means is the service's rule (created by the caller, assigned to them, anything else, as
+	// long as the check of one resource and the query of a list use the same one): the service loads the
+	// resource and says whether the caller owns it.
+	fmt.Println("the owner", permissions.Allows(granted, onAgent.Owned(true)))
+	fmt.Println("a stranger", permissions.Allows(granted, onAgent.Owned(false)))
+	fmt.Println("not said", permissions.Allows(granted, onAgent))
+	// Output:
+	// the owner true
+	// a stranger false
+	// not said false
+}
+
+func ExampleDenies() {
+	// A handler that accepts either of two requirements, an agent's or its team's, asks Denies of each
+	// before it asks Allows of either: a denial wins inside one Allows, but || joins two answers.
+	granted := mustSetForExample(`[
+		{"permission": "atta:agents.read.selected", "resources": ["12"], "deny": true},
+		{"permission": "atta:teams.read.selected", "resources": ["3"]}
+	]`)
+	onAgent, _ := permissions.MustRequire("atta:agents.read.selected").On("12")
+	onTeam, _ := permissions.MustRequire("atta:teams.read.selected").On("3")
+	fmt.Println("allows either:", permissions.Allows(granted, onAgent) || permissions.Allows(granted, onTeam))
+	if permissions.Denies(granted, onAgent) || permissions.Denies(granted, onTeam) {
+		fmt.Println("refused")
+		return
+	}
+	fmt.Println("allowed")
+	// Output:
+	// allows either: true
+	// refused
 }

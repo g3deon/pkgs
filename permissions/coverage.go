@@ -15,7 +15,7 @@ const (
 	// ExtentSome covers only the resources Coverage.Resources lists.
 	ExtentSome
 	// ExtentAll covers every resource of the kind: drop the filter by resource ID, and only that one.
-	// The service's own bounds, the caller's organization first, still apply.
+	// The service's own bounds, the tenant first, still apply.
 	ExtentAll
 	// ExtentOwn covers the resources the caller owns, by the service's own rule of ownership.
 	ExtentOwn
@@ -52,7 +52,7 @@ func (e Extent) String() string {
 	return "none"
 }
 
-// Coverage is what a set covers of one limited permission: the answer of Set.Coverage. Its zero
+// Coverage is what a set covers of one permission's resources: the answer of Set.Coverage. Its zero
 // value covers nothing. It prints how many resources it holds and never which (see Format).
 type Coverage struct {
 	extent Extent
@@ -62,7 +62,7 @@ type Coverage struct {
 	listed, except []string
 }
 
-// Coverage answers, for a limited permission service:domain.action.scope, how much of its resources
+// Coverage answers, for a resource scope service:domain.action.scope, how much of its resources
 // the set covers. It is the filter a "list what I may see" handler needs, asked with the text of the
 // resource scope the route's requirement has: the scope of a list (selected) or own.
 //
@@ -81,8 +81,8 @@ type Coverage struct {
 //
 // A text that is invalid, has no scope or has the scope all covers nothing. A handler drops its filter
 // by resource ID only for ExtentAll and ExtentAllExcept, and keeps every other bound of its query, the
-// caller's organization first: all means every resource the caller's organization holds, never every
-// row of the table. "owner = caller" is the service's own rule of ownership, the same one it passes to
+// tenant first: all means every resource the tenant holds, never every row of the table. "owner =
+// caller" is the service's own rule of ownership, the same one it passes to
 // Requirement.Owned.
 //
 // For every resource and ownership, Coverage.Covers is Allows of the requirement of the same text.

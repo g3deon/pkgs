@@ -24,8 +24,8 @@ type Permission struct {
 //
 // so a text has one spelling: no capitals, no spaces, no hyphen, no wildcard, and nothing is
 // trimmed or folded, which keeps every implementation from disagreeing on a normalization. The
-// word all is reserved as a service, a domain or an action; as a scope it means every resource of
-// the permission (see Allows).
+// word all is reserved as a service, a domain or an action; as a scope, all means every resource of
+// the permission and own the resources the caller owns (see Allows), and any other word is a list.
 //
 // The first rule broken, in the order of the design, decides the fault's reason: Empty, Too long (over
 // 127 bytes), Invalid character (the whole text is scanned, so a capital, a star or a non-ASCII byte

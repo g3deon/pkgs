@@ -97,6 +97,15 @@ func BenchmarkParseSet(b *testing.B) {
 		repeats[i] = `{"permission":"atta:d.p.selected","resources":["` + strconv.Itoa(i) + `"]}`
 	}
 	doc := []byte("[" + strings.Join(repeats, ",") + "]")
+	// The 100 grants of the typical mix with ten denials added.
+	denialsDoc := []byte(documentWithDenials(100, false))
+	b.Run("100_grants_10_denials", func(b *testing.B) {
+		b.SetBytes(int64(len(denialsDoc)))
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sinkSet, sinkErr = permissions.ParseSet(denialsDoc)
+		}
+	})
 	b.Run("1024_repeats", func(b *testing.B) {
 		b.SetBytes(int64(len(doc)))
 		b.ReportAllocs()
@@ -123,26 +132,34 @@ func BenchmarkAllows(b *testing.B) {
 		}
 		return r
 	}
+	// A set of 100 entries of which ten are denials, and an own grant: p5 has scope all and ten denied
+	// IDs, p25 is denied whole, q0 is own.
+	withDenials := mustSetWithDenials(b)
 	for _, c := range []struct {
 		name string
+		set  permissions.Set
 		req  permissions.Requirement
 		want bool
 	}{
-		{"unscoped_hit", req("atta:d.p1", ""), true},
-		{"unscoped_miss", req("atta:d.p1000", ""), false},
-		{"all_hit", req("atta:d.p5.all", ""), true},
-		{"limited_hit_through_all", req("atta:d.p5.selected", "42"), true},
-		{"limited_hit_through_list", req("atta:d.p0.selected", "1700000005"), true},
-		{"limited_miss", req("atta:d.p0.selected", "42"), false},
-		{"limited_miss_no_grant", req("atta:d.p1.selected", "42"), false},
+		{"unscoped_hit", set, req("atta:d.p1", ""), true},
+		{"unscoped_miss", set, req("atta:d.p1000", ""), false},
+		{"all_hit", set, req("atta:d.p5.all", ""), true},
+		{"limited_hit_through_all", set, req("atta:d.p5.selected", "42"), true},
+		{"limited_hit_through_list", set, req("atta:d.p0.selected", "1700000005"), true},
+		{"limited_miss", set, req("atta:d.p0.selected", "42"), false},
+		{"limited_miss_no_grant", set, req("atta:d.p1.selected", "42"), false},
+		{"own_hit", withDenials, req("atta:d.q0.selected", "42").Owned(true), true},
+		{"own_miss", withDenials, req("atta:d.q0.selected", "42"), false},
+		{"denied_resource", withDenials, req("atta:d.p5.selected", "1700000003"), false},
+		{"denied_whole", withDenials, req("atta:d.p25.selected", "42"), false},
 	} {
 		b.Run(c.name, func(b *testing.B) {
-			if permissions.Allows(set, c.req) != c.want {
+			if permissions.Allows(c.set, c.req) != c.want {
 				b.Fatalf("Allows = %v, want %v", !c.want, c.want)
 			}
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				sinkBool = permissions.Allows(set, c.req)
+				sinkBool = permissions.Allows(c.set, c.req)
 			}
 		})
 	}
@@ -191,23 +208,29 @@ func BenchmarkParseCatalog(b *testing.B) {
 }
 
 func BenchmarkCoverage(b *testing.B) {
-	set := mustSet(b, 100) // p0 is a limited grant with ten resources, p5 has scope all, p1 has no scope
+	set := mustSet(b, 100)               // p0 is a limited grant with ten resources, p5 has scope all, p1 has no scope
+	withDenials := mustSetWithDenials(b) // an own grant, p5 with scope all and ten denied IDs
 	for _, c := range []struct {
-		name, text string
-		want       permissions.Extent
+		name string
+		set  permissions.Set
+		text string
+		want permissions.Extent
 	}{
-		{"none", "atta:d.p1.selected", permissions.ExtentNone},
-		{"some_of_10", "atta:d.p0.selected", permissions.ExtentSome},
-		{"all", "atta:d.p5.selected", permissions.ExtentAll},
+		{"none", set, "atta:d.p1.selected", permissions.ExtentNone},
+		{"some_of_10", set, "atta:d.p0.selected", permissions.ExtentSome},
+		{"all", set, "atta:d.p5.selected", permissions.ExtentAll},
+		{"own", withDenials, "atta:d.q0.selected", permissions.ExtentOwn},
+		{"all_except_10", withDenials, "atta:d.p5.selected", permissions.ExtentAllExcept},
 	} {
 		b.Run(c.name, func(b *testing.B) {
-			if got := set.Coverage(c.text).Extent(); got != c.want {
+			if got := c.set.Coverage(c.text).Extent(); got != c.want {
 				b.Fatalf("Coverage extent = %v, want %v", got, c.want)
 			}
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				sinkCoverage = set.Coverage(c.text)
+				sinkCoverage = c.set.Coverage(c.text)
 				sinkStrings = sinkCoverage.Resources()
+				sinkStrings = sinkCoverage.Except()
 			}
 		})
 	}
@@ -290,6 +313,105 @@ func BenchmarkNewSet(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				sinkSet, sinkErr = permissions.NewSet(c.grants...)
+			}
+		})
+	}
+}
+
+// denialsDocument is the denials of the benchmarks of round 3: ten of them, one of ten resources under
+// atta:d.p5.selected (p5 has scope all in setDocument), the whole of atta:d.p25 and eight of one resource
+// each under names the set does not grant.
+func denialsDocument() string {
+	var resources []string
+	for r := 0; r < 10; r++ {
+		resources = append(resources, `"`+strconv.Itoa(1_700_000_000+r)+`"`)
+	}
+	items := []string{
+		`{"permission":"atta:d.p5.selected","resources":[` + strings.Join(resources, ",") + `],"deny":true}`,
+		`{"permission":"atta:d.p25.all","deny":true}`,
+	}
+	for k := 0; k < 8; k++ {
+		items = append(items, `{"permission":"atta:d.x`+strconv.Itoa(k)+`.selected","resources":["1"],"deny":true}`)
+	}
+	return strings.Join(items, ",")
+}
+
+// documentWithDenials is setDocument(grants) with the ten denials added, and with one own grant.
+func documentWithDenials(grants int, own bool) string {
+	doc := strings.TrimSuffix(setDocument(grants), "]")
+	if own {
+		doc += `,"atta:d.q0.own"`
+	}
+	return doc + "," + denialsDocument() + "]"
+}
+
+// mustSetWithDenials is a set of 100 entries of which ten are denials: 89 of setDocument's grants, an own
+// grant and the ten denials.
+func mustSetWithDenials(b *testing.B) permissions.Set {
+	b.Helper()
+	set, err := permissions.ParseSet([]byte(documentWithDenials(89, true)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	if set.Len() != 100 {
+		b.Fatalf("the set holds %d entries, want 100", set.Len())
+	}
+	return set
+}
+
+func mustRequirement(b *testing.B, permission, resource string) permissions.Requirement {
+	b.Helper()
+	r, err := permissions.NewRequirement(permission, resource)
+	if err != nil {
+		b.Fatal(err)
+	}
+	return r
+}
+
+func BenchmarkDenies(b *testing.B) {
+	withDenials, without := mustSetWithDenials(b), mustSet(b, 100)
+	for _, c := range []struct {
+		name string
+		set  permissions.Set
+		req  permissions.Requirement
+		want bool
+	}{
+		{"hit", withDenials, mustRequirement(b, "atta:d.p5.selected", "1700000003"), true},
+		{"miss", withDenials, mustRequirement(b, "atta:d.p5.selected", "42"), false},
+		{"no_denials", without, mustRequirement(b, "atta:d.p5.selected", "42"), false},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			if permissions.Denies(c.set, c.req) != c.want {
+				b.Fatalf("Denies = %v, want %v", !c.want, c.want)
+			}
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				sinkBool = permissions.Denies(c.set, c.req)
+			}
+		})
+	}
+}
+
+func BenchmarkDenied(b *testing.B) {
+	set := mustSetWithDenials(b)
+	for _, c := range []struct {
+		name, text string
+		wantAll    bool
+		wantIDs    int
+	}{
+		{"none", "atta:d.p1.selected", false, 0},
+		{"ten_ids", "atta:d.p5.selected", false, 10},
+		{"all", "atta:d.p25.selected", true, 0},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			if d := set.Denied(c.text); d.All() != c.wantAll || len(d.Resources()) != c.wantIDs {
+				b.Fatalf("Denied = all %v with %d IDs, want %v and %d", d.All(), len(d.Resources()), c.wantAll, c.wantIDs)
+			}
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				d := set.Denied(c.text)
+				sinkBool = d.All()
+				sinkStrings = d.Resources()
 			}
 		})
 	}

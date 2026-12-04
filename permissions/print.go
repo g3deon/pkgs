@@ -26,7 +26,7 @@ func (s Set) describe() string {
 	return text + "}"
 }
 
-// describe is what a Grant prints: "deny" for a denial, its permission and, for a limited scope, how many
+// describe is what a Grant prints: "deny" for a denial, its permission and, for a list, how many
 // resources it covers.
 func (g Grant) describe() string {
 	if g.permission.text == "" {

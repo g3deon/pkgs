@@ -10,35 +10,40 @@ import (
 
 // ParseSet reads a set from JSON:
 //
-//	["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]}]
+//	["atta:jobs.retry", {"permission": "atta:agents.edit.selected", "resources": ["12", "7"]},
+//	 {"permission": "atta:agents.edit.selected", "resources": ["7"], "deny": true}]
 //
-// A grant is a string (a permission with no resources) or an object, so a document stays short when
-// it holds no lists. It reads in this order, and the first failure decides:
+// An entry is a string (a grant with no resources) or an object, so a document stays short when it
+// holds no lists; an object may carry "deny": true to be a denial. It reads in this order, and the
+// first failure decides:
 //
 //  1. more than MaxDocumentBytes: Too large;
 //  2. the structure of the whole document, all of it as Malformed JSON: invalid JSON, invalid UTF-8,
 //     a byte order mark, a \u escape of a lone surrogate, trailing data, a top level that is not an
-//     array, an element that is neither a string nor an object, a key other than permission and
-//     resources (case-sensitive, compared after unescaping), a repeated key, a missing permission,
-//     a value of the wrong JSON type, null included;
+//     array, an element that is neither a string nor an object, a key other than permission,
+//     resources and deny (case-sensitive, compared after unescaping), a repeated key, a missing
+//     permission, a value of the wrong JSON type, null included, and a deny that is not the literal
+//     true or false (false is the same as no key);
 //  3. more than MaxGrants elements: Too many grants. The reader still scans the whole structure (so
 //     Malformed JSON outranks every cap) but keeps no more than cap + 1 elements of any list (the
 //     grants of a set, the resources of a grant), so a hostile document the caps cut off costs a
 //     few times its size in memory; a valid document of MaxDocumentBytes allocates up to about
 //     twenty times its size in all (measured: 13.4 times with every grant full of decimal IDs, 19.0
-//     times with one-byte resources), and repeated grants add nothing to it;
-//  4. each grant from the left, as NewGrant checks it, with the pair grant (its zero-based index).
+//     times with one-byte resources), and repeated grants add nothing to it, nor do denials;
+//  4. each entry from the left, as NewGrant or NewDenial checks it, with the pair grant (its
+//     zero-based index).
 //
 // The structure goes first and has one reason so that two JSON libraries never disagree on which
 // structural problem they saw first. encoding/json cannot read it, because it folds the case of keys,
 // keeps the last of two equal keys and turns a lone surrogate into U+FFFD, so the document is walked
 // by a small reader of its own that accepts only this grammar.
 //
-// Grants with the same permission text are merged, and the resource cap holds after merging: the
-// grant whose merge takes a permission over MaxResources distinct resources is Too many resources with
-// its own grant index (the later grant, the one that crossed), so every set ParseSet returns marshals
-// to a document ParseSet accepts. A set meets the catalog separately: Catalog.CheckSet when Com assigns
-// it, Catalog.Admit when Host loads it.
+// Entries with the same permission text and the same kind (grants with grants, denials with denials)
+// are merged, and the resource cap holds after merging: the entry whose merge takes a permission over
+// MaxResources distinct resources is Too many resources with its own grant index (the later entry, the
+// one that crossed), so every set ParseSet returns marshals to a document ParseSet accepts. A set
+// meets the catalog separately: Catalog.CheckSet when an issuer assigns it, Catalog.Admit when an
+// enforcer loads it.
 func ParseSet(data []byte) (Set, error) {
 	if len(data) > MaxDocumentBytes {
 		return Set{}, fault.New(ErrInvalidSet, "reason", reasonTooLarge)
