@@ -206,7 +206,7 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 | `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
 | `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Version jump too large` is the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
 | `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
-| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.EvidenceHash`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Map key decoder`, `Promoted decoder`, `Inexact number target`, `String option target`, `Number target`, `Tag name`, `Tag option`, `Streaming decoder`) from `jcs.Decode` for a target it cannot read faithfully |
+| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.EvidenceHash`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Map key decoder`, `Promoted decoder`, `Inexact number target`, `String option target`, `Number target`, `Tag name`, `Tag option`, `Streaming decoder`, `Unexported embed tag`, `Unexported embed pointer`, `Decoder panic`) from `jcs.Decode` for a target it cannot read faithfully |
 | `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` and `Name not exact` from `jcs.Decode`) |
 
 No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence or a setting's value;
@@ -312,7 +312,7 @@ test seen failing for the right reason, then the fix). What each item became:
 3. It also refuses a struct field with the `,string` option (`String option target`; every field with the
    option, whatever its kind, and `json:"-,string"` too, which names a field called `-`) and a `json.Number`
    target (`Number target`, matched by exact type: an `any` still receives `json.Number`). `[]byte` fields are
-   documented as one reading (standard base64 of the hashed text).
+   documented as one reading per document (standard base64 of the hashed text; not one document per value).
 4. A zero `Expected.EvidenceHash` is `ErrInvalidCall` (**`argument=want.EvidenceHash`**, see the questions) in
    step 1, before the receipt is read; `Statement.Bytes` refuses a zero `ArgsHash` or `EvidenceHash`
    (`Statement.ArgsHash`, `Statement.EvidenceHash`); `ParseReceipt` refuses either as `ErrMalformed` part
@@ -365,8 +365,8 @@ A fresh Opus verified every item of both ruling files: each one fixed, documente
   an embedded `UnmarshalJSONFrom`), so the same document filled another field there than on Go 1.26. The
   rule now, round 2 (security review I-1, validator's findings): the field set is computed the way
   `encoding/json` v1 computes it, and `Decode` refuses at the type level (`ErrInvalidCall`, `argument=v`)
-  every tag the two readings could part over, so for every type `Decode` accepts, v1 and v2 have the same
-  fields under the same names: a tag name that is not a valid v1 tag name is `Tag name`; a tag option
+  every tag the two readings could part over, so v1 and v2 were meant to have the same
+  fields under the same names for every accepted type (claimed too strongly: see round 3 below): a tag name that is not a valid v1 tag name is `Tag name`; a tag option
   other than `omitempty` and `omitzero` is `Tag option` (`,string` keeps `String option target`; the tag
   `-` and the name `-` given by `-,` are fine); a type with a method named `UnmarshalJSONFrom`, anywhere
   in the target and with no exception, is `Streaming decoder` (Go 1.26 never calls it, Go 1.27 does).
@@ -377,6 +377,43 @@ A fresh Opus verified every item of both ruling files: each one fixed, documente
   accepts fills the field `encoding/json` writes under that name, and every name it writes is accepted),
   all run on both `GOEXPERIMENT` settings. Mutation check in a scratch copy: the four mutants that
   survived round 1 and one per new refusal, all killed.
+  **Round 3** (security review I-1, validator's findings on round 2, which failed). The sentence "for
+  every type `Decode` accepts, v1 and v2 have the same fields under the same names" was **false** and
+  is withdrawn here and in `decode.go`, `jcs/doc.go`, the design and the review's Follow-up. Findings:
+  **B1**, an unexported embedded struct with a tag name (``struct{ inner `json:"in"`; In Other }``) is
+  dropped by json v2 when its type has any marshal or unmarshal method (`MarshalJSON`, `MarshalText`,
+  one promoted from its own embed, a pointer receiver) or `IsZero` with `omitzero`, so `{"in":{"X":7}}`
+  filled `inner.X` on Go 1.26 and `In.X` on 1.27; **m1**, an unexported embedded pointer to a struct
+  (``struct{ *innerP `json:"in"` }``, or a pointer to itself) panics in `Decode` on both settings (reflect
+  `Set` on an unexported field); **I1**, `struct{ T time.Time }` with `"2024-01-01T00:00:00` plus
+  backslash-u005a plus `"` was accepted on 1.27 (v2 unescapes before it parses a time) and refused on
+  1.26 (`time.Time.UnmarshalJSON` parses the raw bytes), so a signed document could fail on an executor
+  of the other toolchain; **I2**, mutants survived (`checkTag` skipped for anonymous or for unexported
+  embeds, the streaming check limited to struct kinds, `json:"-"` fields not skipped, an unexported
+  non-struct embed kept in the name set); **m4**, the docs' claim above. The differential test could not
+  see B1 (`reflect.StructOf` builds no unexported embed and no method). Fixes (lead's rulings): an
+  unexported embedded field whose tag has a name is `ErrInvalidCall` `reason=Unexported embed tag`, and
+  an unexported embedded pointer to a struct, tagged or not, is `Unexported embed pointer`; a panic
+  while decoding is recovered as `reason=Decoder panic` (never the panic's text); `encoding/json` is
+  handed the **canonical bytes** of the parsed document (the ones `ArgsHash` hashes), so a document has
+  one byte form whatever its spelling, and a `json.RawMessage` or a custom `UnmarshalJSON` receives the
+  canonical bytes of its member (`{"b":1,"a":2}` arrives as `{"a":2,"b":1}`; docs that said "the bytes
+  of that member" are corrected; the `[]byte` case still holds: the canonical form keeps an escaped line
+  feed as the escape, `encoding/json` unescapes it and the base64 decoder skips it). Tests:
+  `decode_embeds_test.go` (every B1 variant with declared types, the pointers, the panic, one test per
+  I2 mutant), `decode_canonical_input_test.go` (the time cases on both settings, `RawMessage` and custom
+  decoders) and `decode_golden_test.go` (a table of declared named types, each with generated documents,
+  checked against by-hand expectations that both settings must meet: it cannot compare two settings in
+  one binary, so the expectation is the golden value). Before the fix 7 test functions failed on the
+  default setting and 8 on `GOEXPERIMENT=nojsonv2` (the time cases fail only there, where `Decode`
+  read the raw bytes the way 1.26 does); after it all pass on both. Mutation check in a scratch copy
+  (nine mutants: each of the I2 ones, the two new refusals, the recover, raw bytes instead of
+  canonical), all killed on both settings. **Scope of the guarantee**: Go 1.27 default and
+  `GOEXPERIMENT=nojsonv2`, for the types and spellings the tests declare and generate; Go 1.26 is assumed
+  equal to `nojsonv2` and is verified by the coordinator with `-race`; types decoded by another
+  package's own methods are their author's.
+  `FuzzDecodeAgreement` is unchanged, but `Decode` now reads the canonical bytes, so it ran for 10 minutes on
+  Go 1.27 default after the fix: 47,187,587 executions, no finding (log kept outside the repository).
 
 `just check` (whole repository) exited 0 after fix round 2.
 
@@ -617,11 +654,13 @@ a length the call refuses); `tests/units/approvals/jcs` 27, 326; `.../webauthn` 
 - The unexplained early `FAIL` of the first `FuzzParseReceipt` run (question 5 above) ends in the engine
   without a corpus file; the paths that do that are `worker.go` lines 141, 145, 168 and 176 and
   `fuzz.go` line 249 of the Go standard library's `internal/fuzz`. If it recurs, read those paths first: a failure with no `testdata/fuzz/<Target>/` file is the engine's, not the target's.
-- **CI should also run the units module on Go 1.27 default** (security review I-1, round 2): CI runs Go 1.26
-  (json v1), so it never exercises json v2 in v1 mode, which is what Go 1.27 does by default. The module's
-  directive is `go 1.26.0`; the tests passed here on Go 1.27.4 with and without `GOEXPERIMENT=nojsonv2`. A
-  CI job for the `approvals` units module on Go 1.27 (default) keeps the differential test and the tag
-  refusals honest. Not done: the workflow file is shared and not touched on this branch.
+- **CI must run the `approvals` units module on Go 1.27 default and on `GOEXPERIMENT=nojsonv2`**
+  (security review I-1, rounds 2 and 3, pending): CI runs Go 1.26 (json v1), so it never exercises json v2
+  in v1 mode, which is what Go 1.27 does by default, and the guarantee of `jcs.Decode` is asserted by the
+  tests only on those two settings. The module's directive is `go 1.26.0`; the tests pass here on Go
+  1.27.4 on both settings. Two jobs (1.27 default and 1.27 with `GOEXPERIMENT=nojsonv2`, besides the
+  existing 1.26 one) keep the golden table, the differential test and the refusals honest, and a new Go
+  release needs the same two runs. Not done: the workflow file is shared and not touched on this branch.
 - `just progress` and `just bench-readme` (the shared files are not touched on this branch): the pictures'
   counts changed (new tests and fuzz targets) and `tests/bench/approvals` gained a memory test.
 

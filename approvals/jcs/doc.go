@@ -40,8 +40,13 @@
 // serialization (§3.2.2.3) is not needed and not written.
 //
 // Decode reads a document into a value only after Parse accepts it, with encoding/json's Decoder set
-// to UseNumber and DisallowUnknownFields; an executor decodes the arguments it runs with it, from the
-// bytes the verifier accepted, so both read the same values. It also refuses what encoding/json would
+// to UseNumber and DisallowUnknownFields, and hands that decoder the canonical bytes of the parsed
+// document (the bytes ArgsHash hashes), not the bytes it received: a document has one byte form
+// whatever its spelling, so a time written "2024-01-01T00:00:00\u005a" reads as the same value on
+// every toolchain, and a json.RawMessage or a custom UnmarshalJSON receives the canonical bytes of its
+// member ({"b":1,"a":2} arrives as {"a":2,"b":1}), not "the bytes of that member as written". An
+// executor decodes the arguments it runs with it, from the bytes the verifier accepted, so both read
+// the same values. It also refuses what encoding/json would
 // read differently from what was hashed (ErrInvalidCall, argument v, with a reason): a target holding
 // a Go array ("Array target"; a type with its own UnmarshalJSON or UnmarshalText, such as uuid.UUID,
 // is read by its decoder and not looked into), a map keyed by a non-string ("Map key not a string") or
@@ -50,10 +55,16 @@
 // reader accepts), a struct field with the ",string" option ("String option target"), a json.Number
 // ("Number target"), a struct embedding a type with its own decoder ("Promoted decoder"), a json
 // tag encoding/json could read two ways (a name that is not a valid tag name, "Tag name"; an option
-// other than omitempty and omitzero, "Tag option"; the ",string" option keeps "String option target")
-// and a type with an UnmarshalJSONFrom method, which Go 1.27's encoding/json calls and Go 1.26's does
-// not ("Streaming decoder"). It refuses null anywhere in the document (ErrInvalidArgs, reason "Null"). A []byte field reads as
-// standard base64, whose text is what was hashed, so it has one reading. It fills a fresh value that
+// other than omitempty and omitzero, "Tag option"; the ",string" option keeps "String option target"),
+// a type with an UnmarshalJSONFrom method of any kind, which Go 1.27's encoding/json calls and Go
+// 1.26's does not ("Streaming decoder"), an unexported embedded field whose tag has a name ("Unexported
+// embed tag": v1 reads it as a field of that name, v2 may drop it) and an unexported embedded pointer
+// to a struct ("Unexported embed pointer": encoding/json cannot allocate it). A panic raised while
+// decoding is recovered and returned as ErrInvalidCall, argument v, reason "Decoder panic". It refuses
+// null anywhere in the document (ErrInvalidArgs, reason "Null"). A []byte field reads as
+// standard base64, whose text is what was hashed, so it has one reading per document, though not one
+// document per value (an escaped line feed, which the base64 decoder skips, and non-zero trailing bits
+// are other documents for the same bytes). It fills a fresh value that
 // it copies into the caller's only on success. CanonicalizeArgs is Canonicalize for the caller's own
 // arguments: the same rules, with ErrInvalidArgs, and null refused as Decode refuses it. Decode and
 // CanonicalizeArgs return ErrInvalidArgs with the parser's reason, and Decode "Not decodable" when a
@@ -74,12 +85,17 @@
 // another language must look names up exactly too, never folded.
 //
 // Toolchains: on Go 1.27 encoding/json runs on json v2 in v1 mode, which ignores a struct-tag error,
-// parses tag names by its own rules and honours options such as ",embed"; GOEXPERIMENT=nojsonv2 gives
-// the classic v1 back, which is also what Go 1.26 (the module's directive) uses. The field set the name
-// check computes is v1's, and the refusals above ("Tag name", "Tag option", "Streaming decoder") are
-// what keep both readings equal: for every type Decode accepts, both have the same fields under the
-// same names. A member's name is compared after unescaping, so {"\u0061mountMinor":1} is the name
-// amountMinor.
+// parses tag names by its own rules, drops some unexported embedded fields and honours options such as
+// ",embed"; GOEXPERIMENT=nojsonv2 gives the classic v1 back, which is also what Go 1.26 (the module's
+// directive) uses. The field set the name check computes is v1's, and the refusals above are meant to
+// keep the readings equal. What is checked: the units module's tests run on Go 1.27 default and on Go
+// 1.27 with GOEXPERIMENT=nojsonv2, and assert that declared named types (unexported and exported
+// embeds, marshal methods, IsZero, self-pointers, time.Time, json.RawMessage, any, named byte slices)
+// and thousands of generated struct types are accepted or refused as written down, with the same
+// values, on both settings. Go 1.26 is assumed to read as nojsonv2 does, and is not run by those tests.
+// This is a tested guarantee for those types and spellings, not a proof for every type: a type decoded
+// by another package's own methods is its author's, and a new toolchain release needs the same run. A
+// member's name is compared after unescaping, so {"\u0061mountMinor":1} is the name amountMinor.
 //
 // The canonical form, the strict reader and the strict decoder in use; tests/units/approvals/jcs/example_test.go holds this example as a test.
 //

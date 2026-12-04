@@ -11,11 +11,11 @@ import (
 // Security review I-1, round 3. A document has one byte form whatever its spelling: after the reader
 // accepts it, Decode hands encoding/json the canonical bytes of the parsed document, the bytes ArgsHash
 // hashes, not the bytes it received. RFC 8785 escapes only the quote, the backslash and the control
-// characters, so "Z" is read as Z. Without it, Go 1.27's encoding/json (json v2 unescapes a string
-// before it parses a time) accepted "2024-01-01T00:00:00Z" and Go 1.26's (time.Time.UnmarshalJSON
+// characters, so "\u005a" is read as Z. Without it, Go 1.27's encoding/json (json v2 unescapes a string
+// before it parses a time) accepted "2024-01-01T00:00:00\u005a" and Go 1.26's (time.Time.UnmarshalJSON
 // parses the raw bytes) refused it: a document that was signed could fail on an executor of the other
 // toolchain. Every decoder sees the canonical bytes, a json.RawMessage and a custom UnmarshalJSON
-// included. These tests pass on Go 1.26 and on Go 1.27 with and without GOEXPERIMENT=nojsonv2.
+// included. These tests are run on Go 1.27 with and without GOEXPERIMENT=nojsonv2 (Go 1.26 is assumed to read as nojsonv2 does).
 
 var utc = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 

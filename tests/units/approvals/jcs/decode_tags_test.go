@@ -14,9 +14,9 @@ import (
 // refuses, at the type level (ErrInvalidCall, argument=v), every tag the two readings could part over:
 // a name that is not a valid v1 tag name ("Tag name"), an option other than omitempty and omitzero
 // ("Tag option"; "string" keeps "String option target"), and a type with a UnmarshalJSONFrom method
-// ("Streaming decoder"). For every type Decode accepts the two field sets coincide, so a document has
-// one reading on both toolchains. These tests pass on Go 1.26 and on Go 1.27 with and without
-// GOEXPERIMENT=nojsonv2.
+// ("Streaming decoder"). Round 3 found that these refusals alone did not make the field sets coincide for
+// every accepted type (see decode_embeds_test.go); what the tests assert is what is written here, no more.
+// These tests pass on Go 1.27 with and without GOEXPERIMENT=nojsonv2.
 
 const (
 	tagName          = "Tag name"

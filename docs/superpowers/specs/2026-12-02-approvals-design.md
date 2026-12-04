@@ -213,18 +213,41 @@ reader decodes it: `{"\u0061mountMinor":1}` is the name `amountMinor`. A map tar
 written, an `any` receives maps with the document's own names, and a type with its own `UnmarshalJSON`
 or `UnmarshalText` is its author's to read, so none of them is checked.
 
-**One reading on every toolchain** (security review I-1, round 2). On Go 1.27 `encoding/json` runs on
-json v2 in v1 mode: it ignores a struct-tag error, parses tag names by v2's rules (to the first comma,
-quote or backslash, so `in\"valid` is `in` and `x€` is a name) and honours v2's options (`,embed` promotes a
-struct's fields or turns a map field into a catch-all that `DisallowUnknownFields` does not stop). Go
-1.26, the module's directive, is classic v1, which `GOEXPERIMENT=nojsonv2` gives back on 1.27. The name
-check computes the v1 field set, so `Decode` refuses, at the type level (`ErrInvalidCall`, `argument=v`),
-whatever the two could read differently: a tag name that is not a valid v1 tag name (`Tag name`), a tag
-option other than `omitempty` and `omitzero` (`Tag option`; `,string` keeps `String option target`; the
-tag `-` and the name `-` given by `-,` are fine), and a type with a method named `UnmarshalJSONFrom`,
-anywhere in the target, embedded or not, with no exception (`Streaming decoder`: Go 1.27 calls it, Go
-1.26 never does). For every type `Decode` accepts, the v1 and v2 field sets coincide, so a document has
-one reading whichever toolchain the executor was built with.
+**Toolchains** (security review I-1, rounds 2 and 3). On Go 1.27 `encoding/json` runs on json v2 in v1
+mode: it ignores a struct-tag error, parses tag names by v2's rules (to the first comma, quote or
+backslash, so `in\"valid` is `in` and `x€` is a name), honours v2's options (`,embed` promotes a
+struct's fields or turns a map field into a catch-all that `DisallowUnknownFields` does not stop) and
+drops an unexported embedded struct that carries a tag name when its type has a marshal or unmarshal
+method (or `IsZero` with `omitzero`), where v1 keeps it as a field of that name. Go 1.26, the module's
+directive, is classic v1, which `GOEXPERIMENT=nojsonv2` gives back on 1.27. The name check computes the
+v1 field set, so `Decode` refuses, at the type level (`ErrInvalidCall`, `argument=v`), whatever the two
+could read differently: a tag name that is not a valid v1 tag name (`Tag name`), a tag option other than
+`omitempty` and `omitzero` (`Tag option`; `,string` keeps `String option target`; the tag `-` and the
+name `-` given by `-,` are fine), a type with a method named `UnmarshalJSONFrom` of any kind, anywhere
+in the target, embedded or not (`Streaming decoder`: Go 1.27 calls it, Go 1.26 never does), an
+unexported embedded field whose tag has a name (`Unexported embed tag`) and an unexported embedded
+pointer to a struct, which `encoding/json` cannot allocate (`Unexported embed pointer`; a member for it
+panicked in reflect). A panic raised while decoding is recovered and returned as `ErrInvalidCall`,
+`argument=v`, `reason=Decoder panic`, never with the panic's text.
+
+`Decode` hands `encoding/json` the canonical bytes of the parsed document, the bytes `ArgsHash` hashes,
+not the bytes it received (round 3). A document has one byte form whatever its spelling, so every
+decoder that reads raw bytes sees the same thing: a time written with an escape (`\u005a` for `Z`) was
+accepted on Go 1.27 and refused on Go 1.26. A `json.RawMessage` and a custom `UnmarshalJSON` receive the
+canonical bytes of their member (`{"b":1,"a":2}` arrives as `{"a":2,"b":1}`), not the bytes as written.
+
+What is guaranteed is what the tests assert, no more: the units module's tests run on Go 1.27 default
+(json v2 in v1 mode) and on Go 1.27 with `GOEXPERIMENT=nojsonv2`, and check that a table of declared
+named types (unexported and exported embeds by value, by pointer and tagged, marshal-only methods,
+`IsZero`, self-pointers, `time.Time`, `time.Duration`, `json.RawMessage`, `any`, `*any`, named byte
+slices) and thousands of generated struct types are accepted or refused as written down, with the same
+values, on both settings, over documents with escaped names and strings, case variants and mixed
+members. Each refusal has a test that fails without it (mutants removed one by one in a scratch copy).
+Go 1.26 is assumed to read as `nojsonv2` does (the same v1 code) and is checked by the coordinator with
+`-race`, not by these tests. It is not a proof for every type: a type decoded by another package's own
+methods is its author's, and a toolchain release needs the same run. Round 2 stated the property as
+"for every type `Decode` accepts, the v1 and v2 field sets coincide"; that was false (an unexported
+embed with a tag name and a marshal method), and no longer stated.
 
 Every number the canonical form emits is an integer, so ECMAScript's float serialization (RFC 8785
 §3.2.2.3) is not needed and not written; a later version that needs non-integers adds it with the
@@ -677,9 +700,20 @@ unchanged:
   valid tag name is `ErrInvalidCall` `reason=Tag name`, a tag option other than `omitempty` and `omitzero`
   is `Tag option` (`,string` keeps `String option target`), and a type with an `UnmarshalJSONFrom` method
   anywhere in the target is `Streaming decoder`. Round 1's note that a name the check cannot place is
-  "refused, never filled" was false on 1.27 and is gone; the rule is that for every type `Decode`
-  accepts the v1 and v2 field sets coincide. Names are compared after unescaping. Tests run on both
-  `GOEXPERIMENT` settings and include a differential test against `encoding/json` over generated types.
+  "refused, never filled" was false on 1.27 and is gone. Names are compared after unescaping. Tests run on
+  both `GOEXPERIMENT` settings and include a differential test against `encoding/json` over generated
+  types. Round 2 also stated that for every type `Decode` accepts the v1 and v2 field sets coincide; the
+  validator showed that false (round 3).
+- **`Decode`, round 3** (security review I-1, after the validator failed round 2): an unexported
+  embedded field whose tag has a name is `ErrInvalidCall` `reason=Unexported embed tag`, and an unexported
+  embedded pointer to a struct is `Unexported embed pointer` (v1 and v2 disagreed on the first, and the
+  second panicked in reflect on both); a panic while decoding is recovered as `reason=Decoder panic`;
+  `encoding/json` is handed the canonical bytes of the document, so a time spelled with `\u005a` is read
+  alike on Go 1.26 and 1.27 and a `json.RawMessage` or custom `UnmarshalJSON` receives the canonical
+  bytes of its member (they got the member as written before). The committed tests now include a golden
+  table of declared named types, which `reflect.StructOf` (the differential test) cannot build, and
+  mutation tests for every refusal. The guarantee is stated only as far as the tests prove it, on Go 1.27
+  default and `GOEXPERIMENT=nojsonv2`.
 - **`Decode`'s target refusals:** a Go array, a non-string map key, `float32`, complex numbers, a
   `,string` field and a `json.Number` target are call bugs; the value is decoded fresh and copied on
   success; `[]byte` reads as the hashed base64 text.

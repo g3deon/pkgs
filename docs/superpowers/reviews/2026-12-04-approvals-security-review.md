@@ -176,6 +176,17 @@ value beside the target type. Pending Opus validation.
 option other than `omitempty` and `omitzero` (`Tag option`) and a type with an `UnmarshalJSONFrom` method
 (`Streaming decoder`), and the tests run with and without `GOEXPERIMENT=nojsonv2`.
 
+**Follow-up.** Fixed in c25af7d (tests 564cb58), round 3, pending validation: round 2 failed validation, and its
+claim that for every type `Decode` accepts v1 and v2 have the same fields under the same names was false
+(it is withdrawn in the code's docs, the design and the handoff). `jcs.Decode` now refuses an unexported
+embedded field whose tag has a name (`Unexported embed tag`) and an unexported embedded pointer to a struct
+(`Unexported embed pointer`), recovers a decoding panic as `Decoder panic`, and hands `encoding/json` the
+canonical bytes of the document, so a time spelled with an escape is read alike on Go 1.26 and 1.27 and a
+`json.RawMessage` or custom `UnmarshalJSON` receives the canonical bytes of its member. The tests add a golden
+table of declared named types and a mutation test for every refusal. The guarantee holds as far as those
+tests prove it, on Go 1.27 default and `GOEXPERIMENT=nojsonv2`; Go 1.26 is assumed equal to `nojsonv2` and is
+verified by the coordinator with `-race`.
+
 #### I-2. Nothing defends what an administrator signs, or which key is enrolled
 
 **Where.** Design, "Threat model" (lines 45-57), the non-goals (lines 36-40: registering passkeys and

@@ -17,7 +17,7 @@ import (
 // named byte slices). A test binary sees one toolchain setting only, so this test does not compare two
 // readings: each case states, by hand, what a document must read as (the exact JSON names of its fields,
 // the value each text stands for, what must be refused and why), and every setting has to meet it. It
-// passes on Go 1.27 with and without GOEXPERIMENT=nojsonv2 and on Go 1.26; the differential test of
+// is run on Go 1.27 with and without GOEXPERIMENT=nojsonv2 (Go 1.26 is assumed to read as nojsonv2 does); the differential test of
 // decode_differential_test.go covers generated StructOf types.
 //
 // For each accepted type, generated documents (a fixed seed, so a failure can be rebuilt) hold the field

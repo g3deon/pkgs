@@ -42,7 +42,7 @@ func TestDecode_SeveralDocumentsGiveTheSameBytes(t *testing.T) {
 	}
 }
 
-// A json.RawMessage field holds the member's bytes as written; read later with encoding/json they have
+// A json.RawMessage field holds the member's canonical bytes (see decode_canonical_input_test.go); read later with encoding/json they have
 // lost what Decode closed for the document as a whole: unknown members are ignored, null is accepted.
 func TestDecode_RawMessageBytesLoseTheGuaranteesWhenReadLater(t *testing.T) {
 	t.Parallel()

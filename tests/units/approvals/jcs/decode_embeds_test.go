@@ -16,8 +16,8 @@ import (
 // with a tag name ("Unexported embed tag") and an unexported embedded pointer to a struct ("Unexported
 // embed pointer"), whatever the document says, and turns a panic raised while decoding into
 // ErrInvalidCall "Decoder panic". The types are declared here: reflect.StructOf cannot build an unexported
-// embedded field or a method. These tests pass on Go 1.26 and on Go 1.27 with and without
-// GOEXPERIMENT=nojsonv2.
+// embedded field or a method. These tests are run on Go 1.27 with and without GOEXPERIMENT=nojsonv2 (Go
+// 1.26 is assumed to read as nojsonv2 does).
 
 const (
 	unexportedEmbedTag     = "Unexported embed tag"

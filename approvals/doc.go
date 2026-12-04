@@ -251,8 +251,13 @@
 //     type with its own UnmarshalText), "Inexact number target" (float32, complex), "Promoted
 //     decoder" (a struct embedding a type with its own decoder), "String option target" (a
 //     ",string" field), "Number target" (json.Number), "Tag name" (a json tag name that is not a
-//     valid tag name), "Tag option" (an option other than omitempty and omitzero) or "Streaming
-//     decoder" (a type with an UnmarshalJSONFrom method).
+//     valid tag name), "Tag option" (an option other than omitempty and omitzero), "Streaming
+//     decoder" (a type with an UnmarshalJSONFrom method, of any kind), "Unexported embed tag" (an
+//     unexported embedded field whose tag has a name), "Unexported embed pointer" (an unexported
+//     embedded pointer to a struct) or "Decoder panic" (a decoder panicked while decoding; the
+//     panic is recovered and its text is not used). jcs.Decode reads the canonical bytes of the
+//     document, so a json.RawMessage or a custom UnmarshalJSON receives those, not the bytes as
+//     written.
 //
 // # Usage
 //
