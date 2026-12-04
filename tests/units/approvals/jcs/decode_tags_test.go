@@ -253,6 +253,11 @@ func (*fromDec) UnmarshalJSONFrom(any) error { return nil }
 
 type fromDecValue struct{ V int64 }
 
+// fromKey is a string type with the method, used as a map key.
+type fromKey string
+
+func (fromKey) UnmarshalJSONFrom(any) error { return nil }
+
 func (fromDecValue) UnmarshalJSONFrom(any) error { return nil }
 
 func TestDecodeTags_StreamingDecoderIsRefusedEverywhere(t *testing.T) {
@@ -288,6 +293,7 @@ func TestDecodeTags_StreamingDecoderIsRefusedEverywhere(t *testing.T) {
 		}{}},
 		{"slice", `[]`, &[]fromDec{}},
 		{"map value", `{}`, &map[string]fromDec{}},
+		{"map key", `{}`, &map[fromKey]string{}},
 		{"the target itself", `{}`, &fromDec{}},
 		{"the target itself, value receiver", `{}`, &fromDecValue{}},
 		{"a field the document does not name", `{}`, &struct {
