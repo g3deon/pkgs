@@ -52,8 +52,9 @@ Each item has a default, which is what the plan and this document follow, and a 
    organization**: Com builds it from that organization's bindings only, the principal carries the
    organization the request acts in, and the cache key and the event name both. A Snowflake ID
    being unique across organizations keeps a limited grant inside its organization, but `all` and
-   unscoped grants have no IDs: their bound is the organization, so a service's query for
-   `ExtentAll` drops its filter by ID and keeps its filter by organization. Without this, a user
+   unscoped grants have no IDs: their bound is the organization, and the owning service applies
+   it, to every query and to every row an action touches. A service's query for `ExtentAll`
+   drops its filter by ID and keeps its filter by organization. Without this, a user
    who administers organization A and only reads in B would carry A's `all` into B. Open because
    nothing here says what an organization is in Com, or whether a user may belong to several;
    the default holds either way.
@@ -154,7 +155,7 @@ CREATE TABLE binding (
   id         bigint PRIMARY KEY,            -- a Snowflake ID
   org_id     bigint NOT NULL,
   user_id    bigint NOT NULL,
-  role_id    bigint NOT NULL REFERENCES role (id),
+  role_id    bigint NOT NULL,                  -- its role, through the organization key below
   created_by bigint NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (org_id, user_id, role_id, id),    -- the set of one user in one organization, from the index alone
@@ -204,7 +205,9 @@ the user out of everything.
 PostgreSQL 18.7 in Docker (2 CPUs, 4 GiB), after `VACUUM (ANALYZE)`, one run. The example is
 20,000 users, each limited to 50 agents by a role with six limited permissions. The coordinator's
 table is `resource_grant(user_id bigint, permission_id smallint, resource_id bigint)` with its
-primary key on the three and its index on `(permission_id, resource_id)`.
+primary key on the three and its index on `(permission_id, resource_id)`. Every figure below was measured
+before `binding` took `org_id` first in its unique index and the queries filtered by it; they
+show the orders of size, not the final numbers.
 
 | | Coordinator's table (per permission) | Bindings (per role) |
 |---|---|---|
@@ -215,7 +218,7 @@ primary key on the three and its index on `(permission_id, resource_id)`.
 | `binding` and its indexes | | 2,809,856 bytes |
 | Total, as PostgreSQL reports it | 621,813,760 bytes (593 MiB) | 115,441,664 bytes (110 MiB) |
 | A permission is added to the role | 1,000,000 rows inserted | 1 row |
-| The set of one user | 5 buffers, from the index alone | 9 buffers (measured before the `org_id` filter and key) |
+| The set of one user | 5 buffers, from the index alone | 9 buffers |
 | Who can do X on resource R | 16 buffers | 45 buffers (three joins) |
 | Resource R was deleted | 53 buffers (the index starts with the permission) | 13 buffers |
 
@@ -237,12 +240,14 @@ either way. With `resource_id text` the same million rows are 60,235,776 and 62,
   JOIN binding b ON b.id = br.binding_id
   JOIN role_permission rp ON rp.role_id = b.role_id AND rp.permission_id = p.id
   WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope NOT IN ('', 'all')
+    AND b.org_id = :org_id AND p.retired_at IS NULL
   UNION
   SELECT b.user_id FROM permission p
   JOIN role_permission rp ON rp.permission_id = p.id
   JOIN binding b ON b.role_id = rp.role_id
   WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope = 'all'
-    AND b.org_id = :org_id;                 -- agent 12's organization: all reaches no further
+    AND b.org_id = :org_id AND p.retired_at IS NULL;
+  -- :org_id is agent 12's organization, in both halves: no binding reaches further
   ```
 
   The second half is why the audit lives in Com: only Com knows who holds `all`.
@@ -250,7 +255,7 @@ either way. With `resource_id text` the same million rows are 60,235,776 and 62,
   needs more than 1,024 resources of one kind gets a parent (item 5).
 - **Roles.** A role is rows of `role_permission`; changing it touches no grant row. Every user of
   the role gets a new `user_grant_version` and an event (`binding_by_role` finds them).
-- **History** (item 12): `binding_event(id, at, actor_id, binding_id, user_id, role_id, action,
+- **History** (item 12): `binding_event(id, at, actor_id, org_id, binding_id, user_id, role_id, action,
   kind_id, resource_id)`, append-only, written with the change.
 
 ## 3. End to end
@@ -292,7 +297,9 @@ only move the lookup to the refresh. So the token says who, and the set is looke
    service's own catalog. The admitted set goes into the principal; each refused grant is logged
    (its permission text and reason, never a resource). Admitting on every load, and not once
    before caching, is what makes a new deployment's catalog apply at once.
-5. **Enforce.** A route without a resource uses `httpserver.Require("atta:jobs.retry")`. A route
+5. **Enforce.** A route without a resource uses `httpserver.Require("atta:jobs.retry")`. The
+   permission says the caller may retry jobs, not which ones: the handler loads whatever the
+   action touches within the caller's organization, as the next route does. A route
    on one resource checks in its handler (section 4): it loads the resource **within the caller's
    organization** first (a resource of another organization is "not found"), then asks `Allows`.
    `all` has no IDs, so without that first step `agents.edit.all` in A would pass `Allows` for an
@@ -334,7 +341,8 @@ nothing.
 
 A scope never selects another kind of resource (design, "Requirements and `Allows`"), so "the
 agents of team 3" is a permission on teams: `atta:teams.edit_agents.selected` with resource `3`.
-Atta owns both agents and teams, has already loaded agent 12 to act on it, and asks twice:
+Atta owns both agents and teams, has already loaded agent 12 within the caller's organization to
+act on it, and asks twice:
 
 ```go
 onAgent, _ := editAgent.On(agentID)            // atta:agents.edit.selected
@@ -355,7 +363,7 @@ moment an agent moves, and it would hit the cap. The package stays out of it: it
 | `kvstore` | The cache: key `perm:<service>:<orgID>:<userID>`, value Com's answer, TTL 60 s, `Delete` on the event. No scan is needed and none exists. |
 | `messaging` | The topic `permissions.changed` (`{"orgID": "...", "userID": "...", "version": "..."}`, `Message.ID` a Snowflake) consumed by each service on its queue, say `atta.dropPermissions`; the topic `agent.deleted` consumed by Com on `com.forgetResource`. Both handlers are idempotent. |
 | `snowflake` | A resource is `snowflake.ID.String()`. Going back, each ID of a coverage is read with `snowflake.Parse` and one that does not parse is skipped: it names no resource. |
-| `ids` | A bulk call (`?ids=12,7`) is read with `ids.ParseList`, then each ID is checked with `Allows`. It is not for a coverage's list, where one bad ID must not fail the rest. |
+| `ids` | A bulk call (`?ids=12,7`) is read with `ids.ParseList`; the rows are loaded within the caller's organization (an ID of another organization is not found) and each is then checked with `Allows`. It is not for a coverage's list, where one bad ID must not fail the rest. |
 | `database`, `qb` | Com's tables are `qb.NewTable` values and its joins `qb.Raw`; the binding and its version are written in one `DB.InTx`. A list filtered by a coverage is hand-written with `qb.Raw`, which has no builder for a list of IDs; how they are bound is the engine's and was not tried here. |
 | `fault` | The package returns its six faults and never a denial. Host answers a denial with `httpserver.ErrPermissionDenied` and the pair `permission`, never the resource. |
 
