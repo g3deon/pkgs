@@ -167,7 +167,7 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 	if bodyDigest(env.body) != v.genesis {
 		return nil, manifestFault(mReasonGenesisDigest, 0)
 	}
-	m, previous, err := v.readBody(env.body)
+	m, previous, err := readBody(v.deployment, v.genesis, env.body)
 	if err != nil {
 		return nil, err
 	}
@@ -194,6 +194,9 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 // one, so no later manifest could ever revoke a key, and the manifest would be locked for good.
 // "previous" must be m's digest, every key of m must still be listed with its ID, algorithm and
 // public key, and a revoked key must stay revoked.
+//
+// Every rule about the body (everything but the signatures) is the one function Review runs too, so
+// what an administrator's tool reviews before anyone signs is exactly what Next will judge.
 //
 // Next keeps no state. The caller stores the chain it accepted and the highest version, and never calls
 // Next twice on the same predecessor with different successors: both would be accepted (each is a
@@ -235,7 +238,15 @@ func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 	if err := v.checkSigners(env, m, 0); err != nil {
 		return nil, err
 	}
-	next, previous, err := v.readBody(env.body)
+	return m.successor(env.body)
+}
+
+// successor applies every rule a body must meet to follow m, signatures aside: it is the one place
+// those rules live, shared by Next (which has checked the signatures before it reads the body) and
+// Review (which checks none), so the two can never disagree about a body. It returns the manifest the
+// body describes.
+func (m *Manifest) successor(body []byte) (*Manifest, error) {
+	next, previous, err := readBody(m.deployment, m.genesis, body)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +362,7 @@ func readSigners(v jcs.Value) ([]signer, string) {
 // readBody parses a body once, requires it to be in canonical form (the exact bytes are signed, so one
 // document has one signed form), and applies the body rules. A refusal names the body's version as soon
 // as it has been read.
-func (v *Verifier) readBody(body []byte) (*Manifest, *[32]byte, error) {
+func readBody(deployment string, genesis [32]byte, body []byte) (*Manifest, *[32]byte, error) {
 	root, err := jcs.Parse(body, maxManifest)
 	if err != nil {
 		return nil, nil, manifestFault(mReasonMalformedBody, 0)
@@ -359,7 +370,7 @@ func (v *Verifier) readBody(body []byte) (*Manifest, *[32]byte, error) {
 	if !slices.Equal(root.Canonical(), body) {
 		return nil, nil, manifestFault(mReasonNotCanonical, 0)
 	}
-	m, previous, ver, reason := v.bodyRules(root)
+	m, previous, ver, reason := bodyRules(deployment, genesis, root)
 	if reason != "" {
 		return nil, nil, manifestFault(reason, ver)
 	}
@@ -369,7 +380,7 @@ func (v *Verifier) readBody(body []byte) (*Manifest, *[32]byte, error) {
 
 // bodyRules reads the body's members and applies the body rules. It returns the version as soon as it
 // has read it, so later refusals can name it.
-func (v *Verifier) bodyRules(b jcs.Value) (*Manifest, *[32]byte, uint64, string) {
+func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[32]byte, uint64, string) {
 	m, reason := members(b, []string{"deployment", "keys", "threshold", "type", "version"}, []string{"previous"})
 	if reason != "" {
 		return nil, nil, 0, manifestReason(reason)
@@ -382,7 +393,7 @@ func (v *Verifier) bodyRules(b jcs.Value) (*Manifest, *[32]byte, uint64, string)
 	if t := m["type"]; t.Kind() != jcs.KindString || t.String() != manifestType {
 		return nil, nil, version, mReasonWrongType
 	}
-	if d := m["deployment"]; d.Kind() != jcs.KindString || d.String() != v.deployment {
+	if d := m["deployment"]; d.Kind() != jcs.KindString || d.String() != deployment {
 		return nil, nil, version, mReasonWrongDeployment
 	}
 	keys, reason := readKeys(m["keys"])
@@ -412,7 +423,7 @@ func (v *Verifier) bodyRules(b jcs.Value) (*Manifest, *[32]byte, uint64, string)
 		previous = new([32]byte)
 		copy(previous[:], b)
 	}
-	return &Manifest{deployment: v.deployment, genesis: v.genesis, version: version, threshold: int(th.Int()), keys: keys}, previous, version, ""
+	return &Manifest{deployment: deployment, genesis: genesis, version: version, threshold: int(th.Int()), keys: keys}, previous, version, ""
 }
 
 func readKeys(v jcs.Value) ([]manifestKey, string) {
