@@ -1,0 +1,6 @@
+go test fuzz v1
+string("[\n    \"atta:jobs.retry\"\n   ]")
+string("atta:jobs.cancel")
+string("")
+string("")
+string("")

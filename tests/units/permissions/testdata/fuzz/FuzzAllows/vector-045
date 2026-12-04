@@ -1,0 +1,6 @@
+go test fuzz v1
+string("[\"atta:agents.edit.all\",\"atta:jobs.retry\"]")
+string("atta:jobs.*")
+string("")
+string("atta:jobs.retry")
+string("")

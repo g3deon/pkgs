@@ -1,0 +1,6 @@
+go test fuzz v1
+string("[\n    \"atta:agents.edit.all\"\n   ]")
+string("atta:agents.read.selected")
+string("12")
+string("")
+string("")

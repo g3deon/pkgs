@@ -1,0 +1,2 @@
+go test fuzz v1
+string("[{\"permission\":\"a:b.c\",\"\\u0070ermission\":\"a:b.c\"}]")

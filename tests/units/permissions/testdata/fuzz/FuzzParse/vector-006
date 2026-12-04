@@ -1,0 +1,2 @@
+go test fuzz v1
+string("a1_:b2_.c3_.d4_")

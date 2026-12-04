@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"service\":\"atta\",\"permissions\":[{\"name\":\"a.b\",\"description\":\"x\",\"scopes\":[\"all\",\"selected\"]}]}")

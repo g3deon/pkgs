@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"service\":\"atta\",\"permissions\":[{\"name\":\"jobs.retry\",\"description\":\"x\",\"extra\":true}]}")
