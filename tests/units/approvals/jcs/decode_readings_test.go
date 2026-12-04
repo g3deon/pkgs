@@ -18,7 +18,9 @@ func TestDecode_SeveralDocumentsGiveTheSameBytes(t *testing.T) {
 		`{"b":"aGVsbG9="}`,   // non-zero trailing bits
 		`{"b":[104,101,108,108,111]}`,
 	} {
-		var got struct{ B []byte }
+		var got struct {
+			B []byte `json:"b"`
+		}
 		if err := jcs.Decode([]byte(u(doc)), 1<<10, &got); err != nil {
 			t.Errorf("Decode(%q) error = %v", doc, err)
 			continue
@@ -44,11 +46,15 @@ func TestDecode_SeveralDocumentsGiveTheSameBytes(t *testing.T) {
 // lost what Decode closed for the document as a whole: unknown members are ignored, null is accepted.
 func TestDecode_RawMessageBytesLoseTheGuaranteesWhenReadLater(t *testing.T) {
 	t.Parallel()
-	var got struct{ M json.RawMessage }
+	var got struct {
+		M json.RawMessage `json:"m"`
+	}
 	if err := jcs.Decode([]byte(`{"m":{"a":1,"x":2}}`), 1<<10, &got); err != nil {
 		t.Fatalf("Decode error = %v", err)
 	}
-	var strict struct{ A int }
+	var strict struct {
+		A int `json:"a"`
+	}
 	if err := jcs.Decode(got.M, 1<<10, &strict); err == nil {
 		t.Error("Decode of the member's bytes accepted an unknown member")
 	}

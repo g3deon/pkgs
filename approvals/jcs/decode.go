@@ -23,16 +23,29 @@ const (
 	reasonNumberTarget  = "Number target"
 	reasonPromoted      = "Promoted decoder"
 	reasonMapKeyDecoder = "Map key decoder"
+	reasonNameNotExact  = "Name not exact"
 )
 
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
 // encoding/json's Decoder set to UseNumber and DisallowUnknownFields. An executor decodes the
 // arguments it runs with this, from the bytes the verifier accepted: the reader already refused
-// duplicate and case-colliding names, so encoding/json's own habits (last duplicate wins, names
-// matched without regard to case) cannot give the executor another reading than the one hashed.
-// More habits of encoding/json are closed, because each would hand the executor something other than
-// what was hashed:
+// duplicate and case-colliding names, and Decode itself refuses a member name that is not exactly the
+// name of the field it would fill, so encoding/json's own habits (last duplicate wins, names matched
+// without regard to case) cannot give the executor another reading than the one hashed. More habits of
+// encoding/json are closed, because each would hand the executor something other than what was hashed:
 //
+//   - a member name must be byte-equal to the JSON name of the struct field it fills ("Name not
+//     exact", security review I-1): encoding/json matches names to fields without regard to case
+//     (Unicode simple folding), so {"AMOUNTMINOR":999999} filled a field tagged "amountMinor" while a
+//     map target, or any reader that looks names up exactly, saw no such name. The JSON name is the
+//     tag's name if the json tag gives one, else the Go field name, and a field promoted from an
+//     embedded struct follows encoding/json's dominance rules (the shallowest wins, at one depth a
+//     tagged field wins, an ambiguous name is dropped). The check goes through struct fields, slice
+//     elements, map values and pointers. A map target keeps every key as written, and an any field
+//     receives maps with the document's own names, so neither is checked; nor is a type with its own
+//     UnmarshalJSON or UnmarshalText, which reads its value as its author wrote it. A member that
+//     matches a field only without regard to case is "Name not exact"; one that matches no field at
+//     all is "Not decodable", as before; the first offending member in document order decides;
 //   - a Go array (a fixed-size [N]T anywhere in the target, through pointers, structs, slices and
 //     maps) is refused, because encoding/json drops the elements that do not fit and zeroes the ones
 //     that are missing; use a slice. A type with its own UnmarshalJSON or UnmarshalText (uuid.UUID)
@@ -67,8 +80,9 @@ const (
 // refused document never leaves v half written, and *v's previous value is not a default: whatever
 // the document does not name is zero.
 //
-// A refusal of the document is ErrInvalidArgs with a fixed reason: the parser's own, "Null", or "Not
-// decodable" when the document does not fit v. encoding/json's text is never used, because it quotes
+// A refusal of the document is ErrInvalidArgs with a fixed reason: the parser's own, "Null", "Not
+// decodable" when the document does not fit v (a member that matches no field), or "Name not exact" (a
+// member that matches a field only without regard to case). encoding/json's text is never used, because it quotes
 // the document. A v that is not a non-nil pointer, or whose type holds an array or a map keyed by a
 // non-string, a float32, a complex number, a ",string" field or a json.Number, is a bug in the
 // caller (ErrInvalidCall, argument=v, and a "reason" of "Array target", "Map key not a string", "Map key decoder", "Promoted decoder",
@@ -87,6 +101,9 @@ func Decode(doc []byte, maxBytes int, v any) error {
 	}
 	if hasNull(root) {
 		return fault.New(ErrInvalidArgs, "reason", reasonNull)
+	}
+	if reason := checkNames(root, rv.Type().Elem()); reason != "" {
+		return fault.New(ErrInvalidArgs, "reason", reason)
 	}
 	fresh := reflect.New(rv.Type().Elem())
 	dec := json.NewDecoder(bytes.NewReader(doc))

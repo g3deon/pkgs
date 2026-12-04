@@ -241,7 +241,8 @@
 //     "Too many", "Invalid origin", "Negative", "Below the minimum" or "Above the maximum";
 //   - ErrInvalidArgs "reason" is the strict reader's own (as above), "Null" (null anywhere in the
 //     arguments, from ArgsHash and jcs.CanonicalizeArgs as well as jcs.Decode) or, from jcs.Decode
-//     alone, "Not decodable";
+//     alone, "Not decodable" (a member that matches no struct field) or "Name not exact" (a member
+//     that matches a field only without regard to case);
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
 //     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, want.Nonce, want.IssuedAt,
 //     want.ExpiresAt (a binding with some of the three set), Statement.<field>

@@ -54,17 +54,21 @@
 // it copies into the caller's only on success. CanonicalizeArgs is Canonicalize for the caller's own
 // arguments: the same rules, with ErrInvalidArgs, and null refused as Decode refuses it. Decode and
 // CanonicalizeArgs return ErrInvalidArgs with the parser's reason, and Decode "Not decodable" when a
-// document does not fit the target; encoding/json's text is never used, because it quotes the
+// document does not fit the target and "Name not exact" when a member name matches a struct field only
+// without regard to case; encoding/json's text is never used, because it quotes the
 // document.
 //
 // Value.Canonical is the canonical form of a value already parsed.
 //
 // # Usage
 //
-// Decode leaves encoding/json's name matching as it is, so {"NAME":"x"} fills a field tagged
-// "name". The reader refuses two names that fold together, so each document still has one reading;
-// but a program that shows the person the arguments must show the canonical document itself, not a
-// lookup by exact schema key, or a member spelled in another case would look absent.
+// Decode refuses a member whose name is not byte-equal to the JSON name of the struct field it would
+// fill ("Name not exact"), so {"NAME":"x"} is refused into a field tagged "name" instead of filling
+// it as encoding/json would (security review I-1). Together with the reader's refusal of two names that
+// fold together, a document has one reading for a struct target and for a map or any reader that
+// looks names up exactly. A map target and an any field keep the names as written. A program that
+// shows the person the arguments should still show the canonical document itself, and a reader of
+// another language must look names up exactly too, never folded.
 //
 // The canonical form, the strict reader and the strict decoder in use; tests/units/approvals/jcs/example_test.go holds this example as a test.
 //
