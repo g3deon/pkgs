@@ -37,6 +37,7 @@ const (
 	reasonTooManyResources    = "Too many resources"
 	reasonInvalidResource     = "Invalid resource"
 	reasonZeroGrant           = "Zero grant"
+	reasonOwnCannotBeDenied   = "Own cannot be denied"
 
 	reasonTooLarge      = "Too large"
 	reasonMalformedJSON = "Malformed JSON"

@@ -134,6 +134,32 @@ func checkSegment(s string) string {
 
 func isReserved(segment string) bool { return segment == "all" }
 
+// scopeKind is what a scope is, decided by its word alone: allows reads no catalog, so the kind must be
+// readable from the text of a grant. all and own are the two words with a kind of their own; every
+// other word is a list.
+type scopeKind uint8
+
+const (
+	kindNone scopeKind = iota // no scope
+	kindAll
+	kindOwn
+	kindList
+)
+
+// kind is the kind of the permission's scope.
+func (p Permission) kind() scopeKind {
+	if p.scopeDot == 0 {
+		return kindNone
+	}
+	switch p.text[p.scopeDot+1:] {
+	case "all":
+		return kindAll
+	case "own":
+		return kindOwn
+	}
+	return kindList
+}
+
 // String is the exact text; a valid text has one spelling, so parsing it again gives the same
 // Permission.
 func (p Permission) String() string { return p.text }

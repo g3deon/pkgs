@@ -67,6 +67,26 @@ func randomGrant(t testing.TB, rng *rand.Rand) permissions.Grant {
 	return mustGrant(t, text, resources...)
 }
 
+// randomEntry is randomGrant, or one time in three a denial of the same text and resources, never of own
+// (a denial of own is refused).
+func randomEntry(t testing.TB, rng *rand.Rand) permissions.Grant {
+	t.Helper()
+	g := randomGrant(t, rng)
+	if rng.IntN(3) != 0 || g.Permission().Scope() == "own" {
+		return g
+	}
+	return mustDenial(t, g.Permission().String(), g.Resources()...)
+}
+
+func randomEntries(t testing.TB, rng *rand.Rand, max int) []permissions.Grant {
+	t.Helper()
+	entries := make([]permissions.Grant, rng.IntN(max+1))
+	for i := range entries {
+		entries[i] = randomEntry(t, rng)
+	}
+	return entries
+}
+
 func randomGrants(t testing.TB, rng *rand.Rand, max int) []permissions.Grant {
 	t.Helper()
 	grants := make([]permissions.Grant, rng.IntN(max+1))
@@ -305,7 +325,7 @@ func TestProperty_CanonicalJSON(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(15, 16))
 	for round := 0; round < 300; round++ {
-		grants := randomGrants(t, rng, 8)
+		grants := randomEntries(t, rng, 8)
 		set := mustNewSet(t, grants...)
 		first, err := json.Marshal(set)
 		if err != nil {

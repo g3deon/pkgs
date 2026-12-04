@@ -1,8 +1,7 @@
 package permissions
 
 import (
-	"maps"
-	"slices"
+	"bytes"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -56,7 +55,7 @@ func ParseSet(data []byte) (Set, error) {
 	}
 	b := newBuild(len(raws))
 	for i, r := range raws {
-		g, p := buildGrant(r.permission, r.resources, r.hasResources)
+		g, p := buildGrant(r.permission, r.resources, r.hasResources, r.deny)
 		if p == nil {
 			p = b.add(g)
 		}
@@ -67,35 +66,42 @@ func ParseSet(data []byte) (Set, error) {
 	return b.set(), nil
 }
 
-// MarshalJSON writes the canonical form: grants sorted by permission text, resources sorted and
-// unique, a grant without resources as a plain string, an object's keys in the order permission,
-// resources, no whitespace and no escapes (every valid text and resource is ASCII that JSON writes as
-// it is). The canonical form is never longer than the ParseSet input it came from.
+// MarshalJSON writes the canonical form: entries sorted by permission text (bytewise) and, for one
+// text, the grant before the denial; resources sorted and unique; a grant without resources as a plain
+// string; an object's keys in the order permission, resources, deny; deny written only as true, so a
+// denial is always an object; no whitespace and no escapes (every valid text and resource is ASCII
+// that JSON writes as it is). The canonical form is never longer than the ParseSet input it came from.
 func (s Set) MarshalJSON() ([]byte, error) {
 	out := []byte{'['}
-	for i, text := range slices.Sorted(maps.Keys(s.grants)) {
+	for i, e := range s.entries() {
 		if i > 0 {
 			out = append(out, ',')
 		}
-		resources := s.grants[text]
-		if len(resources) == 0 {
+		if len(e.resources) == 0 && !e.denial {
 			out = append(out, '"')
-			out = append(out, text...)
+			out = append(out, e.text...)
 			out = append(out, '"')
 			continue
 		}
 		out = append(out, `{"permission":"`...)
-		out = append(out, text...)
-		out = append(out, `","resources":[`...)
-		for j, r := range resources {
-			if j > 0 {
-				out = append(out, ',')
+		out = append(out, e.text...)
+		out = append(out, '"')
+		if len(e.resources) > 0 {
+			out = append(out, `,"resources":[`...)
+			for j, r := range e.resources {
+				if j > 0 {
+					out = append(out, ',')
+				}
+				out = append(out, '"')
+				out = append(out, r...)
+				out = append(out, '"')
 			}
-			out = append(out, '"')
-			out = append(out, r...)
-			out = append(out, '"')
+			out = append(out, ']')
 		}
-		out = append(out, `]}`...)
+		if e.denial {
+			out = append(out, `,"deny":true`...)
+		}
+		out = append(out, '}')
 	}
 	return append(out, ']'), nil
 }
@@ -120,6 +126,8 @@ type rawGrant struct {
 	permission   string
 	resources    []string
 	hasResources bool
+	// deny is the value of the key deny; false is the same as no key.
+	deny bool
 }
 
 // scanSet reads the structure of a set document: it accepts exactly the grammar of ParseSet and
@@ -151,9 +159,17 @@ func (s *scanner) grant() (rawGrant, bool) {
 		g.permission = permission
 		return g, ok
 	}
-	var seenPermission bool
+	var seenPermission, seenDeny bool
 	ok := s.object(func(key string) bool {
 		switch key {
+		case "deny":
+			if seenDeny {
+				return false
+			}
+			seenDeny = true
+			var ok bool
+			g.deny, ok = s.boolean()
+			return ok
 		case "permission":
 			if seenPermission {
 				return false
@@ -218,6 +234,23 @@ func (s *scanner) consume(c byte) bool {
 func (s *scanner) atEnd() bool {
 	s.skipSpace()
 	return s.pos == len(s.data)
+}
+
+// boolean reads the literal true or false and nothing else: null, a number, a string and a capital are
+// refused, and so is a literal glued to what follows it (the object's reader wants a comma or a brace
+// next), which is what serde's bool refuses too.
+func (s *scanner) boolean() (value, ok bool) {
+	s.skipSpace()
+	rest := s.data[s.pos:]
+	switch {
+	case bytes.HasPrefix(rest, []byte("true")):
+		s.pos += len("true")
+		return true, true
+	case bytes.HasPrefix(rest, []byte("false")):
+		s.pos += len("false")
+		return false, true
+	}
+	return false, false
 }
 
 // array reads [ element, element ]; element reads one value and says whether it was well formed.

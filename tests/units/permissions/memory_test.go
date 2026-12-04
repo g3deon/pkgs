@@ -121,10 +121,14 @@ func repeatsDocB() string {
 	return b.String()
 }
 
+// denied makes every entry of a document of repeatsDocA's shape a denial.
+func denied(doc string) string { return strings.ReplaceAll(doc, `]}`, `],"deny":true}`) }
+
 func TestParseSet_RepeatsCostNoMoreThanTheirGrants(t *testing.T) {
 	for _, tt := range []struct{ name, doc string }{
 		{"one full grant then 1,023 repeats of one resource", repeatsDocA()},
 		{"1,024 grants of one resource each", repeatsDocB()},
+		{"the same document with every entry a denial", denied(repeatsDocA())},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := []byte(tt.doc)
@@ -160,12 +164,17 @@ func TestNewSet_RepeatsCostNoMoreThanTheirGrants(t *testing.T) {
 	for n := 0; n < 1024; n++ {
 		shapeB = append(shapeB, mustGrant(t, permission, itoa(n)))
 	}
+	deniedA := []permissions.Grant{mustDenial(t, permission, all...)}
+	for n := 1; n < 1024; n++ {
+		deniedA = append(deniedA, mustDenial(t, permission, "0"))
+	}
 	for _, tt := range []struct {
 		name   string
 		grants []permissions.Grant
 	}{
 		{"one full grant then 1,023 repeats of one resource", shapeA},
 		{"1,024 grants of one resource each", shapeB},
+		{"the same one full denial then 1,023 repeats", deniedA},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var set permissions.Set
