@@ -183,9 +183,18 @@ embedded field whose tag has a name (`Unexported embed tag`) and an unexported e
 (`Unexported embed pointer`), recovers a decoding panic as `Decoder panic`, and hands `encoding/json` the
 canonical bytes of the document, so a time spelled with an escape is read alike on Go 1.26 and 1.27 and a
 `json.RawMessage` or custom `UnmarshalJSON` receives the canonical bytes of its member. The tests add a golden
-table of declared named types and a mutation test for every refusal. The guarantee holds as far as those
-tests prove it, on Go 1.27 default and `GOEXPERIMENT=nojsonv2`; Go 1.26 is assumed equal to `nojsonv2` and is
-verified by the coordinator with `-race`.
+table of declared named types and a mutation test for every refusal reason. The guarantee holds as far as
+those tests prove it, on Go 1.27 default and `GOEXPERIMENT=nojsonv2`; Go 1.26 is assumed equal to `nojsonv2`
+and is verified by the coordinator with `-race`.
+
+Follow-up (2026-12-04, validation of round 3, an Opus reviewer): **PASS**. A cross-setting differential of
+8,500 generated named types and 454,500 documents gave 0 differences and 0 panics; 41 new mutants, 34
+killed, 5 equivalent, 2 closed by the lead afterwards (a case variant behind `**T`, `[]**T` and
+`map[string]**T`; a map key type with only `UnmarshalJSON`, refused on purpose and now documented as
+conservative), with four doc corrections (the unexported-pointer panic depends on the tag, not the
+toolchain; `Unexported embed tag` over-refuses non-struct kinds by design; "each refusal reason has a
+test"). Noted, not changed: `big.Float` read through `UnmarshalText` rounds to 64 bits and accepts several
+spellings for one value, the same on both settings, under the "its author's decoder" exception.
 
 #### I-2. Nothing defends what an administrator signs, or which key is enrolled
 

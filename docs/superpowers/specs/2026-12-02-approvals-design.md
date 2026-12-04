@@ -227,7 +227,7 @@ name `-` given by `-,` are fine), a type with a method named `UnmarshalJSONFrom`
 in the target, embedded or not (`Streaming decoder`: Go 1.27 calls it, Go 1.26 never does), an
 unexported embedded field whose tag has a name (`Unexported embed tag`) and an unexported embedded
 pointer to a struct, which `encoding/json` cannot allocate (`Unexported embed pointer`; a member for it
-panicked in reflect). A panic raised while decoding is recovered and returned as `ErrInvalidCall`,
+panicked in reflect when the field had a tag name and was refused otherwise, on both toolchains). A panic raised while decoding is recovered and returned as `ErrInvalidCall`,
 `argument=v`, `reason=Decoder panic`, never with the panic's text.
 
 `Decode` hands `encoding/json` the canonical bytes of the parsed document, the bytes `ArgsHash` hashes,
@@ -242,7 +242,7 @@ named types (unexported and exported embeds by value, by pointer and tagged, mar
 `IsZero`, self-pointers, `time.Time`, `time.Duration`, `json.RawMessage`, `any`, `*any`, named byte
 slices) and thousands of generated struct types are accepted or refused as written down, with the same
 values, on both settings, over documents with escaped names and strings, case variants and mixed
-members. Each refusal has a test that fails without it (mutants removed one by one in a scratch copy).
+members. Each refusal reason has a test that fails without it (mutants removed one by one in a scratch copy).
 Go 1.26 is assumed to read as `nojsonv2` does (the same v1 code) and is checked by the coordinator with
 `-race`, not by these tests. It is not a proof for every type: a type decoded by another package's own
 methods is its author's, and a toolchain release needs the same run. Round 2 stated the property as
@@ -707,7 +707,7 @@ unchanged:
 - **`Decode`, round 3** (security review I-1, after the validator failed round 2): an unexported
   embedded field whose tag has a name is `ErrInvalidCall` `reason=Unexported embed tag`, and an unexported
   embedded pointer to a struct is `Unexported embed pointer` (v1 and v2 disagreed on the first, and the
-  second panicked in reflect on both); a panic while decoding is recovered as `reason=Decoder panic`;
+  second panicked in reflect on both when tagged); a panic while decoding is recovered as `reason=Decoder panic`;
   `encoding/json` is handed the canonical bytes of the document, so a time spelled with `\u005a` is read
   alike on Go 1.26 and 1.27 and a `json.RawMessage` or custom `UnmarshalJSON` receives the canonical
   bytes of its member (they got the member as written before). The committed tests now include a golden

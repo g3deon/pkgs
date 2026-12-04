@@ -248,7 +248,7 @@
 //     want.ExpiresAt (a binding with some of the three set), Statement.<field>
 //     (package approvals), v (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn);
 //     jcs.Decode adds "reason": "Array target", "Map key not a string", "Map key decoder" (a key
-//     type with its own UnmarshalText), "Inexact number target" (float32, complex), "Promoted
+//     type with its own UnmarshalText or UnmarshalJSON), "Inexact number target" (float32, complex), "Promoted
 //     decoder" (a struct embedding a type with its own decoder), "String option target" (a
 //     ",string" field), "Number target" (json.Number), "Tag name" (a json tag name that is not a
 //     valid tag name), "Tag option" (an option other than omitempty and omitzero), "Streaming

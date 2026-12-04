@@ -74,19 +74,23 @@ const (
 //     encoding/json brings back its habits (unknown members ignored, null accepted, a number read as
 //     float64), so decode those bytes with Decode too;
 //   - a map whose key kind is not a string is refused, and so is a key type with its own
-//     UnmarshalText ("Map key decoder"), which could read two members as one key;
+//     UnmarshalText ("Map key decoder"), which could read two members as one key. A key type with
+//     only UnmarshalJSON is refused too, to keep the rule simple: encoding/json never calls it on a
+//     key, so that half is conservative;
 //   - a struct embedding a type with its own UnmarshalJSON or UnmarshalText, directly, through a
 //     pointer, an interface or a deeper embed, is refused ("Promoted decoder"): encoding/json would
 //     call the promoted decoder for the whole struct and leave the other fields zero. Name the field
 //     instead of embedding it;
 //   - an UNEXPORTED embedded field is refused when its json tag has a name ("Unexported embed tag",
-//     security review I-1, round 3), whatever its kind: encoding/json v1 reads it as a field of that
-//     name, while json v2 drops it if its type has any marshal or unmarshal method (promoted ones and
-//     pointer receivers included) or IsZero with "omitzero", so the member went into the field named
-//     like it on one toolchain and into another field, or nowhere, on the other. An unexported
+//     security review I-1, round 3): for an unexported embedded struct, encoding/json v1 reads it as a
+//     field of that name, while json v2 drops it if its type has any marshal or unmarshal method
+//     (promoted ones and pointer receivers included) or IsZero with "omitzero", so the member went
+//     into the field named like it on one toolchain and into another field, or nowhere, on the other.
+//     Both ignore an unexported embedded non-struct; it is refused as well only to keep the rule
+//     simple. An unexported
 //     embedded POINTER to a struct is refused too, tag or not ("Unexported embed pointer"):
-//     encoding/json cannot allocate it, so a member for one of its fields panics in reflect (or is
-//     refused, depending on the toolchain). Embed the struct by value, or export its type. An
+//     encoding/json cannot allocate it, so a member for it panics in reflect when the field has a tag
+//     name and is refused otherwise, on both toolchains. Embed the struct by value, or export its type. An
 //     unexported embedded struct by value with no tag name, or tagged "-", is fine, and so is any
 //     exported embed (a tag name there is a field of that name on both readings);
 //   - a float32, complex64 or complex128 anywhere in the target is refused ("Inexact number target"):
@@ -132,7 +136,7 @@ const (
 // accepted or refused as written down, with the same values, on both settings (a golden table of
 // declared named types with unexported and exported embeds, marshal methods, IsZero, self-pointers,
 // time.Time, json.RawMessage, any and named byte slices, and a differential test on thousands of
-// generated struct types); each refusal has a test that fails without it. Go 1.26 is assumed to read as
+// generated struct types); each refusal reason has a test that fails without it. Go 1.26 is assumed to read as
 // nojsonv2 does (it is the same v1 code), which the coordinator checks with -race; it is not run here.
 // It is not a proof for every type: a type decoded by another package's own methods is its author's, and
 // a difference in a case nobody tried is possible. A new toolchain release needs the same run.
@@ -257,7 +261,7 @@ func checkTarget(t reflect.Type, seen map[reflect.Type]bool) string {
 			// An unexported embedded field is read one way by v1 (a tag name makes it a field of that
 			// name) and another by v2 (a type with a marshal or unmarshal method, or IsZero with
 			// omitzero, is dropped), and encoding/json can allocate no unexported embedded pointer: its
-			// member panics in reflect or is refused. None of that is a reading to rely on.
+			// member panics in reflect when the field has a tag name, and is refused otherwise. None of that is a reading to rely on.
 			if !f.IsExported() {
 				if name, _, _ := strings.Cut(tag, ","); name != "" {
 					return reasonEmbedTag

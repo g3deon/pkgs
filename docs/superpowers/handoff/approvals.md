@@ -384,8 +384,8 @@ A fresh Opus verified every item of both ruling files: each one fixed, documente
   dropped by json v2 when its type has any marshal or unmarshal method (`MarshalJSON`, `MarshalText`,
   one promoted from its own embed, a pointer receiver) or `IsZero` with `omitzero`, so `{"in":{"X":7}}`
   filled `inner.X` on Go 1.26 and `In.X` on 1.27; **m1**, an unexported embedded pointer to a struct
-  (``struct{ *innerP `json:"in"` }``, or a pointer to itself) panics in `Decode` on both settings (reflect
-  `Set` on an unexported field); **I1**, `struct{ T time.Time }` with `"2024-01-01T00:00:00` plus
+  (``struct{ *innerP `json:"in"` }``, or a tagged pointer to itself) panics in `Decode` on both settings
+  (reflect `Set` on an unexported field; untagged, it is an error on both); **I1**, `struct{ T time.Time }` with `"2024-01-01T00:00:00` plus
   backslash-u005a plus `"` was accepted on 1.27 (v2 unescapes before it parses a time) and refused on
   1.26 (`time.Time.UnmarshalJSON` parses the raw bytes), so a signed document could fail on an executor
   of the other toolchain; **I2**, mutants survived (`checkTag` skipped for anonymous or for unexported

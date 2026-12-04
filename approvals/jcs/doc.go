@@ -50,7 +50,8 @@
 // read differently from what was hashed (ErrInvalidCall, argument v, with a reason): a target holding
 // a Go array ("Array target"; a type with its own UnmarshalJSON or UnmarshalText, such as uuid.UUID,
 // is read by its decoder and not looked into), a map keyed by a non-string ("Map key not a string") or
-// by a type with its own UnmarshalText ("Map key decoder"), a float32 or complex number ("Inexact
+// by a type with its own UnmarshalText or UnmarshalJSON ("Map key decoder"; the UnmarshalJSON half is
+// conservative, encoding/json never calls it on a key), a float32 or complex number ("Inexact
 // number target": a float32 rounds an integer above 2^24; float64 is exact over every integer the
 // reader accepts), a struct field with the ",string" option ("String option target"), a json.Number
 // ("Number target"), a struct embedding a type with its own decoder ("Promoted decoder"), a json
@@ -58,7 +59,8 @@
 // other than omitempty and omitzero, "Tag option"; the ",string" option keeps "String option target"),
 // a type with an UnmarshalJSONFrom method of any kind, which Go 1.27's encoding/json calls and Go
 // 1.26's does not ("Streaming decoder"), an unexported embedded field whose tag has a name ("Unexported
-// embed tag": v1 reads it as a field of that name, v2 may drop it) and an unexported embedded pointer
+// embed tag": v1 reads an unexported embedded struct as a field of that name, v2 may drop it; both
+// ignore a non-struct one, refused too to keep the rule simple) and an unexported embedded pointer
 // to a struct ("Unexported embed pointer": encoding/json cannot allocate it). A panic raised while
 // decoding is recovered and returned as ErrInvalidCall, argument v, reason "Decoder panic". It refuses
 // null anywhere in the document (ErrInvalidArgs, reason "Null"). A []byte field reads as
