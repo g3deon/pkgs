@@ -1,7 +1,7 @@
 # permissions, round 3: implementation plan
 
 **Goal:** build what the founder ruled on 2026-12-04 into `go.g3deon.com/pkgs/permissions`: the
-scope `own`, explicit denials, `Denies`, the eight answers of `Coverage`, docs that describe a
+scope `own`, explicit denials, `Denies` and `Set.Denied`, the eight answers of `Coverage`, docs that describe a
 generic library, and the speed of an ordinary set (ruling 4). The design
 (`docs/superpowers/specs/2026-12-02-permissions-design.md`) already describes the result, in its
 paragraphs marked *(round 3)*; where the two disagree, the design wins and the coordinator is told.
@@ -43,10 +43,10 @@ the handoff. No agent validates its own work. Long fuzzing runs on the linked la
 
 | Ruling | Change | Task |
 |---|---|---|
-| all | 220 vectors, two groups, version 2 | 1 |
+| all | 239 vectors, three groups, version 2 | 1 |
 | 2, 3 | `own` grants take no resources; `NewDenial`, `Grant.IsDenial`; `deny` in JSON; a set keeps denials | 2 |
 | 2, 3 | `Requirement.Owned`, `IsOwned`; `Allows` with denials and ownership; `Denies` | 3 |
-| 2, 3 | `Coverage` with eight extents, `Except`, `Covers` | 4 |
+| 2, 3 | `Coverage` with eight extents, `Except`, `Covers`; `Set.Denied` | 4 |
 | 3 | `Catalog.Check`, `CheckSet` and `Admit` with denials | 5 |
 | 10 | printing of the new values | 6 |
 | 4 | the map of a build: room for an ordinary set at once | 7 |
@@ -60,13 +60,14 @@ One reason is added (`Own cannot be denied`, `91802`); no fault code is.
 The designer built round 3 outside the repository (a copy of the package, its tests and its
 benchmarks under `/tmp`, thrown away) to check this plan before writing it. What it showed:
 
-- **Every vector of the file below passes**: 516 vector subtests, the 14 groups, with a `-race`
-  run.
+- **Every vector of the file below passes**, all fourteen groups, also under `-race`.
 - An oracle written from the design's tables, using `Set.Grants()` only, agrees with `Allows`,
   `Denies` and `Can` over 4,000 random sets with denials and `own` (two services, two names, five
   scopes, five resources; every requirement owned and not owned).
-- The ten properties of the design hold over 3,000 random sets, and those sets reach all eight
+- The properties of the design hold over 3,000 random sets, and those sets reach all eight
   extents. `Admit` never added access in 3,000 random sets against a catalog.
+- Task 1's list of red tests is what `main`'s package gives with task 1's changes and nothing
+  else: exactly the eight tests it names.
 - `Allows`, `Denies`, `On`, `Owned` allocate nothing.
 - With the thirteen edited lines of "Before task 1", the whole suite of `main` passes on the
   prototype, except one unit test this plan changes (`TestExtent_String`, task 4); and the
@@ -85,22 +86,23 @@ so the script builds its three from `chr(92)` and counts them before it writes.
 
 ```sh
 shasum -a 256 .superpowers/apply_vectors_round3.py
-5307ec53e7f704da6e6bde0df10f4d383c7d383cab87c347d4ad70f50c95259c  .superpowers/apply_vectors_round3.py
+3da62ad4008926231fc14d54f116f6eb5b3828f34533c7f779d98fc20e88dff6  .superpowers/apply_vectors_round3.py
 
 python3 -I .superpowers/apply_vectors_round3.py
-9fdb04a1a225a5e4828ac6303176cfc26c8168238a12b0f481f388d41447cfed 115929
-permission 55, grant 44, set 123, requirement 14, allows 94, resources 14, catalog 65, check 2, check_set 2, caps 38, admit 2, denies 21, coverage 37
+796df1d5ba380fe3b9c9f634cc3cb08f735c248fdb1d0fe2458d0b4c286538d2 120629
+permission 55, grant 44, set 123, requirement 14, allows 94, resources 14, catalog 65, check 2, check_set 2, caps 38, admit 2, denies 21, coverage 37, denied 19
 
 shasum -a 256 permissions/vectors.json
-9fdb04a1a225a5e4828ac6303176cfc26c8168238a12b0f481f388d41447cfed  permissions/vectors.json
+796df1d5ba380fe3b9c9f634cc3cb08f735c248fdb1d0fe2458d0b4c286538d2  permissions/vectors.json
 ```
 
 If the script's hash is not that one, stop and ask. It refuses any file but round 2's
 (`23a00f41ae8ecd7933e7cbb220e4600c74f17bb7f2986124aea0e22ea8a815ce`), and run a second time it
 changes nothing and says "already round 3". It sets `"version"` to 2, appends to `notes`, extends
-ten groups and adds `denies` and `coverage`. Every vector it adds is listed in the appendix of this
-plan, as a record: if the script is ever lost, the appendix and the hash rebuild the file. Task 9
-checks the hash again.
+ten groups and adds `denies`, `coverage` and `denied`. Every vector it adds is listed in the
+appendix of this plan, as a record of what the file holds; the appendix does not give the order of
+the keys inside a vector, so the script, not the appendix, is what makes the file, and the hash is
+what says it is the right one. Task 9 checks the hash again.
 
 ## Before task 1: the coordinator's edit of `blind_test.go`
 
@@ -148,11 +150,11 @@ scope word, and Extent 3 and 4 are now extents (design of 2026-12-04)".
    `denied_resources`, `merged_denied_resources`, `grant_and_denial`, `grants_and_denials`,
    `repeated_denials`, `denied_scopes`, `own_denied_resources`, `resources_scope_own`,
    `denied_resources_bad_deny`. The `kinds` map of `TestVectors_EveryGroupHasARunner` names them.
-4. Do **not** write the runners of `denies` and `coverage` yet, nor pass `owned` to `Allows`: their
-   API does not exist. Tasks 3 and 4 do.
+4. Do **not** write the runners of `denies`, `coverage` and `denied` yet, nor pass `owned` to
+   `Allows`: their API does not exist. Tasks 3 and 4 do.
 
-**Red after this task, and why:** `TestVectors_EveryGroupHasARunner` (no runner for `coverage`
-and `denies`); `TestVectors_Grant`, `TestVectors_Set`, `TestVectors_CapsSet` (the key `deny`, and
+**Red after this task, and why** (exactly these eight; the designer ran it):
+`TestVectors_EveryGroupHasARunner` (no runner for `coverage`, `denied` and `denies`); `TestVectors_Grant`, `TestVectors_Set`, `TestVectors_CapsSet` (the key `deny`, and
 `own` with resources); `TestVectors_Allows`, `TestVectors_Check`, `TestVectors_CheckSet`,
 `TestVectors_Admit` (their sets hold `deny`). `TestVectors_Permission`, `_Requirement`,
 `_Resources`, `_Catalog` and `_CapsCatalog` are green: their new vectors hold on `main`'s code.
@@ -251,8 +253,10 @@ func Denies(granted Set, required Requirement) bool
   of the requirement's own scope holding the resource, or by `own` when the requirement is owned.
   The table of the design is the specification, with the rule that a requirement of scope `all` is
   refused by any denial of its permission.
-- `Denies`: the "denied by" column alone; for `kindOwn` and `kindList` without a resource, true
-  only when the whole permission is denied.
+- `Denies`: true exactly when no grant added to the set could make `Allows` true. That is the
+  "denied by" column, **and** the two requirements nothing satisfies: the zero `Requirement`, and
+  `kindOwn` or `kindList` without a resource. Both are true on any set, the empty one included,
+  so a handler that ignored an error of `On` is refused by the veto.
 - `Can` honours denials as `Allows` does.
 - **The index.** A set with denials keeps, beside them, one map built once when the set is: from
   the text of a permission without a scope, or the `all` text of one with scopes, to what the set
@@ -271,7 +275,8 @@ func Denies(granted Set, required Requirement) bool
   grant of `all`, of the list, of `own` owned, and of all three together);
   `TestAllows_ADenialOfResourcesRefusesScopeAll`; `TestAllows_ADenialTouchesNothingElse` (another
   action, another service, the permission without a scope beside the denial of `…all` and the
-  other way round); `TestDenies` (the table's first column; the requirement without a resource);
+  other way round); `TestDenies` (the table's first column; and true, on the empty set too, for
+  the zero `Requirement` and for `MustRequire` of a resource scope that was given no resource);
   `TestRequirement_Owned` (`IsOwned`; unchanged without a resource; **`On` clears it**:
   `r.On("1")` then `.Owned(true)` then `.On("2")` is not owned and `Allows` refuses it on a set
   with only `own`); `TestSet_Can` gains denials; `TestAllows_DoesNotAllocate` gains a set with
@@ -283,14 +288,18 @@ func Denies(granted Set, required Requirement) bool
   the design's tables, still the slowest way and still from `Set.Grants()` alone, with an
   `oracleDenies` beside it; `TestProperty_AllowsMatchesTheTable` runs both, every requirement
   owned and not.
-  `TestProperty_Monotone` becomes the design's properties 1 to 5 and 8 (grants only add, denials
+  `TestProperty_Monotone` becomes the design's properties 1 to 5 and 9 (grants only add, denials
   only take, a denial wins, grants minus denials, ownership only adds, order does not matter).
   Property 6 is a test of its own, `TestProperty_Round2IsTheRuleWithoutTheNewWords`, against a
   copy of round 2's oracle kept in the test file.
 - `fuzz_test.go`: `FuzzAllows` gains a boolean `owned` and a boolean `deny` for its extra grant,
   and asserts the oracle and properties 1 to 5. Its check of `Coverage` in three states goes in
   this task (a parsed document can now hold a denial, which `Coverage` does not see until task 4)
-  and comes back as property 7 in task 4. Six seeds under `testdata/fuzz/FuzzAllows/`
+  and comes back as property 7 in task 4. **The fifty seeds already under
+  `testdata/fuzz/FuzzAllows/` have five values and the target now takes seven**, and Go fails the
+  test on a seed with the wrong number ("wrong number of values in corpus entry: 5, want 7"), in
+  plain `go test` too: add the two lines `bool(false)` to the end of each of the fifty, and to
+  every `f.Add` of the target. Six new seeds under `testdata/fuzz/FuzzAllows/`
   (`round3-001` to `round3-006`), in the format of the files there: rows 1, 4, 23, 30, 37 and 48
   of the appendix's `allows` table, with `deny` false and an extra grant of `atta:jobs.retry`.
 - `memory_test.go`: `TestParseSet_TheIndexOfDenialsFollowsTheDocument`: 1,024 denials
@@ -324,6 +333,15 @@ const (
 
 func (c Coverage) Except() []string
 func (c Coverage) Covers(resource string, owned bool) bool
+
+// Denied is what a set denies of one permission, whatever it grants: the answer of Set.Denied.
+// Its zero value denies nothing.
+type Denied struct{ /* unexported: the whole permission, or the sorted IDs */ }
+
+func (s Set) Denied(permission string) Denied
+func (d Denied) All() bool
+func (d Denied) Resources() []string
+func (d Denied) Covers(resource string) bool
 ```
 
 `Extent.String()` is `none`, `some`, `all`, `own`, `some or own`, `own except`,
@@ -333,6 +351,13 @@ func (c Coverage) Covers(resource string, owned bool) bool
 without the denied ones, non-nil exactly for the three "some" extents; `Except()` is every ID the
 set denies under any list name of the permission, non-nil exactly for the three "except" extents;
 both are sorted and are new copies on every call. `Covers` allocates nothing.
+
+**`Set.Denied`** (design, "Two requirements") reads the index of denials task 3 built. For a text
+with a scope, whatever its word: `All()` when the set denies the permission's `all` text;
+otherwise `Resources()` is the IDs it denies under any list name, a copy, nil when there are
+none. For a text without a scope: `All()` is whether the set denies it. **For a text that is not a
+permission, `All()` is true.** `Covers(r)` is `All()` or the list holding `r`, and allocates
+nothing. It is in `coverage.go`.
 
 **Tests first:**
 
@@ -347,13 +372,20 @@ both are sorted and are new copies on every call. `Covers` allocates nothing.
   and with the handler's own reading of the table written out in the test (a `switch` over the
   eight extents); it fails unless the random sets reached all eight extents.
 - `fuzz_test.go`: `FuzzAllows` asserts property 7, where round 2's three-state check was.
+- `coverage_test.go`, for `Denied`: `TestSet_Denied` (a set that denies an ID and grants nothing;
+  the join over two list names; the whole permission, alone and beside a denial of resources; a
+  permission without a scope; another service and another action; grants only; an invalid text
+  and the empty text are `All()`); `TestDenied_ZeroValue`; `TestDenied_ResourcesIsACopy`.
+- `property_test.go`: property 8, `Denied` against `Denies` and against `Coverage.Except`.
 - `vectors_requirement_test.go`: `TestVectors_Coverage` compares `Extent().String()` with
   `extent`, and `Resources()` and `Except()` with the two lists, an empty list in the vector
-  meaning nil. `TestVectors_Resources` is unchanged and stays green.
+  meaning nil. `TestVectors_Denied` compares `All()` with `all` and `Resources()` with
+  `resources`, the same way. `TestVectors_Resources` is unchanged and stays green.
 - `example_test.go`: `ExampleSet_Coverage` is the `switch` over the eight extents, each case
   printing the filter it stands for, with `// Output:`.
 
-**Green after this task:** `TestVectors_Coverage`, `TestVectors_EveryGroupHasARunner`.
+**Green after this task:** `TestVectors_Coverage`, `TestVectors_Denied`,
+`TestVectors_EveryGroupHasARunner`.
 
 ## Task 5: the catalog
 
@@ -380,7 +412,7 @@ both are sorted and are new copies on every call. `Covers` allocates nothing.
   none is in `refused`; `Denies` of the admitted set equals the set's);
   `TestCatalog_Admit_OtherServicesDenialsAreInNeither`; the zero catalog still refuses everything.
 - `property_test.go`: the catalog's properties move to `randomEntry`.
-  `TestProperty_AdmitAgreesWithCheckSet` becomes property 9 and the relation of the design: `CheckSet(s)` is the first entry `Check` refuses, in canonical order;
+  `TestProperty_AdmitAgreesWithCheckSet` becomes property 10 and the relation of the design: `CheckSet(s)` is the first entry `Check` refuses, in canonical order;
   `refused` is exactly the grants `Check` refuses; `admitted.Len() + len(refused)` is the number of
   entries of the catalog's service; `Allows(admitted, r)` implies `Allows(s, r)` for every
   requirement, owned and not; `Admit(admitted)` gives `admitted` back.
@@ -398,10 +430,12 @@ The texts of the design's "Printing". The existing ones do not change by a byte;
 `permissions.Grant{deny atta:jobs.retry}`, `permissions.Grant{deny atta:agents.edit.selected,
 resources: 2}`; `permissions.Requirement{atta:agents.edit.selected, on one resource, owned}`;
 `permissions.Coverage{own}`, `{some or own, resources: 2}`, `{own except, except: 1}`,
-`{some or own except, resources: 2, except: 1}`, `{all except, except: 3}`.
+`{some or own except, resources: 2, except: 1}`, `{all except, except: 3}`;
+`permissions.Denied{none}`, `permissions.Denied{resources: 2}`, `permissions.Denied{all}`, with
+`Format` and `LogValue` as the other four types have them.
 
-**Tests first** (`print_test.go`): each new value built with the resource `zzmark77`, in a denial
-and in an `Except`, through every verb, both `slog` handlers, a slice, a map, a pointer and an
+**Tests first** (`print_test.go`): each new value built with the resource `zzmark77`, in a denial,
+in an `Except` and in a `Denied`, through every verb, both `slog` handlers, a slice, a map, a pointer and an
 exported field, as the existing tests do: exactly its text, never the ID.
 
 ## Task 7: the map of a build (ruling 4)
@@ -494,7 +528,9 @@ says these things; the wording is yours where a sentence is not quoted:
   resource and in the query of a list."
 - "Allows": the precedence in one paragraph (denied, then all, then listed or owned), what
   reaches past its text (all and own), "at most four map lookups and two binary searches, and no
-  allocation". Then "Two requirements", with the five lines of code of the design.
+  allocation". Then "Two requirements", with the five lines of code of the design, what `Denies`
+  answers for a requirement nothing can satisfy, and `Set.Denied` for a list that joins two
+  coverages.
 - "Lists": `Coverage` and its eight extents as a table of extent and filter; why a handler
   branches on `Extent` with a default that answers nothing; `Covers`.
 - "JSON": as today, with `deny`.
@@ -510,7 +546,7 @@ says these things; the wording is yours where a sentence is not quoted:
 
 **Every other comment of `permissions/*.go`** follows: `Grant`, `NewGrant`, `NewDenial`, `Set`,
 `NewSet`, `ParseSet`, `MarshalJSON`, `Requirement`, `Owned`, `Allows`, `Denies`, `Can`,
-`Coverage` and each `Extent`, `Except`, `Covers`, `Definition`, `Catalog`, `Check`, `CheckSet`,
+`Coverage` and each `Extent`, `Except`, `Covers`, `Denied` and `Set.Denied`, `Definition`, `Catalog`, `Check`, `CheckSet`,
 `Refused`, `Admit`, the faults' block. The design is the source of each. Checks, all on
 `go doc -all ./permissions` (run in `permissions/`):
 
@@ -537,7 +573,7 @@ JSON`. A refusal by `Allows` is not a fault". The words Com, Host and GodEye lea
 **Benchmarks** (`tests/bench/permissions`): `BenchmarkAllows` gains `own_hit`, `own_miss`,
 `denied_resource` and `denied_whole` on a set of 100 entries of which ten are denials;
 `BenchmarkDenies` (hit, miss, a set without denials); `BenchmarkCoverage` gains `own` and
-`all_except_10`; `BenchmarkParseSet` gains `100_grants_10_denials`. `go vet` and one run of each.
+`all_except_10`; `BenchmarkDenied` (none, ten IDs, all); `BenchmarkParseSet` gains `100_grants_10_denials`. `go vet` and one run of each.
 
 **The blind tester's header:** `go doc -all` of the package into
 `.superpowers/blind/permissions.txt`.
@@ -556,8 +592,8 @@ runs, the benchmark medians of task 7, and anything this plan asked for that you
    and the analysis.
 2. A blind round on what is new: an Opus tester that sees only the new `go doc -all`,
    `docs/ERRORS.md` and `docs/CONVENTIONS.md` writes `TestBlindRound3*` in `blind_test.go` (`own`
-   and `Owned`, denials and their three shapes, `Denies` and the two-requirements rule, the eight
-   extents and `Covers`, `Check` and `Admit` with denials, the new printed texts, `deny` in JSON,
+   and `Owned`, denials and their three shapes, `Denies`, `Set.Denied` and the two-requirements
+   rule, the eight extents and `Covers`, `Check` and `Admit` with denials, the new printed texts, `deny` in JSON,
    the sentence about `NewSet`'s map); a fixer if needed, which may read everything.
 3. Long fuzzing of the four targets on the linked laptop, from pushed commits only: it needs the
    founder's word to push the branch.
@@ -811,6 +847,30 @@ Each is run as a one-element set, so a failure is `grant` 0.
 | 36 | `["godeye:agents.read.own"]` | `atta:agents.read.selected` | none | - | - |
 | 37 | `["atta:agents.edit.own"]` | `atta:agents.read.selected` | none | - | - |
 
+### `denied` (19, a new group)
+
+| # | Granted | Permission | All | Resources |
+|---|---|---|---|---|
+| 1 | `[]` | `atta:agents.read.selected` | no | - |
+| 2 | `[{"permission": "atta:agents.read.selected", "resources": ["12", "7"], "deny": true}]` | `atta:agents.read.selected` | no | `["12", "7"]` |
+| 3 | `[{"permission": "atta:agents.read.selected", "resources": ["12", "7"], "deny": true}]` | `atta:agents.read.teams` | no | `["12", "7"]` |
+| 4 | `[{"permission": "atta:agents.read.selected", "resources": ["12", "7"], "deny": true}]` | `atta:agents.read.own` | no | `["12", "7"]` |
+| 5 | `[{"permission": "atta:agents.read.selected", "resources": ["12", "7"], "deny": true}]` | `atta:agents.read.all` | no | `["12", "7"]` |
+| 6 | `[{"permission": "atta:agents.read.selected", "resources": ["12", "7"], "deny": true}]` | `atta:agents.read` | no | - |
+| 7 | `[{"permission": "atta:agents.read.selected", "resources": ["12"], "deny": true}, {"permission": "atta:agents.read.teams", "resources": ["7", "12", "1"], "deny": true}]` | `atta:agents.read.selected` | no | `["1", "12", "7"]` |
+| 8 | `[{"permission": "atta:agents.read.selected", "resources": ["1"]}, {"permission": "atta:agents.read.selected", "resources": ["1", "2"], "deny": true}]` | `atta:agents.read.selected` | no | `["1", "2"]` |
+| 9 | `["atta:agents.read.all", {"permission": "atta:agents.read.all", "deny": true}]` | `atta:agents.read.selected` | yes | - |
+| 10 | `[{"permission": "atta:agents.read.all", "deny": true}, {"permission": "atta:agents.read.selected", "resources": ["1"], "deny": true}]` | `atta:agents.read.selected` | yes | - |
+| 11 | `[{"permission": "atta:agents.read.all", "deny": true}]` | `atta:agents.read.all` | yes | - |
+| 12 | `[{"permission": "atta:agents.read.all", "deny": true}]` | `atta:agents.read` | no | - |
+| 13 | `[{"permission": "atta:agents.read", "deny": true}]` | `atta:agents.read` | yes | - |
+| 14 | `[{"permission": "atta:agents.read", "deny": true}]` | `atta:agents.read.selected` | no | - |
+| 15 | `["atta:agents.read.all", "atta:agents.read.own", {"permission": "atta:agents.read.selected", "resources": ["1"]}]` | `atta:agents.read.selected` | no | - |
+| 16 | `[{"permission": "godeye:agents.read.selected", "resources": ["1"], "deny": true}]` | `atta:agents.read.selected` | no | - |
+| 17 | `[{"permission": "atta:agents.edit.selected", "resources": ["1"], "deny": true}]` | `atta:agents.read.selected` | no | - |
+| 18 | `["atta:agents.read.all"]` | `atta:agents.read.*` | yes | - |
+| 19 | `[]` | the empty text | yes | - |
+
 ### `catalog` (6)
 
 | # | Document | Expected |
@@ -940,8 +1000,12 @@ without a resource. 'denies' asks whether the set holds a denial that covers the
 except', 'some or own except', 'all except' (Extent.String in Go); 'resources' is the listed IDs,
 never one the set denies, and 'except' the denied IDs, both sorted bytewise and empty when the
 extent has none; 'resources' (the group) stays as round 2 left it and holds only sets without own
-or denials. In 'check', a case's 'grant' may be a denial. In 'admit', the denials of the catalog's
-own service are always in 'admitted' and never in 'refused'. The canonical form of a set sorts by
+or denials. 'denied' asks what the set denies of the permission of a text, whatever it grants
+(Set.Denied in Go): 'all' true is the whole permission, and then 'resources' is empty; otherwise
+'resources' is every ID the set denies under any list name of that permission, sorted bytewise; a
+text that is not a permission gives 'all' true, so that a mistyped text never reads as nothing
+denied. In 'check', a case's 'grant' may be a denial. In 'admit', the denials of the catalog's own
+service are always in 'admitted' and never in 'refused'. The canonical form of a set sorts by
 permission text and writes the grant before the denial of the same text; a denial is always an
 object, its keys in the order permission, resources, deny, and 'deny' is never written as false.
 New 'caps' kinds, written like the others: 'denied_resources' is one denial
