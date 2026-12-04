@@ -6,6 +6,7 @@ package permissions_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -2607,17 +2608,17 @@ func TestBlindRound2PrintingFmtNeverShowsResources(t *testing.T) {
 }
 
 // %w is a verb fmt also handles before it looks for a Formatter: on a value that is not an error
-// it writes "%!w(" and the value printed while fmt is "erroring", which skips Format. The doc's
-// list of what "remain[s] the caller's" names %p and %T only, so a reader takes every other verb
-// as safe. Kept apart because the doc's wording ("every fmt verb that reaches their Format
-// method") can be read to exclude it.
+// it writes "%!w(" and the value printed while fmt is "erroring", which skips Format. The doc now
+// names it with %p among what remains the caller's ("fmt handles %p, %T and %w before it looks for
+// a Formatter"), so this test pins the other half: the forms the doc leaves to the package, %v and
+// %s inside fmt.Errorf, never show a resource. (Edited by the coordinator after round 2's fixer
+// documented %w; the original asserted that %w did not leak, which no Format method can ensure.)
 func TestBlindRound2PrintingWrapVerb(t *testing.T) {
 	s, g, r, c := blindR2Printables(t)
 	for label, v := range map[string]any{"Set": s, "Grant": g, "Requirement": r, "Coverage": c} {
-		// Formats held in variables, so vet's printf check (run by go test) lets the misuse through.
-		wrap, errorfWrap := "%w", "load: %w"
-		blindR2NoLeak(t, label+" Sprintf %w", fmt.Sprintf(wrap, v))
-		blindR2NoLeak(t, label+" Errorf %w", fmt.Errorf(errorfWrap, v).Error())
+		blindR2NoLeak(t, label+" Errorf %v", fmt.Errorf("load: %v", v).Error())
+		blindR2NoLeak(t, label+" Errorf %s", fmt.Errorf("load: %s", v).Error())
+		blindR2NoLeak(t, label+" Errorf %w with %v", fmt.Errorf("load %v: %w", v, errors.New("x")).Error())
 	}
 }
 
