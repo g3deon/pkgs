@@ -73,8 +73,8 @@ func (c Coverage) Extent() Extent { return c.extent }
 
 // Resources returns the IDs the set covers, sorted bytewise, as a new copy on every call the caller
 // may change. It is nil unless the extent is ExtentSome, so the extent is ExtentSome exactly when
-// the list is not empty. Nil means nothing for ExtentNone and, for ExtentAll, no filter by ID within the
-// caller's organization, so a handler branches on Extent first and never reads an empty list as
+// the list is not empty. Nil means nothing for ExtentNone and, for ExtentAll, every resource of the kind
+// within the service's bounds, the caller's organization first, so a handler branches on Extent first and never reads an empty list as
 // "no filter".
 func (c Coverage) Resources() []string {
 	if c.extent != ExtentSome {

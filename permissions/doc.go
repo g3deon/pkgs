@@ -83,9 +83,9 @@
 //
 // One rule is the handler's. Allows and Can know no organization: a grant of scope all, or of a
 // permission without a scope, names no resource, so it reaches as far as the service lets it. A
-// handler loads what the call acts on within the caller's organization first (a resource of another
-// organization is not found) and only then asks Allows; a route guarded by Require does the same
-// with whatever its action touches. A set is one user's in one organization, never across them.
+// handler loads what the call acts on within the organization the caller's set is for (a resource
+// of another organization is not found) and only then asks Allows; a route guarded by Require does
+// the same with whatever its action touches. A set is one user's in one organization, never across them.
 //
 // # Faults
 //

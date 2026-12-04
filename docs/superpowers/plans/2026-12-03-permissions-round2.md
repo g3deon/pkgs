@@ -5,6 +5,10 @@
 the security review. The design (`docs/superpowers/specs/2026-12-02-permissions-design.md`) already
 describes the result; where the two disagree, the design wins and the coordinator is told.
 
+*Note (after the build):* the security review's B1 replaced the code comment this plan gives for
+`ExtentAll` ("no filter"): `all` drops the filter by resource ID only, and the organization's
+stays. The plan is kept as written, as the record of what was planned.
+
 **Roles** (DEVOPS-511): the coordinator (Opus) owns the design, `permissions/vectors.json` and
 `tests/units/permissions/blind_test.go`; one implementer (Sonnet, high effort) builds tasks 1 to 7
 with TDD, stops, and builds task 8 after the coordinator's edit; Opus agents review the code and

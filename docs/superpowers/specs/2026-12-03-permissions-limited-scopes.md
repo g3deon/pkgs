@@ -61,8 +61,8 @@ Each item has a default, which is what the plan and this document follow, and a 
 8. **Resource IDs in SQL.** Default: `bigint`, so only Snowflake IDs can be resources; text IDs
    (UUIDs) cost 15% more table and 24% more primary key, measured. An ID that a service ever
    reuses must never be a resource: the old grant would open the new resource.
-9. **Caps.** Default: 1,024 resources per grant stays. Com refuses, when a grant is assigned, any
-   change after which the user's set would no longer build (over 1,024 distinct resources for one
+9. **Caps.** Default: 1,024 resources per grant stays. Com refuses, when a grant is assigned or a
+   role is edited, any change after which the user's set would no longer build (over 1,024 distinct resources for one
    permission once bindings are merged) or whose document for one service passes 512 KiB.
    Recommendation: the default; a selection that large is a team, not a list (item 5).
 10. **One set per service.** Default: Com answers with the grants of the service that asks, not the
@@ -84,6 +84,13 @@ Each item has a default, which is what the plan and this document follow, and a 
     a caller's struct that holds one in an unexported field still shows it when printed whole.
 16. **No module that joins `permissions` and `httpserver`.** Default: Host writes the ten lines of
     its own guard. Recommendation: wait for the second service before sharing them.
+17. **A role that holds `all` and is bound on a list.** `all` has no list, so "Editor on agents 12
+    and 7", where Editor holds `atta:agents.edit.all`, would grant every agent of the organization
+    while the binding shows two. Default: Com refuses it both ways, in the transaction: a binding
+    with resources of a kind for which its role holds `all` of that permission, and a role edit
+    that adds `all` to a role whose bindings list resources of that kind. Alternative: allow it and
+    show the binding as "all" in the console. Recommendation: refuse; what the screen shows is
+    what the user gets.
 
 ## The coordinator's first reading, judged
 
@@ -94,7 +101,7 @@ Each item has a default, which is what the plan and this document follow, and a 
 | Tokens carry identity; Host fetches the set from Com | Yes. |
 | Cached in `kvstore`, keyed by user **and version**, short TTL | Keyed by service, organization and user (item 7), never by version. Host has no fresher source for the current version than the cache itself, so a version in the key never finds a newer entry, and it makes "drop the entry" impossible: `kvstore` has no scan. The version goes in the value. |
 | Com publishes a `messaging` event on change to drop the entry | Yes, and it works only because the cache is the shared `kvstore`: replicas of a service compete for one queue, so one replica gets the event. A cache inside each process could not be dropped this way, so Host keeps none. |
-| `resource_grant(user_id, permission_id smallint, resource_id bigint)`, PK on the three, index on `(permission_id, resource_id)` | The types and indexes are right and measured below. The table stores the expansion of a role, not the fact; see section 2. `smallint` saves nothing over `integer` here (measured: the same bytes). |
+| `resource_grant(user_id, permission_id smallint, resource_id bigint)`, PK on the three, index on `(permission_id, resource_id)` | The types and indexes are right and measured below. The table stores the expansion of a role, not the fact; see section 2. If the founder chooses it (item 2), it takes an `org_id` too, first in its key, for item 7. `smallint` saves nothing over `integer` here (measured: the same bytes). |
 | IDs are `bigint` in SQL and canonical decimal text on the wire | Yes; it is what `snowflake` already does. |
 | Hierarchies are not in the package | Yes; section 3 says how the owning service checks them. |
 | `Resources` returning `(false, nil)` invites a bug; three states | Yes (`Set.Coverage`, plan task 3). |
@@ -239,23 +246,36 @@ either way. With `resource_id text` the same million rows are 60,235,776 and 62,
   JOIN binding_resource br ON br.kind_id = p.kind_id AND br.resource_id = 12
   JOIN binding b ON b.id = br.binding_id
   JOIN role_permission rp ON rp.role_id = b.role_id AND rp.permission_id = p.id
-  WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope NOT IN ('', 'all')
-    AND b.org_id = :org_id AND p.retired_at IS NULL
+  WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope = 'selected'
+    AND b.org_id = :org_id AND p.retired_at IS NULL  -- the requirement's own scope, as Allows
   UNION
   SELECT b.user_id FROM permission p
   JOIN role_permission rp ON rp.permission_id = p.id
   JOIN binding b ON b.role_id = rp.role_id
   WHERE p.service = 'atta' AND p.name = 'agents.edit' AND p.scope = 'all'
     AND b.org_id = :org_id AND p.retired_at IS NULL;
-  -- :org_id, in both halves, is the organization the auditor asks about (Com does not know
-  -- agent 12's; the caller, Atta's console, gives it): no binding reaches further
+  -- :org_id, in both halves, is the auditor's own organization, the one their credential gives
+  -- (Com does not know agent 12's; the caller, Atta's console, passes it and never takes it from
+  -- the request): no binding reaches further
   ```
 
-  The second half is why the audit lives in Com: only Com knows who holds `all`.
+  The second half is why the audit lives in Com: only Com knows who holds `all`. It is the
+  answer from grants alone: access that comes through a parent (a team's agents, item 5) depends
+  on membership only the owning service knows, so "who can edit agent 12" in full is Com's list
+  plus, from Atta, the holders of `teams.edit_agents` on agent 12's team.
 - **Large customers.** Rows grow with bindings times resources, not with permissions. A user who
   needs more than 1,024 resources of one kind gets a parent (item 5).
 - **Roles.** A role is rows of `role_permission`; changing it touches no grant row. Every user of
-  the role gets a new `user_grant_version` and an event (`binding_by_role` finds them).
+  the role gets a new `user_grant_version` and an event (`binding_by_role` finds them). Because a
+  role edit changes the set of every user bound to it, it is checked like a binding (item 9): in
+  its transaction Com rebuilds the set of each of those users with `NewSet` and refuses the edit
+  if any one would not build (adding `agents.read.selected` to a role bound on 600 agents, for a
+  user who already reads 600 others, would make 1,200). For the example's 20,000 users that is
+  20,000 reads of a few buffers and 20,000 builds of microseconds, once per edit, not per call. And the read path
+  never fails whole: if a set still does not build when Host asks (a cap lowered, rows written
+  around Com), Com leaves out the one permission that does not build, answers the rest and raises
+  an alarm, instead of locking the user out of everything.
+- **A role holding `all` bound on a list** is refused (item 17).
 - **History** (item 12): `binding_event(id, at, actor_id, org_id, binding_id, user_id, role_id, action,
   kind_id, resource_id)`, append-only, written with the change.
 
@@ -295,8 +315,9 @@ only move the lookup to the refresh. So the token says who, and the set is looke
    [...]}`, the grants being a set document), stores the answer as received with a TTL of 60
    seconds, and goes on. The value is at most 512 KiB (item 9), under `kvstore`'s 1 MiB.
 4. **Admit.** Every time, from the cache or from Com: `ParseSet`, then `Catalog.Admit` with the
-   service's own catalog. The admitted set goes into the principal; each refused grant is logged
-   (its permission text and reason, never a resource). Admitting on every load, and not once
+   service's own catalog. The admitted set goes into the principal; refused grants are logged
+   once per user and version (their permission texts and reasons, never a resource), not on every
+   request, which could be up to 1,024 lines a call until Com removes them. Admitting on every load, and not once
    before caching, is what makes a new deployment's catalog apply at once.
 5. **Enforce.** A route without a resource uses `httpserver.Require("atta:jobs.retry")`. The
    permission says the caller may retry jobs, not which ones: the handler loads whatever the
@@ -311,7 +332,11 @@ only move the lookup to the refresh. So the token says who, and the set is looke
 
 Measured on this machine (Apple M5, one run of `tests/bench/permissions`): `ParseSet` takes 1.3 µs
 for 10 grants and 12.3 µs for 100; `Allows` takes 4 to 16 ns. That is small beside a call to a
-store over the network, so Host keeps no parsed copy between requests.
+store over the network, so Host keeps no parsed copy between requests for sets of that size. At
+item 9's cap (about 512 KiB of Snowflake IDs) `ParseSet` and `Admit` take about 1.3 ms and
+allocate 2.4 MB per request; a service whose users carry sets that large keeps a parsed copy in
+process keyed by service, organization, user and the version the value carries, and drops it
+when the version changes.
 
 ### What can go wrong
 
@@ -346,9 +371,9 @@ Atta owns both agents and teams, has already loaded agent 12 within the caller's
 act on it, and asks twice:
 
 ```go
-onAgent, _ := editAgent.On(agentID)            // atta:agents.edit.selected
-onTeam, _ := editTeamAgents.On(agent.TeamID)   // atta:teams.edit_agents.selected
-if !permissions.Allows(granted, onAgent) && !permissions.Allows(granted, onTeam) { /* 403 */ }
+onAgent, _ := editAgent.On(agent.ID.String())           // atta:agents.edit.selected
+onTeam, _ := editTeamAgents.On(agent.TeamID.String())   // atta:teams.edit_agents.selected
+if !permissions.Allows(caller.Granted, onAgent) && !permissions.Allows(caller.Granted, onTeam) { /* 403 */ }
 ```
 
 A list of agents is the union of two coverages: the agents listed, or the agents of the teams
