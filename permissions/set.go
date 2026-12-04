@@ -51,10 +51,25 @@ type build struct {
 	// owned holds the permission texts whose list this build allocated. It is made on the first
 	// merge, so a set without repeats never pays for it.
 	owned map[string]struct{}
+	// size is how many grants the build may be given, the most distinct permissions it can hold;
+	// full is the number of permissions at which the map is rebuilt with more room.
+	size, full int
 }
 
+// firstFull is the number of distinct permissions the map holds before the first rebuild: a set that
+// small lets the map grow by itself.
+const firstFull = 32
+
+// growStep is how much a build's map is made larger each time its distinct permissions fill it.
+const growStep = 8
+
+// newBuild starts a build for at most size grants. The map starts without room and grows by itself up
+// to firstFull permissions; past that, each time the distinct permissions fill it, it is rebuilt with
+// room for growStep times as many (never more than size). So a thousand copies of one grant allocate
+// what two do, a set of 1,024 distinct permissions is built with two rebuilds, and what the map holds
+// is at most growStep times the distinct permissions, never what the input count says.
 func newBuild(size int) *build {
-	return &build{grants: make(map[string][]string, size)}
+	return &build{grants: make(map[string][]string), size: size, full: firstFull}
 }
 
 func (b *build) set() Set { return Set{grants: b.grants} }
@@ -78,7 +93,7 @@ func (b *build) add(g Grant) *problem {
 	}
 	have, ok := b.grants[text]
 	if !ok {
-		b.grants[text] = g.resources
+		b.insert(text, g.resources)
 		return nil
 	}
 	added := countMissing(have, g.resources)
@@ -100,6 +115,19 @@ func (b *build) add(g Grant) *problem {
 	}
 	b.owned[text] = struct{}{}
 	return nil
+}
+
+// insert stores a permission the build does not hold yet, first giving the map room when it is full.
+func (b *build) insert(text string, resources []string) {
+	if len(b.grants) == b.full {
+		b.full *= growStep
+		if room := min(b.full, b.size); room > len(b.grants) {
+			bigger := make(map[string][]string, room)
+			maps.Copy(bigger, b.grants)
+			b.grants = bigger
+		}
+	}
+	b.grants[text] = resources
 }
 
 // countMissing is how many elements of add the list have does not hold. Both are sorted and without

@@ -185,6 +185,38 @@ func TestNewSet_RepeatsCostNoMoreThanTheirGrants(t *testing.T) {
 	}
 }
 
+// A grant that adds no resource allocates nothing, so what NewSet allocates follows the distinct
+// grants and not the number given: a thousand copies cost what two do.
+func TestNewSet_RepeatsOfAGrantAllocateNothing(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		permission string
+		resources  []string
+	}{
+		{"limited", "atta:d.p.selected", []string{"1", "2", "3"}},
+		{"without resources", "atta:jobs.retry", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := mustGrant(t, tt.permission, tt.resources...)
+			repeat := func(n int) []permissions.Grant {
+				gs := make([]permissions.Grant, n)
+				for i := range gs {
+					gs[i] = g
+				}
+				return gs
+			}
+			two, many := repeat(2), repeat(1000)
+			a2 := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(two...) })
+			aN := testing.AllocsPerRun(20, func() { _, _ = permissions.NewSet(many...) })
+			b2 := allocated(func() { _, _ = permissions.NewSet(two...) })
+			bN := allocated(func() { _, _ = permissions.NewSet(many...) })
+			if aN > a2 || bN > b2 {
+				t.Errorf("1,000 repeats allocate %.0f times (%d B), 2 repeats %.0f (%d B): want no more", aN, bN, a2, b2)
+			}
+		})
+	}
+}
+
 // fullDocument is count grants {"permission":"a:b.cN.d","resources":[...]}, N = 0..count-1, each
 // with the resources list.
 func fullDocument(count int, resources string) string {

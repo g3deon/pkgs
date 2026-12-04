@@ -261,3 +261,36 @@ func BenchmarkAdmit(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkNewSet measures the three shapes of a list of grants that differ in how many distinct
+// permissions they hold: 1,024 distinct, 1,024 copies of one grant (which must add nothing) and 1,024
+// grants of one resource each that merge into one.
+func BenchmarkNewSet(b *testing.B) {
+	distinct := make([]permissions.Grant, 1024)
+	same := make([]permissions.Grant, 1024)
+	merged := make([]permissions.Grant, 1024)
+	one, err := permissions.NewGrant("atta:d.p.selected", "1", "2", "3")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := range distinct {
+		if distinct[i], err = permissions.NewGrant("atta:d.p"+strconv.Itoa(i)+".selected", "1"); err != nil {
+			b.Fatal(err)
+		}
+		same[i] = one
+		if merged[i], err = permissions.NewGrant("atta:d.p.selected", strconv.Itoa(i)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		grants []permissions.Grant
+	}{{"1024_distinct", distinct}, {"1024_same", same}, {"1024_merging", merged}} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				sinkSet, sinkErr = permissions.NewSet(c.grants...)
+			}
+		})
+	}
+}
