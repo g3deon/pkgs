@@ -1,5 +1,8 @@
 # currency: handoff
 
+**Done (2026-12-04):** both rounds are merged to `main` and tagged `currency/v0.1.0` (at `ad41173`);
+the `CLAUDE.md` "State" line of section 6 is pasted. The rest of this file is the record of the handoff.
+
 What the founder does after merging `feat/currency-amount`. Round 1 (`feat/currency`) is already
 merged to main as `449ed44` and is not tagged; this branch adds round 2 on top of it: the founder's
 rulings of 2026-12-01 (an `Amount` now, lowercase accepted, compact tables, withdrawn codes included

@@ -76,8 +76,10 @@ rule). All fixed; one blind test (`ExpiredToken`) was edited to the documented r
 Fourteen modules are built, reviewed, merged and tagged `<module>/v0.1.0`: `fault`, `logger`,
 `encryption`, `autoenv`, `config`, `fieldmask`, `httpserver`, `database` (with `qb`),
 `database/sqlite`, `database/turso`, `database/postgres`, `telemetry`, `snowflake` and `password`;
-`messaging` and `messaging/rabbitmq` were tagged `v0.1.0` on 2026-12-01, and `objectstore`,
-`objectstore/local` and `objectstore/s3` on 2026-12-02, and `permissions` on 2026-12-04 (see below).
+`messaging`, `messaging/rabbitmq`, `kvstore`, `kvstore/redis`, `notify`, `notify/email` and
+`notify/whatsapp` were tagged `v0.1.0` on 2026-12-01, `objectstore`,
+`objectstore/local` and `objectstore/s3` on 2026-12-02, and `ids`, `currency` and `permissions` on 2026-12-04
+(see below): every module on `main` is tagged.
 Every package module requires its siblings at `v0.1.0` with no `replace`; the test modules keep
 theirs. The repository is `github.com/g3deon/pkgs`, public (founder, 2026-11-29), so `go get` needs
 no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and `go get
@@ -112,7 +114,7 @@ reviewer and blind-tested.
 `ids` (14, 2026-11-30; design in `docs/superpowers/specs/2026-11-30-ids-design.md`) is one function,
 `ParseList(raw, max) ([]int64, error)`, faults of module `917`, the item rule (and reasons) of
 `snowflake.Parse` without importing it; its unit tests compare the two by fuzzing. Built by Sonnet
-agents (engineer, blind tester, benchmarks) and reviewed by Opus; not merged or tagged yet.
+agents (engineer, blind tester, benchmarks) and reviewed by Opus; merged to `main`, tagged `ids/v0.1.0` 2026-12-04.
 
 `kvstore` (16, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-kvstore-design.md`, handoff in
 `docs/superpowers/handoff/kvstore.md`): five methods, every write with a TTL, faults of module `910`,
@@ -120,8 +122,8 @@ agents (engineer, blind tester, benchmarks) and reviewed by Opus; not merged or 
 `valkey-go` (median ratio 1.04 against rueidis's 1.09 and go-redis's 1.44, which also allocates 9–14
 times per call against 1–4; the run was on a loaded machine), tested against Redis 8.12, Valkey 9.2
 and once Redis 6.2. Built by Sonnet agents, reviewed by Opus (six final rounds) and blind-tested.
-Merged to `main` 2026-12-01, not pushed or tagged; `kvstore/redis` requires `kvstore` v0.0.0 with
-`replace` until `kvstore/v0.1.0` is tagged. Founder (2026-12-01) accepted the defaults of the nine open
+Merged to `main` and tagged `kvstore/v0.1.0` and `kvstore/redis/v0.1.0` 2026-12-01; `kvstore/redis`
+requires `kvstore` v0.1.0 with no `replace`. Founder (2026-12-01) accepted the defaults of the nine open
 items: valkey-go over rueidis, `REDIS_URL` from the environment only, a fault never names the key, a key
 of 1 to 1024 bytes and a value of at most 1 MiB, no key prefix, one endpoint (no Cluster or Sentinel),
 the benchmark verdict kept, the `PTTL`-guarded `Increment` script, and no cap on a `Get` without a
@@ -164,6 +166,14 @@ the tests is Chainguard's image pinned by digest (the official images are no lon
 (task reviews and five final rounds) and blind-tested. Merged to `main` and tagged `objectstore/v0.1.0`,
 `objectstore/local/v0.1.0` and `objectstore/s3/v0.1.0` 2026-12-02; the design's 19 open items stand on
 their defaults until the founder rules on them.
+
+`currency` (20, 2026-12-01; designs in `docs/superpowers/specs/2026-12-01-currency-design.md` and
+`2026-12-01-currency-amount-design.md`, handoff in `docs/superpowers/handoff/currency.md`) is a `uint16`
+numeric code over a compact table (258 dense rows, a numeric index and a two-level alphabetic index: 23,084
+bytes of arrays against 75,152 flat, accepted by the 1 ns rule) generated from SIX's ISO 4217 lists one
+(2026-09-17) and three (2026-01-01), `Parse` in any case, and an `Amount` (`int64` minor units and a
+`Currency`, checked arithmetic, `Split`, JSON `{"amountMinor","currency"}`), with faults `90301`-`90306`;
+go-money failed the gates. Merged; tagged `currency/v0.1.0` 2026-12-04.
 
 `permissions` (21, 2026-12-02, DEVOPS-511; design in `docs/superpowers/specs/2026-12-02-permissions-design.md`,
 an example integration in `docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, handoff in
