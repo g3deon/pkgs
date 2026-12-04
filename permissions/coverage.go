@@ -75,9 +75,12 @@ type Coverage struct {
 //	A, D not empty                     ExtentAllExcept       id NOT IN (Except)
 //	O, L empty, D empty                ExtentOwn             owner = caller
 //	O, L empty, D not empty            ExtentOwnExcept       owner = caller AND id NOT IN (Except)
-//	O, L not empty, D empty            ExtentSomeOrOwn       id IN (Resources) OR owner = caller
-//	O, L not empty, D not empty        ExtentSomeOrOwnExcept id IN (Resources) OR (owner = caller AND id NOT IN (Except))
+//	O, L not empty, D empty            ExtentSomeOrOwn       (id IN (Resources) OR owner = caller)
+//	O, L not empty, D not empty        ExtentSomeOrOwnExcept (id IN (Resources) OR (owner = caller AND id NOT IN (Except)))
 //	L not empty, no A, no O            ExtentSome            id IN (Resources)
+//
+// Each filter is one term, joined to the service's other bounds with AND; the parentheses of the two
+// with OR are part of it.
 //
 // A text that is invalid, has no scope or has the scope all covers nothing. A handler drops its filter
 // by resource ID only for ExtentAll and ExtentAllExcept, and keeps every other bound of its query, the

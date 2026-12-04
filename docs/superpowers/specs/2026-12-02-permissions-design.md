@@ -506,6 +506,9 @@ granting `s:d.a.own`:
 | not A, O, L not empty, D not empty | `ExtentSomeOrOwnExcept` | L | D | `(id IN (:resources) OR (owner = :caller AND id NOT IN (:except)))` |
 | not A, not O, L not empty | `ExtentSome` | L | nil | `id IN (:resources)` |
 
+- Each filter is **one term**, joined to the service's other bounds with `AND`. The parentheses of the
+  two with `OR` belong to the filter: without them SQL reads `org_id = :org AND id IN (…) OR owner_id
+  = :caller` as every row the caller owns in every tenant (found by the round 3 review, B1).
 - `Resources()` is not nil exactly for the three extents with "some" in their name, and `Except()`
   exactly for the three with "except". Both are sorted bytewise and are new copies on every call.
   `Resources()` never holds a denied ID, so `ExtentSome` needs no "except": a list that the

@@ -130,10 +130,14 @@
 //	ExtentSome             id IN (Resources)
 //	ExtentAll              no filter by resource
 //	ExtentOwn              owner = caller
-//	ExtentSomeOrOwn        id IN (Resources) OR owner = caller
+//	ExtentSomeOrOwn        (id IN (Resources) OR owner = caller)
 //	ExtentOwnExcept        owner = caller AND id NOT IN (Except)
-//	ExtentSomeOrOwnExcept  id IN (Resources) OR (owner = caller AND id NOT IN (Except))
+//	ExtentSomeOrOwnExcept  (id IN (Resources) OR (owner = caller AND id NOT IN (Except)))
 //	ExtentAllExcept        id NOT IN (Except)
+//
+// Each filter is one term, joined to the service's other bounds (the tenant, a status, a deletion mark)
+// with AND: the parentheses of the two with OR are part of the filter, and without them SQL reads
+// "tenant = $1 AND id IN (...) OR owner = $2" as every row the caller owns in every tenant.
 //
 // Resources is the listed IDs, never one the set denies, and Except the denied IDs, both sorted. A
 // handler branches on Extent with a switch whose default answers nothing: one written before an extent
