@@ -1,0 +1,4 @@
+# The vectors are the contract another implementation copies: their bytes, and so their hash, must
+# not depend on a checkout's core.autocrlf. Same for the fuzz corpus the unit tests read.
+permissions/vectors.json -text
+tests/units/permissions/testdata/** -text
