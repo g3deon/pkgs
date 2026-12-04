@@ -2824,3 +2824,1629 @@ func TestBlindRound2BehindHTTPServer(t *testing.T) {
 		t.Errorf("the admitted principal: retry %v, retry.all %v", p.Can("atta:jobs.retry"), p.Can("atta:jobs.retry.all"))
 	}
 }
+
+// ---- Round 3: the scope own, ownership, denials, Denies, Set.Denied, the eight extents, the catalog's
+// handling of own and denials, printing of the new values and the documented costs of building a set.
+// Written from the go doc alone, as the rounds before.
+
+// blindR3Fault checks a fault's code and pairs (key, value; blindAbsent for a pair that must not be
+// there), reading the pairs from the fault's text.
+func blindR3Fault(t *testing.T, err error, code fault.Code, kv ...string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("want fault %v, got nil", code)
+		return
+	}
+	if !fault.Is(err, code) {
+		t.Errorf("want fault %v, got %v", code, err)
+		return
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		got, ok := blindPairValue(err, kv[i])
+		if kv[i+1] == blindAbsent {
+			if ok {
+				t.Errorf("pair %s must be absent, got %q in %v", kv[i], got, err)
+			}
+			continue
+		}
+		if !ok || got != kv[i+1] {
+			t.Errorf("pair %s: want %q, got %q (present %v) in %v", kv[i], kv[i+1], got, ok, err)
+		}
+	}
+}
+
+func blindR3Allow(t *testing.T, permission string, resources ...string) permissions.Grant {
+	t.Helper()
+	g, err := permissions.NewGrant(permission, resources...)
+	if err != nil {
+		t.Fatalf("NewGrant(%q): %v", permission, err)
+	}
+	return g
+}
+
+func blindR3Deny(t *testing.T, permission string, resources ...string) permissions.Grant {
+	t.Helper()
+	g, err := permissions.NewDenial(permission, resources...)
+	if err != nil {
+		t.Fatalf("NewDenial(%q): %v", permission, err)
+	}
+	return g
+}
+
+func blindR3Set(t *testing.T, grants ...permissions.Grant) permissions.Set {
+	t.Helper()
+	s, err := permissions.NewSet(grants...)
+	if err != nil {
+		t.Fatalf("NewSet: %v", err)
+	}
+	return s
+}
+
+func blindR3Req(t *testing.T, permission, resource string, owned bool) permissions.Requirement {
+	t.Helper()
+	r, err := permissions.NewRequirement(permission, resource)
+	if err != nil {
+		t.Fatalf("NewRequirement(%q, %q): %v", permission, resource, err)
+	}
+	return r.Owned(owned)
+}
+
+// blindR3IDs is the universe of resources the random sets draw from; blindR3Outside is never granted.
+var blindR3IDs = []string{"1", "10", "2", "7"}
+
+const blindR3Outside = "99"
+
+func blindR3IsList(p string) bool {
+	return strings.HasSuffix(p, ".selected") || strings.HasSuffix(p, ".teams")
+}
+
+func blindR3Subset(r *rand.Rand) []string {
+	var out []string
+	for _, id := range blindR3IDs {
+		if r.IntN(2) == 0 {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, blindR3IDs[r.IntN(len(blindR3IDs))])
+	}
+	return out
+}
+
+// blindR3Entries draws a random list of grants and denials over two permissions of atta (every shape)
+// and one of another service. A denial of own is never drawn: it cannot be built.
+func blindR3Entries(t *testing.T, r *rand.Rand) []permissions.Grant {
+	t.Helper()
+	texts := []string{
+		"atta:agents.edit", "atta:agents.edit.all", "atta:agents.edit.own", "atta:agents.edit.selected",
+		"atta:agents.edit.teams", "atta:agents.read.selected", "atta:agents.read.all", "atta:agents.read.own",
+		"x:agents.edit.all", "x:agents.edit.selected",
+	}
+	n := r.IntN(8)
+	out := make([]permissions.Grant, 0, n)
+	for range n {
+		p := texts[r.IntN(len(texts))]
+		var res []string
+		if blindR3IsList(p) {
+			res = blindR3Subset(r)
+		}
+		if r.IntN(3) == 0 && !strings.HasSuffix(p, ".own") {
+			out = append(out, blindR3Deny(t, p, res...))
+		} else {
+			out = append(out, blindR3Allow(t, p, res...))
+		}
+	}
+	return out
+}
+
+// blindR3Requirements is every requirement the properties ask: each shape of both permissions, on
+// each resource and on one never granted, owned and not, and the other service's.
+func blindR3Requirements(t *testing.T) []permissions.Requirement {
+	t.Helper()
+	var out []permissions.Requirement
+	for _, base := range []string{"atta:agents.edit", "atta:agents.read", "x:agents.edit"} {
+		out = append(out, permissions.MustRequire(base), permissions.MustRequire(base+".all"))
+		for _, scope := range []string{".own", ".selected", ".teams"} {
+			for _, id := range append(slices.Clone(blindR3IDs), blindR3Outside) {
+				out = append(out, blindR3Req(t, base+scope, id, false), blindR3Req(t, base+scope, id, true))
+			}
+		}
+	}
+	return out
+}
+
+func blindR3With(t *testing.T, s permissions.Set, extra ...permissions.Grant) permissions.Set {
+	t.Helper()
+	return blindR3Set(t, append(s.Grants(), extra...)...)
+}
+
+func blindR3Base(text string) string {
+	parts := strings.Split(text, ".")
+	return parts[0] + "." + parts[1]
+}
+
+// blindR3Filter is the filter the doc gives each extent, applied to one row.
+func blindR3Filter(c permissions.Coverage, id string, owned bool) bool {
+	in := func(list []string) bool { return slices.Contains(list, id) }
+	switch c.Extent() {
+	case permissions.ExtentNone:
+		return false
+	case permissions.ExtentSome:
+		return in(c.Resources())
+	case permissions.ExtentAll:
+		return true
+	case permissions.ExtentOwn:
+		return owned
+	case permissions.ExtentSomeOrOwn:
+		return in(c.Resources()) || owned
+	case permissions.ExtentOwnExcept:
+		return owned && !in(c.Except())
+	case permissions.ExtentSomeOrOwnExcept:
+		return in(c.Resources()) || (owned && !in(c.Except()))
+	case permissions.ExtentAllExcept:
+		return !in(c.Except())
+	default:
+		return false
+	}
+}
+
+// blindR3Gen gives n distinct valid resource IDs, prefix followed by 0 to n-1.
+func blindR3Gen(n int, prefix string) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s%d", prefix, i)
+	}
+	return out
+}
+
+func blindR3JSONList(items []string) string {
+	b, err := json.Marshal(items)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func blindR3Alloc(runs int, f func()) (allocs, bytes float64) {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	for range runs {
+		f()
+	}
+	runtime.ReadMemStats(&b)
+	return float64(b.Mallocs-a.Mallocs) / float64(runs), float64(b.TotalAlloc-a.TotalAlloc) / float64(runs)
+}
+
+// "atta:agents.edit.own   no resources allowed: the resources the caller owns"; "resources given on a
+// permission with no scope, with scope all or with scope own: Resources not allowed"; "a resource scope
+// (own or a list) with no resource, Scope needs a resource"; MustRequire "Given a text of a resource
+// scope ... returns a requirement with no resource, which Allows refuses and Denies reports as denied";
+// Can "A text of a resource scope such as ... atta:agents.edit.own always gives false".
+func TestBlindRound3OwnShape(t *testing.T) {
+	g := blindR3Allow(t, "atta:agents.edit.own")
+	if g.Resources() != nil || g.IsDenial() || g.Permission().Scope() != "own" {
+		t.Errorf("own grant: resources %v denial %v scope %q", g.Resources(), g.IsDenial(), g.Permission().Scope())
+	}
+	_, err := permissions.NewGrant("atta:agents.edit.own", "12")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Resources not allowed", "permission", "atta:agents.edit.own")
+
+	_, err = permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.own","resources":["12"]}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Resources not allowed", "grant", "0")
+	_, err = permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.own","resources":[]}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Resources not allowed", "grant", "0")
+
+	_, err = permissions.NewRequirement("atta:agents.edit.own", "")
+	blindR3Fault(t, err, permissions.ErrInvalidRequirement, "reason", "Scope needs a resource", "permission", "atta:agents.edit.own")
+	_, err = permissions.NewRequirement("atta:agents.edit.own", "a b")
+	blindR3Fault(t, err, permissions.ErrInvalidRequirement, "reason", "Invalid resource")
+
+	r := blindR3Req(t, "atta:agents.edit.own", "12", false)
+	if r.Permission() != "atta:agents.edit.own" || r.Resource() != "12" || r.IsOwned() {
+		t.Errorf("own requirement: %q %q %v", r.Permission(), r.Resource(), r.IsOwned())
+	}
+
+	s := blindR3Set(t, g, blindR3Allow(t, "atta:agents.edit.all"))
+	bare := permissions.MustRequire("atta:agents.edit.own")
+	if bare.Resource() != "" || permissions.Allows(s, bare) || permissions.Allows(s, bare.Owned(true)) {
+		t.Errorf("MustRequire of own has no resource and is refused")
+	}
+	if !permissions.Denies(s, bare) || !permissions.Denies(permissions.Set{}, bare) {
+		t.Errorf("Denies must report a resource scope with no resource as denied")
+	}
+	if s.Can("atta:agents.edit.own") {
+		t.Errorf("Can of an own text must be false")
+	}
+}
+
+// Owned: "ownership is of one resource: On returns a requirement that is not owned, and a requirement
+// with no resource is returned as it is, so a package-level constant cannot be made owned"; IsOwned "is
+// what Owned was last told; false until then, and for a requirement with no resource"; "Owned returns a
+// copy"; On "The copy is not owned, whatever the receiver was told".
+func TestBlindRound3OwnedRules(t *testing.T) {
+	r := blindR3Req(t, "atta:agents.edit.selected", "8", false)
+	if r.IsOwned() {
+		t.Errorf("a new requirement is not owned")
+	}
+	o := r.Owned(true)
+	if !o.IsOwned() || r.IsOwned() {
+		t.Errorf("Owned returns a copy: copy %v, receiver %v", o.IsOwned(), r.IsOwned())
+	}
+	if o.Owned(false).IsOwned() {
+		t.Errorf("IsOwned is what Owned was last told")
+	}
+	if o.Resource() != "8" || o.Permission() != r.Permission() {
+		t.Errorf("Owned keeps the text and resource")
+	}
+	next, err := o.On("9")
+	if err != nil || next.IsOwned() || next.Resource() != "9" {
+		t.Errorf("On must return a requirement that is not owned: %v %v", next.IsOwned(), err)
+	}
+	if !o.IsOwned() {
+		t.Errorf("On must not change the receiver")
+	}
+	for _, text := range []string{"atta:jobs.retry", "atta:agents.edit.all", "atta:agents.edit.selected", "atta:agents.edit.own"} {
+		c := permissions.MustRequire(text)
+		if c.Owned(true).IsOwned() {
+			t.Errorf("%s: a requirement with no resource cannot be made owned", text)
+		}
+	}
+	var zero permissions.Requirement
+	if zero.Owned(true).IsOwned() || zero.Owned(true).Permission() != "" {
+		t.Errorf("the zero Requirement cannot be made owned")
+	}
+	own := blindR3Set(t, blindR3Allow(t, "atta:agents.edit.own"), blindR3Allow(t, "atta:jobs.retry"))
+	if permissions.Allows(own, zero.Owned(true)) || !permissions.Denies(own, zero.Owned(true)) {
+		t.Errorf("the zero Requirement, owned, is refused and denied")
+	}
+	if permissions.Allows(own, permissions.MustRequire("atta:agents.edit.selected").Owned(true)) {
+		t.Errorf("a constant made owned must not reach an own grant")
+	}
+}
+
+// Allows 3: "an own grant satisfies any resource scope when the requirement is owned"; "A list or an
+// own grant never satisfies all nor a requirement without a scope, a list never answers an own
+// requirement"; 2: "a grant of scope all satisfies every resource scope of its permission and itself";
+// "Everything else is refused: ... another service, another list's name".
+func TestBlindRound3OwnAndLists(t *testing.T) {
+	own := blindR3Set(t, blindR3Allow(t, "atta:agents.edit.own"))
+	list := blindR3Set(t, blindR3Allow(t, "atta:agents.edit.selected", "8"))
+	all := blindR3Set(t, blindR3Allow(t, "atta:agents.edit.all"))
+	cases := []struct {
+		name string
+		set  permissions.Set
+		req  permissions.Requirement
+		want bool
+	}{
+		{"own, selected owned", own, blindR3Req(t, "atta:agents.edit.selected", "8", true), true},
+		{"own, selected not owned", own, blindR3Req(t, "atta:agents.edit.selected", "8", false), false},
+		{"own, own owned", own, blindR3Req(t, "atta:agents.edit.own", "8", true), true},
+		{"own, own not owned", own, blindR3Req(t, "atta:agents.edit.own", "8", false), false},
+		{"own, teams owned", own, blindR3Req(t, "atta:agents.edit.teams", "3", true), true},
+		{"own, all", own, permissions.MustRequire("atta:agents.edit.all"), false},
+		{"own, all owned", own, permissions.MustRequire("atta:agents.edit.all").Owned(true), false},
+		{"own, unscoped", own, permissions.MustRequire("atta:agents.edit"), false},
+		{"own, another action", own, blindR3Req(t, "atta:agents.read.selected", "8", true), false},
+		{"own, another service", own, blindR3Req(t, "x:agents.edit.selected", "8", true), false},
+		{"list, own owned", list, blindR3Req(t, "atta:agents.edit.own", "8", true), false},
+		{"list, own not owned", list, blindR3Req(t, "atta:agents.edit.own", "8", false), false},
+		{"list, itself", list, blindR3Req(t, "atta:agents.edit.selected", "8", false), true},
+		{"list, itself owned", list, blindR3Req(t, "atta:agents.edit.selected", "8", true), true},
+		{"list, other id owned", list, blindR3Req(t, "atta:agents.edit.selected", "9", true), false},
+		{"list, another list name", list, blindR3Req(t, "atta:agents.edit.teams", "8", true), false},
+		{"all, own not owned", all, blindR3Req(t, "atta:agents.edit.own", "8", false), true},
+		{"all, own owned", all, blindR3Req(t, "atta:agents.edit.own", "8", true), true},
+		{"all, teams", all, blindR3Req(t, "atta:agents.edit.teams", "8", false), true},
+		{"all, unscoped", all, permissions.MustRequire("atta:agents.edit"), false},
+	}
+	for _, c := range cases {
+		if got := permissions.Allows(c.set, c.req); got != c.want {
+			t.Errorf("%s: Allows = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// The package doc's usage block: "7 owned false" (a denial wins over an own grant), "8 owned true".
+func TestBlindRound3UsageBlock(t *testing.T) {
+	granted, err := permissions.ParseSet([]byte(`["atta:jobs.retry", "atta:agents.edit.own",
+		{"permission": "atta:agents.edit.selected", "resources": ["12", "7"]},
+		{"permission": "atta:agents.edit.selected", "resources": ["7"], "deny": true}]`))
+	if err != nil || granted.Len() != 4 {
+		t.Fatalf("ParseSet: len %d, %v", granted.Len(), err)
+	}
+	want := map[string][2]bool{"12": {true, true}, "7": {false, false}, "8": {false, true}}
+	for id, w := range want {
+		r := blindR3Req(t, "atta:agents.edit.selected", id, false)
+		if got := permissions.Allows(granted, r); got != w[0] {
+			t.Errorf("%s: Allows %v, want %v", id, got, w[0])
+		}
+		if got := permissions.Allows(granted, r.Owned(true)); got != w[1] {
+			t.Errorf("%s owned: Allows %v, want %v", id, got, w[1])
+		}
+	}
+}
+
+// NewDenial "checks the text, then the scope own, which cannot be denied (Own cannot be denied,
+// whatever resources are given), then the resources as NewGrant does"; ERRORS.md: reason "Own cannot
+// be denied" with the pair permission (absent only for Zero grant); IsDenial.
+func TestBlindRound3NewDenial(t *testing.T) {
+	_, err := permissions.NewDenial("atta:agents.edit.own")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Own cannot be denied", "permission", "atta:agents.edit.own")
+	_, err = permissions.NewDenial("atta:agents.edit.own", "12")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Own cannot be denied")
+	_, err = permissions.NewDenial("atta:agents.edit.own", "not valid!")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Own cannot be denied", "resourceIndex", blindAbsent)
+	_, err = permissions.NewDenial("atta:agents.edit.own", blindR3Gen(permissions.MaxResources+1, "r")...)
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Own cannot be denied")
+	_, err = permissions.NewDenial("atta:Agents.edit.own")
+	blindR3Fault(t, err, permissions.ErrInvalidPermission, "reason", "Invalid character")
+	_, err = permissions.NewDenial("")
+	blindR3Fault(t, err, permissions.ErrInvalidPermission, "reason", "Empty")
+
+	_, err = permissions.NewDenial("atta:agents.edit.selected")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "No resources")
+	_, err = permissions.NewDenial("atta:agents.edit.all", "1")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Resources not allowed")
+	_, err = permissions.NewDenial("atta:jobs.retry", "1")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Resources not allowed")
+	_, err = permissions.NewDenial("atta:agents.edit.selected", "1", "x y")
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Invalid resource", "resourceIndex", "1")
+	_, err = permissions.NewDenial("atta:agents.edit.selected", blindR3Gen(permissions.MaxResources+1, "r")...)
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Too many resources")
+
+	d, err := permissions.NewDenial("atta:agents.edit.selected", blindR3Gen(permissions.MaxResources, "r")...)
+	if err != nil || !d.IsDenial() || len(d.Resources()) != permissions.MaxResources {
+		t.Errorf("a denial of MaxResources: %v", err)
+	}
+	d = blindR3Deny(t, "atta:agents.edit.selected", "7", "12", "7")
+	if !slices.Equal(d.Resources(), []string{"12", "7"}) {
+		t.Errorf("denial resources sorted and unique: %v", d.Resources())
+	}
+	d.Resources()[0] = "zz"
+	if d.Resources()[0] != "12" {
+		t.Errorf("a denial's Resources is a copy")
+	}
+	if blindR3Allow(t, "atta:jobs.retry").IsDenial() || (permissions.Grant{}).IsDenial() {
+		t.Errorf("a grant and the zero Grant are not denials")
+	}
+	for _, p := range []string{"atta:jobs.retry", "atta:agents.edit.all"} {
+		if dd := blindR3Deny(t, p); !dd.IsDenial() || dd.Resources() != nil || dd.Permission().String() != p {
+			t.Errorf("%s: denial %v resources %v", p, dd.IsDenial(), dd.Resources())
+		}
+	}
+}
+
+// ParseSet: "an object may carry "deny": true to be a denial"; "a deny that is not the literal true or
+// false (false is the same as no key)" is Malformed JSON; keys are "case-sensitive, compared after
+// unescaping"; "a repeated key"; "Malformed JSON outranks every cap"; entries "as NewGrant or NewDenial
+// checks it, with the pair grant".
+func TestBlindRound3DenyJSON(t *testing.T) {
+	s, err := permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.selected","resources":["7"],"deny":true}]`))
+	if err != nil || s.Len() != 1 || !s.Grants()[0].IsDenial() {
+		t.Fatalf("a deny entry: %v", err)
+	}
+	s, err = permissions.ParseSet([]byte(`[{"permission":"atta:jobs.retry","deny":false}]`))
+	if err != nil || s.Grants()[0].IsDenial() || !permissions.Allows(s, permissions.MustRequire("atta:jobs.retry")) {
+		t.Fatalf("deny false is a grant: %v", err)
+	}
+	if out, _ := json.Marshal(s); string(out) != `["atta:jobs.retry"]` {
+		t.Errorf("deny false marshals as a plain grant: %s", out)
+	}
+	s, err = permissions.ParseSet([]byte(`[{"permission":"atta:jobs.retry","deny":true}]`))
+	if err != nil || !s.Grants()[0].IsDenial() {
+		t.Errorf("an escaped deny key is compared after unescaping: %v", err)
+	}
+	for _, bad := range []string{
+		`[{"permission":"atta:jobs.retry","deny":"true"}]`,
+		`[{"permission":"atta:jobs.retry","deny":1}]`,
+		`[{"permission":"atta:jobs.retry","deny":0}]`,
+		`[{"permission":"atta:jobs.retry","deny":null}]`,
+		`[{"permission":"atta:jobs.retry","deny":True}]`,
+		`[{"permission":"atta:jobs.retry","deny":[true]}]`,
+		`[{"permission":"atta:jobs.retry","deny":{}}]`,
+		`[{"permission":"atta:jobs.retry","Deny":true}]`,
+		`[{"permission":"atta:jobs.retry","DENY":true}]`,
+		`[{"permission":"atta:jobs.retry","deny":true,"deny":true}]`,
+		`[{"permission":"atta:jobs.retry","deny":false,"deny":false}]`,
+		`[{"permission":"atta:jobs.retry","denied":true}]`,
+		`[{"permission":"atta:jobs.retry","deny":true}`,
+		`[{"permission":"atta:jobs.retry","deny":true}] x`,
+		`[{"deny":true}]`,
+		`[{"permission":"atta:agents.edit.own","deny":true}, {"permission":"atta:jobs.retry","deny":1}]`,
+	} {
+		_, err := permissions.ParseSet([]byte(bad))
+		blindR3Fault(t, err, permissions.ErrInvalidSet, "reason", "Malformed JSON")
+	}
+	_, err = permissions.ParseSet([]byte(`["atta:jobs.retry",{"permission":"atta:agents.edit.own","deny":true}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Own cannot be denied", "grant", "1", "permission", "atta:agents.edit.own")
+	_, err = permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.own","resources":["1"],"deny":true}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Own cannot be denied", "grant", "0")
+	_, err = permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.own","resources":[],"deny":true}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Own cannot be denied", "grant", "0")
+	_, err = permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.all","resources":[],"deny":true}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Resources not allowed", "grant", "0")
+	_, err = permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.selected","resources":[],"deny":true}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "No resources", "grant", "0")
+	_, err = permissions.ParseSet([]byte(`[{"permission":"atta:agents.edit.selected","deny":true}]`))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "No resources", "grant", "0")
+
+	// UnmarshalJSON "resets the receiver to the zero Set before it reads".
+	var held permissions.Set
+	if err := json.Unmarshal([]byte(`[{"permission":"atta:jobs.retry","deny":true}]`), &held); err != nil || held.Len() != 1 {
+		t.Fatalf("UnmarshalJSON of a denial: %v", err)
+	}
+	if err := json.Unmarshal([]byte(`[{"permission":"atta:jobs.retry","deny":7}]`), &held); err == nil || held.Len() != 0 {
+		t.Errorf("a failed decode leaves an empty set: len %d, %v", held.Len(), err)
+	}
+}
+
+// NewSet "merges entries of the same kind with the same permission text ...: grants with grants and
+// denials with denials, and a grant and a denial of one text are both kept"; Grants "the grant before
+// the denial"; MarshalJSON "deny written only as true, so a denial is always an object", keys "in the
+// order permission, resources, deny", "no whitespace"; "the canonical form is never longer than the
+// ParseSet input it came from".
+func TestBlindRound3MergeAndCanonicalForm(t *testing.T) {
+	s := blindR3Set(t,
+		blindR3Deny(t, "atta:agents.edit.selected", "9"),
+		blindR3Allow(t, "atta:agents.edit.selected", "7"),
+		blindR3Deny(t, "atta:agents.edit.selected", "7"),
+		blindR3Allow(t, "atta:agents.edit.selected", "12"),
+		blindR3Deny(t, "atta:jobs.retry"),
+		blindR3Deny(t, "atta:jobs.retry"),
+		blindR3Allow(t, "atta:jobs.retry"),
+		blindR3Deny(t, "atta:agents.edit.all"),
+	)
+	if s.Len() != 5 {
+		t.Errorf("Len = %d, want 5", s.Len())
+	}
+	gs := s.Grants()
+	type e struct {
+		p    string
+		deny bool
+		res  []string
+	}
+	want := []e{
+		{"atta:agents.edit.all", true, nil},
+		{"atta:agents.edit.selected", false, []string{"12", "7"}},
+		{"atta:agents.edit.selected", true, []string{"7", "9"}},
+		{"atta:jobs.retry", false, nil},
+		{"atta:jobs.retry", true, nil},
+	}
+	if len(gs) != len(want) {
+		t.Fatalf("Grants: %d entries", len(gs))
+	}
+	for i, w := range want {
+		if gs[i].Permission().String() != w.p || gs[i].IsDenial() != w.deny || !slices.Equal(gs[i].Resources(), w.res) {
+			t.Errorf("entry %d: %v %v %v, want %+v", i, gs[i].Permission(), gs[i].IsDenial(), gs[i].Resources(), w)
+		}
+	}
+	out, err := s.MarshalJSON()
+	wantJSON := `[{"permission":"atta:agents.edit.all","deny":true},` +
+		`{"permission":"atta:agents.edit.selected","resources":["12","7"]},` +
+		`{"permission":"atta:agents.edit.selected","resources":["7","9"],"deny":true},` +
+		`"atta:jobs.retry",{"permission":"atta:jobs.retry","deny":true}]`
+	if err != nil || string(out) != wantJSON {
+		t.Errorf("MarshalJSON:\n got %s\nwant %s", out, wantJSON)
+	}
+	back, err := permissions.ParseSet(out)
+	if err != nil {
+		t.Fatalf("ParseSet of the canonical form: %v", err)
+	}
+	again, _ := back.MarshalJSON()
+	if !bytes.Equal(again, out) {
+		t.Errorf("round trip changed the canonical form: %s", again)
+	}
+	in := []byte(`[{"permission":"atta:jobs.retry","deny":true},{"permission":"atta:jobs.retry","resources":[],"deny":false}]`)
+	if _, err := permissions.ParseSet(in); err == nil {
+		t.Errorf("resources [] on a grant that takes none is refused")
+	}
+	in = []byte(`[{"permission":"atta:jobs.retry","deny":true},{"deny":false,"permission":"atta:jobs.retry"}]`)
+	p, err := permissions.ParseSet(in)
+	if err != nil {
+		t.Fatalf("ParseSet: %v", err)
+	}
+	if o, _ := p.MarshalJSON(); len(o) > len(in) || string(o) != `["atta:jobs.retry",{"permission":"atta:jobs.retry","deny":true}]` {
+		t.Errorf("canonical form %s", o)
+	}
+}
+
+// Caps: MaxGrants is "how many grants a set document may hold, counted as written, repeats included";
+// "a merge that takes one entry over MaxResources distinct resources (ErrInvalidGrant, Too many
+// resources)" with "the pair grant, ... the later entry, the one that crossed the cap"; grants and
+// denials are merged separately, so each kind has its own list.
+func TestBlindRound3DenialCaps(t *testing.T) {
+	ids := blindR3Gen(permissions.MaxResources+1, "r")
+	p := "atta:agents.edit.selected"
+	_, err := permissions.NewSet(blindR3Deny(t, p, ids[:600]...), blindR3Deny(t, p, ids[600:]...))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Too many resources", "grant", "1")
+	s, err := permissions.NewSet(blindR3Deny(t, p, ids[:600]...), blindR3Deny(t, p, ids[424:1024]...))
+	if err != nil || len(s.Denied(p).Resources()) != permissions.MaxResources {
+		t.Errorf("denials merging to exactly MaxResources: %v", err)
+	}
+	s, err = permissions.NewSet(blindR3Allow(t, p, ids[:1024]...), blindR3Deny(t, p, ids[1:1025]...))
+	if err != nil || s.Len() != 2 {
+		t.Errorf("a grant and a denial of 1024 each are not merged together: %v", err)
+	}
+	doc := `[{"permission":"` + p + `","resources":` + blindR3JSONList(ids[:600]) + `,"deny":true},` +
+		`{"permission":"` + p + `","resources":` + blindR3JSONList(ids[:10]) + `},` +
+		`{"permission":"` + p + `","resources":` + blindR3JSONList(ids[600:]) + `,"deny":true}]`
+	_, err = permissions.ParseSet([]byte(doc))
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Too many resources", "grant", "2")
+
+	mixed := make([]permissions.Grant, 0, permissions.MaxGrants+1)
+	entries := make([]string, 0, permissions.MaxGrants+1)
+	for i := range permissions.MaxGrants + 1 {
+		if i%2 == 0 {
+			mixed = append(mixed, blindR3Deny(t, "atta:jobs.retry"))
+			entries = append(entries, `{"permission":"atta:jobs.retry","deny":true}`)
+		} else {
+			mixed = append(mixed, blindR3Allow(t, "atta:jobs.retry"))
+			entries = append(entries, `"atta:jobs.retry"`)
+		}
+	}
+	if s, err := permissions.NewSet(mixed[:permissions.MaxGrants]...); err != nil || s.Len() != 2 {
+		t.Errorf("MaxGrants entries with denials: %v", err)
+	}
+	_, err = permissions.NewSet(mixed...)
+	blindR3Fault(t, err, permissions.ErrInvalidSet, "reason", "Too many grants")
+	if _, err := permissions.ParseSet([]byte("[" + strings.Join(entries[:permissions.MaxGrants], ",") + "]")); err != nil {
+		t.Errorf("a document of MaxGrants entries with denials: %v", err)
+	}
+	_, err = permissions.ParseSet([]byte("[" + strings.Join(entries, ",") + "]"))
+	blindR3Fault(t, err, permissions.ErrInvalidSet, "reason", "Too many grants")
+	_, err = permissions.NewSet(blindR3Deny(t, "atta:jobs.retry"), permissions.Grant{})
+	blindR3Fault(t, err, permissions.ErrInvalidGrant, "reason", "Zero grant", "grant", "1")
+}
+
+// The table of denials: unscoped "the requirement atta:agents.read"; ...all "the whole permission: the
+// requirement of scope all and every requirement of a resource scope, on any resource, owned or not";
+// ...selected + IDs "those IDs, under every scope of the permission (listed under another list, owned,
+// or reached through all), and the requirement of scope all"; "A denial always wins, over every grant,
+// all and ownership included. It denies nothing else: not another action, not another service, and a
+// denial of ...all does not touch the permission without a scope."
+func TestBlindRound3DenialShapes(t *testing.T) {
+	grants := []permissions.Grant{
+		blindR3Allow(t, "atta:agents.read"),
+		blindR3Allow(t, "atta:agents.read.all"),
+		blindR3Allow(t, "atta:agents.read.own"),
+		blindR3Allow(t, "atta:agents.read.selected", "12", "7", "8"),
+		blindR3Allow(t, "atta:agents.read.teams", "12", "8"),
+		blindR3Allow(t, "atta:agents.edit.all"),
+		blindR3Allow(t, "x:agents.read.all"),
+	}
+	type q struct {
+		text, id string
+		owned    bool
+	}
+	req := func(c q) permissions.Requirement {
+		if c.id == "" {
+			return permissions.MustRequire(c.text)
+		}
+		return blindR3Req(t, c.text, c.id, c.owned)
+	}
+	all := []q{
+		{"atta:agents.read", "", false}, {"atta:agents.read.all", "", false},
+		{"atta:agents.read.selected", "12", false}, {"atta:agents.read.selected", "8", false},
+		{"atta:agents.read.selected", "12", true}, {"atta:agents.read.own", "12", true},
+		{"atta:agents.read.own", "8", true}, {"atta:agents.read.own", "8", false},
+		{"atta:agents.read.teams", "12", false}, {"atta:agents.read.teams", "8", false},
+		{"atta:agents.edit.selected", "12", false}, {"x:agents.read.selected", "12", false},
+	}
+	cases := []struct {
+		name    string
+		denial  permissions.Grant
+		refused []q
+	}{
+		{"unscoped", blindR3Deny(t, "atta:agents.read"), []q{{"atta:agents.read", "", false}}},
+		{"all", blindR3Deny(t, "atta:agents.read.all"), []q{
+			{"atta:agents.read.all", "", false},
+			{"atta:agents.read.selected", "12", false}, {"atta:agents.read.selected", "8", false},
+			{"atta:agents.read.selected", "12", true}, {"atta:agents.read.own", "12", true},
+			{"atta:agents.read.own", "8", true}, {"atta:agents.read.own", "8", false},
+			{"atta:agents.read.teams", "12", false}, {"atta:agents.read.teams", "8", false},
+		}},
+		{"selected 12", blindR3Deny(t, "atta:agents.read.selected", "12"), []q{
+			{"atta:agents.read.all", "", false},
+			{"atta:agents.read.selected", "12", false}, {"atta:agents.read.selected", "12", true},
+			{"atta:agents.read.own", "12", true}, {"atta:agents.read.teams", "12", false},
+		}},
+		{"teams 12 (another list name)", blindR3Deny(t, "atta:agents.read.teams", "12"), []q{
+			{"atta:agents.read.all", "", false},
+			{"atta:agents.read.selected", "12", false}, {"atta:agents.read.selected", "12", true},
+			{"atta:agents.read.own", "12", true}, {"atta:agents.read.teams", "12", false},
+		}},
+	}
+	base := blindR3Set(t, grants...)
+	for _, c := range all {
+		if !permissions.Allows(base, req(c)) {
+			t.Fatalf("setup: %+v must be allowed without denials", c)
+		}
+		if permissions.Denies(base, req(c)) {
+			t.Errorf("Denies on a set without denials must be false: %+v", c)
+		}
+	}
+	for _, tc := range cases {
+		s := blindR3Set(t, append(slices.Clone(grants), tc.denial)...)
+		for _, c := range all {
+			wantRefused := slices.Contains(tc.refused, c)
+			r := req(c)
+			if got := permissions.Allows(s, r); got == wantRefused {
+				t.Errorf("%s: Allows(%+v) = %v, want %v", tc.name, c, got, !wantRefused)
+			}
+			if got := permissions.Denies(s, r); got != wantRefused {
+				t.Errorf("%s: Denies(%+v) = %v, want %v", tc.name, c, got, wantRefused)
+			}
+		}
+		// "A denial takes nothing away from the set: the grant it overrides stays in it".
+		var kept []permissions.Grant
+		for _, g := range s.Grants() {
+			if !g.IsDenial() {
+				kept = append(kept, g)
+			}
+		}
+		k := blindR3Set(t, kept...)
+		a, _ := k.MarshalJSON()
+		b, _ := base.MarshalJSON()
+		if !bytes.Equal(a, b) {
+			t.Errorf("%s: the grants are not kept as they were:\n%s\n%s", tc.name, a, b)
+		}
+	}
+}
+
+// Can: "A denial is honoured as Allows honours it"; a denial of resources refuses "the requirement of
+// scope all, which asks for every resource".
+func TestBlindRound3CanHonoursDenials(t *testing.T) {
+	cases := []struct {
+		set  permissions.Set
+		text string
+		want bool
+	}{
+		{blindR3Set(t, blindR3Allow(t, "atta:jobs.retry"), blindR3Deny(t, "atta:jobs.retry")), "atta:jobs.retry", false},
+		{blindR3Set(t, blindR3Allow(t, "atta:agents.edit.all"), blindR3Deny(t, "atta:agents.edit.all")), "atta:agents.edit.all", false},
+		{blindR3Set(t, blindR3Allow(t, "atta:agents.edit.all"), blindR3Deny(t, "atta:agents.edit.selected", "1")), "atta:agents.edit.all", false},
+		{blindR3Set(t, blindR3Allow(t, "atta:agents.edit.all"), blindR3Deny(t, "atta:agents.edit")), "atta:agents.edit.all", true},
+		{blindR3Set(t, blindR3Allow(t, "atta:agents.edit"), blindR3Deny(t, "atta:agents.edit.all")), "atta:agents.edit", true},
+		{blindR3Set(t, blindR3Allow(t, "atta:jobs.retry"), blindR3Deny(t, "atta:jobs.cancel")), "atta:jobs.retry", true},
+		{blindR3Set(t, blindR3Allow(t, "atta:jobs.retry"), blindR3Deny(t, "x:jobs.retry")), "atta:jobs.retry", true},
+		{blindR3Set(t, blindR3Allow(t, "atta:agents.edit.own"), blindR3Allow(t, "atta:agents.edit.all")), "atta:agents.edit.own", false},
+	}
+	for i, c := range cases {
+		if got := c.set.Can(c.text); got != c.want {
+			t.Errorf("case %d: Can(%q) = %v, want %v", i, c.text, got, c.want)
+		}
+		if c.set.Can(c.text) != permissions.Allows(c.set, permissions.MustRequire(c.text)) {
+			t.Errorf("case %d: Can is Allows for a requirement with no resource", i)
+		}
+	}
+}
+
+// Properties over random sets: "Adding a grant never turns an allowed requirement into a refused one,
+// and adding a denial never turns a refused one into an allowed one"; "removing the denial gives back
+// exactly what was there"; "Owned(true) only adds: it can turn a refusal into an allowance, and only
+// through an own grant"; "not saying is not owned: a handler that forgets Owned loses the own grants and
+// nothing else".
+func TestBlindRound3PropertiesAllows(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 99))
+	reqs := blindR3Requirements(t)
+	for range 400 {
+		entries := blindR3Entries(t, r)
+		var grantsOnly, withoutOwn []permissions.Grant
+		for _, g := range entries {
+			if !g.IsDenial() {
+				grantsOnly = append(grantsOnly, g)
+				if g.Permission().Scope() != "own" {
+					withoutOwn = append(withoutOwn, g)
+				}
+			} else {
+				withoutOwn = append(withoutOwn, g)
+			}
+		}
+		s := blindR3Set(t, entries...)
+		g := blindR3Set(t, grantsOnly...)
+		noOwn := blindR3Set(t, withoutOwn...)
+		extra := blindR3Entries(t, r)
+		biggers := make([]permissions.Set, len(extra))
+		for i, e := range extra {
+			biggers[i] = blindR3With(t, s, e)
+		}
+		for _, q := range reqs {
+			allowed := permissions.Allows(s, q)
+			if allowed && !permissions.Allows(g, q) {
+				t.Fatalf("a denial turned a refusal into an allowance: %s on %v", blindR2JSON(t, s), q)
+			}
+			for i, e := range extra {
+				bigger := biggers[i]
+				if e.IsDenial() && !allowed && permissions.Allows(bigger, q) {
+					t.Fatalf("adding a denial allowed %v", q)
+				}
+				if !e.IsDenial() && allowed && !permissions.Allows(bigger, q) {
+					t.Fatalf("adding a grant refused %v", q)
+				}
+			}
+			owned := q.Owned(true)
+			if permissions.Allows(s, q) && !permissions.Allows(s, owned) {
+				t.Fatalf("Owned(true) took access away: %s on %v", blindR2JSON(t, s), q)
+			}
+			if permissions.Allows(s, owned) != permissions.Allows(s, q) {
+				hasOwn := false
+				for _, e := range entries {
+					if !e.IsDenial() && e.Permission().Scope() == "own" &&
+						e.Permission().Service()+":"+e.Permission().Name() == blindR3Base(q.Permission()) {
+						hasOwn = true
+					}
+				}
+				if !hasOwn {
+					t.Fatalf("Owned(true) added access with no own grant: %s on %v", blindR2JSON(t, s), q)
+				}
+			}
+			if permissions.Allows(s, q.Owned(false)) != permissions.Allows(noOwn, q.Owned(true)) {
+				t.Fatalf("forgetting Owned must lose the own grants and nothing else: %s on %v", blindR2JSON(t, s), q)
+			}
+		}
+	}
+}
+
+// Denies "is true exactly when no grant added to the set could make Allows true"; "Wherever Denies is
+// true, Allows is false, for the same requirement owned or not"; "For every other requirement of a set
+// without denials it is false"; the zero Requirement "on any set, the empty one included".
+func TestBlindRound3PropertiesDenies(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 8))
+	reqs := blindR3Requirements(t)
+	var zero permissions.Requirement
+	for range 300 {
+		entries := blindR3Entries(t, r)
+		s := blindR3Set(t, entries...)
+		if !permissions.Denies(s, zero) {
+			t.Fatalf("Denies of the zero Requirement must be true")
+		}
+		hasDenial := slices.ContainsFunc(entries, permissions.Grant.IsDenial)
+		for _, q := range reqs {
+			d := permissions.Denies(s, q)
+			if d && (permissions.Allows(s, q) || permissions.Allows(s, q.Owned(true)) || permissions.Allows(s, q.Owned(false))) {
+				t.Fatalf("Denies true but Allows true: %v", q)
+			}
+			if !hasDenial && d {
+				t.Fatalf("Denies true on a set without denials: %s on %v", blindR2JSON(t, s), q)
+			}
+			base := blindR3Base(q.Permission())
+			cands := []permissions.Grant{blindR3Allow(t, base+".all"), blindR3Allow(t, base+".own")}
+			if blindR3IsList(q.Permission()) {
+				cands = append(cands, blindR3Allow(t, q.Permission(), q.Resource()))
+			} else if q.Resource() == "" || strings.HasSuffix(q.Permission(), ".own") {
+				cands = append(cands, blindR3Allow(t, q.Permission()))
+			}
+			some := false
+			for _, c := range cands {
+				if permissions.Allows(blindR3With(t, s, c), q) {
+					some = true
+				}
+			}
+			if d && some {
+				t.Fatalf("Denies true but a grant added allows: %s on %v", blindR2JSON(t, s), q)
+			}
+			if !d && !some {
+				t.Fatalf("Denies false but no grant could allow: %s on %v", blindR2JSON(t, s), q)
+			}
+		}
+	}
+	for _, s := range []permissions.Set{{}, blindR3Set(t, blindR3Allow(t, "atta:agents.edit.all"))} {
+		if !permissions.Denies(s, zero) || !permissions.Denies(s, permissions.MustRequire("atta:agents.edit.selected")) ||
+			!permissions.Denies(s, permissions.MustRequire("atta:agents.edit.teams").Owned(true)) {
+			t.Errorf("Denies must be true for a requirement nothing can satisfy")
+		}
+		if permissions.Denies(s, permissions.MustRequire("atta:jobs.retry")) {
+			t.Errorf("Denies false on a set without denials")
+		}
+	}
+}
+
+// "Two requirements": "a || lets a grant of the second permission through a denial of the first. Such a
+// handler asks Denies of each first"; "a set that denies agent 12 and grants no agent has an empty
+// Coverage while the team's coverage would show agent 12. Set.Denied is what a set denies of a
+// permission whatever it grants: All, or the sorted IDs."
+func TestBlindRound3TwoRequirements(t *testing.T) {
+	s := blindR3Set(t,
+		blindR3Deny(t, "atta:agents.edit.selected", "12"),
+		blindR3Allow(t, "atta:teams.edit.selected", "3"),
+	)
+	onAgent := blindR3Req(t, "atta:agents.edit.selected", "12", false)
+	onTeam := blindR3Req(t, "atta:teams.edit.selected", "3", false)
+	if permissions.Allows(s, onAgent) || !permissions.Allows(s, onTeam) {
+		t.Fatalf("setup: the || would let it through")
+	}
+	if !(permissions.Denies(s, onAgent) || permissions.Denies(s, onTeam)) {
+		t.Errorf("the documented guard must refuse")
+	}
+	if permissions.Denies(s, onTeam) {
+		t.Errorf("Denies of the team requirement must be false")
+	}
+	c := s.Coverage("atta:agents.edit.selected")
+	if c.Extent() != permissions.ExtentNone || c.Resources() != nil || c.Except() != nil {
+		t.Errorf("a set that denies agent 12 and grants no agent has an empty Coverage: %v %v %v", c.Extent(), c.Resources(), c.Except())
+	}
+	d := s.Denied("atta:agents.edit.selected")
+	if d.All() || !slices.Equal(d.Resources(), []string{"12"}) || !d.Covers("12") || d.Covers("3") {
+		t.Errorf("Denied: all %v resources %v", d.All(), d.Resources())
+	}
+	if td := s.Denied("atta:teams.edit.selected"); td.All() || td.Resources() != nil || td.Covers("3") {
+		t.Errorf("the team's Denied is nothing: %v %v", td.All(), td.Resources())
+	}
+}
+
+// Denied: "All is true when it denies the whole permission (a denial of the text without a scope, or of
+// scope all) and then Resources is empty; otherwise Resources is every ID the set denies under any list
+// name of the permission. A text that is not a valid permission gives All true"; "Its zero value denies
+// nothing"; Covers "always when All is true, otherwise when the IDs hold it"; Resources "sorted bytewise,
+// as a new copy on every call ... nil when All is true or nothing is denied"; it answers "under any
+// scope", "whatever it grants".
+func TestBlindRound3Denied(t *testing.T) {
+	var zero permissions.Denied
+	if zero.All() || zero.Covers("1") || zero.Resources() != nil {
+		t.Errorf("the zero Denied denies nothing")
+	}
+	// The text without a scope and the scoped texts are "different permissions" (Allows: "all never
+	// satisfies a requirement without a scope, nor the other way round, since they are different
+	// permissions"; "a denial of ...all does not touch the permission without a scope"), so "a denial of
+	// the text without a scope" makes Denied of that text All, and a denial of scope all makes Denied of
+	// every scoped text All. This is the reading that agrees with Allows; the sentence alone is ambiguous.
+	texts := []string{"atta:agents.edit.all", "atta:agents.edit.own", "atta:agents.edit.selected", "atta:agents.edit.teams"}
+	lists := blindR3Set(t,
+		blindR3Deny(t, "atta:agents.edit.selected", "9", "10"),
+		blindR3Deny(t, "atta:agents.edit.teams", "1", "9"),
+		blindR3Deny(t, "atta:agents.read.all"),
+		blindR3Deny(t, "x:agents.edit.selected", "5"),
+		blindR3Allow(t, "atta:agents.edit.all"),
+	)
+	for _, text := range texts {
+		d := lists.Denied(text)
+		if d.All() || !slices.Equal(d.Resources(), []string{"1", "10", "9"}) {
+			t.Errorf("%s: all %v resources %v", text, d.All(), d.Resources())
+		}
+		if !d.Covers("10") || d.Covers("5") || d.Covers("") {
+			t.Errorf("%s: Covers", text)
+		}
+		if got := d.Resources(); len(got) > 0 {
+			got[0] = "zz"
+			if d.Resources()[0] != "1" {
+				t.Errorf("%s: Resources is a new copy", text)
+			}
+		}
+	}
+	if d := lists.Denied("atta:agents.edit"); d.All() || d.Resources() != nil || d.Covers("9") {
+		t.Errorf("the permission without a scope is not denied by list denials: %v %v", d.All(), d.Resources())
+	}
+	all := blindR3Set(t, blindR3Deny(t, "atta:agents.edit.all"), blindR3Deny(t, "atta:agents.edit.selected", "3"))
+	for _, text := range texts {
+		d := all.Denied(text)
+		if !d.All() || d.Resources() != nil || !d.Covers("anything") || !d.Covers("3") {
+			t.Errorf("denial of all, Denied(%s): all %v resources %v", text, d.All(), d.Resources())
+		}
+	}
+	if d := all.Denied("atta:agents.edit"); d.All() {
+		t.Errorf("a denial of all does not touch the permission without a scope")
+	}
+	unscoped := blindR3Set(t, blindR3Deny(t, "atta:agents.edit"), blindR3Deny(t, "atta:agents.edit.selected", "3"))
+	if d := unscoped.Denied("atta:agents.edit"); !d.All() || d.Resources() != nil || !d.Covers("x") {
+		t.Errorf("a denial of the text without a scope: Denied of that text is All: %v %v", d.All(), d.Resources())
+	}
+	if d := unscoped.Denied("atta:agents.edit.selected"); d.All() || !slices.Equal(d.Resources(), []string{"3"}) {
+		t.Errorf("a denial of the text without a scope does not touch the scoped permission: %v %v", d.All(), d.Resources())
+	}
+	for _, bad := range []string{"", "atta", "atta:Agents.edit", "atta:agents.edit.*", "all:agents.edit"} {
+		d := lists.Denied(bad)
+		if !d.All() || !d.Covers("1") {
+			t.Errorf("Denied(%q) of a text that is not a permission must be All", bad)
+		}
+		if !(permissions.Set{}).Denied(bad).All() {
+			t.Errorf("Denied(%q) on the empty set must be All", bad)
+		}
+	}
+	if d := (permissions.Set{}).Denied("atta:agents.edit.selected"); d.All() || d.Resources() != nil {
+		t.Errorf("the empty set denies nothing")
+	}
+	if d := lists.Denied("atta:agents.view.selected"); d.All() || d.Resources() != nil {
+		t.Errorf("another action is not denied")
+	}
+	// Whatever it grants: the same answer with and without grants.
+	r := rand.New(rand.NewPCG(11, 12))
+	for range 300 {
+		entries := blindR3Entries(t, r)
+		var denials []permissions.Grant
+		for _, g := range entries {
+			if g.IsDenial() {
+				denials = append(denials, g)
+			}
+		}
+		s, only := blindR3Set(t, entries...), blindR3Set(t, denials...)
+		for _, text := range append(slices.Clone(texts), "atta:agents.read.selected", "x:agents.edit.own") {
+			a, b := s.Denied(text), only.Denied(text)
+			if a.All() != b.All() || !slices.Equal(a.Resources(), b.Resources()) {
+				t.Fatalf("Denied depends on the grants: %s, %s", blindR2JSON(t, s), text)
+			}
+			if !slices.IsSorted(a.Resources()) {
+				t.Fatalf("Denied resources not sorted")
+			}
+			// What Denies reports for a resource is in Denied.
+			for _, id := range append(slices.Clone(blindR3IDs), blindR3Outside) {
+				for _, scope := range []string{".selected", ".teams", ".own"} {
+					q := blindR3Req(t, blindR3Base(text)+scope, id, true)
+					if permissions.Denies(s, q) && !a.Covers(id) {
+						t.Fatalf("Denies(%v) but Denied(%s) does not cover %s: %s", q, text, id, blindR2JSON(t, s))
+					}
+				}
+			}
+		}
+	}
+}
+
+// Coverage's table, row by row, with the nil-ness of Resources ("not nil exactly for the three extents
+// with "some" in their name") and Except ("not nil exactly for the three extents with "except""); "L the
+// IDs it lists under the asked scope that are not in D (none when the scope is own)"; "D the IDs the set
+// denies under any list name"; "A text that is invalid, has no scope or has the scope all covers nothing".
+func TestBlindRound3CoverageTable(t *testing.T) {
+	A := blindR3Allow(t, "atta:agents.edit.all")
+	W := blindR3Deny(t, "atta:agents.edit.all")
+	O := blindR3Allow(t, "atta:agents.edit.own")
+	L := func(ids ...string) permissions.Grant { return blindR3Allow(t, "atta:agents.edit.selected", ids...) }
+	D := func(ids ...string) permissions.Grant { return blindR3Deny(t, "atta:agents.edit.selected", ids...) }
+	DT := func(ids ...string) permissions.Grant { return blindR3Deny(t, "atta:agents.edit.teams", ids...) }
+	sel, own := "atta:agents.edit.selected", "atta:agents.edit.own"
+	cases := []struct {
+		name   string
+		grants []permissions.Grant
+		text   string
+		extent permissions.Extent
+		res    []string
+		except []string
+	}{
+		{"empty", nil, sel, permissions.ExtentNone, nil, nil},
+		{"W beats everything", []permissions.Grant{W, A, O, L("1")}, sel, permissions.ExtentNone, nil, nil},
+		{"W asked own", []permissions.Grant{W, O}, own, permissions.ExtentNone, nil, nil},
+		{"A", []permissions.Grant{A}, sel, permissions.ExtentAll, nil, nil},
+		{"A with L and O", []permissions.Grant{A, O, L("1")}, sel, permissions.ExtentAll, nil, nil},
+		{"A, D", []permissions.Grant{A, D("5", "10")}, sel, permissions.ExtentAllExcept, nil, []string{"10", "5"}},
+		{"A, D under another list name", []permissions.Grant{A, DT("5")}, sel, permissions.ExtentAllExcept, nil, []string{"5"}},
+		{"A asked own", []permissions.Grant{A}, own, permissions.ExtentAll, nil, nil},
+		{"O", []permissions.Grant{O}, sel, permissions.ExtentOwn, nil, nil},
+		{"O asked own", []permissions.Grant{O}, own, permissions.ExtentOwn, nil, nil},
+		{"O, D", []permissions.Grant{O, D("5")}, sel, permissions.ExtentOwnExcept, nil, []string{"5"}},
+		{"O, L", []permissions.Grant{O, L("2", "1")}, sel, permissions.ExtentSomeOrOwn, []string{"1", "2"}, nil},
+		{"O, L, D", []permissions.Grant{O, L("1", "2"), D("2")}, sel, permissions.ExtentSomeOrOwnExcept, []string{"1"}, []string{"2"}},
+		{"O, L all denied", []permissions.Grant{O, L("2"), D("2")}, sel, permissions.ExtentOwnExcept, nil, []string{"2"}},
+		{"O, L, asked own", []permissions.Grant{O, L("1")}, own, permissions.ExtentOwn, nil, nil},
+		{"O, L, D asked own", []permissions.Grant{O, L("1"), D("3")}, own, permissions.ExtentOwnExcept, nil, []string{"3"}},
+		{"O, teams list asked selected", []permissions.Grant{O, blindR3Allow(t, "atta:agents.edit.teams", "3")}, sel, permissions.ExtentOwn, nil, nil},
+		{"L", []permissions.Grant{L("10", "9", "1")}, sel, permissions.ExtentSome, []string{"1", "10", "9"}, nil},
+		{"L, D", []permissions.Grant{L("1", "2"), D("2", "7")}, sel, permissions.ExtentSome, []string{"1"}, nil},
+		{"L, D under teams", []permissions.Grant{L("1", "2"), DT("1")}, sel, permissions.ExtentSome, []string{"2"}, nil},
+		{"L all denied", []permissions.Grant{L("2"), D("2")}, sel, permissions.ExtentNone, nil, nil},
+		{"L asked own", []permissions.Grant{L("1")}, own, permissions.ExtentNone, nil, nil},
+		{"L asked another list", []permissions.Grant{L("1")}, "atta:agents.edit.teams", permissions.ExtentNone, nil, nil},
+		{"only D", []permissions.Grant{D("1")}, sel, permissions.ExtentNone, nil, nil},
+		{"A of another action", []permissions.Grant{blindR3Allow(t, "atta:agents.read.all"), blindR3Allow(t, "atta:agents.read.own")}, sel, permissions.ExtentNone, nil, nil},
+		{"A of another service", []permissions.Grant{blindR3Allow(t, "x:agents.edit.all")}, sel, permissions.ExtentNone, nil, nil},
+		{"W of another service", []permissions.Grant{A, blindR3Deny(t, "x:agents.edit.all")}, sel, permissions.ExtentAll, nil, nil},
+		{"asked all", []permissions.Grant{A}, "atta:agents.edit.all", permissions.ExtentNone, nil, nil},
+		{"asked unscoped", []permissions.Grant{A, blindR3Allow(t, "atta:agents.edit")}, "atta:agents.edit", permissions.ExtentNone, nil, nil},
+		{"asked invalid", []permissions.Grant{A}, "atta:agents.edit.Selected", permissions.ExtentNone, nil, nil},
+		{"asked empty", []permissions.Grant{A}, "", permissions.ExtentNone, nil, nil},
+	}
+	for _, c := range cases {
+		s := blindR3Set(t, c.grants...)
+		cov := s.Coverage(c.text)
+		if cov.Extent() != c.extent || !slices.Equal(cov.Resources(), c.res) || !slices.Equal(cov.Except(), c.except) {
+			t.Errorf("%s: %v res %v except %v, want %v res %v except %v",
+				c.name, cov.Extent(), cov.Resources(), cov.Except(), c.extent, c.res, c.except)
+		}
+		some := c.extent == permissions.ExtentSome || c.extent == permissions.ExtentSomeOrOwn || c.extent == permissions.ExtentSomeOrOwnExcept
+		exc := c.extent == permissions.ExtentOwnExcept || c.extent == permissions.ExtentSomeOrOwnExcept || c.extent == permissions.ExtentAllExcept
+		if (cov.Resources() != nil) != some || (cov.Except() != nil) != exc {
+			t.Errorf("%s: nil-ness of Resources %v / Except %v", c.name, cov.Resources() == nil, cov.Except() == nil)
+		}
+		if r := cov.Resources(); r != nil {
+			r[0] = "zz"
+			if cov.Resources()[0] == "zz" {
+				t.Errorf("%s: Resources is a new copy", c.name)
+			}
+		}
+		if e := cov.Except(); e != nil {
+			e[0] = "zz"
+			if cov.Except()[0] == "zz" {
+				t.Errorf("%s: Except is a new copy", c.name)
+			}
+		}
+	}
+	var zero permissions.Coverage
+	if zero.Extent() != permissions.ExtentNone || zero.Covers("1", true) || zero.Resources() != nil || zero.Except() != nil {
+		t.Errorf("the zero Coverage covers nothing")
+	}
+	if (permissions.Set{}).Coverage("atta:agents.edit.own").Covers("1", true) {
+		t.Errorf("the empty set covers nothing")
+	}
+}
+
+// Extent.String: "none", "some", "all", "own", "some or own", "own except", "some or own except" or "all
+// except"; any other value is "none"; its zero value is ExtentNone.
+func TestBlindRound3ExtentString(t *testing.T) {
+	want := []string{"none", "some", "all", "own", "some or own", "own except", "some or own except", "all except"}
+	exts := []permissions.Extent{
+		permissions.ExtentNone, permissions.ExtentSome, permissions.ExtentAll, permissions.ExtentOwn,
+		permissions.ExtentSomeOrOwn, permissions.ExtentOwnExcept, permissions.ExtentSomeOrOwnExcept, permissions.ExtentAllExcept,
+	}
+	for i, e := range exts {
+		if e != permissions.Extent(i) || e.String() != want[i] {
+			t.Errorf("extent %d: %d %q, want %q", i, e, e.String(), want[i])
+		}
+	}
+	var zero permissions.Extent
+	if zero != permissions.ExtentNone {
+		t.Errorf("the zero Extent is ExtentNone")
+	}
+	for _, e := range []permissions.Extent{8, 9, 200, 255} {
+		if e.String() != "none" {
+			t.Errorf("Extent(%d).String() = %q", e, e.String())
+		}
+	}
+}
+
+// Over random sets: "For every resource and ownership, Coverage.Covers is Allows of the requirement of
+// the same text"; each extent comes "with the filter a query needs"; "Resources is the listed IDs, never
+// one the set denies, and Except the denied IDs, both sorted".
+func TestBlindRound3PropertiesCoverage(t *testing.T) {
+	r := rand.New(rand.NewPCG(21, 4))
+	texts := []string{"atta:agents.edit.selected", "atta:agents.edit.teams", "atta:agents.edit.own", "atta:agents.read.selected", "atta:agents.read.own", "x:agents.edit.selected"}
+	seen := map[permissions.Extent]bool{}
+	for range 1500 {
+		s := blindR3Set(t, blindR3Entries(t, r)...)
+		for _, text := range texts {
+			c := s.Coverage(text)
+			seen[c.Extent()] = true
+			d := s.Denied(text)
+			for _, id := range c.Resources() {
+				if d.Covers(id) {
+					t.Fatalf("Resources holds a denied ID %s: %s", id, blindR2JSON(t, s))
+				}
+			}
+			if !slices.IsSorted(c.Resources()) || !slices.IsSorted(c.Except()) {
+				t.Fatalf("not sorted")
+			}
+			if c.Except() != nil && !d.All() && !slices.Equal(c.Except(), d.Resources()) {
+				t.Fatalf("Except %v is not the denied IDs %v: %s", c.Except(), d.Resources(), blindR2JSON(t, s))
+			}
+			for _, id := range append(slices.Clone(blindR3IDs), blindR3Outside) {
+				for _, owned := range []bool{false, true} {
+					want := permissions.Allows(s, blindR3Req(t, text, id, owned))
+					if got := c.Covers(id, owned); got != want {
+						t.Fatalf("Covers(%s, %v) = %v, Allows = %v; %s asked %s (%v)", id, owned, got, want, blindR2JSON(t, s), text, c.Extent())
+					}
+					if got := blindR3Filter(c, id, owned); got != want {
+						t.Fatalf("the filter of %v on (%s, %v) = %v, Allows = %v; %s asked %s", c.Extent(), id, owned, got, want, blindR2JSON(t, s), text)
+					}
+				}
+			}
+		}
+	}
+	for e := permissions.ExtentNone; e <= permissions.ExtentAllExcept; e++ {
+		if !seen[e] {
+			t.Errorf("the random sets never reached %v", e)
+		}
+	}
+}
+
+// Catalog: "own is declared like any other scope"; NewCatalog "a repeat is Repeated scope"; Check's
+// reasons on own grants.
+func TestBlindRound3CatalogOwn(t *testing.T) {
+	c, err := permissions.NewCatalog("atta",
+		permissions.Definition{Name: "agents.edit", Description: "Edit", Scopes: []string{"own", "selected"}},
+		permissions.Definition{Name: "agents.read", Description: "Read", Scopes: []string{"all", "selected"}},
+		permissions.Definition{Name: "jobs.retry", Description: "Retry"},
+	)
+	if err != nil {
+		t.Fatalf("NewCatalog with own: %v", err)
+	}
+	if !slices.Equal(c.Permissions()[0].Scopes, []string{"own", "selected"}) {
+		t.Errorf("Permissions keeps own: %v", c.Permissions()[0].Scopes)
+	}
+	if err := c.Check(blindR3Allow(t, "atta:agents.edit.own")); err != nil {
+		t.Errorf("an own grant on a permission declaring own: %v", err)
+	}
+	blindR3Fault(t, c.Check(blindR3Allow(t, "atta:agents.read.own")), permissions.ErrNotInCatalog,
+		"reason", "Scope not admitted", "permission", "atta:agents.read.own")
+	blindR3Fault(t, c.Check(blindR3Allow(t, "atta:jobs.retry.own")), permissions.ErrNotInCatalog,
+		"reason", "Scope not allowed", "permission", "atta:jobs.retry.own")
+	blindR3Fault(t, c.Check(blindR3Allow(t, "atta:agents.edit.all")), permissions.ErrNotInCatalog, "reason", "Scope not admitted")
+	_, err = permissions.NewCatalog("atta", permissions.Definition{Name: "agents.edit", Description: "Edit", Scopes: []string{"own", "own"}})
+	blindR3Fault(t, err, permissions.ErrInvalidCatalog, "reason", "Repeated scope", "field", "scopes", "index", "0")
+	pc, err := permissions.ParseCatalog([]byte(`{"service":"atta","permissions":[{"name":"agents.edit","description":"Edit","scopes":["own"]}]}`))
+	if err != nil || pc.Check(blindR3Allow(t, "atta:agents.edit.own")) != nil {
+		t.Errorf("ParseCatalog with own: %v", err)
+	}
+	blindR3Fault(t, pc.Check(blindR3Allow(t, "atta:agents.edit.selected", "1")), permissions.ErrNotInCatalog, "reason", "Scope not admitted")
+	_, err = permissions.ParseCatalog([]byte(`{"service":"atta","permissions":[{"name":"agents.edit","description":"Edit","scopes":["own"],"deny":true}]}`))
+	blindR3Fault(t, err, permissions.ErrInvalidCatalog, "reason", "Malformed JSON")
+}
+
+// Check: "A denial is held to the rules of the grant of the same text, with one exception: the denial
+// of scope all needs the permission to declare scopes, not to declare all"; the worked cases "For a
+// permission declared with scopes own and selected, the denial of ...all is admitted, the denial of
+// ...selected with resources is admitted, the denial of ...teams is Scope not admitted; on a permission
+// declared without scopes it is Scope not allowed, as the grant is; and a denial of a name the catalog
+// does not declare is Unknown permission"; the zero Catalog "refuses every grant".
+func TestBlindRound3CatalogCheckDenials(t *testing.T) {
+	c, err := permissions.NewCatalog("atta",
+		permissions.Definition{Name: "agents.edit", Description: "Edit", Scopes: []string{"own", "selected"}},
+		permissions.Definition{Name: "agents.read", Description: "Read", Scopes: []string{"all"}},
+		permissions.Definition{Name: "jobs.retry", Description: "Retry"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ok := range []permissions.Grant{
+		blindR3Deny(t, "atta:agents.edit.all"),
+		blindR3Deny(t, "atta:agents.edit.selected", "1", "2"),
+		blindR3Deny(t, "atta:agents.read.all"),
+		blindR3Deny(t, "atta:jobs.retry"),
+	} {
+		if err := c.Check(ok); err != nil {
+			t.Errorf("Check(%v): %v", ok, err)
+		}
+	}
+	bad := []struct {
+		g      permissions.Grant
+		reason string
+	}{
+		{blindR3Deny(t, "atta:agents.edit.teams", "1"), "Scope not admitted"},
+		{blindR3Deny(t, "atta:agents.read.selected", "1"), "Scope not admitted"},
+		{blindR3Deny(t, "atta:jobs.retry.all"), "Scope not allowed"},
+		{blindR3Deny(t, "atta:jobs.retry.selected", "1"), "Scope not allowed"},
+		{blindR3Deny(t, "atta:agents.edit"), "Scope required"},
+		{blindR3Deny(t, "atta:agnets.edit.all"), "Unknown permission"},
+		{blindR3Deny(t, "atta:agents.delete"), "Unknown permission"},
+		{blindR3Deny(t, "x:agents.edit.all"), "Other service"},
+	}
+	for _, b := range bad {
+		blindR3Fault(t, c.Check(b.g), permissions.ErrNotInCatalog, "reason", b.reason, "permission", b.g.Permission().String())
+	}
+	// The exception is the denial's only: the grant of ...all stays refused.
+	blindR3Fault(t, c.Check(blindR3Allow(t, "atta:agents.edit.all")), permissions.ErrNotInCatalog, "reason", "Scope not admitted")
+	var zero permissions.Catalog
+	blindR3Fault(t, zero.Check(blindR3Deny(t, "atta:jobs.retry")), permissions.ErrInvalidCatalog,
+		"reason", "Zero catalog", "permission", blindAbsent, "field", blindAbsent)
+
+	// CheckSet "checks the grants and the denials of the catalog's own service, in canonical order, and
+	// returns the first failure as Check gives it (its pair permission names the entry)".
+	good := blindR3Set(t, blindR3Deny(t, "atta:agents.edit.all"), blindR3Allow(t, "atta:agents.edit.own"),
+		blindR3Deny(t, "x:whatever.thing.all"), blindR3Deny(t, "atta:agents.edit.selected", "4"))
+	if err := c.CheckSet(good); err != nil {
+		t.Errorf("CheckSet of admitted denials: %v", err)
+	}
+	two := blindR3Set(t, blindR3Allow(t, "atta:jobs.retry.all"), blindR3Deny(t, "atta:agents.edit.teams", "1"))
+	blindR3Fault(t, c.CheckSet(two), permissions.ErrNotInCatalog, "reason", "Scope not admitted", "permission", "atta:agents.edit.teams")
+	gd := blindR3Set(t, blindR3Deny(t, "atta:agents.edit"), blindR3Allow(t, "atta:agents.edit"))
+	blindR3Fault(t, c.CheckSet(gd), permissions.ErrNotInCatalog, "reason", "Scope required", "permission", "atta:agents.edit")
+	blindR3Fault(t, zero.CheckSet(good), permissions.ErrInvalidCatalog, "reason", "Zero catalog")
+}
+
+// Admit: "Admit keeps every denial of the catalog's service, declared or not, and never lists one as
+// refused"; "An entry of another service is in neither result"; "A grant Check accepts is in admitted
+// with its resources; any other grant is one Refused, so refused is in canonical order and nil when
+// there is none"; "admitted never allows what s does not, and denies, for the catalog's service,
+// exactly what s denies"; "when it is nil, Admit refuses nothing, and the grants Admit refuses are
+// exactly the grants Check refuses"; on the zero Catalog "admitted is the zero Set and refused nil".
+func TestBlindRound3Admit(t *testing.T) {
+	c, err := permissions.NewCatalog("atta",
+		permissions.Definition{Name: "agents.edit", Description: "Edit", Scopes: []string{"all", "own", "selected"}},
+		permissions.Definition{Name: "agents.read", Description: "Read", Scopes: []string{"selected"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := blindR3Set(t,
+		blindR3Allow(t, "atta:agents.edit.own"),
+		blindR3Allow(t, "atta:agents.edit.teams", "1"),
+		blindR3Deny(t, "atta:agents.edit.teams", "2"),
+		blindR3Deny(t, "atta:agnets.edit.all"),
+		blindR3Deny(t, "x:agents.edit.all"),
+		blindR3Allow(t, "x:agents.edit.all"),
+		blindR3Allow(t, "atta:agents.read.own"),
+	)
+	adm, refused, err := c.Admit(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []permissions.Refused{{Permission: "atta:agents.edit.teams", Reason: "Scope not admitted"}, {Permission: "atta:agents.read.own", Reason: "Scope not admitted"}}
+	if !slices.Equal(refused, want) {
+		t.Errorf("refused %v, want %v", refused, want)
+	}
+	out, _ := adm.MarshalJSON()
+	wantJSON := `["atta:agents.edit.own",{"permission":"atta:agents.edit.teams","resources":["2"],"deny":true},` +
+		`{"permission":"atta:agnets.edit.all","deny":true}]`
+	if string(out) != wantJSON {
+		t.Errorf("admitted:\n got %s\nwant %s", out, wantJSON)
+	}
+	if !permissions.Denies(adm, blindR3Req(t, "atta:agents.edit.own", "2", true)) {
+		t.Errorf("an undeclared denial is kept and still denies")
+	}
+	if permissions.Allows(adm, blindR3Req(t, "atta:agents.read.selected", "1", true)) {
+		t.Errorf("a refused own grant must not answer")
+	}
+
+	_, refused, _ = c.Admit(blindR3Set(t, blindR3Allow(t, "atta:agents.edit.own"), blindR3Deny(t, "atta:agents.read.teams", "1")))
+	if refused != nil {
+		t.Errorf("refused must be nil when there is none, even with a denial Check refuses: %v", refused)
+	}
+	var zero permissions.Catalog
+	za, zr, err := zero.Admit(s)
+	blindR3Fault(t, err, permissions.ErrInvalidCatalog, "reason", "Zero catalog", "field", blindAbsent)
+	if za.Len() != 0 || zr != nil {
+		t.Errorf("the zero Catalog's Admit: len %d refused %v", za.Len(), zr)
+	}
+
+	r := rand.New(rand.NewPCG(31, 7))
+	reqs := blindR3Requirements(t)
+	for range 300 {
+		s := blindR3Set(t, blindR3Entries(t, r)...)
+		adm, refused, err := c.Admit(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wantAdm []permissions.Grant
+		var wantRef []permissions.Refused
+		for _, g := range s.Grants() {
+			if g.Permission().Service() != "atta" {
+				continue
+			}
+			if g.IsDenial() {
+				wantAdm = append(wantAdm, g)
+				continue
+			}
+			if err := c.Check(g); err != nil {
+				reason, _ := blindPairValue(err, "reason")
+				wantRef = append(wantRef, permissions.Refused{Permission: g.Permission().String(), Reason: reason})
+			} else {
+				wantAdm = append(wantAdm, g)
+			}
+		}
+		a, _ := adm.MarshalJSON()
+		b, _ := blindR3Set(t, wantAdm...).MarshalJSON()
+		if !bytes.Equal(a, b) {
+			t.Fatalf("admitted %s, want %s (from %s)", a, b, blindR2JSON(t, s))
+		}
+		if !slices.Equal(refused, wantRef) {
+			t.Fatalf("refused %v, want %v (from %s)", refused, wantRef, blindR2JSON(t, s))
+		}
+		if c.CheckSet(s) == nil && refused != nil {
+			t.Fatalf("CheckSet nil but Admit refused")
+		}
+		for _, q := range reqs {
+			if permissions.Allows(adm, q) && !permissions.Allows(s, q) {
+				t.Fatalf("admitted allows what s does not: %v", q)
+			}
+			if strings.HasPrefix(q.Permission(), "atta:") && permissions.Denies(adm, q) != permissions.Denies(s, q) {
+				t.Fatalf("admitted denies differently from s: %v", q)
+			}
+		}
+	}
+}
+
+// Printing: "Set, Grant, Requirement, Coverage and Denied print how many resources they hold, never
+// which, through every fmt verb that reaches their Format method and through log/slog"; Coverage
+// "writes ... its extent and how many resources it lists"; Denied "all, how many IDs it holds, or none".
+func TestBlindRound3Printing(t *testing.T) {
+	id1, id2 := blindToken+"Alpha", blindToken+"Beta"
+	sel := "atta:agents.edit.selected"
+	s := blindR3Set(t,
+		blindR3Allow(t, "atta:agents.edit.own"),
+		blindR3Allow(t, sel, id1),
+		blindR3Deny(t, sel, id2),
+		blindR3Deny(t, "atta:agents.edit.teams", id1),
+	)
+	covers := map[string]permissions.Coverage{}
+	for _, gs := range [][]permissions.Grant{
+		{blindR3Allow(t, sel, id1)},
+		{blindR3Allow(t, "atta:agents.edit.all")},
+		{blindR3Allow(t, "atta:agents.edit.own")},
+		{blindR3Allow(t, "atta:agents.edit.own"), blindR3Allow(t, sel, id1)},
+		{blindR3Allow(t, "atta:agents.edit.own"), blindR3Deny(t, sel, id2)},
+		{blindR3Allow(t, "atta:agents.edit.own"), blindR3Allow(t, sel, id1), blindR3Deny(t, sel, id2)},
+		{blindR3Allow(t, "atta:agents.edit.all"), blindR3Deny(t, sel, id1, id2)},
+	} {
+		c := blindR3Set(t, gs...).Coverage(sel)
+		covers[c.Extent().String()] = c
+	}
+	if len(covers) != 7 {
+		t.Fatalf("setup: %d extents", len(covers))
+	}
+	denieds := map[string]permissions.Denied{
+		"ids":  s.Denied(sel),
+		"all":  blindR3Set(t, blindR3Deny(t, "atta:agents.edit.all")).Denied(sel),
+		"none": (permissions.Set{}).Denied(sel),
+	}
+	values := map[string]any{
+		"set":         s,
+		"denial":      blindR3Deny(t, sel, id1, id2),
+		"owned":       blindR3Req(t, "atta:agents.edit.own", id1, true),
+		"ownedSelect": blindR3Req(t, sel, id2, true),
+	}
+	for k, c := range covers {
+		values["coverage "+k] = c
+	}
+	for k, d := range denieds {
+		values["denied "+k] = d
+	}
+	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%t", "%12v", "%-30s", "%#q"}
+	for name, v := range values {
+		for _, verb := range verbs {
+			out := fmt.Sprintf(verb, v)
+			low := strings.ToLower(out)
+			if strings.Contains(out, blindToken) || strings.Contains(low, fmt.Sprintf("%x", blindToken)) {
+				t.Errorf("%s with %s leaks an ID: %s", name, verb, out)
+			}
+			if strings.TrimSpace(out) == "" {
+				t.Errorf("%s with %s prints nothing", name, verb)
+			}
+		}
+		for _, out := range []string{fmt.Sprint(v), fmt.Sprintln(v), fmt.Sprint([]any{v}), fmt.Sprintf("%v", struct{ V any }{v})} {
+			if strings.Contains(out, blindToken) {
+				t.Errorf("%s leaks an ID: %s", name, out)
+			}
+		}
+		var text, js bytes.Buffer
+		slog.New(slog.NewTextHandler(&text, nil)).Info("m", "v", v)
+		slog.New(slog.NewJSONHandler(&js, nil)).Info("m", "v", v)
+		if strings.Contains(text.String(), blindToken) || strings.Contains(js.String(), blindToken) {
+			t.Errorf("%s leaks an ID through slog: %s %s", name, text.String(), js.String())
+		}
+	}
+	for k, c := range covers {
+		if out := fmt.Sprintf("%v", c); !strings.Contains(out, k) {
+			t.Errorf("a coverage's text names its extent %q: %s", k, out)
+		}
+	}
+	if out := fmt.Sprintf("%v", denieds["all"]); !strings.Contains(out, "all") {
+		t.Errorf("a Denied of the whole permission prints all: %s", out)
+	}
+	if out := fmt.Sprintf("%v", denieds["none"]); !strings.Contains(out, "none") {
+		t.Errorf("a Denied of nothing prints none: %s", out)
+	}
+	if a, b := fmt.Sprint(denieds["ids"]), fmt.Sprint(denieds["none"]); a == b {
+		t.Errorf("a Denied of IDs prints like one of nothing: %s", a)
+	}
+	if fmt.Sprint(covers["own"].LogValue()) != fmt.Sprint(covers["own"]) || fmt.Sprint(denieds["ids"].LogValue()) != fmt.Sprint(denieds["ids"]) {
+		t.Errorf("LogValue is the text")
+	}
+}
+
+// "Allows is at most four map lookups and two binary searches, and allocates nothing"; Denies "allocates
+// nothing"; Coverage.Covers and Denied.Covers allocate nothing; Can "allocates nothing".
+func TestBlindRound3NoAllocations(t *testing.T) {
+	s := blindR3Set(t,
+		blindR3Allow(t, "atta:agents.edit.own"),
+		blindR3Allow(t, "atta:agents.edit.selected", blindR3Gen(200, "r")...),
+		blindR3Deny(t, "atta:agents.edit.teams", blindR3Gen(300, "r")...),
+		blindR3Deny(t, "atta:agents.read.all"),
+		blindR3Allow(t, "atta:jobs.retry"),
+		blindR3Deny(t, "atta:jobs.retry"),
+	)
+	reqs := []permissions.Requirement{
+		blindR3Req(t, "atta:agents.edit.selected", "r150", true),
+		blindR3Req(t, "atta:agents.edit.selected", "r250", false),
+		blindR3Req(t, "atta:agents.edit.own", "r9", true),
+		blindR3Req(t, "atta:agents.read.selected", "r9", true),
+		permissions.MustRequire("atta:agents.edit.all"),
+		{},
+	}
+	c := s.Coverage("atta:agents.edit.selected")
+	d := s.Denied("atta:agents.edit.selected")
+	for i, q := range reqs {
+		if n := testing.AllocsPerRun(100, func() { _ = permissions.Allows(s, q) }); n != 0 {
+			t.Errorf("req %d: Allows allocates %v", i, n)
+		}
+		if n := testing.AllocsPerRun(100, func() { _ = permissions.Denies(s, q) }); n != 0 {
+			t.Errorf("req %d: Denies allocates %v", i, n)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { _ = c.Covers("r150", true) }); n != 0 {
+		t.Errorf("Coverage.Covers allocates %v", n)
+	}
+	if n := testing.AllocsPerRun(100, func() { _ = d.Covers("r150") }); n != 0 {
+		t.Errorf("Denied.Covers allocates %v", n)
+	}
+	if n := testing.AllocsPerRun(100, func() { _ = s.Can("atta:jobs.retry") }); n != 0 {
+		t.Errorf("Can allocates %v", n)
+	}
+}
+
+// NewSet: "an entry that adds no resource allocates nothing, and a list grows by being copied once into
+// room for twice its length"; "a thousand copies of one grant allocate what two do"; "A Grant, and a Set
+// that is finished, are never written to".
+func TestBlindRound3BuildCosts(t *testing.T) {
+	for _, g := range []permissions.Grant{
+		blindR3Allow(t, "atta:agents.edit.selected", "1", "2", "3"),
+		blindR3Deny(t, "atta:agents.edit.selected", "1", "2", "3"),
+		blindR3Deny(t, "atta:jobs.retry"),
+	} {
+		two, thousand := blindRepeatGrant(g, 2), blindRepeatGrant(g, 1000)
+		a2, b2 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(two...) })
+		a1000, b1000 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(thousand...) })
+		if a1000 > a2 || b1000 > b2*1.1+64 {
+			t.Errorf("%v: a thousand copies allocate %v times, %v bytes; two copies %v times, %v bytes", g, a1000, b1000, a2, b2)
+		}
+	}
+	both := make([]permissions.Grant, 0, 1000)
+	for i := range 1000 {
+		if i%2 == 0 {
+			both = append(both, blindR3Allow(t, "atta:agents.edit.selected", "1"))
+		} else {
+			both = append(both, blindR3Deny(t, "atta:agents.edit.selected", "1"))
+		}
+	}
+	a2, b2 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(both[:2]...) })
+	a1000, b1000 := blindR3Alloc(50, func() { _, _ = permissions.NewSet(both...) })
+	if a1000 > a2 || b1000 > b2*1.1+64 {
+		t.Errorf("a thousand alternating copies: %v times %v bytes; two: %v times %v bytes", a1000, b1000, a2, b2)
+	}
+	for _, deny := range []bool{false, true} {
+		singles := make([]permissions.Grant, 0, permissions.MaxResources)
+		for _, id := range blindR3Gen(permissions.MaxResources, "r") {
+			if deny {
+				singles = append(singles, blindR3Deny(t, "atta:agents.edit.selected", id))
+			} else {
+				singles = append(singles, blindR3Allow(t, "atta:agents.edit.selected", id))
+			}
+		}
+		n, _ := blindR3Alloc(20, func() { _, _ = permissions.NewSet(singles...) })
+		if n > 40 {
+			t.Errorf("deny %v: merging 1024 single-ID entries allocates %v times; a list that doubles needs about 11", deny, n)
+		}
+	}
+
+	// Never written to: a list grown with spare room, shared through Grants, must not be appended into.
+	p := "atta:agents.edit.selected"
+	for _, deny := range []bool{false, true} {
+		mk := func(ids ...string) permissions.Grant {
+			if deny {
+				return blindR3Deny(t, p, ids...)
+			}
+			return blindR3Allow(t, p, ids...)
+		}
+		g1, g2 := mk("1"), mk("2")
+		s1 := blindR3Set(t, g1, g2, mk("3"))
+		if !slices.Equal(g1.Resources(), []string{"1"}) || !slices.Equal(g2.Resources(), []string{"2"}) {
+			t.Errorf("deny %v: NewSet wrote to the grants it merged", deny)
+		}
+		base := s1.Grants()[0]
+		s2 := blindR3Set(t, base, mk("4"))
+		s3 := blindR3Set(t, base, mk("5"))
+		check := func(s permissions.Set, want []string) {
+			t.Helper()
+			var got []string
+			for _, g := range s.Grants() {
+				got = append(got, g.Resources()...)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("deny %v: a set changed after it was finished: %v, want %v", deny, got, want)
+			}
+		}
+		check(s1, []string{"1", "2", "3"})
+		check(s2, []string{"1", "2", "3", "4"})
+		check(s3, []string{"1", "2", "3", "5"})
+		if !slices.Equal(base.Resources(), []string{"1", "2", "3"}) {
+			t.Errorf("deny %v: a grant from Grants was written to: %v", deny, base.Resources())
+		}
+	}
+}
+
+// ParseSet: "a valid document of MaxDocumentBytes allocates up to about twenty times its size in all
+// ... and repeated grants add nothing to it, nor do denials".
+func TestBlindRound3ParseCosts(t *testing.T) {
+	build := func(entry func(i int) string) []byte {
+		var b bytes.Buffer
+		b.WriteByte('[')
+		for i := 0; i < permissions.MaxGrants; i++ {
+			e := entry(i)
+			if b.Len()+len(e)+2 > permissions.MaxDocumentBytes {
+				break
+			}
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(e)
+		}
+		b.WriteByte(']')
+		return b.Bytes()
+	}
+	decimal := make([]string, permissions.MaxResources)
+	for i := range decimal {
+		decimal[i] = fmt.Sprint(1_100_000_000_000_000_000 + i*7919)
+	}
+	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+	oneByte := make([]string, permissions.MaxResources)
+	for i := range oneByte {
+		oneByte[i] = string(chars[i%len(chars)])
+	}
+	docs := map[string][]byte{
+		"denials of decimal IDs": build(func(i int) string {
+			return fmt.Sprintf(`{"permission":"atta:d%d.edit.selected","resources":%s,"deny":true}`, i, blindR3JSONList(decimal))
+		}),
+		"denials of one-byte IDs": build(func(i int) string {
+			return fmt.Sprintf(`{"permission":"atta:d%d.edit.selected","resources":%s,"deny":true}`, i, blindR3JSONList(oneByte))
+		}),
+		"grants and denials of one text": build(func(i int) string {
+			return fmt.Sprintf(`{"permission":"atta:d.edit.selected","resources":%s,"deny":%v}`, blindR3JSONList(decimal), i%2 == 0)
+		}),
+		"repeated one-byte grants": build(func(int) string {
+			return `{"permission":"atta:d.edit.selected","resources":` + blindR3JSONList(oneByte) + `}`
+		}),
+	}
+	for name, doc := range docs {
+		if len(doc) > permissions.MaxDocumentBytes || len(doc) < permissions.MaxDocumentBytes*9/10 {
+			t.Fatalf("%s: setup size %d", name, len(doc))
+		}
+		if _, err := permissions.ParseSet(doc); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, b := blindR3Alloc(3, func() { _, _ = permissions.ParseSet(doc) })
+		if ratio := b / float64(len(doc)); ratio > 21 {
+			t.Errorf("%s: ParseSet allocates %.1f times the document's size", name, ratio)
+		}
+	}
+}
+
+// "It is immutable and safe for concurrent use": every reader of a set with denials and own, at once,
+// answers as it does alone.
+func TestBlindRound3Concurrency(t *testing.T) {
+	c, err := permissions.NewCatalog("atta", permissions.Definition{Name: "agents.edit", Description: "Edit", Scopes: []string{"all", "own", "selected"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	var entries []permissions.Grant
+	for len(entries) < 6 {
+		entries = append(entries, blindR3Entries(t, r)...)
+	}
+	s := blindR3Set(t, entries...)
+	reqs := blindR3Requirements(t)
+	wantAllows := make([]bool, len(reqs))
+	wantDenies := make([]bool, len(reqs))
+	for i, q := range reqs {
+		wantAllows[i], wantDenies[i] = permissions.Allows(s, q), permissions.Denies(s, q)
+	}
+	wantCov := fmt.Sprint(s.Coverage("atta:agents.edit.selected").Extent(), s.Coverage("atta:agents.edit.selected").Resources())
+	wantDen := fmt.Sprint(s.Denied("atta:agents.edit.own").Resources())
+	wantJSON, _ := s.MarshalJSON()
+	adm0, _, _ := c.Admit(s)
+	wantAdm, _ := adm0.MarshalJSON()
+	var wg sync.WaitGroup
+	errs := make(chan string, 64)
+	for w := range 8 {
+		wg.Go(func() {
+			for n := range 200 {
+				i := (n + w) % len(reqs)
+				if permissions.Allows(s, reqs[i]) != wantAllows[i] || permissions.Denies(s, reqs[i]) != wantDenies[i] {
+					errs <- "Allows or Denies changed"
+					return
+				}
+				cv := s.Coverage("atta:agents.edit.selected")
+				if fmt.Sprint(cv.Extent(), cv.Resources()) != wantCov || fmt.Sprint(s.Denied("atta:agents.edit.own").Resources()) != wantDen {
+					errs <- "Coverage or Denied changed"
+					return
+				}
+				if j, _ := s.MarshalJSON(); !bytes.Equal(j, wantJSON) {
+					errs <- "MarshalJSON changed"
+					return
+				}
+				adm, _, _ := c.Admit(s)
+				if j, _ := adm.MarshalJSON(); !bytes.Equal(j, wantAdm) {
+					errs <- "Admit changed"
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
+}
