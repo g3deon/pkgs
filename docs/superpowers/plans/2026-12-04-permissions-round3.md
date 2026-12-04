@@ -238,7 +238,8 @@ func (r Requirement) Owned(owned bool) Requirement
 // IsOwned is what Owned was last told; false until then.
 func (r Requirement) IsOwned() bool
 
-// Denies says whether the set holds a denial that covers the requirement, whatever it grants.
+// Denies says whether the requirement is refused whatever the set grants: a denial covers it, or
+// it is a requirement nothing can satisfy. (Full comment: task 8.)
 func Denies(granted Set, required Requirement) bool
 ```
 
