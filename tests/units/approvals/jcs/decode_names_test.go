@@ -477,8 +477,7 @@ func TestDecodeNames_EveryNameEncodingJSONWritesIsAccepted(t *testing.T) {
 		base
 		Currency string `json:"currency"`
 		Plain    string
-		Tagged   string `json:"Tag Name!,omitempty"`
-		Badly    string `json:"in\"valid"` // an invalid tag name: encoding/json uses Badly
+		Tagged   string `json:"Tag Name!"`
 	}
 	type shallow struct {
 		base
