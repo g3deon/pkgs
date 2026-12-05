@@ -2,11 +2,13 @@ package libsql
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/fault"
@@ -59,6 +61,10 @@ func (c connector) Driver() driver.Driver { return c.inner.Driver() }
 type conn struct {
 	inner driverConn
 	from  connector // dials the replacement when Ping finds inner closed
+	// foreignKeysOffAtBegin makes the next BeginTx send "PRAGMA foreign_keys=OFF" and BEGIN as one
+	// request. Set by the migration guard, consumed by BeginTx. database/sql serializes the use of a
+	// connection, so it needs no lock.
+	foreignKeysOffAtBegin bool
 }
 
 var (
@@ -94,12 +100,46 @@ func (c *conn) Begin() (driver.Tx, error) {
 // BeginTx sends a plain BEGIN, as the driver does: the write lock is taken at the first write, and a
 // transaction that read before another committed fails at its write with "database is locked", which the
 // dialect classifies and the caller may retry. The engine retries nothing.
+//
+// The transaction it returns ends through the connection with the context given here (see tx), not
+// through the driver's own Commit and Rollback, which use a context that never ends.
+//
+// After the migration guard asked for it, the BEGIN travels with PRAGMA foreign_keys=OFF in one
+// request. SQLite ignores that pragma inside a transaction, so it must come first, and a server that
+// closes the stream when a statement ends outside a transaction (Turso Cloud) would lose the setting,
+// and the stream with it, if the two were sent apart.
+//
+// A connection whose stream the server closed (Cloud closes it after every statement outside a
+// transaction) is replaced once, as database/sql would for db.BeginTx but does not for the sql.Conn a
+// migration holds. A BEGIN has run nothing yet, so the second try repeats nothing.
 func (c *conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	inner, err := c.inner.BeginTx(ctx, opts)
-	if err != nil {
+	foreignKeysOff := c.foreignKeysOffAtBegin
+	c.foreignKeysOffAtBegin = false
+	t, err := c.beginTx(ctx, opts, foreignKeysOff)
+	if !errors.Is(err, driver.ErrBadConn) {
+		return t, err
+	}
+	if err := c.replace(ctx); err != nil {
+		return nil, err
+	}
+	return c.beginTx(ctx, opts, foreignKeysOff)
+}
+
+func (c *conn) beginTx(ctx context.Context, opts driver.TxOptions, foreignKeysOff bool) (driver.Tx, error) {
+	if foreignKeysOff {
+		// The driver's own BeginTx refuses these; the combined request would not.
+		if opts.ReadOnly || opts.Isolation != driver.IsolationLevel(sql.LevelDefault) {
+			return nil, &remoteError{text: "libsql: read-only and isolation levels are not supported"}
+		}
+		if _, err := c.inner.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN", nil); err != nil {
+			return nil, sanitize(err)
+		}
+		return &tx{conn: c, ctx: ctx}, nil
+	}
+	if _, err := c.inner.BeginTx(ctx, opts); err != nil {
 		return nil, sanitize(err)
 	}
-	return &tx{inner: inner}, nil
+	return &tx{conn: c, ctx: ctx}, nil
 }
 
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -132,13 +172,21 @@ func (c *conn) Ping(ctx context.Context) error {
 	if !errors.Is(err, driver.ErrBadConn) {
 		return err
 	}
+	if err := c.replace(ctx); err != nil {
+		return err
+	}
+	return c.ping(ctx)
+}
+
+// replace dials a new driver connection in place of the one whose stream is gone.
+func (c *conn) replace(ctx context.Context) error {
 	fresh, err := c.from.dial(ctx)
 	if err != nil {
 		return err
 	}
 	_ = c.inner.Close()
 	c.inner = fresh
-	return c.ping(ctx)
+	return nil
 }
 
 func (c *conn) ping(ctx context.Context) error {
@@ -157,18 +205,46 @@ func (c *conn) ResetSession(ctx context.Context) error {
 // may after a failed statement.
 const noTransaction = "cannot rollback - no transaction is active"
 
+// rollbackTimeout bounds a rollback, which runs on a context the caller's end cannot reach: the
+// caller's context is often what ended, and the server still has to be told.
+const rollbackTimeout = 5 * time.Second
+
+// tx is a transaction on the connection that began it. The driver's own Commit and Rollback run on
+// context.Background() and would wait as long as the server does, so both go through the connection
+// with a context that ends.
 type tx struct {
-	inner driver.Tx
+	conn *conn
+	ctx  context.Context // the one BeginTx got
 }
 
-func (t *tx) Commit() error { return sanitize(t.inner.Commit()) }
+// Commit ends with the context of BeginTx. When that ends mid-request nobody knows whether the server
+// committed: the connection is discarded (driver.ErrBadConn along with the context's error, so the
+// caller still reads Timeout or Canceled), because the server may keep the transaction open.
+func (t *tx) Commit() error {
+	_, err := t.conn.inner.ExecContext(t.ctx, "COMMIT", nil)
+	return discardIfOver(sanitize(err))
+}
 
 // Rollback treats "no transaction is active" as done: the rollback exists to end the transaction, and
-// the server had ended it. database.InTx would log a warning for each failed statement otherwise.
+// the server had ended it. database.InTx would log a warning for each failed statement otherwise. It
+// runs without the caller's cancellation (a canceled caller still has a transaction to end) but within
+// rollbackTimeout.
 func (t *tx) Rollback() error {
-	err := sanitize(t.inner.Rollback())
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), rollbackTimeout)
+	defer cancel()
+	_, err := t.conn.inner.ExecContext(ctx, "ROLLBACK", nil)
+	err = discardIfOver(sanitize(err))
 	if err != nil && strings.Contains(err.Error(), noTransaction) {
 		return nil
+	}
+	return err
+}
+
+// discardIfOver marks the connection unusable when a context ended the request: the answer, and with
+// it the state of the transaction, is unknown.
+func discardIfOver(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%w: %w", err, driver.ErrBadConn)
 	}
 	return err
 }

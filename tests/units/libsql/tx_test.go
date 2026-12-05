@@ -2,8 +2,10 @@ package libsql_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/database/libsql"
@@ -207,5 +209,92 @@ func TestInTx_StreamExpired_StatementIsTimeout(t *testing.T) {
 
 	if !fault.Is(err, database.ErrTimeout) {
 		t.Errorf("InTx() error = %v, want ErrTimeout", err)
+	}
+}
+
+// Turso Cloud closes a stream when a statement ends outside a transaction, and a migration holds one
+// connection across the guard's statements, so what must survive on one stream has to travel in one
+// request: foreign keys off (a setting of the stream) and the BEGIN that follows. Sent apart, the
+// BEGIN would find a closed stream and the file would run with foreign keys on, where a rebuild of a
+// referenced table cascades.
+func TestMigrate_ServerClosesStreams_ForeignKeysOffAndBeginShareARequest(t *testing.T) {
+	f := newFake(t)
+	f.closesStreams()
+	logger, buf := jsonLogger()
+	db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	err = database.Migrate(context.Background(), db, migrations("0001_a.up.sql", "CREATE TABLE a (id INTEGER);"))
+
+	if err != nil {
+		t.Fatalf("Migrate() error = %v", err)
+	}
+	together := false
+	for _, request := range f.requestsRun() {
+		for i, s := range request {
+			if s == "PRAGMA foreign_keys=OFF" && i+1 < len(request) && request[i+1] == "BEGIN" {
+				together = true
+			}
+		}
+	}
+	if !together {
+		t.Errorf("PRAGMA foreign_keys=OFF and BEGIN were not in one request: %q", f.requestsRun())
+	}
+	// The pragma died with the stream the COMMIT closed: nothing is left to restore, so no warning.
+	if strings.Contains(buf.String(), "restoreFailed") {
+		t.Errorf("Migrate warned about restoring foreign keys: %q", buf.String())
+	}
+}
+
+// A commit that the server does not answer ends with the caller's context, and the connection is not
+// reused: it may hold a transaction the server has not ended.
+func TestInTx_CommitUnanswered_ReturnsWhenTheContextEnds(t *testing.T) {
+	f := newFake(t)
+	f.answer(func(sql string) (reply, bool) { return reply{hold: 10 * time.Second}, sql == "COMMIT" })
+	db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+
+	err = db.InTx(ctx, func(context.Context) error { return nil })
+
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("InTx() took %v with its context over after 400ms", took)
+	}
+	if !fault.Is(err, database.ErrTimeout) {
+		t.Errorf("InTx() error = %v, want ErrTimeout", err)
+	}
+}
+
+// The rollback after a failed statement uses a context of its own (the caller's may be over), and it
+// must end too: a server that never answers it cannot hold the caller.
+func TestInTx_RollbackUnanswered_ReturnsWithinItsLimit(t *testing.T) {
+	f := newFake(t)
+	f.answer(func(sql string) (reply, bool) { return reply{hold: 20 * time.Second}, sql == "ROLLBACK" })
+	logger, buf := jsonLogger()
+	db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	start := time.Now()
+
+	err = db.InTx(context.Background(), func(context.Context) error { return errors.New("the caller's own failure") })
+
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("InTx() took %v, the rollback has no limit", took)
+	}
+	if err == nil || err.Error() != "the caller's own failure" {
+		t.Errorf("InTx() error = %v, want the callback's own", err)
+	}
+	if !strings.Contains(buf.String(), "database.rollback.failed") {
+		t.Errorf("an unanswered rollback was not logged: %q", buf.String())
 	}
 }

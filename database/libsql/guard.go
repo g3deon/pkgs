@@ -3,19 +3,29 @@ package libsql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/fault"
 )
 
 // dialect is a database.MigrationGuard: see that interface for why a migration needs foreign keys off.
-// The pragma belongs to the server-side stream of the connection the pool gave, which Migrate keeps for
-// the whole file, so it holds from BeforeMigration to AfterMigration.
+// Foreign keys are a setting of the server-side stream of the connection the pool gave, which Migrate
+// keeps for the whole file. SQLite ignores the pragma inside a transaction, and Turso Cloud closes a
+// stream when a statement ends outside one, so the pragma cannot be a request of its own: the
+// connection sends it with the BEGIN (see conn.BeginTx), and BeforeMigration only asks for that.
 var _ database.MigrationGuard = dialect{}
 
-func (dialect) BeforeMigration(ctx context.Context, conn *sql.Conn) error {
-	_, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF")
-	return err
+func (dialect) BeforeMigration(_ context.Context, c *sql.Conn) error {
+	return c.Raw(func(driverConn any) error {
+		cn, ok := driverConn.(*conn)
+		if !ok {
+			return errors.New("libsql: the connection is not the engine's")
+		}
+		cn.foreignKeysOffAtBegin = true
+		return nil
+	})
 }
 
 // CheckMigration runs the check SQLite offers in place of the enforcement that was off: any row is a
@@ -37,7 +47,19 @@ func (dialect) CheckMigration(ctx context.Context, tx *sql.Tx) error {
 	return rows.Err()
 }
 
-func (dialect) AfterMigration(ctx context.Context, conn *sql.Conn) error {
-	_, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON")
+// AfterMigration turns foreign keys back on, on a server that keeps the stream (sqld). On one that
+// closed it with the COMMIT (Cloud) the connection is already unusable and the setting went with the
+// stream: nothing to restore, and the pool replaces the connection.
+func (dialect) AfterMigration(ctx context.Context, c *sql.Conn) error {
+	_ = c.Raw(func(driverConn any) error {
+		if cn, ok := driverConn.(*conn); ok {
+			cn.foreignKeysOffAtBegin = false // BeginTx never ran, or failed before it consumed the request
+		}
+		return nil
+	})
+	_, err := c.ExecContext(ctx, "PRAGMA foreign_keys=ON")
+	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) {
+		return nil
+	}
 	return err
 }

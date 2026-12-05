@@ -5,6 +5,7 @@ package libsql_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"log/slog"
 	"os"
 	"strings"
@@ -160,4 +161,27 @@ func logLine(err error) string {
 	var b bytes.Buffer
 	slog.New(slog.NewJSONHandler(&b, nil)).Error("x", "error", err)
 	return b.String()
+}
+
+// TestMain leaves the sqld empty before and after the run. Most tests empty it as they start, but the
+// blind tests keep what they find (they snapshot the tables and drop only their own), so a database a
+// previous run left behind (a schema_migrations with a version of another test) would fail them.
+func TestMain(m *testing.M) {
+	emptyServer()
+	code := m.Run()
+	emptyServer()
+	os.Exit(code)
+}
+
+func emptyServer() {
+	url := os.Getenv(envURL)
+	if url == "" {
+		return
+	}
+	raw, err := sql.Open("libsql", url)
+	if err != nil {
+		return
+	}
+	defer raw.Close()
+	blindDropWhere(raw, func(string) bool { return false })
 }

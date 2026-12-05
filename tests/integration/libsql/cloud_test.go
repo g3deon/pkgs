@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/database/libsql"
@@ -188,6 +190,60 @@ func TestCloud_Ping_AnswersEveryTime(t *testing.T) {
 	for i := range 4 {
 		if err := db.Ping(context.Background()); err != nil {
 			t.Fatalf("Ping() number %d error = %v", i+1, err)
+		}
+	}
+}
+
+// Migrate runs a file on one connection kept outside a transaction (it turns foreign keys off, begins,
+// checks, commits, turns them on), and Cloud closes a stream when a statement ends outside a
+// transaction. So this is the check that a migration, and a rebuild of a referenced table with
+// ON DELETE CASCADE in particular, which loses its children when foreign keys are on, works there.
+// The founder's throwaway database is empty and exists for these tests, so the test may make and drop
+// schema_migrations; it drops all it made, before and after.
+func TestCloud_Migrate_TwiceAndARebuildOfAReferencedTable(t *testing.T) {
+	tg := cloudTarget(t)
+	db := openOn(t, tg)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	drop := func() {
+		for _, table := range []string{"pkgs_test_children", "pkgs_test_parents_new", "pkgs_test_parents", "schema_migrations"} {
+			if _, err := db.Exec(context.WithoutCancel(ctx), qb.Raw("DROP TABLE IF EXISTS "+table), nil); err != nil {
+				t.Errorf("dropping %s: %v", table, err)
+			}
+		}
+	}
+	drop()
+	t.Cleanup(drop)
+	files := fstest.MapFS{
+		"0001_parents.up.sql": migration(`CREATE TABLE pkgs_test_parents (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE pkgs_test_children (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES pkgs_test_parents (id) ON DELETE CASCADE);
+INSERT INTO pkgs_test_parents (id, name) VALUES (1, 'a');
+INSERT INTO pkgs_test_children (id, parent_id) VALUES (10, 1);`),
+		"0002_rebuild.up.sql": migration(`CREATE TABLE pkgs_test_parents_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '');
+INSERT INTO pkgs_test_parents_new (id, name) SELECT id, name FROM pkgs_test_parents;
+DROP TABLE pkgs_test_parents;
+ALTER TABLE pkgs_test_parents_new RENAME TO pkgs_test_parents;`),
+	}
+
+	for run := 1; run <= 2; run++ {
+		if err := database.Migrate(ctx, db, files); err != nil {
+			t.Fatalf("Migrate() run %d error = %v", run, err)
+		}
+	}
+
+	status, err := database.MigrationStatus(ctx, db, files)
+	if err != nil || len(status) != 2 || !status[0].Applied || !status[1].Applied {
+		t.Errorf("MigrationStatus() = %+v, %v, want both applied", status, err)
+	}
+	var children, referencing int
+	err = db.QueryRow(ctx, qb.Raw("SELECT count(*), count(parent_id) FROM pkgs_test_children"), nil).Scan(&children, &referencing)
+	if err != nil || children != 1 || referencing != 1 {
+		t.Errorf("children = %d, with a parent = %d, %v, want 1 and 1: the rebuild must not cascade", children, referencing, err)
+	}
+	for range 4 {
+		_, err := db.Exec(ctx, qb.Raw("INSERT INTO pkgs_test_children (id, parent_id) VALUES (99, 12345)"), nil)
+		if got := db.Wrap(err); !fault.Is(got, database.ErrForeignKeyViolation) {
+			t.Fatalf("an orphan insert after Migrate: %v, want ErrForeignKeyViolation", got)
 		}
 	}
 }
