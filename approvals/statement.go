@@ -10,10 +10,33 @@ import (
 	"go.g3deon.com/pkgs/fault"
 )
 
-// SuiteWebAuthnES256 is the only suite of v1: a WebAuthn assertion, ES256 on P-256, whose challenge
-// is Statement.Challenge. Any other suite is refused, so a receipt carrying another proof is never
-// half-checked.
+// SuiteWebAuthnES256 is the suite of a statement that requires no second factor: a WebAuthn
+// assertion, ES256 on P-256, whose challenge is Statement.Challenge. Any suite other than this and
+// SuiteWebAuthnES256Factors is refused, so a receipt carrying another proof is never half-checked.
 const SuiteWebAuthnES256 = "webauthn-es256"
+
+// SuiteWebAuthnES256Factors is a WebAuthn assertion, ES256 on P-256, over Statement.Challenge, plus a
+// proof for each second factor Statement.Factors requires, which the caller checks (Expected.Factors).
+const SuiteWebAuthnES256Factors = "webauthn-es256+factors"
+
+// FactorOTP is a one-time code sent to the person by the calling system (by email, WhatsApp or any
+// other channel) and checked by it. This package never sends, sees or stores the code.
+const FactorOTP = "otp"
+
+const maxFactors = 4
+
+// validFactors says whether f is a list a statement may carry: 1 to 4 known types, sorted, each once.
+func validFactors(f []string) bool {
+	if len(f) < 1 || len(f) > maxFactors {
+		return false
+	}
+	for i, t := range f {
+		if t != FactorOTP || (i > 0 && f[i-1] >= t) {
+			return false
+		}
+	}
+	return true
+}
 
 // The domain tags of every digest this module computes. Each one is distinct, so a digest made for
 // one purpose can never be read as another: an approval challenge is never a manifest challenge, an
@@ -38,7 +61,7 @@ const (
 // these exact arguments, this evidence and this job version, within a lifetime. Atta builds it and
 // Host rebuilds it; both get the same bytes from Bytes.
 type Statement struct {
-	Suite        string // SuiteWebAuthnES256; any other is refused
+	Suite        string // SuiteWebAuthnES256 or SuiteWebAuthnES256Factors; any other is refused
 	Deployment   string // Config.Deployment
 	Host         string // the ID of the Host that will execute
 	Proposal     string
@@ -46,9 +69,14 @@ type Statement struct {
 	ArgsHash     [32]byte // ArgsHash(args)
 	EvidenceHash [32]byte // EvidenceHash(evidence)
 	JobVersion   string
-	Nonce        []byte    // 16 to 64 random bytes, from Atta
-	IssuedAt     time.Time // whole seconds
-	ExpiresAt    time.Time // whole seconds, after IssuedAt
+	// Factors are the second factors this approval requires besides the passkey, sorted, each once,
+	// 1 to 4 of the known types (FactorOTP); nil for none. Non-empty only with the suite
+	// SuiteWebAuthnES256Factors, and empty only with SuiteWebAuthnES256. They are inside the challenge,
+	// so the person's passkey signs that the approval needs them.
+	Factors   []string
+	Nonce     []byte    // 16 to 64 random bytes, from Atta
+	IssuedAt  time.Time // whole seconds
+	ExpiresAt time.Time // whole seconds, after IssuedAt
 }
 
 // ArgsHash is SHA-256("g3deon.approvals.v1.args\x00" || jcs.Canonicalize(args)): the arguments in
@@ -109,6 +137,19 @@ func (s Statement) appendBytes() []byte {
 	b = base64.RawURLEncoding.AppendEncode(b, s.EvidenceHash[:])
 	b = append(b, `","expiresAt":`...)
 	b = strconv.AppendInt(b, s.ExpiresAt.Unix(), 10)
+	if len(s.Factors) > 0 {
+		// Between expiresAt and host in RFC 8785 order; the types are known text that needs no escape.
+		b = append(b, `,"factors":[`...)
+		for i, f := range s.Factors {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, '"')
+			b = append(b, f...)
+			b = append(b, '"')
+		}
+		b = append(b, ']')
+	}
 	b = appendText(b, `,"host":"`, s.Host)
 	b = append(b, `","issuedAt":`...)
 	b = strconv.AppendInt(b, s.IssuedAt.Unix(), 10)
@@ -163,8 +204,12 @@ func (s Statement) validate() error {
 
 // validateFields is every rule of validate but the lifetime's positivity.
 func (s Statement) validateFields() error {
-	if s.Suite != SuiteWebAuthnES256 {
+	if s.Suite != SuiteWebAuthnES256 && s.Suite != SuiteWebAuthnES256Factors {
 		return fault.New(ErrUnsupportedSuite)
+	}
+	// The suite and the member are tied both ways, so each meaning has one encoding.
+	if (s.Suite == SuiteWebAuthnES256Factors) != (len(s.Factors) > 0) || (len(s.Factors) > 0 && !validFactors(s.Factors)) {
+		return fault.New(ErrInvalidCall, "argument", "Statement.Factors")
 	}
 	for _, f := range [...]struct{ name, value string }{
 		{"Deployment", s.Deployment}, {"Host", s.Host}, {"Proposal", s.Proposal},

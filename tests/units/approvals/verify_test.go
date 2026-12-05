@@ -527,7 +527,7 @@ func TestVerify_SuiteAndFactors(t *testing.T) {
 		d := receiptDoc(t, w)
 		d["factors"] = []any{map[string]any{"type": "totp"}}
 		_, err := w.v.Verify(marshal(d), w.want(), w.m, w.now)
-		wantMalformed(t, err, "receipt", "Unknown member")
+		wantMalformed(t, err, "receipt", "Invalid factors")
 	})
 	t.Run("the suite is checked before the statement matches", func(t *testing.T) {
 		t.Parallel()

@@ -9,9 +9,11 @@ import "go.g3deon.com/pkgs/approvals/internal/codes"
 // "field"; ErrKeyRevoked has "keyId"; ErrKeyNotAllowed has "keyId" and "use"; ErrUnknownKey
 // has none (the key ID is the sender's text, never one the manifest published); ErrAssertion has
 // "check"; ErrSignature has "keyId" (Verify raises it only for a key the manifest lists); ErrManifest has "reason" and
-// "version" when read; ErrInvalidConfig has "setting" and "reason"; ErrInvalidCall has "argument";
+// "version" when read; ErrInvalidConfig has "setting" and "reason"; ErrInvalidCall has "argument" (and
+// "reason" from jcs.Decode for a target it cannot read faithfully);
 // ErrInvalidArgs has "reason"; ErrManifestStale has "reason" ("Too old", "Issued in the future") and
-// "version" (the head's), never the setting or the age. ErrTTLTooLong has no pair: the design table
+// "version" (the head's), never the setting or the age; ErrFactor has "type" (otp), never the caller's
+// error, a proof or a code. ErrTTLTooLong has no pair: the design table
 // listed "maxTTL", but a setting's value is never in a fault.
 var (
 	ErrMalformed        = codes.ErrMalformed
@@ -32,4 +34,5 @@ var (
 	ErrInvalidCall      = codes.ErrInvalidCall
 	ErrInvalidArgs      = codes.ErrInvalidArgs
 	ErrManifestStale    = codes.ErrManifestStale
+	ErrFactor           = codes.ErrFactor
 )

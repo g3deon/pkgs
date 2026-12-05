@@ -23,6 +23,13 @@ type Expected struct {
 	// records, never from Atta's message: evidence taken from the sender is the sender's word
 	// compared with itself.
 	Evidence []byte
+	// Factors are the second factors the caller requires for this action, from its own policy for the
+	// capability (never from the statement or from Atta), each with the function that checks its
+	// proof. The statement must require exactly these types, no more and no fewer (ErrMismatch, field
+	// "factors"), so a caller that declares none never accepts a statement that requires one, and a
+	// statement that requires none is refused by a caller that declares one. Each type once, each a
+	// known type, each with a Check (ErrInvalidCall, argument want.Factors).
+	Factors []FactorCheck
 	// Nonce, IssuedAt and ExpiresAt are Atta's binding, all set or all unset: Atta sets the nonce and
 	// the times it issued, so a statement with the right action but another nonce or other times (a
 	// lifetime moved or stretched) is refused as ErrMismatch; Host leaves the three unset (a nil
@@ -33,6 +40,52 @@ type Expected struct {
 	Nonce     []byte
 	IssuedAt  time.Time
 	ExpiresAt time.Time
+}
+
+// FactorCheck is the caller's acknowledgement of one second factor and its check. Verify calls Check
+// once, for an approval that passed every other check, with the receipt's proof for Type; nil accepts
+// the factor. Any error refuses the approval as ErrFactor (pair "type"); the error itself is not kept,
+// so it may hold what a fault must not. Check must verify that the proof is bound to
+// FactorInput.Challenge, FactorInput.Type and the person who holds FactorInput.KeyID: the code was
+// sent to that person's own channel, and the proof names that person or that key ID (for example a
+// MAC or signature by the system that checked the code, over the challenge, the type and the key ID),
+// so a proof made for one approval cannot serve another and a proof made for one signer cannot serve
+// another. A proof that does not depend on the challenge makes the factor worthless, and a proof that
+// does not name the signer lets the holder of any one passkey pass the factor with a code sent to
+// someone else. Check should have no effect: replay is refused by the caller's nonce record, as for
+// any approval. A panic in Check is not recovered: it is the caller's code.
+type FactorCheck struct {
+	Type  string
+	Check func(FactorInput) error
+}
+
+// FactorInput is what Verify gives a FactorCheck: the factor's type, the receipt's proof for it (a
+// copy), the statement's challenge (the WebAuthn challenge the passkey signed over, a copy) and the ID
+// of the key that signed it.
+type FactorInput struct {
+	Type      string
+	Proof     []byte
+	Challenge []byte
+	KeyID     string
+}
+
+// validFactorChecks says whether the caller's declaration is well-formed: known types, each once,
+// each with a Check.
+func validFactorChecks(fs []FactorCheck) bool {
+	if len(fs) > maxFactors {
+		return false
+	}
+	for i, f := range fs {
+		if f.Type != FactorOTP || f.Check == nil {
+			return false
+		}
+		for _, g := range fs[:i] {
+			if g.Type == f.Type {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // partialBinding returns the first of want.Nonce, want.IssuedAt and want.ExpiresAt that is unset
@@ -64,6 +117,9 @@ type Approval struct {
 	// Args is the canonical form of want.Args, the bytes ArgsHash hashed, in a slice of its own. The
 	// executor decodes these with jcs.Decode and runs what it decoded: what was verified is what runs.
 	Args []byte
+	// Factors are the factor types whose checks passed: the statement's Factors, a copy; nil for a
+	// statement that requires none.
+	Factors []string
 	// NonceRetention is ExpiresAt + ClockSkew: after it no receipt with this nonce can verify, so
 	// the record may be dropped. That holds for the verifier's clock as it was: keep the record past
 	// NonceRetention by a margin, or refuse every receipt while the clock is behind the highest time
@@ -86,27 +142,31 @@ type Approval struct {
 //     genesis digest); now is not the zero time; want's Host, Proposal, Capability and JobVersion are
 //     set and its Evidence is not nil; its Nonce, IssuedAt and ExpiresAt are all set or all unset,
 //     never some (ErrInvalidCall, argument want.<field>, the first unset of the three in that order);
+//     want.Factors names known factors, each once, each with a Check (ErrInvalidCall, argument
+//     want.Factors);
 //  2. the trust head's age: its issuedAt no later than now + ClockSkew and now before issuedAt +
 //     MaxManifestAge (ErrManifestStale, pairs "reason" and "version"), before the receipt is read, so a
 //     stale head refuses every receipt;
 //  3. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
 //  4. the receipt parses (ErrMalformed);
-//  5. its suite is "webauthn-es256" (ErrUnsupportedSuite);
+//  5. its suite is "webauthn-es256" or "webauthn-es256+factors" (ErrUnsupportedSuite);
 //  6. the key is listed in trust (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
 //     (ErrKeyNotAllowed);
 //  7. the WebAuthn assertion over the statement's challenge, user verification required
 //     (ErrAssertion with "check", or ErrSignature);
 //  8. the statement matches, field by field in this order: deployment, host, proposal, capability,
 //     jobVersion, argsHash (recomputed from want.Args), evidenceHash (recomputed from want.Evidence),
-//     then nonce, issuedAt and expiresAt, each only when the caller set the binding in want (Atta;
-//     want.Nonce non-nil, want.IssuedAt and want.ExpiresAt not the zero time, whole seconds)
-//     (ErrMismatch, pair "field");
+//     factors (the types of want.Factors), then nonce, issuedAt and expiresAt, each only when the
+//     caller set the binding in want (Atta; want.Nonce non-nil, want.IssuedAt and want.ExpiresAt not
+//     the zero time, whole seconds) (ErrMismatch, pair "field");
 //  9. the time: expiresAt after issuedAt (else ErrMalformed, "Lifetime not positive": step 7 builds
 //     the challenge without this rule so that it is judged here), issuedAt no later than now +
 //     ClockSkew (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL
 //     (ErrTTLTooLong);
-//
-// 10. the Approval.
+//  10. each second factor the statement requires, in the statement's order: the matching
+//     want.Factors Check, given the receipt's proof, the statement's challenge and the key ID, returns
+//     nil (ErrFactor, pair "type"; the Check's own error is not kept);
+//  11. the Approval.
 //
 // The signature is checked (7) before the statement is compared with want (8): a sender without an
 // approver's passkey learns from a refusal only whether a key ID it names is listed, active and an
@@ -141,6 +201,9 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	if arg := partialBinding(want); arg != "" {
 		return Approval{}, fault.New(ErrInvalidCall, "argument", arg)
 	}
+	if !validFactorChecks(want.Factors) {
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Factors")
+	}
 	// 2. Before anything of the receipt is read: a stale head refuses every receipt, malformed or not.
 	if err := v.checkHeadAge(trust, now); err != nil {
 		return Approval{}, err
@@ -152,6 +215,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		return Approval{}, err
 	}
 	evidenceHash := EvidenceHash(want.Evidence)
+	wantTypes := factorTypes(want.Factors)
 	// 4.
 	r, err := ParseReceipt(receipt)
 	if err != nil {
@@ -159,7 +223,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	}
 	s := r.Statement
 	// 5.
-	if s.Suite != SuiteWebAuthnES256 {
+	if s.Suite != SuiteWebAuthnES256 && s.Suite != SuiteWebAuthnES256Factors {
 		return Approval{}, fault.New(ErrUnsupportedSuite)
 	}
 	// 6.
@@ -205,6 +269,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		{"jobVersion", s.JobVersion == want.JobVersion},
 		{"argsHash", s.ArgsHash == argsHash},
 		{"evidenceHash", s.EvidenceHash == evidenceHash},
+		{"factors", slices.Equal(s.Factors, wantTypes)},
 		{"nonce", want.Nonce == nil || string(s.Nonce) == string(want.Nonce)},
 		// The statement holds whole seconds, so those are what is compared.
 		{"issuedAt", want.IssuedAt.IsZero() || s.IssuedAt.Unix() == want.IssuedAt.Unix()},
@@ -228,7 +293,18 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		// The maximum is a setting: its value stays out of the fault.
 		return Approval{}, fault.New(ErrTTLTooLong)
 	}
-	// 10.
+	// 10. Last, so that the caller's code runs only for an approval that is otherwise valid (signed,
+	// matching, in time), never for a sender's junk. The statement's types equal want's (step 8), and
+	// ParseReceipt made the receipt's proofs the same types in the same order.
+	for i, typ := range s.Factors {
+		check := factorCheck(want.Factors, typ)
+		in := FactorInput{Type: typ, Proof: slices.Clone(r.Factors[i].Proof), Challenge: slices.Clone(challenge), KeyID: r.KeyID}
+		if err := check(in); err != nil {
+			// The Check's own error may hold what a fault must not (a code, a proof): it is dropped.
+			return Approval{}, fault.New(ErrFactor, "type", typ)
+		}
+	}
+	// 11.
 	return Approval{
 		KeyID:          r.KeyID,
 		Nonce:          slices.Clone(s.Nonce), // not the array of Statement.Nonce: the caller may edit either
@@ -236,6 +312,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		Flags:          res.Flags,
 		Statement:      s,
 		Args:           canonArgs,
+		Factors:        slices.Clone(s.Factors),
 		NonceRetention: s.ExpiresAt.Add(v.clockSkew),
 	}, nil
 }
@@ -279,4 +356,28 @@ func (v *Verifier) CheckFresh(trust *Manifest, now time.Time) error {
 		return fault.New(ErrInvalidCall, "argument", "now")
 	}
 	return v.checkHeadAge(trust, now)
+}
+
+// factorTypes are the types of the caller's declared factors, sorted as a statement's are.
+func factorTypes(fs []FactorCheck) []string {
+	if len(fs) == 0 {
+		return nil
+	}
+	out := make([]string, len(fs))
+	for i, f := range fs {
+		out[i] = f.Type
+	}
+	slices.Sort(out)
+	return out
+}
+
+// factorCheck is the Check declared for typ; step 8 has already made the declared types equal the
+// statement's, so one exists.
+func factorCheck(fs []FactorCheck, typ string) func(FactorInput) error {
+	for _, f := range fs {
+		if f.Type == typ {
+			return f.Check
+		}
+	}
+	return func(FactorInput) error { return fault.New(ErrFactor, "type", typ) }
 }

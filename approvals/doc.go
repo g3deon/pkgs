@@ -33,8 +33,20 @@
 //	{"statement":{...},"keyId":"k_9f2c",
 //	 "webauthn":{"authenticatorData":"<b64url>","clientDataJSON":"<b64url>","signature":"<b64url>"}}
 //
-// with every member required and none unknown (so the "factors" of a future second factor is refused
-// in v1).
+// with every member but "factors" required and none unknown.
+//
+// A second factor (a one-time code sent by email or WhatsApp, say) is the calling system's: this
+// package never sends a message, sees a code or defines a proof. What it gives is the place for one.
+// A statement that requires second factors has the suite "webauthn-es256+factors" and a member
+// "factors", a sorted array of 1 to 4 factor types without repeats (today only "otp"), between
+// "expiresAt" and "host"; it is inside the challenge, so the passkey signs the requirement. Its receipt
+// has a member "factors": one {"proof":"<b64url, 1 to 1024 bytes>","type":"otp"} per required type,
+// in the statement's order. The proofs are not signed by the passkey; the caller's FactorCheck verifies
+// each one, and must check that it is bound to the challenge it is given, to the factor's type and
+// to the person who holds the signing key (FactorInput.KeyID): a proof that does not name the
+// signer lets the holder of any one passkey pass the factor with a code sent to someone else. A
+// statement without "factors" has the suite "webauthn-es256" and the bytes it had before factors
+// existed.
 //
 // # Domain tags
 //
@@ -53,7 +65,7 @@
 //
 // # Verify and what the caller records
 //
-// Verify returns an Approval or the first failure of its ten checks (see Verify). Before acting, the
+// Verify returns an Approval or the first failure of its eleven checks (see Verify). Before acting, the
 // caller must, atomically with each other and with the decision to act (one database transaction, or
 // a set-if-absent on the nonce followed by the counter update): insert Approval.Nonce into its
 // consumed-nonce set until Approval.NonceRetention, refusing as ErrReplay when it is already there,
@@ -79,6 +91,16 @@
 // ErrInvalidCall (argument want.Nonce, want.IssuedAt or want.ExpiresAt: the first unset one in that
 // order), before the receipt is read, because a nonce bound without the times accepts a lifetime
 // moved by days. Times are compared in whole seconds.
+//
+// Expected.Factors is how a caller declares the second factors it requires for the action, from its
+// own policy for the capability, and how it checks each proof. The statement must require exactly
+// those types (ErrMismatch, field factors): a caller that declares none never accepts a statement
+// that requires one, and an issuer that leaves out a factor the caller requires is refused. Each
+// Check runs last, only for an approval that passed every other check, and any error it returns is
+// ErrFactor (pair "type"), without the error itself. Check must verify that the proof is bound to
+// the challenge, the type and the person who holds the signing key (FactorInput.KeyID): the
+// statement names no approver, so a proof that does not name the signer lets the holder of any one
+// passkey pass the factor with a code sent to someone else.
 //
 // Expected.Args must be acceptable JSON: empty (or blank) arguments are ErrInvalidArgs, before the
 // receipt is read; an action with no arguments passes "{}". Expected.Evidence is the evidence itself,
@@ -207,7 +229,8 @@
 // which for a 512 KiB document of one value per two bytes allocates 103 MiB in all (about 200 times its
 // size) and peaks at 62 to 70 MiB of heap (measured by tests/bench/approvals, TestEnvelopeMemory), so a
 // caller that receives manifests from the network bounds their size and how many it handles at once. Arguments given to
-// ArgsHash: at most 256 KiB (262144 bytes). JSON nests at most 32 containers deep.
+// ArgsHash: at most 256 KiB (262144 bytes). JSON nests at most 32 containers deep. Statement factors:
+// 1 to 4 types; a receipt's factor proof 1 to 1024 bytes.
 //
 // Text (deployment, host, proposal, capability, jobVersion, suite, key IDs): 1 to 128 bytes, each byte
 // ASCII 0x21 to 0x7E (so no space or control) except the quote and the backslash. Byte fields are
@@ -258,6 +281,7 @@
 //	91916 ErrInvalidCall       Internal         Invalid call to approvals                argument, reason
 //	91917 ErrInvalidArgs       InvalidArgument  The action's arguments are not acceptable JSON  reason
 //	91918 ErrManifestStale     FailedPrecondition The trusted key manifest is too old or dated in the future  reason, version
+//	91919 ErrFactor            PermissionDenied   A second factor of the approval is not proven  type
 //
 // ErrReplay is never returned by this package: the caller's record of consumed nonces returns it, and
 // it is defined here so every program uses one code. ErrTTLTooLong has no pair (the maximum is a
@@ -267,17 +291,19 @@
 //   - ErrMalformed "part" is json, receipt, statement or webauthn, and "reason" one of: "Not an
 //     object", "Missing member", "Unknown member", "Not a string", "Not an integer", "Invalid text",
 //     "Invalid base64url", "Wrong length", "Wrong type", "Time out of range", "Lifetime not positive",
-//     "Invalid key ID" and "Zero hash"; for part json, the strict reader's own (package jcs: "Too long", "Byte order
+//     "Invalid key ID", "Zero hash", "Invalid factors", "Factors disagree" and "Suite and factors
+//     disagree"; for part json, the strict reader's own (package jcs: "Too long", "Byte order
 //     mark", "Syntax", "Invalid UTF-8", "Lone surrogate", "Control character", "Noncharacter",
 //     "Duplicate name", "Case-colliding name", "Not an integer", "Number out of range", "Too deep",
 //     "Trailing text");
 //   - ErrMismatch "field" is deployment, host, proposal, capability, jobVersion, argsHash,
-//     evidenceHash, nonce, issuedAt or expiresAt (the last three only when the caller set them in
+//     evidenceHash, factors, nonce, issuedAt or expiresAt (the last three only when the caller set them in
 //     Expected);
 //   - ErrAssertion "check" is clientData, type, challenge, origin, topOrigin, crossOrigin,
 //     authenticatorData, rpIdHash, userPresent, userVerified, attestedData, backupState or extensions
 //     (package webauthn);
 //   - ErrManifestStale "reason" is "Too old" or "Issued in the future";
+//   - ErrFactor "type" is the factor type, today otp;
 //   - ErrManifest "reason" is the list in "The manifest" above;
 //   - ErrInvalidConfig "setting" is a field of Config (Deployment, RPID, Origins, GenesisDigest, MaxTTL,
 //     ClockSkew, MaxManifestAge) and "reason" one of "Required", "Invalid", "Not a lowercase DNS name", "Single label",
@@ -288,7 +314,7 @@
 //     that matches a field only without regard to case);
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
 //     want.Proposal, want.Capability, want.JobVersion, want.Evidence, want.Nonce, want.IssuedAt,
-//     want.ExpiresAt (a binding with some of the three set), Statement.<field>
+//     want.ExpiresAt (a binding with some of the three set), want.Factors, Statement.<field>
 //     (package approvals), v (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn);
 //     jcs.Decode adds "reason": "Array target", "Map key not a string", "Map key decoder" (a key
 //     type with its own UnmarshalText or UnmarshalJSON), "Inexact number target" (float32, complex), "Promoted

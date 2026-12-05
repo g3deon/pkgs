@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,11 +46,13 @@ type statementVector struct {
 	ArgsHash     string `json:"argsHash"` // base64url
 	EvidenceHash string `json:"evidenceHash"`
 	JobVersion   string `json:"jobVersion"`
-	Nonce        string `json:"nonce"`
-	IssuedAt     int64  `json:"issuedAt"`
-	ExpiresAt    int64  `json:"expiresAt"`
-	Bytes        string `json:"bytes"`
-	ChallengeHex string `json:"challengeHex"`
+	// Factors is the statement's second factors; absent from the v1 vectors, which serialize as before.
+	Factors      []string `json:"factors,omitempty"`
+	Nonce        string   `json:"nonce"`
+	IssuedAt     int64    `json:"issuedAt"`
+	ExpiresAt    int64    `json:"expiresAt"`
+	Bytes        string   `json:"bytes"`
+	ChallengeHex string   `json:"challengeHex"`
 }
 
 type manifestVector struct {
@@ -230,7 +233,7 @@ func vectorInputs() (args []string, evidence [][]byte) {
 func computeVectors(t *testing.T) vectors {
 	t.Helper()
 	args, evidence := vectorInputs()
-	v := vectors{Description: "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge; manifest body -> digest (the genesis, a version 2 and a no-change refresh of version 2 that changes only version, previous and issuedAt). Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM)."}
+	v := vectors{Description: "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge (three v1 statements and one that requires the one-time code: suite webauthn-es256+factors and a factors member); manifest body -> digest (the genesis, a version 2 and a no-change refresh of version 2 that changes only version, previous and issuedAt). Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM)."}
 	for _, a := range args {
 		canon, err := jcs.Canonicalize([]byte(a), 1<<16)
 		if err != nil {
@@ -265,6 +268,13 @@ func computeVectors(t *testing.T) vectors {
 			Capability: "crm.<contacts>&/update~!", JobVersion: "v~1!/<2>&",
 			Nonce: []byte("0123456789abcdef"), IssuedAt: issued, ExpiresAt: issued.Add(time.Minute),
 		},
+		// The base statement requiring a second factor: the factors member sorts between expiresAt and
+		// host, and the suite changes with it (DEVOPS-575).
+		{
+			Suite: approvals.SuiteWebAuthnES256Factors, Deployment: "mejia-prod", Host: "host_01", Proposal: "p_123",
+			Capability: "crm.contacts.update", JobVersion: "7", Factors: []string{approvals.FactorOTP},
+			Nonce: []byte("0123456789abcdef"), IssuedAt: issued, ExpiresAt: issued.Add(2 * time.Minute),
+		},
 	} {
 		hashes := []int{1, 2}
 		switch i {
@@ -286,7 +296,7 @@ func computeVectors(t *testing.T) vectors {
 		v.Statements = append(v.Statements, statementVector{
 			Suite: s.Suite, Deployment: s.Deployment, Host: s.Host, Proposal: s.Proposal, Capability: s.Capability,
 			ArgsHash: b64(s.ArgsHash[:]), EvidenceHash: b64(s.EvidenceHash[:]), JobVersion: s.JobVersion,
-			Nonce: b64(s.Nonce), IssuedAt: s.IssuedAt.Unix(), ExpiresAt: s.ExpiresAt.Unix(),
+			Factors: s.Factors, Nonce: b64(s.Nonce), IssuedAt: s.IssuedAt.Unix(), ExpiresAt: s.ExpiresAt.Unix(),
 			Bytes: string(b), ChallengeHex: hex.EncodeToString(c),
 		})
 	}
@@ -357,6 +367,34 @@ func TestVectors_AreIndependentlyConsistent(t *testing.T) {
 		if hex.EncodeToString(sum[:]) != s.ChallengeHex {
 			t.Errorf("statement %s: challenge does not follow from its bytes", s.Proposal)
 		}
+	}
+	// The committed statement bytes parse back to the fields the vector lists, factors included.
+	factorVectors := 0
+	for _, s := range v.Statements {
+		var proofs []fixture.Doc
+		for _, f := range s.Factors {
+			proofs = append(proofs, proofDoc(f, []byte("proof")))
+		}
+		receipt := fixture.SignReceipt([]byte(s.Bytes), "k_p1", appr1, 1)
+		if len(s.Factors) > 0 {
+			factorVectors++
+			receipt = fixture.SignFactorReceipt([]byte(s.Bytes), "k_p1", appr1, 1, proofs...)
+		}
+		r, err := approvals.ParseReceipt(receipt)
+		if err != nil {
+			t.Errorf("statement %s: its bytes do not parse back: %v", s.Proposal, err)
+			continue
+		}
+		if r.Statement.Suite != s.Suite || !slices.Equal(r.Statement.Factors, s.Factors) || r.Statement.Host != s.Host ||
+			r.Statement.IssuedAt.Unix() != s.IssuedAt || r.Statement.ExpiresAt.Unix() != s.ExpiresAt {
+			t.Errorf("statement %s: parsed %+v does not match the vector", s.Proposal, r.Statement)
+		}
+		if c, err := r.Statement.Challenge(); err != nil || hex.EncodeToString(c) != s.ChallengeHex {
+			t.Errorf("statement %s: challenge recomputed as %x (%v), want %s", s.Proposal, c, err, s.ChallengeHex)
+		}
+	}
+	if factorVectors != 1 {
+		t.Errorf("vectors.json holds %d factor statements, want 1", factorVectors)
 	}
 	// Every body carries issuedAt and the chain is a chain: the genesis passes ReviewGenesis, and each
 	// later body is reviewed and accepted by the head before it (the first is the world's genesis).

@@ -34,7 +34,13 @@ const (
 	reasonLifetime    = "Lifetime not positive"
 	reasonBadKeyID    = "Invalid key ID"
 	reasonZeroHash    = "Zero hash"
+
+	reasonInvalidFactors = "Invalid factors"
+	reasonFactorsDiffer  = "Factors disagree"
+	reasonSuiteFactors   = "Suite and factors disagree"
 )
+
+const maxFactorProof = 1024
 
 // Receipt is a parsed approval receipt: the statement the person signed, the ID of the key that
 // signed, and the passkey's assertion. Parsing proves the shape only; Verify proves the rest.
@@ -42,6 +48,17 @@ type Receipt struct {
 	Statement Statement
 	KeyID     string
 	WebAuthn  webauthn.Assertion
+	// Factors are the receipt's proofs of the second factors the statement requires, in the
+	// statement's order, one per type; nil when it requires none.
+	Factors []FactorProof
+}
+
+// FactorProof is a receipt's proof for one second factor: its type and the bytes the calling system
+// produced when it checked the factor. The proof is opaque to this package and is not covered by the
+// passkey's signature; the caller's FactorCheck decides what it means.
+type FactorProof struct {
+	Type  string
+	Proof []byte
 }
 
 // ParseReceipt reads a receipt:
@@ -49,21 +66,26 @@ type Receipt struct {
 //	{"statement":{...},"keyId":"k_9f2c",
 //	 "webauthn":{"authenticatorData":"<b64url>","clientDataJSON":"<b64url>","signature":"<b64url>"}}
 //
-// at most 16 KiB, through the strict reader, with every member required and unknown members refused
-// (so "factors", reserved for a second factor, is refused in v1). Byte fields are base64url without
+// at most 16 KiB, through the strict reader, with every member required but "factors" (present
+// exactly when the statement requires factors: see Statement.Factors) and unknown members refused. A
+// receipt with factors adds {"factors":[{"proof":"<b64url, 1 to 1024 bytes>","type":"otp"}, ...]},
+// one proof per required type in the statement's order. Byte fields are base64url without
 // padding in their one canonical spelling; authenticator data is 37 to 1024 bytes, client data 1 to
 // 4096, the signature 8 to 72 (a text that is not the canonical spelling of some bytes is "Invalid
 // base64url", checked before its length, which is "Wrong length"); an argsHash or evidenceHash of 32
 // zero bytes is "Zero hash" (no real hash is that, and Statement.Bytes never writes one); the
 // statement follows Statement's rules, its suite excepted (an unknown suite is Verify's
-// ErrUnsupportedSuite). Every refusal is ErrMalformed with "part" (json,
+// ErrUnsupportedSuite); a statement's "factors" is an array of 1 to 4 known, sorted, distinct types,
+// else "Invalid factors", and agrees with its suite, else "Suite and factors disagree"; the receipt's
+// proofs are 1 to 4 objects of exactly "proof" and "type", else "Invalid factors", and agree with the
+// statement's types, else "Factors disagree". Every refusal is ErrMalformed with "part" (json,
 // receipt, statement or webauthn) and a "reason" from a closed list, never a piece of the input.
 func ParseReceipt(b []byte) (Receipt, error) {
 	root, err := jcs.Parse(b, maxReceipt)
 	if err != nil {
 		return Receipt{}, err
 	}
-	m, reason := members(root, []string{"keyId", "statement", "webauthn"}, nil)
+	m, reason := members(root, []string{"keyId", "statement", "webauthn"}, []string{"factors"})
 	if reason != "" {
 		return Receipt{}, malformed(partReceipt, reason)
 	}
@@ -82,7 +104,43 @@ func ParseReceipt(b []byte) (Receipt, error) {
 	if reason != "" {
 		return Receipt{}, malformed(partWebAuthn, reason)
 	}
-	return Receipt{Statement: stmt, KeyID: keyID.String(), WebAuthn: assertion}, nil
+	var proofs []FactorProof
+	if fv, ok := m["factors"]; ok {
+		if proofs, reason = parseProofs(fv); reason != "" {
+			return Receipt{}, malformed(partReceipt, reason)
+		}
+	}
+	// The proofs and the statement's types agree: both absent, or the same types in the same order.
+	if len(proofs) != len(stmt.Factors) {
+		return Receipt{}, malformed(partReceipt, reasonFactorsDiffer)
+	}
+	for i, p := range proofs {
+		if p.Type != stmt.Factors[i] {
+			return Receipt{}, malformed(partReceipt, reasonFactorsDiffer)
+		}
+	}
+	return Receipt{Statement: stmt, KeyID: keyID.String(), WebAuthn: assertion, Factors: proofs}, nil
+}
+
+// parseProofs reads a receipt's "factors": 1 to 4 objects of exactly "proof" and "type".
+func parseProofs(v jcs.Value) ([]FactorProof, string) {
+	if v.Kind() != jcs.KindArray || len(v.Items()) < 1 || len(v.Items()) > maxFactors {
+		return nil, reasonInvalidFactors
+	}
+	out := make([]FactorProof, 0, len(v.Items()))
+	for _, e := range v.Items() {
+		m, reason := members(e, []string{"proof", "type"}, nil)
+		if reason != "" {
+			return nil, reasonInvalidFactors
+		}
+		proof, reason := bytesOf(m["proof"], 1, maxFactorProof)
+		t := m["type"]
+		if reason != "" || t.Kind() != jcs.KindString || t.String() != FactorOTP {
+			return nil, reasonInvalidFactors
+		}
+		out = append(out, FactorProof{Type: t.String(), Proof: proof})
+	}
+	return out, ""
 }
 
 func malformed(part, reason string) error {
@@ -146,6 +204,8 @@ func bytesOf(v jcs.Value, lo, hi int) ([]byte, string) {
 	return b, ""
 }
 
+var statementOptional = []string{"factors"}
+
 var statementMembers = []string{
 	"argsHash", "capability", "deployment", "evidenceHash", "expiresAt", "host",
 	"issuedAt", "jobVersion", "nonce", "proposal", "suite", "type",
@@ -154,11 +214,16 @@ var statementMembers = []string{
 // parseStatement reads a statement object under the rules of Statement.Bytes, except that the suite
 // is only checked to be text.
 func parseStatement(v jcs.Value) (Statement, string) {
-	m, reason := members(v, statementMembers, nil)
+	m, reason := members(v, statementMembers, statementOptional)
 	if reason != "" {
 		return Statement{}, reason
 	}
 	var s Statement
+	if fv, ok := m["factors"]; ok {
+		if s.Factors, reason = parseStatementFactors(fv); reason != "" {
+			return Statement{}, reason
+		}
+	}
 	for _, f := range []struct {
 		name string
 		dst  *string
@@ -168,6 +233,17 @@ func parseStatement(v jcs.Value) (Statement, string) {
 	} {
 		if *f.dst, reason = text(m[f.name]); reason != "" {
 			return Statement{}, reason
+		}
+	}
+	// The suite and the member are tied both ways; an unknown suite is Verify's to refuse.
+	switch s.Suite {
+	case SuiteWebAuthnES256:
+		if s.Factors != nil {
+			return Statement{}, reasonSuiteFactors
+		}
+	case SuiteWebAuthnES256Factors:
+		if s.Factors == nil {
+			return Statement{}, reasonSuiteFactors
 		}
 	}
 	if t := m["type"]; t.Kind() != jcs.KindString || t.String() != statementType {
@@ -206,6 +282,24 @@ func parseStatement(v jcs.Value) (Statement, string) {
 		*f.dst = time.Unix(n.Int(), 0).UTC()
 	}
 	return s, ""
+}
+
+// parseStatementFactors reads a statement's "factors": 1 to 4 known types, sorted, each once.
+func parseStatementFactors(v jcs.Value) ([]string, string) {
+	if v.Kind() != jcs.KindArray {
+		return nil, reasonInvalidFactors
+	}
+	out := make([]string, 0, len(v.Items()))
+	for _, e := range v.Items() {
+		if e.Kind() != jcs.KindString {
+			return nil, reasonInvalidFactors
+		}
+		out = append(out, e.String())
+	}
+	if !validFactors(out) {
+		return nil, reasonInvalidFactors
+	}
+	return out, ""
 }
 
 // parseAssertion reads the "webauthn" object of a receipt or of a manifest signature.

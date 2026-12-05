@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -33,8 +34,27 @@ func receiptSeeds(t testing.TB, w *world) [][]byte {
 	other := receiptFor(w.stmtDoc(t), "k_p2", appr2)
 	factors := receiptDoc(t, w)
 	factors["factors"] = []any{}
-	return [][]byte{valid, marshal(twin), other, marshal(factors), []byte(`{}`), []byte(`{"statement":{}}`), nil}
+	// A valid factor receipt (the proofs are outside the signature), and one for each way its members
+	// can be wrong (DEVOPS-575).
+	fw := factorWorld(t)
+	factorReceipt := fw.factorReceipt(t, "k_p1", appr1, fixedProof)
+	proofless := receiptDoc(t, fw)
+	proofless["factors"] = []any{map[string]any{"type": "otp"}}
+	disagree := receiptDoc(t, fw)
+	disagree["suite"] = approvals.SuiteWebAuthnES256
+	var disagreeDoc fixture.Doc
+	if err := json.Unmarshal(factorReceipt, &disagreeDoc); err != nil {
+		t.Fatal(err)
+	}
+	disagreeDoc["statement"].(map[string]any)["suite"] = approvals.SuiteWebAuthnES256
+	return [][]byte{
+		valid, marshal(twin), other, marshal(factors), factorReceipt, marshal(proofless), marshal(disagreeDoc),
+		[]byte(`{}`), []byte(`{"statement":{}}`), nil,
+	}
 }
+
+// fixedProof is the one proof the factor seeds carry and FuzzVerify's Check accepts.
+var fixedProof = []byte("fixed proof")
 
 func FuzzParseReceipt(f *testing.F) {
 	w := newWorld(f)
@@ -69,6 +89,9 @@ func FuzzParseReceipt(f *testing.F) {
 		}
 		s := r.Statement
 		s.Suite = approvals.SuiteWebAuthnES256
+		if len(s.Factors) > 0 {
+			s.Suite = approvals.SuiteWebAuthnES256Factors // the suite is tied to the member
+		}
 		bytesOf, err := s.Bytes()
 		if err != nil {
 			t.Fatalf("an accepted statement has no Bytes: %v", err)
@@ -97,16 +120,38 @@ func FuzzVerify(f *testing.F) {
 		}
 		return identity{string(sb), r.KeyID, string(r.WebAuthn.AuthenticatorData), string(r.WebAuthn.ClientDataJSON)}, true
 	}
-	known := map[identity]bool{}
+	// A caller that requires the one-time code, whose Check accepts one fixed proof: a mutation of a
+	// factor receipt that still verifies must keep that proof as well as the statement and the key.
+	factorWant := w.want()
+	factorWant.Factors = []approvals.FactorCheck{{Type: approvals.FactorOTP, Check: func(in approvals.FactorInput) error {
+		if !bytes.Equal(in.Proof, fixedProof) {
+			return errors.New("not the proof")
+		}
+		return nil
+	}}}
+	known, knownFactor := map[identity]bool{}, map[identity]bool{}
 	for _, s := range seeds {
 		if id, ok := identify(s); ok {
 			// Only the seeds that verify count as approvals a mutation may legitimately reach.
 			if _, err := w.v.Verify(s, w.want(), w.m, w.now); err == nil {
 				known[id] = true
 			}
+			if _, err := w.v.Verify(s, factorWant, w.m, w.now); err == nil {
+				knownFactor[id] = true
+			}
 		}
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
+		if a, err := w.v.Verify(b, factorWant, w.m, w.now); err == nil {
+			id, ok := identify(b)
+			r, perr := approvals.ParseReceipt(b)
+			if !ok || perr != nil || !knownFactor[id] || len(r.Factors) != 1 || !bytes.Equal(r.Factors[0].Proof, fixedProof) {
+				t.Fatalf("a receipt that is none of the factor seeds, or carries another proof, verified: %q", b)
+			}
+			if !slices.Equal(a.Factors, []string{approvals.FactorOTP}) {
+				t.Fatalf("Approval.Factors = %v for a factor receipt", a.Factors)
+			}
+		}
 		a, err := w.v.Verify(b, w.want(), w.m, w.now)
 		if err != nil {
 			return
@@ -248,7 +293,7 @@ func FuzzManifestReview(f *testing.F) {
 // verifyFieldNames are the fields FuzzVerifyFields can change, in selector order.
 var verifyFieldNames = [...]string{
 	"deployment", "host", "proposal", "capability", "jobVersion", "argsHash", "evidenceHash",
-	"nonce", "issuedAt", "expiresAt", "suite",
+	"nonce", "issuedAt", "expiresAt", "suite", "factors",
 }
 
 // FuzzVerifyFields is the target that can see a dropped check (audit S9): the others only test
@@ -293,6 +338,8 @@ func FuzzVerifyFields(f *testing.F) {
 				i = orig.expires
 			case 10:
 				s = approvals.SuiteWebAuthnES256
+			case 11:
+				s = approvals.FactorOTP
 			default:
 				s = orig.text[sel]
 			}
@@ -332,6 +379,7 @@ func FuzzVerifyFields(f *testing.F) {
 		// differs says whether the replacement is another value than the other side holds; invalid is
 		// set when want itself is then not a call Verify accepts.
 		var differs, invalid bool
+		var proofs []fixture.Doc // the receipt's factor proofs, for a factor statement
 		switch {
 		case idx <= 4 && !onWant:
 			doc[field] = s
@@ -389,6 +437,20 @@ func FuzzVerifyFields(f *testing.F) {
 		case idx == 10:
 			doc[field] = s
 			differs = s != approvals.SuiteWebAuthnES256
+		case idx == 11 && !onWant:
+			// The statement requires the fuzzer's type, the caller declares none: refused when the
+			// statement is well-formed (a type that is not known is a receipt that does not parse).
+			doc["suite"], doc["factors"] = approvals.SuiteWebAuthnES256Factors, []any{s}
+			proofs = []fixture.Doc{proofDoc(s, []byte("proof"))}
+			differs = true
+		case idx == 11:
+			// The statement requires the one-time code and the caller declares the fuzzer's type: they
+			// agree only for "otp"; any other type is a call Verify refuses before reading the receipt.
+			doc["suite"], doc["factors"] = approvals.SuiteWebAuthnES256Factors, []any{approvals.FactorOTP}
+			proofs = []fixture.Doc{proofDoc(approvals.FactorOTP, []byte("proof"))}
+			want.Factors = []approvals.FactorCheck{{Type: s, Check: func(approvals.FactorInput) error { return nil }}}
+			differs = s != approvals.FactorOTP
+			invalid = differs
 		}
 		raw, err := json.Marshal(doc)
 		if err != nil {
@@ -399,6 +461,9 @@ func FuzzVerifyFields(f *testing.F) {
 			t.Skip("a statement the canonical form refuses")
 		}
 		receipt := fixture.SignReceipt(statement, "k_p1", appr1, 1)
+		if proofs != nil {
+			receipt = fixture.SignFactorReceipt(statement, "k_p1", appr1, 1, proofs...)
+		}
 		_, parseErr := approvals.ParseReceipt(receipt)
 		_, err = w.v.Verify(receipt, want, w.m, w.now)
 		switch {
@@ -463,7 +528,7 @@ func FuzzVerifyUnsigned(f *testing.F) {
 		f.Add(s, hostID, slices.Clone(w.args), slices.Clone(w.evidence), true, slices.Clone(w.stmt.Nonce), w.stmt.IssuedAt.Unix())
 	}
 	unsignedFaults := []fault.Code{
-		approvals.ErrMismatch, approvals.ErrExpired, approvals.ErrNotYetValid, approvals.ErrTTLTooLong,
+		approvals.ErrMismatch, approvals.ErrExpired, approvals.ErrNotYetValid, approvals.ErrTTLTooLong, approvals.ErrFactor,
 	}
 	f.Fuzz(func(t *testing.T, receipt []byte, host string, args, evidence []byte, bind bool, nonce []byte, issued int64) {
 		if r, err := approvals.ParseReceipt(receipt); err == nil {

@@ -38,7 +38,7 @@ issuing or storing challenges, consumed nonces or counters (Atta and Host keep t
 returns what they must record); registering passkeys and extracting their keys (the app, at
 enrollment); building and signing manifests (a `g3` command in G3deon's tools repository, later,
 under the requirements of "Manifest signing and enrollment"; the package's part is `Manifest.Review`,
-which checks and describes an unsigned body); users, roles, permissions (the app and Host); a second factor (reserved, below); attestation.
+which checks and describes an unsigned body); users, roles, permissions (the app and Host); a second factor (an extension point, below); attestation.
 **Anti-goals:** an external cryptography or CBOR dependency; a default that skips a check; a fault,
 log or error text that carries a signature, a public key, a challenge, a nonce, arguments or
 evidence; a decoder that accepts two readings of one document; any state or I/O inside the package.
@@ -59,6 +59,7 @@ than the one the person approved.
 | **G1** Whoever builds a manifest body or enrolls a key: the manifest tool, the workstation it runs on, Atta or any channel that relays a registration | Put a key of its own, a changed use or a changed threshold in a body that two honest administrators then sign in a genuine ceremony; replace a public key between the registration ceremony and the body (WebAuthn L3 §13.4.4) | Get a key trusted that its holder did not enroll, or a change into a manifest that no administrator read | Not a defense of the signature: a passkey's prompt shows only the RP ID, and `Next` accepts every body that obeys the rules. The defense is the procedure in "Manifest signing and enrollment": the tool is protocol code, run on a device and from code Atta does not serve; each administrator runs `Manifest.Review` on their own device against their own copy of the head and reads the `Change` before signing; every added key's fingerprint is confirmed out of band with its holder; registration output is never relayed through Atta unverified. The package checks a body and describes it; it cannot make anyone read it (security review I-2) |
 | **G2** Whoever serves the approval ceremony's code (web or native); script running on any configured origin | Show the person one action and have the passkey sign another; do the same to an administrator signing a manifest | Obtain an approval or a manifest signature for what the person did not see | The boundary of residual risk 2: the ceremony's code is built and served independently of Atta, from an origin Atta does not serve, with no third-party script and a strict Content Security Policy, or is a native app with its own release path. Every origin in `Config.Origins` (up to 16) is a place where script could run, so each is held to the same rule. WebAuthn L3 §13.4.8: "Any malicious code executing on an origin within the scope of a Relying Party's public key credentials has the potential to invalidate any and all security guarantees WebAuthn may provide." Founder items 1 and 23 (security review I-3) |
 | **G3** The approver's or administrator's device, and the passkey provider or sync account behind it | Take over a cloud account that syncs the passkey and obtain the key, with user verification on the attacker's own device; run malware where the person approves | Approve, or sign a manifest, as someone else | Not by this package: synced passkeys are accepted and no attestation is checked (residual risks 5 and 6), and counters detect nothing for them: synced passkeys count 0, each verifier counts alone, and a manifest signature's counter is discarded (residual risk 6, security review M-4). What limits the damage: for an approval, only revoking the key in a later manifest (residual risks 4 and 9); for a manifest, the threshold of distinct holders, which holds only if the administrators' keys sit in different accounts or on different hardware keys (row above, M-6) |
+| **G4** A thief of an approver's passkey (a taken-over sync account, a cloned or extracted key) without the person's email or phone | Produce a valid assertion with UV for any statement | Approve an action whose capability requires a second factor | The statement says `factors: ["otp"]` inside the signed challenge, and `Verify` refuses it unless the caller declared the factor and its `Check` accepted a proof bound to that challenge **and to the signer's key ID** (575, review D-1: a proof that does not name the signer lets this thief pass the factor with a code sent to someone else). **Not covered:** the system that sends and checks the code (if Atta is that system, a compromised Atta makes proofs at will, so the factor adds nothing against residual risk 2's attacker); a takeover of the person's email account or phone number; capabilities the caller's table does not mark. The package checks that a proof was accepted, not how |
 
 Residual risks, stated for the review:
 
@@ -292,7 +293,7 @@ RFC's Appendix B vectors (**Open for the founder**, item 3: integers only).
 
 ```go
 type Statement struct {
-	Suite        string    // "webauthn-es256"; any other is refused
+	Suite        string    // "webauthn-es256" or "webauthn-es256+factors"; any other is refused
 	Deployment   string    // Config.Deployment
 	Host         string    // the ID of the Host that will execute
 	Proposal     string
@@ -300,6 +301,7 @@ type Statement struct {
 	ArgsHash     [32]byte  // ArgsHash(args)
 	EvidenceHash [32]byte  // EvidenceHash(evidence)
 	JobVersion   string
+	Factors      []string  // second factors required besides the passkey: sorted, each once, 1 to 4 of "otp"; nil for none; non-empty exactly with the factor suite
 	Nonce        []byte    // 16 to 64 random bytes, from Atta
 	IssuedAt     time.Time // whole seconds
 	ExpiresAt    time.Time // whole seconds, after IssuedAt
@@ -344,9 +346,9 @@ JSON form (as `Bytes` emits it, member order canonical):
  "webauthn":{"authenticatorData":"<b64url>","clientDataJSON":"<b64url>","signature":"<b64url>"}}
 ```
 
-`ParseReceipt(b []byte) (Receipt, error)`: at most 16 KiB, strict reader, every member required,
-unknown members refused (so `factors`, reserved for the second factor, is refused in v1: a later
-version adds it with a new rule), the statement checked as above. Byte limits: authenticator data
+`ParseReceipt(b []byte) (Receipt, error)`: at most 16 KiB, strict reader, every member required but
+`factors` (present exactly when the statement requires factors, below), unknown members refused, the
+statement checked as above. Byte limits: authenticator data
 37 to 1024, client data 1 to 4096, signature 8 to 72.
 
 ## Verify
@@ -362,6 +364,9 @@ type Expected struct {
 	// ErrInvalidCall (want.Evidence); an action with no evidence passes []byte{}. It comes from the
 	// caller's own records, never from Atta's message.
 	Evidence []byte
+	// Factors are the second factors the caller requires, from its own policy, each with the Check
+	// of its proof; the statement must require exactly these types (ErrMismatch, field factors).
+	Factors []FactorCheck
 	// Nonce, IssuedAt and ExpiresAt are Atta's binding, all set or all unset; Host leaves them unset.
 	Nonce     []byte
 	IssuedAt  time.Time
@@ -375,6 +380,7 @@ type Approval struct {
 	Flags     webauthn.Flags
 	Statement Statement
 	Args      []byte    // the canonical form of want.Args, the bytes ArgsHash hashed, in a slice of its own
+	Factors   []string  // the factor types whose checks passed (a copy of the statement's); nil for none
 	NonceRetention time.Time // ExpiresAt + ClockSkew
 }
 
@@ -406,7 +412,7 @@ Order of checks (the first failure is returned):
 3. `ArgsHash(want.Args)` (`ErrInvalidArgs`, pair `reason`: the arguments the caller holds are not
    acceptable JSON); `EvidenceHash(want.Evidence)`, both before the receipt is read.
 4. Parse the receipt (`ErrMalformed`).
-5. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
+5. `suite` is `webauthn-es256` or `webauthn-es256+factors` (`ErrUnsupportedSuite`).
 6. The key: listed in `trust` (`ErrUnknownKey`), `active` (`ErrKeyRevoked`), use `approve`
    (`ErrKeyNotAllowed`).
 7. The assertion (`webauthn.VerifyAssertion`) with the statement's challenge, `RequireUV` true
@@ -414,7 +420,8 @@ Order of checks (the first failure is returned):
    that the lifetime is positive, which step 9 judges.
 8. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
    `Config.Deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`
-   (both recomputed from `want.Args` and `want.Evidence`), then `nonce`, `issuedAt` and `expiresAt`,
+   (both recomputed from `want.Args` and `want.Evidence`), `factors` (the statement's types against the
+   sorted types of `want.Factors`), then `nonce`, `issuedAt` and `expiresAt`,
    each only when the caller set the binding in `want` (`want.Nonce` non-nil, `want.IssuedAt` and
    `want.ExpiresAt` not the zero time; all three or none, by step 1; compared in whole seconds). Atta
    sets all three, so the lifetime it issued is the lifetime enforced (WebAuthn §13.4.3: the challenge
@@ -422,7 +429,11 @@ Order of checks (the first failure is returned):
 9. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `expiresAt > issuedAt` (else
    `ErrMalformed`, "Lifetime not positive"), `issuedAt <= now + ClockSkew`; `now < expiresAt`;
    `expiresAt - issuedAt <= MaxTTL`.
-10. Return the `Approval`.
+10. Each second factor the statement requires, in its order: the matching `Expected.Factors` `Check`,
+    given the receipt's proof, the challenge and the key ID, returns nil (`ErrFactor`, pair `type`; the
+    `Check`'s own error is not kept). Last, so the caller's code runs only for an otherwise valid
+    approval.
+11. Return the `Approval`.
 
 The signature is checked (7) before the statement is compared with `want` (8) (security review M-1): a
 sender without an approver's passkey learns from a refusal only whether a key ID it names is listed,
@@ -705,13 +716,18 @@ below 24 hours or above 2160 hours (90 days); negative durations. A zero `MaxTTL
 `MaxManifestAge` takes the default. `http://` origins are refused, `localhost` included (**Open for the
 founder**, item 7).
 
-## Second factor (reserved)
+## Second factor (an extension point, round 2)
 
-The founder wants a second factor without deciding where or which. v1 reserves it: the receipt's
-member `factors` and the statement's `suite` are where a later version adds it (a new suite, e.g.
-`webauthn-es256+totp`, binds the factor's proof to the same challenge). v1 refuses both a `factors`
-member and any other suite, so a receipt that carries a factor is never half-checked. **Open for the
-founder**, item 8.
+The calling system sends a one-time code (email or WhatsApp), checks what the person types, and produces
+a proof that it checked it. `approvals` never sends a message, sees a code or defines a proof. It gives
+the place for one, designed in `docs/superpowers/specs/2026-12-04-approvals-round2-design.md`, section
+4 (DEVOPS-575): a statement that requires second factors has the suite `webauthn-es256+factors` and a
+signed member `factors` (today only `"otp"`), so the passkey signs the requirement; its receipt carries
+one proof per factor, outside the signature; and `Expected.Factors` is how the caller declares the
+factors it requires and the `Check` that verifies each proof against the challenge, the type and the
+key ID of the signer. `Verify` refuses unless the statement's factors are exactly the declared ones
+(`ErrMismatch`, field `factors`) and every `Check` accepts (`ErrFactor`), so a caller that ignores the
+requirement never verifies. Founder item 8 is done.
 
 ## Faults (module 919)
 
@@ -735,6 +751,7 @@ founder**, item 8.
 | `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` |
 | `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` |
 | `91918` | `ErrManifestStale` | `FailedPrecondition` | The trusted key manifest is too old or dated in the future | `reason`, `version` |
+| `91919` | `ErrFactor` | `PermissionDenied` | A second factor of the approval is not proven | `type` |
 
 `jcs` returns `ErrMalformed` with `part=json`, except `Decode` and `ArgsHash`, whose input is the
 caller's arguments: `ErrInvalidArgs`. `webauthn` returns `ErrAssertion`, `ErrSignature` and
@@ -857,7 +874,8 @@ at least 2 minutes before the final review, and the durations go in the handoff.
 6. Android native origins (`android:apk-key-hash:`) accepted when configured (default: allowed by
    syntax, only if listed).
 7. `http://localhost` origins for development: refused (default).
-8. The second factor: where and which; v1 reserves `factors` and the suite, and refuses both.
+8. The second factor: where and which. Built in round 2 as an extension point (DEVOPS-575): the
+   calling system sends and checks the code and the package checks that a proof was accepted.
 9. The raw key format: a 65-byte uncompressed point (default), or also SPKI DER.
 10. Maximum TTL 5 minutes by default, at most 15; clock skew 30 seconds, at most 2 minutes.
 11. One Host per approval (the statement names the Host); a deployment with several Hosts gets one
@@ -878,8 +896,7 @@ the list since the fix rounds and the pre-pilot audit; the two lists agree (secu
     (until `NonceRetention`) and the counter atomically with the decision to act. `Verify` alone accepts
     a replayed receipt. This is the design, not a default, and it is the first thing to check in each
     caller.
-18. Fixed, not configurable (the task asked for configurable pending decisions): the second factor
-    (reserved and refused), integers only, cross-origin refused, `localhost` refused. Each is a check a
+18. Fixed, not configurable (the task asked for configurable pending decisions): integers only, cross-origin refused, `localhost` refused. Each is a check a
     per-deployment setting could loosen, so v1 keeps them fixed; say which should become settings.
 19. Superseded: `Decode` now refuses names that are not exact (security review I-1). It used to match
     member names regardless of case with the default "one reading still holds"; a member whose name
@@ -936,9 +953,10 @@ in this branch until that work lands (listed as pending in the handoff).
   a key's uses fixed for its life (`Uses changed`). Done (round 2, DEVOPS-561).
 - **8 (second factor):** a one-time code (OTP) sent by email or WhatsApp. Sending and checking the code
   is the calling system's job: `approvals` is a general, public, self-contained package and never
-  sends messages or stores codes. What the package must give is the extension point (the reserved
-  `factors` and suite) so a statement can say that a second factor was required and a receipt can
-  carry the caller's proof that it was checked. Pending design.
+  sends messages or stores codes. What the package gives is the extension point (the signed `factors`
+  member, the suite `webauthn-es256+factors`, the receipt's proofs and `Expected.Factors`) so a
+  statement can say that a second factor was required and a receipt can carry the caller's proof that
+  it was checked. Built in round 2 (DEVOPS-575).
 - **21 (maximum staleness of a manifest):** 30 days by default, configurable per deployment (1 to 90):
   past it, `Verify` refuses every receipt with `ErrManifestStale` and Host alerts. Built in round 2
   (DEVOPS-562) on a signed `issuedAt` in the body.

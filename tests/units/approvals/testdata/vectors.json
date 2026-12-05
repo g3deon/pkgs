@@ -1,5 +1,5 @@
 {
-  "description": "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge; manifest body -> digest (the genesis, a version 2 and a no-change refresh of version 2 that changes only version, previous and issuedAt). Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM).",
+  "description": "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge (three v1 statements and one that requires the one-time code: suite webauthn-es256+factors and a factors member); manifest body -> digest (the genesis, a version 2 and a no-change refresh of version 2 that changes only version, previous and issuedAt). Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM).",
   "args": [
     {
       "args": "{\"b\":2,\"a\":1}",
@@ -96,6 +96,24 @@
       "expiresAt": 1764699940,
       "bytes": "{\"argsHash\":\"3KHuYwPCR1Ev9ezI1MueE3gEDXSvLIbgGN3u3GvsNdM\",\"capability\":\"crm.<contacts>&/update~!\",\"deployment\":\"dep/<>&~!\",\"evidenceHash\":\"m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4\",\"expiresAt\":1764699940,\"host\":\"host/a<b>&c~d!\",\"issuedAt\":1764699880,\"jobVersion\":\"v~1!/<2>&\",\"nonce\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"proposal\":\"p/~!\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
       "challengeHex": "190beb4c04e48aae75996742a86e8ea1ff71d927df62c21f4e603a5df5af29f8"
+    },
+    {
+      "suite": "webauthn-es256+factors",
+      "deployment": "mejia-prod",
+      "host": "host_01",
+      "proposal": "p_123",
+      "capability": "crm.contacts.update",
+      "argsHash": "VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g",
+      "evidenceHash": "m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4",
+      "jobVersion": "7",
+      "factors": [
+        "otp"
+      ],
+      "nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+      "issuedAt": 1764699880,
+      "expiresAt": 1764700000,
+      "bytes": "{\"argsHash\":\"VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g\",\"capability\":\"crm.contacts.update\",\"deployment\":\"mejia-prod\",\"evidenceHash\":\"m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4\",\"expiresAt\":1764700000,\"factors\":[\"otp\"],\"host\":\"host_01\",\"issuedAt\":1764699880,\"jobVersion\":\"7\",\"nonce\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"proposal\":\"p_123\",\"suite\":\"webauthn-es256+factors\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "fbf6e9e933c75c395a037d56606ea6f695c55d1bdd113e43c7ddf24a697c63a6"
     }
   ],
   "manifests": [

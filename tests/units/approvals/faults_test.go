@@ -36,6 +36,7 @@ func TestFaults_NumberKindAndMessage(t *testing.T) {
 		{"ErrInvalidCall", approvals.ErrInvalidCall, 91916, fault.Internal, "Invalid call to approvals"},
 		{"ErrInvalidArgs", approvals.ErrInvalidArgs, 91917, fault.InvalidArgument, "The action's arguments are not acceptable JSON"},
 		{"ErrManifestStale", approvals.ErrManifestStale, 91918, fault.FailedPrecondition, "The trusted key manifest is too old or dated in the future"},
+		{"ErrFactor", approvals.ErrFactor, 91919, fault.PermissionDenied, "A second factor of the approval is not proven"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

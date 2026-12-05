@@ -150,3 +150,18 @@ func SignReceipt(statement []byte, keyID string, key *ecdsa.PrivateKey, counter 
 	a := authn.Standard(key, RPID, Origin, StatementChallenge(statement), authn.UP|authn.UV, counter)
 	return ReceiptJSON(statement, keyID, a)
 }
+
+// SignFactorReceipt is SignReceipt for a statement that requires second factors: the receipt also
+// carries the given proofs (Docs of "proof" and "type"), outside the passkey's signature.
+func SignFactorReceipt(statement []byte, keyID string, key *ecdsa.PrivateKey, counter uint32, proofs ...Doc) []byte {
+	var d Doc
+	if err := json.Unmarshal(SignReceipt(statement, keyID, key, counter), &d); err != nil {
+		panic(err)
+	}
+	d["factors"] = proofs
+	raw, err := json.Marshal(d)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}

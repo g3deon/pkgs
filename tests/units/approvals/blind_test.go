@@ -1151,7 +1151,8 @@ func TestBlindParseReceiptRefusals(t *testing.T) {
 		{"duplicate keyId", []byte(`{"keyId":"k_p1","keyId":"k_p1","statement":` + st + `,"webauthn":` + good + `}`), []string{"part=json", "reason=Duplicate name"}},
 		{"case keyId", []byte(`{"KeyId":"k_p1","keyId":"k_p1","statement":` + st + `,"webauthn":` + good + `}`), []string{"part=json", "reason=Case-colliding name"}},
 		{"missing keyId", []byte(`{"statement":` + st + `,"webauthn":` + good + `}`), []string{"part=receipt", "reason=Missing member"}},
-		{"factors", []byte(`{"factors":[],"keyId":"k_p1","statement":` + st + `,"webauthn":` + good + `}`), []string{"part=receipt", "reason=Unknown member"}},
+		// DEVOPS-575 gave the reserved receipt member a meaning: an empty list is now an invalid one.
+		{"factors", []byte(`{"factors":[],"keyId":"k_p1","statement":` + st + `,"webauthn":` + good + `}`), []string{"part=receipt", "reason=Invalid factors"}},
 		{"keyId number", rc(st, `5`, good), []string{"reason=Not a string"}},
 		{"keyId empty", rc(st, `""`, good), []string{"reason=Invalid key ID"}},
 		{"keyId space", rc(st, `"k p1"`, good), []string{"reason=Invalid key ID"}},
