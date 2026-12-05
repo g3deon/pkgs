@@ -118,6 +118,10 @@ func TestWrap_OtherServerMessages_NothingKept(t *testing.T) {
 		{"Cloud: stream not found", reply{status: 404, body: `{"error":"stream not found"}`}, database.ErrTimeout},
 		{"404 of another kind", reply{status: 404, body: "leaky-literal"}, database.ErrQuery},
 		{"404 with no body", reply{status: 404}, database.ErrQuery},
+		// The answer did not arrive whole or is not the server's (a proxy's page, a captive portal): the
+		// database could not be reached, and the statement is not at fault.
+		{"200 that is not JSON", reply{status: 200, body: "<html>leaky-literal</html>"}, database.ErrUnavailable},
+		{"body cut short", reply{cut: true}, database.ErrUnavailable},
 		{"bad request", reply{status: 400, body: `{"error":"leaky-literal"}`}, database.ErrQuery},
 		{"unauthorized", reply{status: 401, body: `{"error":"leaky-literal"}`}, database.ErrUnavailable},
 		{"forbidden", reply{status: 403, body: "leaky-literal"}, database.ErrUnavailable},

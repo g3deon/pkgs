@@ -3,7 +3,9 @@ package libsql
 import (
 	"context"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"regexp"
 	"strings"
@@ -54,6 +56,13 @@ func sanitize(err error) error {
 	var netErr net.Error
 	if errors.As(err, &netErr) {
 		return &remoteError{text: "libsql: the server cannot be reached", code: database.ErrUnavailable}
+	}
+	// An answer that did not arrive whole (the body ends early) or is not the server's (a proxy's page, a
+	// captive portal, on a 200): the database could not be reached, and the statement is not at fault.
+	var syntax *json.SyntaxError
+	var shape *json.UnmarshalTypeError
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &syntax) || errors.As(err, &shape) {
+		return &remoteError{text: "libsql: the server's answer is not whole", code: database.ErrUnavailable}
 	}
 	// The innermost error is the server's own message; the layers around it are the driver's wording and
 	// hold the statement.
