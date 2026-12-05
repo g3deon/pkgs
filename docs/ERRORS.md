@@ -46,8 +46,9 @@ never sent by a server.
 | `908` | `messaging` | | `915` | `autoenv` |
 | `902` | `logger` | | `916` | `fieldmask` |
 | `917` | `ids` | | `918` | `permissions` |
+| `919` | `approvals` | | | |
 
-A package not in the table takes the next free number (`919` onward) when it is designed.
+A package not in the table takes the next free number (`920` onward) when it is designed.
 
 ## Codes
 
@@ -320,3 +321,35 @@ answers a false with `httpserver`'s `90105`. The reasons are also the strings
 `permissions/vectors.json` pins, so another implementation refuses with the same words.
 `Catalog.Admit` reports a refused grant as text (the permission and one of `91806`'s reasons) and returns
 only `91805` with `Zero catalog`.
+
+### 919 approvals
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91901` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`json`, `receipt`, `statement`, `webauthn`), `reason` (a closed list, see `approvals/doc.go` and `jcs/doc.go`: `Noncharacter` among the reader's, `Zero hash` for an `argsHash` or `evidenceHash` of 32 zero bytes, and `Invalid factors`, `Factors disagree`, `Suite and factors disagree` for a second factor's members); never a piece of the input |
+| `91902` | `ErrUnsupportedSuite` | `InvalidArgument` | The approval suite is not supported | |
+| `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` (`deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`, `factors`, `nonce`, `issuedAt`, `expiresAt`; the last three only when the caller set them in `Expected`); only for a receipt whose signature has verified |
+| `91904` | `ErrExpired` | `PermissionDenied` | The approval has expired | |
+| `91905` | `ErrNotYetValid` | `PermissionDenied` | The approval is not valid yet | |
+| `91906` | `ErrTTLTooLong` | `PermissionDenied` | The approval's lifetime is too long | (none: the maximum is a setting, and a setting's value never goes in a fault) |
+| `91907` | `ErrUnknownKey` | `PermissionDenied` | The approval key is not trusted | (none: the key ID of a receipt for an unknown key is the sender's text, never one the manifest published) |
+| `91908` | `ErrKeyRevoked` | `PermissionDenied` | The approval key is revoked | `keyId` |
+| `91909` | `ErrKeyNotAllowed` | `PermissionDenied` | The key may not sign this | `keyId`, `use` |
+| `91910` | `ErrAssertion` | `PermissionDenied` | The passkey assertion is invalid | `check` (`clientData`, `type`, `challenge`, `origin`, `topOrigin`, `crossOrigin`, `authenticatorData`, `rpIdHash`, `userPresent`, `userVerified`, `attestedData`, `backupState`, `extensions`) |
+| `91911` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` (from `Verify`; `webauthn` alone does not know it) |
+| `91912` | `ErrReplay` | `PermissionDenied` | The approval was already used | none; never returned by this package: the caller's record of consumed nonces returns it |
+| `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
+| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Approve and admin`, `Uses changed` and `Invalid issue time` are the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
+| `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting` (`Deployment`, `RPID`, `Origins`, `GenesisDigest`, `MaxTTL`, `ClockSkew`, `MaxManifestAge`), `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
+| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.Evidence`, `want.Factors`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `Statement.Factors`, `trust` and `m` for a manifest opened by a verifier of another genesis, `deployment` for a name `ReviewGenesis` refuses by `Config.Deployment`'s rule, and `m` for a `Manifest` no `Verifier` opened); `reason` (`Array target`, `Map key not a string`, `Map key decoder`, `Promoted decoder`, `Inexact number target`, `String option target`, `Number target`, `Tag name`, `Tag option`, `Streaming decoder`, `Unexported embed tag`, `Unexported embed pointer`, `Decoder panic`) from `jcs.Decode` for a target it cannot read faithfully |
+| `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` and `Name not exact` from `jcs.Decode`) |
+| `91918` | `ErrManifestStale` | `FailedPrecondition` | The trusted key manifest is too old or dated in the future | `reason` (`Too old`, `Issued in the future`), `version` (the head's); never the setting or the age |
+| `91919` | `ErrFactor` | `PermissionDenied` | A second factor of the approval is not proven | `type` (`otp`); never the caller's error, a proof or a code |
+
+No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence, a factor's proof
+or a setting's value; a key ID is named only when the manifest lists it (never for `ErrUnknownKey`).
+`jcs` returns `91901` (`part=json`) and `91917`; `webauthn` returns `91910`, `91911` and `91916`;
+`fault.Is` matches either package's name for a code. `91903` to `91909`, `91911`, `91913` and `91919`
+reach a client as `PermissionDenied`; the app decides what to show. `91918` is the deployment's state,
+not the sender's: Host alerts its operators on it (it is also what `Verifier.CheckFresh` returns ahead
+of time) and tells the person that approvals are paused.

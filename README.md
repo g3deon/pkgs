@@ -38,6 +38,7 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `objectstore/local` | A directory as an object store, which cannot be made to touch anything outside its root |
 | `objectstore/s3` | Any S3-compatible store (tested on MinIO), on minio-go |
 | `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON with the scopes `all`, `own` and resource lists and explicit denials, and a pure `Allows` that denies by default; vectors shared with Rust |
+| `approvals` | Verification of person-signed approvals (WebAuthn passkey assertions over a canonical statement) and of the signed, versioned manifest of trusted keys; standard library only |
 
 ## Tests
 
@@ -786,10 +787,10 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 ```sh
 go get go.g3deon.com/pkgs/fault@v0.1.0
-go get go.g3deon.com/pkgs/httpserver@v0.1.0
+go get go.g3deon.com/pkgs/httpserver@v0.2.0
 ```
 
-Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step).
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), and `httpserver` and `messaging`, at `v0.2.0` (on Go 1.27's default json v2 a wrong type names no field).
 
 ## Usage
 
