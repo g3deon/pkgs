@@ -363,6 +363,24 @@
 //     bytes of the document, so a json.RawMessage or a custom UnmarshalJSON receives those, not the
 //     bytes as written.
 //
+// # Printing
+//
+// The types that hold an action's data do not print it. Approval, Expected, Receipt, FactorProof,
+// FactorInput and Statement have a Format and a LogValue, on values (Verify returns an Approval by
+// value, and a pointer prints the same). They print the key ID, deployment, host, proposal,
+// capability and job version where they have them, the factor types and the lengths of the byte
+// fields (arguments, evidence, nonce, proof, challenge, and a receipt's assertion), never the
+// bytes: not the arguments, the evidence, the nonce, a proof, the challenge, the signature or the
+// hashes. Every fmt verb gives the same text. A Receipt prints its factors too, each as its type and
+// the length of its proof. What a method cannot reach stays with the caller, as in package
+// permissions: fmt handles %p, %T and %w before it looks for a Formatter, so %p (or %w) on one of
+// these prints its raw fields; fmt cannot call a method through an unexported field, so a struct
+// that holds one in such a field and is printed whole shows what is inside; and a value nested in
+// another value (a slice, a map, an exported field) and given to slog's JSON handler is written
+// field by field, bytes in base64 included. Log the value itself, as an attribute of its own.
+// webauthn.Assertion, which a Receipt holds, has no Format of its own: print the Receipt, not its
+// WebAuthn field.
+//
 // # Usage
 //
 // Host opens the manifest it pinned, Atta issues a statement and its challenge, the person's
