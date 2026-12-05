@@ -4,5 +4,6 @@
 # not depend on a checkout's core.autocrlf. Same for the fuzz corpus the unit tests read.
 permissions/vectors.json -text
 tests/units/permissions/testdata/** -text
+tests/units/approvals/testdata/** -text
 # The ISO 4217 lists are kept byte for byte as published, CRLF included.
 tools/currencytable/iso4217/*.xml -text

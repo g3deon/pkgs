@@ -1,0 +1,342 @@
+{
+  "description": "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge (three v1 statements and one that requires the one-time code: suite webauthn-es256+factors and a factors member); manifest body -> digest (the genesis, a version 2 and a no-change refresh of version 2 that changes only version, previous and issuedAt). Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM).",
+  "args": [
+    {
+      "args": "{\"b\":2,\"a\":1}",
+      "canonical": "{\"a\":1,\"b\":2}",
+      "argsHashHex": "243440adccb7837432c11a1d76a648a2ec766a64aebb4a60752745473b99f75b"
+    },
+    {
+      "args": "{\"contactId\":\"c_42\",\"patch\":{\"name\":\"Ana\",\"email\":\"ana@example.org\"}}",
+      "canonical": "{\"contactId\":\"c_42\",\"patch\":{\"email\":\"ana@example.org\",\"name\":\"Ana\"}}",
+      "argsHashHex": "5528a680c8492d2b26df1f482d66bcc7489760a56ac4725308612693d4a86b88"
+    },
+    {
+      "args": "{\"amountMinor\":12345,\"currency\":\"USD\"}",
+      "canonical": "{\"amountMinor\":12345,\"currency\":\"USD\"}",
+      "argsHashHex": "8e6eddc5d6e9c8413d0f495c90e3329de6467e1fb05220fb5e846ae86d83a7b8"
+    },
+    {
+      "args": "[\"z\",{\"y\":false,\"x\":true},-5,0,9007199254740991]",
+      "canonical": "[\"z\",{\"x\":true,\"y\":false},-5,0,9007199254740991]",
+      "argsHashHex": "bb9cf38135fc2c955fff165339b528b00d748b51bc76fae1dc5d8dd82f05a297"
+    },
+    {
+      "args": "{\"text\":\"\\u00e9\\ud83d\\ude00 line\\n tab\\t quote\\u0022 back\\u005c slash\\/ nul\\u0000 del\\u007f\"}",
+      "canonical": "{\"text\":\"é😀 line\\n tab\\t quote\\\" back\\\\ slash/ nul\\u0000 del\"}",
+      "argsHashHex": "dca1ee6303c247512ff5ecc8d4cb9e1378040d74af2c86e018ddeedc6bec35d3"
+    },
+    {
+      "args": "{\"\\u20ac\":\"Euro Sign\",\"\\r\":\"Carriage Return\",\"\\ufb33\":\"Hebrew\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Emoji\",\"\\u0080\":\"Control\",\"\\u00f6\":\"Latin\"}",
+      "canonical": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\":\"Control\",\"ö\":\"Latin\",\"€\":\"Euro Sign\",\"😀\":\"Emoji\",\"דּ\":\"Hebrew\"}",
+      "argsHashHex": "d9ee93638a30ae2d0505ca1151e1802a5d52df5ace7dcb849831eb0011bbd275"
+    },
+    {
+      "args": " { \"k\" : [ ] , \"e\" : { } , \"s\" : \"\" } ",
+      "canonical": "{\"e\":{},\"k\":[],\"s\":\"\"}",
+      "argsHashHex": "9fdefce1a90436076fee04a536c160a9cb7507ed1d34525f6c699de2b0466925"
+    }
+  ],
+  "evidence": [
+    {
+      "evidenceHex": "",
+      "evidenceHashHex": "b78e0205f0b01f86d12aba96671c170cd02cf574da826148c9a856163aca9e9f"
+    },
+    {
+      "evidenceHex": "68656c6c6f",
+      "evidenceHashHex": "9ca62af2653a7172d48fa78800f5a5580d70c5bd05fb96c356e25229d3c69acb"
+    },
+    {
+      "evidenceHex": "000102ff",
+      "evidenceHashHex": "9bfb3cbf5e5d724c9bd3a23db073bd1ca3566f65cf1c1d4de378de205c0e98ce"
+    }
+  ],
+  "statements": [
+    {
+      "suite": "webauthn-es256",
+      "deployment": "mejia-prod",
+      "host": "host_01",
+      "proposal": "p_123",
+      "capability": "crm.contacts.update",
+      "argsHash": "VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g",
+      "evidenceHash": "m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4",
+      "jobVersion": "7",
+      "nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+      "issuedAt": 1764699880,
+      "expiresAt": 1764700000,
+      "bytes": "{\"argsHash\":\"VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g\",\"capability\":\"crm.contacts.update\",\"deployment\":\"mejia-prod\",\"evidenceHash\":\"m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4\",\"expiresAt\":1764700000,\"host\":\"host_01\",\"issuedAt\":1764699880,\"jobVersion\":\"7\",\"nonce\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"proposal\":\"p_123\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "32fee27a10aa0db4d93e0194dfba02f79ff6d7e4931683e47c0e7b939fda88e2"
+    },
+    {
+      "suite": "webauthn-es256",
+      "deployment": "d",
+      "host": "h",
+      "proposal": "p",
+      "capability": "c",
+      "argsHash": "u5zzgTX8LJVf_xZTObUosA10i1G8dvrh3F2N2C8Fopc",
+      "evidenceHash": "t44CBfCwH4bRKrqWZxwXDNAs9XTagmFIyahWFjrKnp8",
+      "jobVersion": "1",
+      "nonce": "_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gA",
+      "issuedAt": 0,
+      "expiresAt": 9007199254740991,
+      "bytes": "{\"argsHash\":\"u5zzgTX8LJVf_xZTObUosA10i1G8dvrh3F2N2C8Fopc\",\"capability\":\"c\",\"deployment\":\"d\",\"evidenceHash\":\"t44CBfCwH4bRKrqWZxwXDNAs9XTagmFIyahWFjrKnp8\",\"expiresAt\":9007199254740991,\"host\":\"h\",\"issuedAt\":0,\"jobVersion\":\"1\",\"nonce\":\"_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gP8Af4D_AH-A_wB_gA\",\"proposal\":\"p\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "a2a63b98298fa369a2a8c6cb572534463fb7d6506e142101198e08e70c658e0f"
+    },
+    {
+      "suite": "webauthn-es256",
+      "deployment": "dep/<>&~!",
+      "host": "host/a<b>&c~d!",
+      "proposal": "p/~!",
+      "capability": "crm.<contacts>&/update~!",
+      "argsHash": "3KHuYwPCR1Ev9ezI1MueE3gEDXSvLIbgGN3u3GvsNdM",
+      "evidenceHash": "m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4",
+      "jobVersion": "v~1!/<2>&",
+      "nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+      "issuedAt": 1764699880,
+      "expiresAt": 1764699940,
+      "bytes": "{\"argsHash\":\"3KHuYwPCR1Ev9ezI1MueE3gEDXSvLIbgGN3u3GvsNdM\",\"capability\":\"crm.<contacts>&/update~!\",\"deployment\":\"dep/<>&~!\",\"evidenceHash\":\"m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4\",\"expiresAt\":1764699940,\"host\":\"host/a<b>&c~d!\",\"issuedAt\":1764699880,\"jobVersion\":\"v~1!/<2>&\",\"nonce\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"proposal\":\"p/~!\",\"suite\":\"webauthn-es256\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "190beb4c04e48aae75996742a86e8ea1ff71d927df62c21f4e603a5df5af29f8"
+    },
+    {
+      "suite": "webauthn-es256+factors",
+      "deployment": "mejia-prod",
+      "host": "host_01",
+      "proposal": "p_123",
+      "capability": "crm.contacts.update",
+      "argsHash": "VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g",
+      "evidenceHash": "m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4",
+      "jobVersion": "7",
+      "factors": [
+        "otp"
+      ],
+      "nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+      "issuedAt": 1764699880,
+      "expiresAt": 1764700000,
+      "bytes": "{\"argsHash\":\"VSimgMhJLSsm3x9ILWa8x0iXYKVqxHJTCGEmk9Soa4g\",\"capability\":\"crm.contacts.update\",\"deployment\":\"mejia-prod\",\"evidenceHash\":\"m_s8v15dckyb06I9sHO9HKNWb2XPHB1N43jeIFwOmM4\",\"expiresAt\":1764700000,\"factors\":[\"otp\"],\"host\":\"host_01\",\"issuedAt\":1764699880,\"jobVersion\":\"7\",\"nonce\":\"MDEyMzQ1Njc4OWFiY2RlZg\",\"proposal\":\"p_123\",\"suite\":\"webauthn-es256+factors\",\"type\":\"g3deon.approvals.approval\"}",
+      "challengeHex": "fbf6e9e933c75c395a037d56606ea6f695c55d1bdd113e43c7ddf24a697c63a6"
+    }
+  ],
+  "manifests": [
+    {
+      "body": "{\"deployment\":\"mejia-prod\",\"issuedAt\":1764613480,\"keys\":[{\"alg\":\"ES256\",\"id\":\"k_a1\",\"publicKey\":\"BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_a2\",\"publicKey\":\"BNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8Uz_OnJEoU\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_a3\",\"publicKey\":\"BFGnWAgziY6hsYPL1zUKQJkHjG7xweGOlwzXaDA18l59ARBSJxKwtafP8IFoVIaYSpTmgx7axG5zYPqdg0p6gaE\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_p1\",\"publicKey\":\"BFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc-Ob9ip8DUNDhS-2NRoKjTYNTi9_1uW6JpmZuwNtXRdAvoSEAct91o\",\"status\":\"active\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_old\",\"publicKey\":\"BFfpd_bbfjPD_nrPKELtmHAJyvVtRYaC_KRHt9PXYqs0xas3cLpXO9_1QUBlZA_7WzRt-oTexNtNaOX1nMRxwuw\",\"status\":\"revoked\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_p2\",\"publicKey\":\"BAu7xei8hL0z0dPOA_-smnR_TBmT_dsuyTpBFqhvAip3w8FxkVWaTCoapX55uNGXfaLJWRcvR440HicCjWn_-3s\",\"status\":\"active\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_a4\",\"publicKey\":\"BORQVOtbGr2XZlD385W_UdDY3Rk-AXTnoUocjBJ_vfLbrv4yk7BEXz-Sv44QggLgCUFciZSZYgxxt_bfkCETLJw\",\"status\":\"active\",\"uses\":[\"admin\"]}],\"threshold\":2,\"type\":\"g3deon.approvals.manifest\",\"version\":1}",
+      "digestHex": "96fea54510113d08f25c4806b9672db900644401c19f5719b2d1db3edbd5514c",
+      "challengeHex": "ebc9b6ff011a4fcba350748518765cbe85e0852da29fa8d6182ade80e76d73d2"
+    },
+    {
+      "body": "{\"deployment\":\"mejia-prod\",\"issuedAt\":1764613480,\"keys\":[{\"alg\":\"ES256\",\"id\":\"k_a1\",\"publicKey\":\"BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_a2\",\"publicKey\":\"BNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8Uz_OnJEoU\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_a3\",\"publicKey\":\"BFGnWAgziY6hsYPL1zUKQJkHjG7xweGOlwzXaDA18l59ARBSJxKwtafP8IFoVIaYSpTmgx7axG5zYPqdg0p6gaE\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_p1\",\"publicKey\":\"BFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc-Ob9ip8DUNDhS-2NRoKjTYNTi9_1uW6JpmZuwNtXRdAvoSEAct91o\",\"status\":\"active\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_old\",\"publicKey\":\"BFfpd_bbfjPD_nrPKELtmHAJyvVtRYaC_KRHt9PXYqs0xas3cLpXO9_1QUBlZA_7WzRt-oTexNtNaOX1nMRxwuw\",\"status\":\"revoked\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_p2\",\"publicKey\":\"BAu7xei8hL0z0dPOA_-smnR_TBmT_dsuyTpBFqhvAip3w8FxkVWaTCoapX55uNGXfaLJWRcvR440HicCjWn_-3s\",\"status\":\"revoked\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_a4\",\"publicKey\":\"BORQVOtbGr2XZlD385W_UdDY3Rk-AXTnoUocjBJ_vfLbrv4yk7BEXz-Sv44QggLgCUFciZSZYgxxt_bfkCETLJw\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_p3\",\"publicKey\":\"BN3CddYjAbc0NPuvne88QsT9WM-faRHB3_M1V2dLoNlGIzRpRFb-uA8-ZZVcyqDuXs8pjShHQkpgg7AS5oFqKac\",\"status\":\"active\",\"uses\":[\"approve\"]}],\"previous\":\"lv6lRRARPQjyXEgGuWctuQBkRAHBn1cZstHbPtvVUUw\",\"threshold\":2,\"type\":\"g3deon.approvals.manifest\",\"version\":2}",
+      "digestHex": "30a70cf974dfdfd3b6ea97d7735d91183b50818f00e61346490c81c1c684fea7",
+      "challengeHex": "edc571e3cf835a0f8d8718aad3c437c520b887b56660107d9729ca9b81d7d9c8"
+    },
+    {
+      "body": "{\"deployment\":\"mejia-prod\",\"issuedAt\":1766341480,\"keys\":[{\"alg\":\"ES256\",\"id\":\"k_a1\",\"publicKey\":\"BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_a2\",\"publicKey\":\"BNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8Uz_OnJEoU\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_a3\",\"publicKey\":\"BFGnWAgziY6hsYPL1zUKQJkHjG7xweGOlwzXaDA18l59ARBSJxKwtafP8IFoVIaYSpTmgx7axG5zYPqdg0p6gaE\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_p1\",\"publicKey\":\"BFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc-Ob9ip8DUNDhS-2NRoKjTYNTi9_1uW6JpmZuwNtXRdAvoSEAct91o\",\"status\":\"active\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_old\",\"publicKey\":\"BFfpd_bbfjPD_nrPKELtmHAJyvVtRYaC_KRHt9PXYqs0xas3cLpXO9_1QUBlZA_7WzRt-oTexNtNaOX1nMRxwuw\",\"status\":\"revoked\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_p2\",\"publicKey\":\"BAu7xei8hL0z0dPOA_-smnR_TBmT_dsuyTpBFqhvAip3w8FxkVWaTCoapX55uNGXfaLJWRcvR440HicCjWn_-3s\",\"status\":\"revoked\",\"uses\":[\"approve\"]},{\"alg\":\"ES256\",\"id\":\"k_a4\",\"publicKey\":\"BORQVOtbGr2XZlD385W_UdDY3Rk-AXTnoUocjBJ_vfLbrv4yk7BEXz-Sv44QggLgCUFciZSZYgxxt_bfkCETLJw\",\"status\":\"active\",\"uses\":[\"admin\"]},{\"alg\":\"ES256\",\"id\":\"k_p3\",\"publicKey\":\"BN3CddYjAbc0NPuvne88QsT9WM-faRHB3_M1V2dLoNlGIzRpRFb-uA8-ZZVcyqDuXs8pjShHQkpgg7AS5oFqKac\",\"status\":\"active\",\"uses\":[\"approve\"]}],\"previous\":\"MKcM-XTf39O26pfXc12RGDtQgY8A5hNGSQyBwcaE_qc\",\"threshold\":2,\"type\":\"g3deon.approvals.manifest\",\"version\":3}",
+      "digestHex": "7e4ec379893c254ccc30db0af14621bfd992eaafc0b3dbf8faa08bc282cbf7f9",
+      "challengeHex": "c8e7682ee0e7b6a7dd7b84c1d80c000d7325a5885e694878f7aba19a277fbbd9"
+    }
+  ],
+  "refused": [
+    {
+      "name": "more bytes than the limit",
+      "doc": "[1,1,1,1,1,1,1,1]",
+      "maxBytes": 16,
+      "reason": "Too long"
+    },
+    {
+      "name": "byte order mark",
+      "docHex": "efbbbf7b7d",
+      "maxBytes": 65536,
+      "reason": "Byte order mark"
+    },
+    {
+      "name": "empty document",
+      "doc": "",
+      "maxBytes": 65536,
+      "reason": "Syntax"
+    },
+    {
+      "name": "missing value",
+      "doc": "{\"a\":}",
+      "maxBytes": 65536,
+      "reason": "Syntax"
+    },
+    {
+      "name": "trailing comma",
+      "doc": "[1,]",
+      "maxBytes": 65536,
+      "reason": "Syntax"
+    },
+    {
+      "name": "unknown escape",
+      "doc": "\"\\q\"",
+      "maxBytes": 65536,
+      "reason": "Syntax"
+    },
+    {
+      "name": "single quotes",
+      "doc": "{'a':1}",
+      "maxBytes": 65536,
+      "reason": "Syntax"
+    },
+    {
+      "name": "overlong slash",
+      "docHex": "22c0af22",
+      "maxBytes": 65536,
+      "reason": "Invalid UTF-8"
+    },
+    {
+      "name": "encoded surrogate",
+      "docHex": "22eda08022",
+      "maxBytes": 65536,
+      "reason": "Invalid UTF-8"
+    },
+    {
+      "name": "lone high surrogate",
+      "doc": "\"\\ud800\"",
+      "maxBytes": 65536,
+      "reason": "Lone surrogate"
+    },
+    {
+      "name": "lone low surrogate",
+      "doc": "\"\\udfff\"",
+      "maxBytes": 65536,
+      "reason": "Lone surrogate"
+    },
+    {
+      "name": "high surrogate then a plain escape",
+      "doc": "\"\\ud800\\u0041\"",
+      "maxBytes": 65536,
+      "reason": "Lone surrogate"
+    },
+    {
+      "name": "raw line feed in a string",
+      "doc": "\"a\nb\"",
+      "maxBytes": 65536,
+      "reason": "Control character"
+    },
+    {
+      "name": "raw nul in a string",
+      "doc": "\"a\u0000b\"",
+      "maxBytes": 65536,
+      "reason": "Control character"
+    },
+    {
+      "name": "raw U+FFFF",
+      "docHex": "22efbfbf22",
+      "maxBytes": 65536,
+      "reason": "Noncharacter"
+    },
+    {
+      "name": "escaped U+FDD0",
+      "doc": "\"\\ufdd0\"",
+      "maxBytes": 65536,
+      "reason": "Noncharacter"
+    },
+    {
+      "name": "escaped U+FFFE",
+      "doc": "\"\\ufffe\"",
+      "maxBytes": 65536,
+      "reason": "Noncharacter"
+    },
+    {
+      "name": "escaped pair for U+1FFFF",
+      "doc": "\"\\ud83f\\udfff\"",
+      "maxBytes": 65536,
+      "reason": "Noncharacter"
+    },
+    {
+      "name": "duplicate name",
+      "doc": "{\"a\":1,\"a\":2}",
+      "maxBytes": 65536,
+      "reason": "Duplicate name"
+    },
+    {
+      "name": "duplicate name, one escaped",
+      "doc": "{\"a\":1,\"\\u0061\":2}",
+      "maxBytes": 65536,
+      "reason": "Duplicate name"
+    },
+    {
+      "name": "case collision, ASCII",
+      "doc": "{\"amount\":1,\"Amount\":2}",
+      "maxBytes": 65536,
+      "reason": "Case-colliding name"
+    },
+    {
+      "name": "case collision, Kelvin sign",
+      "doc": "{\"k\":1,\"\\u212a\":2}",
+      "maxBytes": 65536,
+      "reason": "Case-colliding name"
+    },
+    {
+      "name": "fraction",
+      "doc": "1.0",
+      "maxBytes": 65536,
+      "reason": "Not an integer"
+    },
+    {
+      "name": "exponent",
+      "doc": "1e2",
+      "maxBytes": 65536,
+      "reason": "Not an integer"
+    },
+    {
+      "name": "minus zero",
+      "doc": "-0",
+      "maxBytes": 65536,
+      "reason": "Not an integer"
+    },
+    {
+      "name": "leading zero",
+      "doc": "01",
+      "maxBytes": 65536,
+      "reason": "Not an integer"
+    },
+    {
+      "name": "2^53",
+      "doc": "9007199254740992",
+      "maxBytes": 65536,
+      "reason": "Number out of range"
+    },
+    {
+      "name": "minus 2^53",
+      "doc": "-9007199254740992",
+      "maxBytes": 65536,
+      "reason": "Number out of range"
+    },
+    {
+      "name": "2^63",
+      "doc": "9223372036854775808",
+      "maxBytes": 65536,
+      "reason": "Number out of range"
+    },
+    {
+      "name": "nested 33 deep",
+      "doc": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+      "maxBytes": 65536,
+      "reason": "Too deep"
+    },
+    {
+      "name": "text after the value",
+      "doc": "{}x",
+      "maxBytes": 65536,
+      "reason": "Trailing text"
+    },
+    {
+      "name": "two values",
+      "doc": "1 2",
+      "maxBytes": 65536,
+      "reason": "Trailing text"
+    },
+    {
+      "name": "null in arguments",
+      "doc": "{\"a\":null}",
+      "maxBytes": 65536,
+      "reason": "Null"
+    },
+    {
+      "name": "null alone",
+      "doc": "null",
+      "maxBytes": 65536,
+      "reason": "Null"
+    }
+  ]
+}
