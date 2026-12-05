@@ -33,6 +33,10 @@ type fake struct {
 	statements []string
 	auth       []string
 	queries    []string
+
+	// cloudStreams, with inTx, is closesStreams's behavior.
+	cloudStreams bool
+	inTx         bool
 }
 
 func newFake(t *testing.T) *fake {
@@ -112,6 +116,12 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.mu.Lock()
 		f.statements = append(f.statements, item.Stmt.SQL)
+		switch strings.ToUpper(strings.TrimSpace(item.Stmt.SQL)) {
+		case "BEGIN":
+			f.inTx = true
+		case "COMMIT", "ROLLBACK":
+			f.inTx = false
+		}
 		f.mu.Unlock()
 		rep := f.lookup(item.Stmt.SQL)
 		if rep.status != 0 {
@@ -142,8 +152,15 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			"result": map[string]any{"cols": cols, "rows": rows, "affected_row_count": 1, "last_insert_rowid": nil},
 		}})
 	}
-	// A baton on every answer keeps the driver's stream open, as sqld does while a transaction runs.
-	_ = json.NewEncoder(w).Encode(map[string]any{"baton": "b", "results": results})
+	// A baton on every answer keeps the driver's stream open, as sqld does; Cloud's closes it once a
+	// statement ends outside a transaction.
+	baton := any("b")
+	f.mu.Lock()
+	if f.cloudStreams && !f.inTx {
+		baton = nil
+	}
+	f.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(map[string]any{"baton": baton, "results": results})
 }
 
 func jsonLogger() (*slog.Logger, *bytes.Buffer) {
@@ -156,4 +173,13 @@ func logLine(err error) string {
 	logger, buf := jsonLogger()
 	logger.Error("x", "error", err)
 	return buf.String()
+}
+
+// closesStreams makes the fake answer as Turso Cloud does (observed 2026-12-04): once a statement ends
+// outside a transaction the stream is closed, so the answer carries no baton and the driver marks its
+// connection unusable. sqld, the fake's default, keeps the stream.
+func (f *fake) closesStreams() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cloudStreams = true
 }

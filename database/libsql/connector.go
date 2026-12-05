@@ -3,6 +3,7 @@ package libsql
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -29,6 +30,15 @@ type driverConn interface {
 }
 
 func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
+	cn, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &conn{inner: cn, from: c}, nil
+}
+
+// dial opens the driver's connection.
+func (c connector) dial(ctx context.Context) (driverConn, error) {
 	inner, err := c.inner.Connect(ctx)
 	if err != nil {
 		return nil, sanitize(err)
@@ -40,7 +50,7 @@ func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
 		_ = inner.Close()
 		return nil, fault.New(database.ErrOpen, "driver", fmt.Sprintf("%T lacks the context interfaces", inner))
 	}
-	return &conn{inner: cn}, nil
+	return cn, nil
 }
 
 func (c connector) Driver() driver.Driver { return c.inner.Driver() }
@@ -48,6 +58,7 @@ func (c connector) Driver() driver.Driver { return c.inner.Driver() }
 // conn is the driver's connection with its errors made safe.
 type conn struct {
 	inner driverConn
+	from  connector // dials the replacement when Ping finds inner closed
 }
 
 var (
@@ -110,7 +121,27 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 // Ping asks the server. The driver's own methods are Ping() and PingContext(), and database/sql looks
 // for Ping(ctx) only, so without this a readiness probe would answer without a request and stay green
 // with the database down.
+//
+// A connection whose stream the server closed answers driver.ErrBadConn, as Turso Cloud's do after every
+// statement outside a transaction (sqld's keep theirs). database/sql retries that for a statement, on
+// another connection, but not for Ping: the error would reach the caller with the database up. So Ping
+// replaces the connection once, which is what the retry would have done; a second ErrBadConn is a real
+// failure and is returned. Ping never runs inside a transaction, so nothing is lost with the old stream.
 func (c *conn) Ping(ctx context.Context) error {
+	err := c.ping(ctx)
+	if !errors.Is(err, driver.ErrBadConn) {
+		return err
+	}
+	fresh, err := c.from.dial(ctx)
+	if err != nil {
+		return err
+	}
+	_ = c.inner.Close()
+	c.inner = fresh
+	return c.ping(ctx)
+}
+
+func (c *conn) ping(ctx context.Context) error {
 	r, err := c.QueryContext(ctx, "SELECT 1", nil)
 	if err != nil {
 		return err

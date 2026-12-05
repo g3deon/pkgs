@@ -257,3 +257,27 @@ func TestOpen_PoolCap_ExtraCallerWaits(t *testing.T) {
 		t.Errorf("InTx() error = %v", err)
 	}
 }
+
+// Turso Cloud ends a stream once a statement finishes outside a transaction (no baton in the answer),
+// and the driver then reports the connection as driver.ErrBadConn on its next use. database/sql retries
+// that for statements on another connection but not for Ping, which would hand the caller a readiness
+// probe that fails every other call with the database up.
+func TestPing_ServerClosesStreams_AnswersEveryTime(t *testing.T) {
+	f := newFake(t)
+	f.closesStreams()
+	db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for i := range 4 {
+		if err := db.Ping(context.Background()); err != nil {
+			t.Fatalf("Ping() number %d error = %v, want nil", i+1, err)
+		}
+		var n int
+		if err := db.QueryRow(context.Background(), qb.Raw("SELECT 1"), nil).Scan(&n); err != nil {
+			t.Fatalf("query number %d error = %v", i+1, err)
+		}
+	}
+}
