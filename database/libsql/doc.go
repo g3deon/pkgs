@@ -9,6 +9,11 @@
 // integration suite (tests/integration/libsql, run by `just integration-libsql` against sqld 0.24.33
 // pinned by digest) is the safety net. No other module imports the driver.
 //
+// Importing this package registers the driver under the name "libsql" with database/sql, which is what
+// lets a tool or a test open a plain *sql.DB with sql.Open("libsql", url) and give its errors to
+// [database.DB.Wrap]: they get the codes the engine's own calls get. A program that goes through [Open]
+// never needs it.
+//
 // # URL and token
 //
 // Config.URL must be http:// or https:// (https:// for Turso Cloud; whether a plain http:// is allowed
@@ -16,8 +21,26 @@
 // [database.ErrOpen]: WebSocket statements run alone, so [database.Migrate] fails on them, and a file is
 // not a remote database. A URL with a user name, a password or a query is refused as well: the token
 // belongs in Config.AuthToken, which the driver sends as an Authorization header and never in the URL,
-// where a proxy or an error message could print it. Neither the URL nor the token is ever logged or put
-// in an error: the log line names the host, and an error names a fixed reason.
+// where a proxy or an error message could print it.
+//
+// How a URL is read: the scheme may be written in any case; a trailing slash is fine; a fragment is
+// ignored; a path is passed to the driver as it is (sqld answers 404 on any, so [Open] fails with the
+// server's answer); a space before or after the URL, and a port that is not a number or is 0, are
+// "invalid URL". Open does not trim: a value read from a file or the environment is the caller's to clean.
+//
+// Neither the URL nor the token is ever logged or put in an error. A refusal of the URL names a fixed
+// reason ([database.ErrOpen] with the pair "reason": "empty URL", "invalid URL", "URL scheme is not http
+// or https", "URL has no host", "URL has credentials", "URL has a query"). A failure after the URL is
+// accepted (the server cannot be reached, answers an HTTP error or enforces no foreign keys) names the
+// server's host and port in the pair "host", as PostgreSQL's and the object store's do: the address of
+// a server is not a secret, and the operator needs to see which one failed. The log line of a success,
+// "database.opened", names it too.
+//
+// # Configuration
+//
+// Config.Pool is the most connections the pool opens, each one a stream on the server; 0 means 10, and a
+// negative value is refused with [database.ErrOpen] (reason "negative pool"). A nil logger panics, as in
+// every engine ([database.New]): it is a wiring mistake, found at start.
 //
 // # What the engine guarantees
 //
@@ -28,6 +51,13 @@
 // before it commits (see [database.MigrationGuard]), on the one connection Migrate keeps for the file.
 //
 // Declare time columns TIMESTAMP and write times in UTC, as with the SQLite engine.
+//
+// # Migrations
+//
+// [database.Migrate] and [database.MigrationStatus] work as documented there: the file names
+// (NNNN_<name>.up.sql), the checks, the transaction per file and the history table, schema_migrations,
+// are the same on every engine. Write string literals with single quotes: Turso Cloud, unlike sqld,
+// rejects a double-quoted literal as a column name that does not exist.
 //
 // # Transactions
 //
@@ -50,9 +80,20 @@
 // it ("SQLite error: UNIQUE constraint failed: users.email"), and any other becomes a fixed text. The
 // message is classified by its fixed phrases, as the SQLite engine classifies by result codes: a unique
 // violation (with the key "table.column", the first column of a composite index), a foreign key
-// violation, and a locked or busy database. NOT NULL, CHECK and a trigger's RAISE(ABORT, ...) are
-// [database.ErrQuery], as on the SQLite engine. A network failure, a refused or expired token (HTTP 401
-// or 403), a rate limit and any 5xx are [database.ErrUnavailable].
+// violation, and a locked or busy database. NOT NULL and CHECK are [database.ErrQuery], as on the SQLite
+// engine, and so is a trigger's RAISE(ABORT, ...), with one limitation: the server's answer carries no
+// extended result code (Hrana gives the primary SQLITE_CONSTRAINT for every constraint, and the driver
+// drops even that), so a trigger whose message imitates SQLite's own ("UNIQUE constraint failed:
+// users.email", "FOREIGN KEY constraint failed", "database is locked") is classified as SQLite's. Write
+// a trigger's messages in your own words.
+//
+// A network failure, a refused or expired token (HTTP 401 or 403), a rate limit and any 5xx are
+// [database.ErrUnavailable]. The server ending a transaction is [database.ErrTimeout], which says to run
+// the transaction again: sqld's "Transaction timed out" (see Transactions), and a transaction left idle
+// for more than about 10 seconds, which the server rolls back: sqld answers the next statement with a
+// 400 that has no body, and Turso Cloud with its own message ("interactive transaction was rolled back
+// because the stream was idle for too long") and then a stream that is gone. Cloud's words come from a
+// measurement of 2026-12-04, not from a run that repeats. Any other 400 or 404 is [database.ErrQuery].
 //
 // # Limits
 //

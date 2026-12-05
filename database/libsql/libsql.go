@@ -19,11 +19,12 @@ const defaultPool = 10
 type Config struct {
 	URL       string `env:"DATABASE_URL" required:"true"`           // secret: environment only; http:// or https://
 	AuthToken string `env:"DATABASE_AUTH_TOKEN"`                    // secret: environment only; empty for an sqld that asks for none
-	Pool      int    `env:"DATABASE_POOL" yaml:"pool" default:"10"` // open connections at most; 0 means 10
+	Pool      int    `env:"DATABASE_POOL" yaml:"pool" default:"10"` // open connections at most; 0 means 10, negative is refused
 }
 
 // Open connects to the database cfg.URL names and checks it answers and enforces foreign keys. Any
-// failure is ErrOpen, and nothing stays open. No error or log line holds the URL or the token.
+// failure is ErrOpen, and nothing stays open. No error or log line holds the URL or the token: a refused
+// URL names a fixed "reason", and a failure of the server names its "host" (and port). A nil logger panics.
 func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, error) {
 	if cfg.Pool < 0 {
 		return nil, fault.New(database.ErrOpen, "reason", "negative pool", "pool", cfg.Pool)
