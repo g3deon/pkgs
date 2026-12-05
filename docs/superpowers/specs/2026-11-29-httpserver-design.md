@@ -311,7 +311,7 @@ One line per request, written when the answer is done, through the injected logg
 | over the limit | `{"body": "Too large"}` + metadata `maxBytes` |
 | not JSON, cut short | `{"body": "Malformed JSON"}` |
 | an unknown field | `{"body": "Unknown field"}`; the name, cut to 64 bytes, is the context pair `field` (logs only) |
-| a value of the wrong type | `{"<json path>": "Wrong type"}` (`ship.city`, the path cut to 64 bytes), or `{"body": ...}` when the whole value is |
+| a value of the wrong type | `{"<path>": "Wrong type"}` (`ship.city`, the path of the type's own names, cut to 64 bytes; never a map key, a slice index or the client's spelling), or `{"body": ...}` when the whole value is, or when the path cannot be built exactly. On json v1 a type that decodes itself adds its own path (`premium.amountMinor`); on json v2 (Go 1.27's default) only when it reads over the type's fields one way, so a `currency.Amount` is `premium` (2026-12-05, review J-8) |
 | more after the value | `{"body": "Trailing data"}` |
 
 - An error that a field's own `UnmarshalJSON`/`UnmarshalText` returns as a fault is returned

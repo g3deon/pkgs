@@ -1236,8 +1236,15 @@ func TestBlindAmtUnmarshalJSONFieldPath(t *testing.T) {
 			t.Errorf("%s: err = %T %v, want *json.UnmarshalTypeError", tt.give, err, err)
 			continue
 		}
-		if !strings.Contains(err.Error(), tt.want) {
-			t.Errorf("%s: err = %v, want it to name %s", tt.give, err, tt.want)
+		// edited: the "premium." prefix is added by the decoder that calls UnmarshalJSON, not by the
+		// package (doc: "encoding/json's own errors, returned as they are"); json v2, the default since
+		// Go 1.27, does not add it, so the path is the one the build setting gives (outer_path_*_test.go).
+		want := tt.want
+		if !outerDecoderPrefixes {
+			want = strings.TrimPrefix(want, "premium.")
+		}
+		if !strings.Contains(err.Error(), want) || te.Field != want {
+			t.Errorf("%s: err = %v, Field = %q, want it to name %s", tt.give, err, te.Field, want)
 		}
 	}
 }
