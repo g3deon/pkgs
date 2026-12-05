@@ -153,6 +153,16 @@ bench-readme:
         curl -sf -o /dev/null "http://127.0.0.1:${mport}/minio/health/ready"
         export OBJECTSTORE_S3_TEST_URL="http://pkgsminio:${mpass}@127.0.0.1:${mport}"
     fi
+    # database/libsql's driver benchmarks run on sqld only; as integration-libsql, the image pinned by digest.
+    if [ -z "${LIBSQL_TEST_URL:-}" ]; then
+        l="pkgs-libsql-bench-$$"
+        docker run -d --rm --name "$l" -p 127.0.0.1::8080 'ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67' >/dev/null
+        containers="$containers $l"
+        lport=$(docker port "$l" 8080/tcp | head -1 | sed 's/.*://')
+        for _ in $(seq 1 60); do curl -sf -o /dev/null "http://127.0.0.1:${lport}/health" && break; sleep 1; done
+        curl -sf -o /dev/null "http://127.0.0.1:${lport}/health"
+        export LIBSQL_TEST_URL="http://127.0.0.1:${lport}"
+    fi
     mkdir -p docs/bench
     raw=docs/bench/raw.txt
     : > "$raw"

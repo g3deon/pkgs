@@ -2,7 +2,7 @@
 
 **Closed 2026-12-05:** merged to `main` (PR #10, `da6c36f`, then PR #11, `6a4e7f9`) and tagged
 `approvals/v0.1.0`; sections 1, 4 and 6 are pasted (`approvals` is row **23**: `database/libsql` took 22),
-section 2 is redrawn, section 3 (`just bench-readme`) is still to run. Enmanuel's review is still to come: the
+sections 2 and 3 are redrawn (`just bench-readme` on 2026-12-05). Enmanuel's review is still to come: the
 package must not protect anything before it. The rest of this file is the record as it was written.
 
 What the founder (or the lead) does after `feat/approvals` is reviewed and merged. The branch touches

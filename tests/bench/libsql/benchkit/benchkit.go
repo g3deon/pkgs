@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -497,6 +498,15 @@ func RunBenchmarks(b *testing.B, c Candidate) {
 	}
 	if s.URL == "" {
 		b.Skip(envSqld + " is not set")
+	}
+	// libsql-client-go sends every request through http.DefaultClient, whose transport keeps 2 idle
+	// connections per host. PointReadParallel runs one goroutine per CPU, so all but 2 requests open a
+	// new TCP connection and leave it in TIME_WAIT, and by the fourth of -count 5 a Mac runs out of
+	// ephemeral ports ("can't assign requested address"). Keeping as many idle connections as the
+	// engine's default pool (10) measures the driver, not the port range. A program on the engine shares
+	// its own DefaultTransport, so a busy one raises this too (CLAUDE.md, open items).
+	if t, ok := http.DefaultTransport.(*http.Transport); ok && t.MaxIdleConnsPerHost < 10 {
+		t.MaxIdleConnsPerHost = 10
 	}
 	b.Run("PointRead", func(b *testing.B) {
 		db, tbl := seeded(b, c, s)
