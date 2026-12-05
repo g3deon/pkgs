@@ -1098,3 +1098,324 @@ Otherwise there is no pair (`body` in httpserver). This removes the second decod
 **What it gives up, on json v2 only:** a pair for a fault inside, or held by, a type that decodes itself. `premium` for a `currency.Amount` becomes no pair (`body`), and so do `lines.id` for a method's own error and `num` for a `json.Number` (and `when` for a `time.Time`, unless it is exempted), in any type that holds such a field. json v1 is unchanged. The tests that pin those pairs on json v2 (`TestJSON_FieldPairInsideATypeWithItsOwnUnmarshalJSON`, the `*OwnError*` and `JSONNumber` tests, currency's outer-path probe, and their httpserver twins) would change to expect no pair, and the docs would say so. If the founder wants those pairs back, the only exact route I see is a pair that stops at the holder, built from a decode the package controls (`jsonv2.Unmarshal` with `DefaultOptionsV1()`, legacy semantics kept, and `WithUnmarshalers` hooks that record the pointer where each self-decoding type starts). That is a design change, not a guard, and should not block this branch.
 
 **For the fuzz targets:** with the rule above, the exact oracle is simple: the pair is absent, or equal to the unique reading of the first decode's `Field` (JY-4).
+
+## Exact-rule check
+
+- **Reviewer:** an independent, adversarial Opus reviewer who wrote none of the code.
+- **Date:** 2026-12-05.
+- **Scope:** `534b673` (messaging) and `815ecfb` (httpserver) on `ci/go-1.27`, on top of `7fb3edd`. These commits implement the "exact rule" recommended at the end of the last check. `.github/` was not read.
+- **Toolchain:** Go 1.27.4 (`windows/amd64`), default setting (json v2) and `GOEXPERIMENT=nojsonv2` (json v1). No `-race` and no cgo on this machine.
+- **Sources read:** `messaging/json_field_v2.go`, `messaging/json.go`, `httpserver/decode_field_v2.go` (the same code apart from comments and `typ == nil`), `httpserver/decode.go`, the v1 and `_old` files, the fuzz oracle, and Go 1.27.4's `encoding/json/v2_inject.go` (`transformUnmarshalError`), `v2/fields.go` (`makeStructFields`, `parseFieldOptions`, `matchFoldedName`), `v2/fold.go` and `v2/arshal_default.go` (struct member lookup).
+- **How:** every probe went through the exported API (`messaging.JSON`'s handler, and `Ctx.Decode` on a real `httpserver.Server`) on both settings. It ran in scratch worktrees and a scratch module, all now removed. For each case I also logged the raw `*json.UnmarshalTypeError` and checked which Go field json actually filled (by decoding a valid value of the same body).
+
+### Verdict
+
+**Fix first.** On json v2 the rule still names a **wrong field** in both packages. The worst case needs no unusual type. A struct holding a `map[int]S`, where `S` has an `int` field, gets the pair `m.a` for `{"m":{"x.a":1}}`, although the fault is the **key** of `m` (JZ-1). The sender chooses the key, so the sender chooses the wrong field. That is the client-visible `Fields` key in httpserver, and the `field` pair in messaging.
+
+The rule rests on two assumptions:
+
+- **(A)** The decoder's `Field` is the path to a value whose Go type is `Type`.
+- **(B)** The walker lists the struct members that json v2 matches, in the way json v2 matches them.
+
+Neither holds:
+
+- (A) is false for a map key that does not decode (JZ-1) and for a nil embedded pointer to an unexported struct (JZ-5).
+- (B) is false for single-quoted and malformed tag names (JZ-2), for names that Go's dominance rule drops (JZ-3), and for exact-before-fold matching across splits (JZ-4).
+- httpserver alone also reads a `Field` that a method of a **dynamic** type wrote (JZ-6). `decodesAny` sees only the static type.
+
+Condition (1) works as designed for static types. The cache is race-free. json v1 is unchanged, the exported API is unchanged, and no probe, mutant or fuzz run put a map key, a slice index, a value or the payload's spelling into a pair. Every wrong pair is a sequence of the type's own names, so privacy holds and exactness does not.
+
+| Finding | Severity | Package | Who triggers it | Needs an unusual type? |
+|---|---|---|---|---|
+| **JZ-1** | **Important** | both | the sender (a dot in a non-string map key) | no: `map[int]S` with an `int` in `S` |
+| **JZ-2** | Important | both | the sender (picks the spelling) | yes: a single-quoted or malformed `json` tag name, plus a case twin |
+| **JZ-3** | Important | both | the sender (picks the spelling) | yes: two fields with the same name at one depth, plus a case twin |
+| **JZ-4** | Important | both | the sender (picks the spelling) | yes: a tag name with a dot, plus a case twin |
+| **JZ-5** | Important | both | the sender | yes: a nil embedded pointer to an unexported struct, plus a case twin of the holder's own type |
+| **JZ-6** | Important | httpserver | the sender, given a pre-set interface field | yes: `Decode` into a value whose `any` field is pre-set to a type with `UnmarshalJSON` |
+| **JZ-7** | Minor | tests | none | the fuzz oracle re-implements the walker's model, so it cannot see JZ-1 to JZ-6 |
+| **JZ-8** | Minor | tests | none | real mutation survivors, among them an unguarded stack overflow in httpserver's tests |
+| **JZ-9** | Minor | both | the sender | cost: the 1024-byte limit is justified, but a 1 KB body still buys about 30–40 ms of CPU |
+| **JZ-10** | Nit | httpserver | none | a stray `/` in a doc comment |
+
+### JZ-1 — Important — a map key that does not decode reads as a member of the value (messaging and httpserver)
+
+```go
+type S struct{ A int `json:"a"` }
+type T struct{ M map[int]S `json:"m"` }
+```
+
+| Body | json v2 raw error | json v1 pair | json v2 pair | Truth |
+|---|---|---|---|---|
+| `{"m":{"x.a":1}}` | `Field=m.x.a Type=int`, "cannot unmarshal number x.a" (the key) | `m` | **`m.a`** | `m` (its key) |
+| `{"m":{"x":{"a":1}}}` | `Field=m.x Type=int` | `m` | none | `m` |
+| `map[int8]S`-style `{"m":{"300.a":{}}}` (`A int8`) | `Field=m.300.a Type=int8` | `m` | **`m.a`** | `m` |
+| `map[int][]S`: `{"m":{"x.0.a":[]}}` | `Field=m.x.0.a Type=int` | `m` | **`m.a`** | `m` |
+| `map[uint]map[string]S` (`A uint`): `{"m":{"-1.z.a":{}}}` | `Field=m.-1.z.a Type=uint` | `m` | **`m.a`** | `m` |
+
+The same bodies give `Fields{"m.a": "Wrong type"}` through `Ctx.Decode`.
+
+**Cause.** When json v2 cannot decode a map key, its pointer ends at the **key**, and `Type` is the key's type. The walker always reads a map step as "a key, then a value of the element type". It splits `x.a` into the key `x` and the member `a`, and that member's type equals the key's type, so the false reading is the only one.
+
+**Expected:** `m`, or no pair. **Actual:** `m.a`, a member that was never refused.
+
+`map[time.Time]S` is not affected, because a bad time key is "Malformed JSON" on both settings.
+
+**Fix direction.** In the map branch, for a key kind other than string:
+
+- accept a key segment only when it parses as the key kind (json could not have gone past it otherwise);
+- add a reading that ends **at the key** when the remaining path is one key that does not parse and the key's type is `want`.
+
+Or simply refuse the pair whenever a map with a non-string key is reachable from `T`.
+
+### JZ-2 — Important — the walker parses `json` tag names differently from json v2 (messaging and httpserver)
+
+json v2 (`v2/fields.go`, `parseFieldOptions`) honours a **single-quoted** name, `json:"'Q'"` → `Q`, even under v1 options. A name holding `\`, `"`, `'` or `` ` `` that is not a valid quoted name falls back to the **Go field name**. `jsonFields` takes the text before the first comma (`'Q'`, `a\b`). The true reading then disappears, and a case twin supplies a unique false reading.
+
+| Type | Body | Go field json v2 fills | json v1 pair | json v2 pair |
+|---|---|---|---|---|
+| ``struct{ X int `json:"'Q'"`; Y int `json:"q"` }`` | `{"Q":"s"}` | `X` (name `Q`) | `q` (correct on v1: v1 reads the name `'Q'` literally) | **`q`** (wrong) |
+| ``struct{ X int `json:"a\\b"`; Y int `json:"x"` }`` | `{"X":"s"}` | `X` | `X` | **`x`** (wrong) |
+| ``struct{ X int `json:"a\"b"`; Y int `json:"x"` }`` | `{"X":"s"}` | `X` | `X` | **`x`** (wrong) |
+
+**Expected:** `Q` / `X`, or no pair. **Actual:** the case twin.
+
+**Fix direction.** Refuse the pair when any reachable tag name starts with `'` or holds one of `` \ " ' ` ``. Re-implementing json v2's parser is the other option, but it is the kind of drift that produced J-1 to JY-3.
+
+### JZ-3 — Important — a name that Go's dominance rule drops is still walked (messaging and httpserver)
+
+```go
+type T struct {
+	A int `json:"x"`
+	B int `json:"x"` // same name, same depth: json drops both A and B
+	C int `json:"X"`
+}
+```
+
+Body `{"x":"s"}`. json v2 has no exact `x`, so it folds to `C` (decoding `{"x":5}` sets `C`). The error is `Field=x Type=int`. The walker still lists `A` and `B` and tries exact names first, so it finds `x` and stops before trying the fold. Pair: **`x`**. json v1 says `X`, which is correct.
+
+Two embedded structs that each carry the same tagged name at the same depth behave the same way. **Expected:** `X`, or no pair. **Actual:** `x`.
+
+**Fix direction.** Refuse the pair when a struct reachable from `T` has two fields with the same name at the same depth (after embedding), or apply Go's dominance rule as `makeStructFields` does.
+
+### JZ-4 — Important — exact-before-fold is decided per struct, not per segment (messaging and httpserver)
+
+json v2 tries the exact name and then a folded one **for the member name it read**. `dottedWalk.walk` runs the exact pass over **every split** of the rest of the path, and skips the fold pass whenever any split matched exactly. A tag with a dot gives a second split, which then hides the true, folded reading:
+
+| Type | Body | Go field json v2 fills | json v1 pair | json v2 pair |
+|---|---|---|---|---|
+| ``struct{ X int `json:"a.b"`; Y struct{ B int `json:"b"` } `json:"A"` }`` | `{"a":{"b":"s"}}` | `Y.B` | `A.b` | **`a.b`** (`X`) |
+| ``struct{ M map[string]int `json:"a"`; Z int `json:"A.B"` }`` | `{"a.b":"s"}` | `Z` | `A.B` | **`a`** (`M`) |
+
+**Fix direction.** Decide exact-or-fold for each candidate segment, `seg := rest[:end]`: fold only when no field matches `seg` exactly. Or refuse the pair when a reachable tag name holds a dot. The last check's P6 already treated dotted tags as in scope.
+
+### JZ-5 — Important — json v2's error for a nil embedded pointer has the holder's type, not the value's (messaging and httpserver)
+
+```go
+type inner struct{ E int `json:"e"` }
+type T struct {
+	*inner                 // nil, unexported: json cannot allocate it
+	Self *T `json:"E"`
+}
+```
+
+Body `{"e":1}`. json v2 reports `Field=e Type=T` ("cannot set embedded pointer to unexported struct type"). The walker reads `e` exactly, which ends on `int`, not `T`, so it falls back to the fold. `E` (`*T`) ends on `T`, so the only reading is `E`. Pair: **`E`**. The fault is the member `e` of the embedded struct. json v1 reports "Malformed JSON". This breaks assumption (A): the `Type` is not the type of the value at `Field`.
+
+**Fix direction.** Refuse the pair when `want` is a struct that embeds a pointer to an unexported struct. That is cheap, and can be cached with `decodesAny`.
+
+### JZ-6 — Important — httpserver: a pre-set interface field hides a type that decodes itself
+
+`Ctx.Decode(v)` decodes into the caller's value, which may already hold dynamic types. A pre-set interface field is the usual way to decode a polymorphic member. `decodesAny` walks only the static type, and an interface ends that walk:
+
+```go
+type custom struct{}
+func (*custom) UnmarshalJSON([]byte) error {
+	return &json.UnmarshalTypeError{Value: "x", Type: reflect.TypeFor[int](), Field: "q"}
+}
+type T struct {
+	P any `json:"p"`
+	Q int `json:"q"`
+}
+// handler: v := &T{P: &custom{}}; c.Decode(v)
+```
+
+Body `{"p":{}}`. json v2 passes the method's `Field` (`q`) on unchanged, and the walker reads it over `T`. Fields: **`{"q": "Wrong type"}`**. The fault is in `p`, and json v1 gives `p.q` (the method's text after the holder, which is documented).
+
+messaging is not affected: `JSON` decodes into a zero `T`, so every interface is nil and json fills it with plain maps and slices.
+
+**Fix direction.** In httpserver, refuse the key when an interface type is reachable from the body's type. Or walk the value (`reflect.ValueOf(v)`) instead of the type when an interface is non-nil.
+
+### JZ-7 — Minor — the fuzz oracle shares the walker's model, so it cannot see JZ-1 to JZ-6
+
+`fzExpectedPair` and `fzRead` in both fuzz files re-implement the same model:
+
+- the same tag parsing (`strings.Cut(tag, ",")`);
+- no dominance rule;
+- exact-first per struct;
+- the assumption that `Field` ends on a value of `Type`.
+
+The fuzz types (`fzRoot`, `fzSelfRoot`) have no map with a non-string key, no quoted, malformed or duplicate tag names, and no case twin next to a dotted tag. Forty minutes of fuzzing found nothing, which says nothing about JZ-1 to JZ-6.
+
+A sound oracle has to know the true path independently. For example, the target can build the payload from a typed tree, put the one bad value at a path it chose, and assert that the pair is absent or equal to that path.
+
+### JZ-8 — Minor — mutation survivors
+
+Details are in the mutation table below. Two survivors are real gaps in the tests:
+
+- **httpserver K27:** `jsonFields` without its `seen` guard overflows the stack on an embedded self-pointer. messaging has a test that kills this mutant; httpserver has none.
+- **httpserver K25:** a tag with options and no name (`json:",omitempty"`) would be named `""`. That only drops a key, but nothing in httpserver pins it.
+
+Two more survivors are untested strictness that can only drop a pair, never name a wrong one:
+
+- **K15, both packages:** a slice index must be all digits.
+- **K03, both packages:** the `want == nil` guard. No committed test reaches a nil `Type`.
+
+### JZ-9 — Minor — the 1024-byte `Field` limit is justified, but it still buys about 30–40 ms per request
+
+The walk is memoised on `(type, offset)`, but every place in the path tries every later dot as the end of a map key or a dotted name. Its cost grows with the square of the `Field`'s length. Measured on an idle machine, through the walker alone or through `Ctx.Decode`, for a self-referential map type whose key is all dots:
+
+| `Field` length | Time |
+|---|---|
+| 1 KB, `Ctx.Decode`, `map[string]*Self` | 32 ms |
+| 1 KB, walker, the same type plus a dotted tag | 42 ms |
+| 2 KB, walker | 148 ms |
+| 16 KB, walker (contended machine) | 39 s |
+| 64 KB, walker (contended machine) | 8 min 24 s |
+
+httpserver's default body limit is 1 MiB, far above 1 KB. Without the limit, one request could pin a core for minutes. **Keep the limit.** A key of about 1015 bytes or more loses its pair, which is safe, and the key of Fields is cut to 64 bytes anyway.
+
+Two smaller points:
+
+- Consider 512 bytes (about 4x cheaper). Or keep 1024 and stop allocating `segmentEnds` per state.
+- `TestJSON_FieldPairOfAPathOfDotsIsQuick` and its httpserver twin allow 5 s, about 100 times the real cost, so they would not catch a large regression. A bound near 1 s, or a benchmark, would.
+
+### JZ-10 — Nit — a stray `/` in httpserver's doc comment
+
+`httpserver/decode_field_v2.go`, `typeFieldPath`'s comment: `// / which leaves the key out (the caller names the whole body)`.
+
+### What holds
+
+- **Condition (1) for static types:** `decodesAny` follows pointers, slices, arrays, map keys and values, and struct fields, embedded ones included. It caches the answer, and it ends on recursive types.
+- **The `time.Time` exemption:** checked in a slice, a map (with a dotted key), `**time.Time`, an array, and with `,string`. Each gives json's own path. A struct embedding `time.Time` gets the promoted `UnmarshalJSON`, is treated as decoding itself, and gives no pair. A bad `time.Time` map key is "Malformed JSON".
+- **Generics, pointers to pointers, recursion:** generic types, `**struct`, recursive maps through pointers, and escaped names (`~`, `/`, both spellings) give the right pair or none.
+- **Unicode folds:** the Kelvin sign and `ſ` match on both sides, because json v2's legacy fold is `strings.EqualFold`.
+- **Other tag options:** `,inline` is not honoured under v1 options, so the walker's view of it is right. `case:strict` only adds readings, which is the safe direction. I first suspected an unexported embedded non-struct, but json v2 folds that member to the exported twin, so the pair is right.
+- **The cache under concurrency:** `selfDecoding` is a `sync.Map`. Two goroutines that miss at once both compute the same boolean and store it, which is benign. `reaches` and `jsonFields` use only local state, `strings.Replacer` is safe for concurrent use, and each call has its own `walker`. `go test -count=20 -cpu 1,4,8` of the cache, goroutine, reach, exact and time tests passed in both modules.
+- **json v1:** besides comments, the only change since `7fb3edd` is that the unused body argument is gone from `typeFieldPath` and `decodeFault`/`decodeFailure`. Behaviour is identical, and every probe above gives json's own `Field` on v1.
+- **Exported API:** `go doc -all` of `messaging` and `httpserver` at `c8729cc` and at `815ecfb`, on both settings, differs only in doc prose (the package doc and `JSON`, and `Ctx.Decode`). No exported declaration changed.
+
+### Probe list
+
+All probes ran through `messaging.JSON` on both settings. Z1, Z5, Z7 and Z12 also ran through `Ctx.Decode`, with the same keys. "—" means no pair.
+
+| # | Probe | Body | json v1 | json v2 | Verdict |
+|---|---|---|---|---|---|
+| Z1 | `map[int]S`, a dotted key | `{"m":{"x.a":1}}` | `m` | **`m.a`** | JZ-1 |
+| Z2 | `map[int8]S`, an overflowing dotted key | `{"m":{"300.a":{}}}` | `m` | **`m.a`** | JZ-1 |
+| Z3 | `map[int][]S` / `map[uint]map[string]S` | `{"m":{"x.0.a":[]}}` / `{"m":{"-1.z.a":{}}}` | `m` / `m` | **`m.a`** / **`m.a`** | JZ-1 |
+| Z4 | `map[time.Time]S`, a dotted key | `{"m":{"x.a":{}}}` | Malformed | Malformed | ok |
+| Z5 | a single-quoted tag `'Q'` plus a twin `q` | `{"Q":"s"}` | `q` | **`q`** | JZ-2 (correct on v1, wrong on v2) |
+| Z6 | a malformed tag `a\b` / `a"b` plus a twin `x` | `{"X":"s"}` | `X` | **`x`** | JZ-2 |
+| Z7 | two `x` tags plus `X` / two embedded `a` plus `A` | `{"x":"s"}` / `{"a":"s"}` | `X` / `A` | **`x`** / **`a`** | JZ-3 |
+| Z8 | a dotted tag `a.b` next to a folded `A` | `{"a":{"b":"s"}}` | `A.b` | **`a.b`** | JZ-4 |
+| Z9 | a map `a` next to a folded dotted tag `A.B` | `{"a.b":"s"}` | `A.B` | **`a`** | JZ-4 |
+| Z10 | a nil embedded `*inner` plus `Self *T json:"E"` | `{"e":1}` | Malformed | **`E`** | JZ-5 |
+| Z11 | an unexported embedded `myInt` plus `MYINT` | `{"myInt":"s"}` | `MYINT` | `MYINT` | ok (json folds to `MYINT`) |
+| Z12 | httpserver: a pre-set `any` holding a type with `UnmarshalJSON` | `{"p":{}}` | `p.q` | **`q`** | JZ-6 |
+| Z13 | `time.Time` in a slice, a map (dotted key), `**`, an array, with `,string` | five bodies | Malformed | `ts`, `m`, `p`, `a`, `t` | ok (documented difference in reason) |
+| Z14 | a struct embedding `time.Time` | `{"n":"s"}` | Malformed | Malformed | ok |
+| Z15 | a recursive map, a dotted key | `{"k":{"a":{"k":{"b.c":{"n":"s"}}}}}` | `k.k.n` | — | ok |
+| Z16 | a generic `gen[gen[int]]` | `{"v":{"v":"s"}}` | `v.v` | `v.v` | ok |
+| Z17 | escapes: tags `a~1b` and `a/b` | `{"a~1b":"s"}`, `{"a/b":"s"}` | `a~1b`, `a/b` | `a~1b`, `a/b` | ok |
+| Z18 | Unicode folds: tags `K` (Kelvin) and `ſ` | `{"k":"s"}`, `{"S":"s"}` | `K`, `ſ` | `K`, `ſ` | ok |
+| Z19 | `**struct` | `{"p":{"q":"s"}}` | `p.q` | `p.q` | ok |
+| Z20 | `,inline` struct next to `B`; `case:strict` | `{"b":"s"}`; `{"A":"s"}`, `{"a":"s"}` | `B`; `A`, `a` | `B`; `A`, `a` | ok |
+| Z21 | a key of 1010 dots in a `map[string]*Self` | `{"k":{"……":{"n":"s"}}}` | — | `k.n` in 32 ms | ok, see JZ-9 |
+
+### Mutation table
+
+Each mutant changed one operator of the json v2 code (`messaging/json_field_v2.go`, and the same edit in `httpserver/decode_field_v2.go`). It ran on the default setting against its module's committed suite (`go test -count=1 ./...`, fuzz seeds included), in a scratch worktree at `815ecfb`. K31 exists only in httpserver.
+
+| ID | Mutation | messaging | httpserver | Note |
+|---|---|---|---|---|
+| K01 | `decodesAny` check skipped (httpserver: `typ == nil` only) | Killed | Killed | |
+| K02 | `len(got) != 1` → `< 1` (keep the first of two readings) | Killed | Killed | |
+| K03 | no `want == nil` check | Survived | Survived | untested guard; no committed test reaches a nil `Type` |
+| K04 | `maxFieldPath` 1024 → 64 | Killed | Killed | |
+| K05 | no `time.Time` exemption | Killed | Killed | |
+| K06 | no `json.Unmarshaler` | Killed | Killed | |
+| K07 | no `jsonv2.UnmarshalerFrom` | Killed | Killed | |
+| K08 | no `encoding.TextUnmarshaler` | Killed | Killed | |
+| K09 | map keys not walked by `reaches` | Killed | Killed | |
+| K10 | arrays not walked by `reaches` | Killed | Killed | |
+| K11 | the cache stores `false` | Killed | Killed | |
+| K12 | fold pass only | Killed | Killed | |
+| K13 | both passes always (no `break`) | Killed | Killed | |
+| K14 | names not escaped as pointer tokens | Killed | Killed | |
+| K15 | a slice index need not be all digits | Survived | Survived | can only drop a pair (JZ-8) |
+| K16 | a map key may not be empty | Killed | Killed | |
+| K17 | the end type is not checked | Killed | Killed | |
+| K18 | `readings` keeps one, not two | Killed | Killed | |
+| K19 | `skipDot` past the end: `end` instead of `end+1` | Killed | Killed | |
+| K20 | `json:"-"` not skipped | Killed | Killed | |
+| K21 | unexported fields not skipped | Killed | Killed | |
+| K22 | `maxDeref` 16 → 0 | Killed | Killed | |
+| K23 | `reaches`: a type already seen answers `true` | Killed | Killed | |
+| K24 | no interface check in `decodesItself` | Survived | Survived | equivalent: `*I` of an interface has no methods |
+| K25 | `!hasTag \|\| name == ""` → `!hasTag` | Killed | **Survived** | real gap in httpserver (JZ-8) |
+| K26 | a struct segment may be empty | Survived | Survived | equivalent: a name is never empty |
+| K27 | `jsonFields` without its `seen` guard | Killed (stack overflow) | **Survived** | real gap in httpserver (JZ-8) |
+| K28 | the fold pass matches any name | Killed | Killed | |
+| K29 | a struct segment ends at the first dot only | Killed | Killed | |
+| K30 | the escaped name is emitted | Killed | Killed | |
+| K31 | httpserver: no `typ == nil` check | — | Survived | equivalent in practice: a nil `typ` only comes with the `RawMessage` read, which returns no type error |
+
+| | Mutants | Killed | Equivalent | Real survivors | Score (killed of non-equivalent) |
+|---|---|---|---|---|---|
+| messaging | 30 | 26 | 2 (K24, K26) | 2 (K03, K15) | 93% |
+| httpserver | 31 | 24 | 3 (K24, K26, K31) | 4 (K03, K15, K25, K27) | 86% |
+
+No mutant is needed for JZ-1 to JZ-6: they are holes in the unmutated code, and the committed suite passes with them.
+
+### Fuzz results
+
+The committed targets ran at `815ecfb` with no change, four at once (`-fuzztime 10m`, `-parallel 2`) on 8 CPUs. The json v1 runs used their own `GOCACHE`.
+
+| Target | Setting | Executions | New interesting | Result |
+|---|---|---|---|---|
+| `FuzzJSONFieldPair` | json v2 | 6,058,138 | 68 (corpus 1000) | no failure, 10 min |
+| `FuzzJSONFieldPair` | json v1 | 8,924,312 | 350 (corpus 387) | no failure, 10 min |
+| `FuzzDecodeFieldsKey` | json v2 | 1,470,218 | 124 (corpus 857) | no failure, 10 min |
+| `FuzzDecodeFieldsKey` | json v1 | 1,871,438 | 319 (corpus 356) | no failure, 10 min |
+
+No file was written under `testdata/fuzz`. As JZ-7 explains, this is not evidence against JZ-1 to JZ-6.
+
+### Validation (at `815ecfb`, both settings, in a clean worktree)
+
+- `gofmt -l`: empty in `messaging`, `httpserver`, `currency`, `tests/units/messaging`, `tests/units/httpserver` and `tests/units/currency`.
+- `go vet ./...`: clean in those six modules, on both settings.
+- `go test -count=1 -cpu 1,4 ./...`:
+
+  | Module | json v2 | json v1 |
+  |---|---|---|
+  | `tests/units/messaging` | ok, 15.2 s | ok, 15.0 s |
+  | `tests/units/httpserver` | ok, 8.4 s | ok, 9.9 s |
+  | `tests/units/currency` | ok, 2.2 s | ok, 2.0 s |
+
+- `go test -count=20 -cpu 1,4,8` of the cache, goroutine, reach, exact and time tests: ok in both modules.
+- **Not run here:** `-race` (no gcc), and Go 1.26 with `GOEXPERIMENT=jsonv2` (the `_old` files).
+
+### Recommendation
+
+Do not tag `messaging` or `httpserver` from this branch until JZ-1 is fixed. JZ-2 to JZ-6 need fixing too: each is a wrong field, although each needs a type the developer is unlikely to write.
+
+This is the fifth round. The rule removed the second decode, and with it every finding of the earlier rounds. What is left comes from re-deriving json v2's private member model (`makeStructFields`, the tag grammar, dominance, the per-name fold) and its error shapes (key errors, `errNilField`) outside json. Each re-derivation can drift again. The simplest exact rule I see is a **whitelist of type shapes**, checked once per type and cached next to `decodesAny`. On json v2 the pair is built only when, for every type reachable from `T`:
+
+1. no type decodes itself (as now, with `time.Time` exempt);
+2. every map has a string key kind (closes JZ-1);
+3. every `json` tag name is empty or made of letters, digits, `_` and `-` only: no dot, no quote, no backslash (closes JZ-2 and JZ-4, and removes the dotted-split machinery for names);
+4. no struct has two members with the same name at the same depth after embedding (closes JZ-3);
+5. no struct embeds a pointer to an unexported struct (closes JZ-5);
+6. in httpserver, no interface type is reachable (closes JZ-6).
+
+Map keys may still hold dots, so `w.dotted`'s unique-reading check stays for them. Everything outside the whitelist gets no pair (`body`), which the rule already accepts. Rewrite the fuzz oracle to know the true path by construction (JZ-7), and add the two missing httpserver tests (JZ-8).
