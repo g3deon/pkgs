@@ -415,6 +415,8 @@ With the guard, every reproduction above gives no pair (`body` in httpserver). T
 
 `3bc64cb` adds `go.g3deon.com/pkgs/currency v0.0.0` to both `require` blocks. Go accepts it, and `just check` has no tidy step, but `go mod tidy -diff` fails on it. **Fix:** `go mod tidy` in that module (it drops the second line).
 
+Possible follow-up (not done, by ruling): a `go mod tidy -diff` step in `just check` (and in CI) would catch this kind of drift; it is left out here so `.github/` and the recipe stay as they are.
+
 ### JF-3 — Minor — six real mutation survivors, J-6 among them
 
 See the table below. Each test was written in the scratch tree, passes on both settings on `b861607`, and kills its mutant (W28 in httpserver by analogy with messaging's `wHidden` case, which kills its twin W28m).

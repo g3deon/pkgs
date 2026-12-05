@@ -38,10 +38,12 @@ const (
 //
 // A key that repeats is not refused: encoding/json keeps the last one.
 //
-// A value of the wrong type is Fields{"<path>": "Wrong type"}, where the path is built from the type:
-// the type's own names (the name in the json tag, or the Go field's) from the body to the value, joined
-// by dots ("ship.city") and cut to 64 bytes. It is never the client's spelling (a "SHIP" is "ship"), a
-// map key or a slice index, which are the client's. The key is "body" when no struct field is on the
+// A value of the wrong type is Fields{"<path>": "Wrong type"}, where the path is the type's own names (the
+// name in the json tag, or the Go field's) from the body to the value, joined by dots ("ship.city") and cut
+// to 64 bytes. It is never the client's spelling (a "SHIP" is "ship"), a map key or a slice index, which are
+// the client's: on json v2 it is built from the type, and on json v1 it is the decoder's own Field, which
+// holds only the type's names (but the Field that a type's own UnmarshalJSON returns is passed on, with the
+// path of the holder in front of it, as the method wrote it). The key is "body" when no struct field is on the
 // path (the wrong value is the body itself, or an element of a slice or a map whose type is not a
 // struct) and when the path cannot be matched to the type exactly, which is never guessed. Where a
 // field's type decodes itself, with its own UnmarshalJSON or UnmarshalText, and fails with a
@@ -51,8 +53,12 @@ const (
 // bytes, so a type that decodes through a shape of its own, such as currency.Amount, is named by the
 // field that holds it ("premium"). An embedded struct's field is named by its own name on json v2
 // ("id") and with the embedded type's name in front of it on json v1 ("Base.id"). On json v2 a body
-// with a wrong type is decoded a second time, so a type's UnmarshalJSON runs twice for it. On Go 1.26
-// built with GOEXPERIMENT=jsonv2 the key is always "body".
+// with a wrong type is decoded a second time, so a type's UnmarshalJSON runs twice for it. The key is kept
+// only when that second decode stopped on the fault the first one reported (the same Go type, at the same
+// path): json v2 also refuses what json v1's options let pass (a name that folds to two fields, a `string`
+// option on an interface) and a stateful UnmarshalJSON may answer differently the second time, so it can
+// stop on another member, and then the key is "body". On Go 1.26 built with GOEXPERIMENT=jsonv2 the key is
+// always "body".
 //
 // A fault that a field's own UnmarshalJSON or UnmarshalText returns is passed on as it is, so a
 // domain type may validate itself. encoding/json matches names without regard to case, so a name

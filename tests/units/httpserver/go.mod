@@ -10,7 +10,6 @@ require (
 )
 
 require (
-	go.g3deon.com/pkgs/currency v0.0.0
 	github.com/gofiber/fiber/v3 v3.7.0 // indirect
 	github.com/gofiber/schema v1.9.3 // indirect
 	github.com/gofiber/utils/v2 v2.6.4 // indirect
