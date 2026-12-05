@@ -38,6 +38,22 @@ const (
 //
 // A key that repeats is not refused: encoding/json keeps the last one.
 //
+// A value of the wrong type is Fields{"<path>": "Wrong type"}, where the path is built from the type:
+// the type's own names (the name in the json tag, or the Go field's) from the body to the value, joined
+// by dots ("ship.city") and cut to 64 bytes. It is never the client's spelling (a "SHIP" is "ship"), a
+// map key or a slice index, which are the client's. The key is "body" when no struct field is on the
+// path (the wrong value is the body itself, or an element of a slice or a map whose type is not a
+// struct) and when the path cannot be matched to the type exactly, which is never guessed. Where a
+// field's type decodes itself, with its own UnmarshalJSON or UnmarshalText, and fails with a
+// *json.UnmarshalTypeError, json v1 (Go 1.26, or GOEXPERIMENT=nojsonv2) adds the error's own path to the
+// field's ("premium.amountMinor" for a currency.Amount); json v2 (Go 1.27's default) adds it only when
+// it reads over the type's exported fields in exactly one way and ends on the error's Type, up to 1024
+// bytes, so a type that decodes through a shape of its own, such as currency.Amount, is named by the
+// field that holds it ("premium"). An embedded struct's field is named by its own name on json v2
+// ("id") and with the embedded type's name in front of it on json v1 ("Base.id"). On json v2 a body
+// with a wrong type is decoded a second time, so a type's UnmarshalJSON runs twice for it. On Go 1.26
+// built with GOEXPERIMENT=jsonv2 the key is always "body".
+//
 // A fault that a field's own UnmarshalJSON or UnmarshalText returns is passed on as it is, so a
 // domain type may validate itself. encoding/json matches names without regard to case, so a name
 // that differs from a field's only in case is not unknown.
@@ -53,7 +69,7 @@ func (c *Ctx) Decode(v any) error {
 	// is how an empty request would reach the handler.
 	var raw json.RawMessage
 	if err := dec.Decode(&raw); err != nil {
-		return c.decodeFailure(err)
+		return c.decodeFailure(err, nil, nil)
 	}
 	if string(raw) == "null" {
 		return invalidBody("Required")
@@ -61,7 +77,7 @@ func (c *Ctx) Decode(v any) error {
 	into := json.NewDecoder(bytes.NewReader(raw))
 	into.DisallowUnknownFields()
 	if err := into.Decode(v); err != nil {
-		return c.decodeFailure(err)
+		return c.decodeFailure(err, raw, reflect.TypeOf(v).Elem())
 	}
 	// A second read must find the end: the limit holds for what follows the value too.
 	var extra json.RawMessage
@@ -86,8 +102,10 @@ func mediaType(contentType string) string {
 }
 
 // decodeFailure turns what encoding/json reports into one entry of Fields, never carrying the
-// error's own text: a syntax error quotes a byte of the body and a type error can quote a value.
-func (c *Ctx) decodeFailure(err error) error {
+// error's own text: a syntax error quotes a byte of the body and a type error can quote a value. The key
+// of a wrong type is built from typ, the type decoded into, and raw, the body (see typeFieldPath), and
+// is the whole body when no key can be built exactly.
+func (c *Ctx) decodeFailure(err error, raw []byte, typ reflect.Type) error {
 	var typeErr *json.UnmarshalTypeError
 	switch {
 	// First: a body cut at the limit can fail in any way, and the size is what the client can act on.
@@ -98,7 +116,7 @@ func (c *Ctx) decodeFailure(err error) error {
 	case errors.Is(err, io.EOF):
 		return invalidBody("Required")
 	case errors.As(err, &typeErr):
-		return invalidField(cut(fieldOrBody(typeErr.Field), maxFieldBytes), "Wrong type")
+		return invalidField(cut(fieldOrBody(typeFieldPath(typ, raw, typeErr)), maxFieldBytes), "Wrong type")
 	case strings.HasPrefix(err.Error(), unknownFieldPrefix):
 		name := strings.TrimPrefix(err.Error(), unknownFieldPrefix)
 		if unquoted, uerr := strconv.Unquote(name); uerr == nil {
@@ -115,7 +133,8 @@ func (c *Ctx) tooLarge() error {
 	return invalidBody("Too large", fault.Metadata{"maxBytes": strconv.FormatInt(c.bodyLimit, 10)})
 }
 
-// fieldOrBody names the whole body when the wrong value is the body itself.
+// fieldOrBody names the whole body when the wrong value is the body itself, or when no key can be built
+// exactly.
 func fieldOrBody(field string) string {
 	if field == "" {
 		return bodyKey
