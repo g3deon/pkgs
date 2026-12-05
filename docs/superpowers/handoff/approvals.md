@@ -1,5 +1,10 @@
 # approvals: handoff
 
+**Closed 2026-12-05:** merged to `main` (PR #10, `da6c36f`, then PR #11, `6a4e7f9`) and tagged
+`approvals/v0.1.0`; sections 1, 4 and 6 are pasted (`approvals` is row **23**: `database/libsql` took 22),
+section 2 is redrawn, section 3 (`just bench-readme`) is still to run. Enmanuel's review is still to come: the
+package must not protect anything before it. The rest of this file is the record as it was written.
+
 What the founder (or the lead) does after `feat/approvals` is reviewed and merged. The branch touches
 none of the shared files (`README.md`, `docs/progress.svg`, `docs/bench/`, `docs/ERRORS.md`,
 `CLAUDE.md`, `justfile`) because other packages are built on parallel branches; the text to paste is
@@ -1224,8 +1229,8 @@ Run a target that compares two readers without guidance as well (`go test -c`, t
 **Re-check (Opus, 2026-12-05) of S2-2 and S2-5: ship.** It found no way past either fix: every case spelling of the
 five names (22,828 documents, built from each letter's `unicode.SimpleFold` set), 300k random documents against
 `encoding/json` on both settings, every `fmt` verb and flag (value, pointer, slices, nested, `%#v`) and `slog` (JSON,
-text, groups, `With`, `ReplaceAttr`) with canaries. Its three small items, done by the lead in the commit after this
-handoff's: a json/v2 reader with `MatchCaseInsensitiveNames` or `case:ignore` reads `cross_origin` as `crossOrigin`, so
+text, groups, `With`, `ReplaceAttr`) with canaries. Its three small items, done by the lead in
+`5cf63f5`: a json/v2 reader with `MatchCaseInsensitiveNames` or `case:ignore` reads `cross_origin` as `crossOrigin`, so
 `_` and `-` are dropped before the fold comparison (four new rows; 90 s unguided `FuzzClientData` per setting,
 passing); `print.go` claimed "no value of this package prints one" while `webauthn.Assertion` and `webauthn.Options`
 do (narrowed, and the two named); a nil pointer given to `slog` writes "LogValue panicked" with a stack, no byte of
