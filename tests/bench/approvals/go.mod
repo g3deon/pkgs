@@ -1,6 +1,6 @@
 module go.g3deon.com/pkgs/tests/bench/approvals
 
-go 1.26.0
+go 1.27.0
 
 replace go.g3deon.com/pkgs/fault => ../../../fault
 

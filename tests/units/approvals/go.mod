@@ -1,6 +1,6 @@
 module go.g3deon.com/pkgs/tests/units/approvals
 
-go 1.26.0
+go 1.27.0
 
 require (
 	go.g3deon.com/pkgs/approvals v0.0.0

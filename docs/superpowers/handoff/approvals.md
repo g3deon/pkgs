@@ -1114,3 +1114,22 @@ Go 1.27 default and `GOEXPERIMENT=nojsonv2`) have never run: they run on the PR.
 The closing itself, on `main` after the merge: `docs/ERRORS.md` (section 4), `README.md` (section 1),
 `CLAUDE.md` (section 6, row 22), `just progress` (section 2) and `just bench-readme` (section 3), then the
 tag `approvals/v0.1.0`.
+
+## Go 1.27 and Unicode 17 (founder, 2026-12-05)
+
+Both `pkgs` and `pkgs-ts` build with the latest Go, go1.27.4 (Unicode 17.0.0). `jcs` refuses member names
+that match ignoring case through the toolchain's `unicode.SimpleFold`, so the Unicode version is part of the
+rule (17.0.0 added pairs such as U+1C89/U+1C8A; on Go 1.26, Unicode 15, the TypeScript twin's differential
+found 84 differences per 100k inputs). So:
+
+- `approvals`, `tests/units/approvals` and `tests/bench/approvals` require `go 1.27.0`.
+- `TestUnicodeVersion` (`tests/units/approvals/jcs`) pins `unicode.Version` = 17.0.0: when a Go release
+  moves Unicode it fails, and the constant and the twin's folding table move together.
+- `testdata/vectors.json` regenerated with go1.27.4 is byte-identical (sha256
+  `799e169df2b855a5f50bbb5760d41fc5b75fffac839e233fb869842459766164`): no vector depends on the
+  Unicode version, so `pkgs-ts` has nothing to copy again.
+- **Before the merge:** CI's main `check` job is still Go 1.26 on `main`, which cannot build these modules
+  on Unicode 17. Moving it to 1.27 breaks two packages already on `main`, `currency`
+  (`TestBlindAmtUnmarshalJSONFieldPath`, `TestAmount_JSON_Unmarshal`) and `messaging`
+  (`TestBlindJSONRefusals`): with json v2 underneath, `encoding/json`'s errors no longer carry the field
+  path those tests expect. That move is its own change on a branch from `main` (DEVOPS-565), to land first.
