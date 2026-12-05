@@ -145,6 +145,17 @@ func FuzzManifest(f *testing.F) {
 			fixture.Envelope(genesisBodyWith(2, with(genesisKeys(), dual)...), sign12...),
 			fixture.Envelope(nextBody(w.m, 2, 2, with(genesisKeys(), dual)...), sign12...))
 	}
+	// issuedAt: absent, negative, a string, and the largest safe integer (DEVOPS-562).
+	issuedSeeds := []func(doc) doc{
+		withoutIssuedAt,
+		func(d doc) doc { d["issuedAt"] = -1; return d },
+		func(d doc) doc { d["issuedAt"] = "1764613480"; return d },
+		func(d doc) doc { d["issuedAt"] = int64(1)<<53 - 1; return d },
+	}
+	for _, mut := range issuedSeeds {
+		gd := fixture.BodyDoc(deployment, 1, "", 2, genesisKeys()...)
+		seeds = append(seeds, fixture.Envelope(fixture.Canonical(mut(gd)), sign12...))
+	}
 	for _, s := range seeds {
 		f.Add(s)
 	}
@@ -188,6 +199,10 @@ func FuzzManifestReview(f *testing.F) {
 		nextBody(w.m, 2, 5, g...),
 		nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin"}; return d })...),
 		nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(d doc) doc { d["uses"] = []string{"admin"}; return d })...),
+		// A no-change refresh, a successor dated earlier, and one dated at the largest safe integer.
+		nextBodyAt(w.m, 2, fixture.ManifestIssuedAt+20*86400, g...),
+		nextBodyAt(w.m, 2, fixture.ManifestIssuedAt-86400, g...),
+		nextBodyAt(w.m, 2, int64(1)<<53-1, g...),
 		fixture.Canonical(fixture.BodyDoc(deployment, 2, b64(make([]byte, 32)), 2, g...)),
 		fixture.Canonical(fixture.BodyDoc(deployment, 2, "", 2, g...)),
 		fixture.Canonical(fixture.BodyDoc("mejia-test", 2, prev, 2, g...)),
@@ -220,6 +235,9 @@ func FuzzManifestReview(f *testing.F) {
 			}
 			if want := fixture.ManifestChallenge(b); !bytes.Equal(c.Challenge[:], want) {
 				t.Fatalf("Change.Challenge = %x, want %x", c.Challenge, want)
+			}
+			if !c.ToIssuedAt.Equal(next.IssuedAt()) || !c.FromIssuedAt.Equal(w.m.IssuedAt()) {
+				t.Fatalf("Change issue times %v -> %v, Next gives %v -> %v", c.FromIssuedAt, c.ToIssuedAt, w.m.IssuedAt(), next.IssuedAt())
 			}
 		}
 	})

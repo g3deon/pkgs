@@ -45,6 +45,7 @@ func TestReview_DescribesTheChange(t *testing.T) {
 	copy(wantChallenge[:], fixture.ManifestChallenge(body))
 	want := approvals.Change{
 		FromVersion: 1, ToVersion: 5,
+		FromIssuedAt: unix(fixture.ManifestIssuedAt), ToIssuedAt: unix(fixture.ManifestIssuedAt),
 		FromThreshold: 2, ToThreshold: 3,
 		// k_a1, k_a2, k_a3 and k_a4, then k_adm4 added (the uses of k_p1 do not change).
 		FromActiveAdmins: 4, ToActiveAdmins: 5,
@@ -237,13 +238,13 @@ func reviewRefusals(w *world) []struct {
 		{"a threshold of 17", at(2, p, 17, g...), "Invalid threshold", 2},
 		// Body rules.
 		{"another deployment", fixture.Canonical(fixture.BodyDoc("mejia-test", 2, p, 2, g...)), "Wrong deployment", 2},
-		{"wrong type", raw(doc{"deployment": deployment, "keys": g, "previous": p, "threshold": 2, "type": "g3deon.approvals.approval", "version": 2}), "Wrong type", 2},
-		{"no type", raw(doc{"deployment": deployment, "keys": g, "previous": p, "threshold": 2, "version": 2}), "Missing member", 0},
-		{"an unknown member", raw(doc{"deployment": deployment, "keys": g, "previous": p, "threshold": 2, "type": "g3deon.approvals.manifest", "version": 2, "roles": []any{}}), "Unknown member", 0},
+		{"wrong type", raw(doc{"deployment": deployment, "issuedAt": fixture.ManifestIssuedAt, "keys": g, "previous": p, "threshold": 2, "type": "g3deon.approvals.approval", "version": 2}), "Wrong type", 2},
+		{"no type", raw(doc{"deployment": deployment, "issuedAt": fixture.ManifestIssuedAt, "keys": g, "previous": p, "threshold": 2, "version": 2}), "Missing member", 0},
+		{"an unknown member", raw(doc{"deployment": deployment, "issuedAt": fixture.ManifestIssuedAt, "keys": g, "previous": p, "threshold": 2, "type": "g3deon.approvals.manifest", "version": 2, "roles": []any{}}), "Unknown member", 0},
 		{"version 0", at(0, p, 2, g...), "Invalid version", 0},
 		{"negative version", at(-1, p, 2, g...), "Invalid version", 0},
-		{"version as a string", raw(doc{"deployment": deployment, "keys": g, "previous": p, "threshold": 2, "type": "g3deon.approvals.manifest", "version": "2"}), "Invalid version", 0},
-		{"threshold as a string", raw(doc{"deployment": deployment, "keys": g, "previous": p, "threshold": "2", "type": "g3deon.approvals.manifest", "version": 2}), "Invalid threshold", 2},
+		{"version as a string", raw(doc{"deployment": deployment, "issuedAt": fixture.ManifestIssuedAt, "keys": g, "previous": p, "threshold": 2, "type": "g3deon.approvals.manifest", "version": "2"}), "Invalid version", 0},
+		{"threshold as a string", raw(doc{"deployment": deployment, "issuedAt": fixture.ManifestIssuedAt, "keys": g, "previous": p, "threshold": "2", "type": "g3deon.approvals.manifest", "version": 2}), "Invalid threshold", 2},
 		{"no keys", at(2, p, 2), "Invalid keys", 2},
 		{"previous of 31 bytes", at(2, b64(make([]byte, 31)), 2, g...), "Invalid previous", 2},
 		{"previous with padding", at(2, b64(prev[:])+"=", 2, g...), "Invalid previous", 2},

@@ -189,6 +189,9 @@ func TestVerify_Mismatch(t *testing.T) {
 	})
 	t.Run("times left unset are not compared", func(t *testing.T) {
 		t.Parallel()
+		// 30 days after the head was issued: a world whose MaxManifestAge is 60 days (DEVOPS-562), so the
+		// audit's 30-day shift still tests what it tested.
+		w := newWorld(t, maxAge(60*day))
 		doc := w.stmtDoc(t)
 		doc["issuedAt"] = w.stmt.IssuedAt.Add(30 * 24 * time.Hour).Unix()
 		doc["expiresAt"] = w.stmt.ExpiresAt.Add(30 * 24 * time.Hour).Unix()
@@ -199,6 +202,8 @@ func TestVerify_Mismatch(t *testing.T) {
 	})
 	t.Run("a receipt shifted 30 days is refused when the issued times are bound", func(t *testing.T) {
 		t.Parallel()
+		// As above: MaxManifestAge of 60 days, so the 30-day shift is not "too old" (DEVOPS-562).
+		w := newWorld(t, maxAge(60*day))
 		doc := w.stmtDoc(t)
 		doc["issuedAt"] = w.stmt.IssuedAt.Add(30 * 24 * time.Hour).Unix()
 		doc["expiresAt"] = w.stmt.ExpiresAt.Add(30 * 24 * time.Hour).Unix()

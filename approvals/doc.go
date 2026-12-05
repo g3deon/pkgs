@@ -53,7 +53,7 @@
 //
 // # Verify and what the caller records
 //
-// Verify returns an Approval or the first failure of its nine checks (see Verify). Before acting, the
+// Verify returns an Approval or the first failure of its ten checks (see Verify). Before acting, the
 // caller must, atomically with each other and with the decision to act (one database transaction, or
 // a set-if-absent on the nonce followed by the counter update): insert Approval.Nonce into its
 // consumed-nonce set until Approval.NonceRetention, refusing as ErrReplay when it is already there,
@@ -120,7 +120,7 @@
 // that replays from the genesis. Host therefore persists its head (version and digest), never calls
 // Next on an older manifest, passes the head as trust, pins a head checkpoint out of band beside the
 // genesis and refuses to run until its replayed chain reaches it, and keeps at least threshold + 1
-// active administrators. Manifests have no expiry.
+// active administrators.
 //
 // Manifest.Review checks an unsigned successor body against the head with the very body rules Next
 // applies (they share one function, so they cannot drift) and returns a Change: the versions and
@@ -150,12 +150,28 @@
 // shape and byte lengths. The body must be exactly the RFC 8785 canonical form of this document, so a
 // document has one signed form; members and key members are written in sorted order:
 //
-//	{"deployment":"mejia-prod",
+//	{"deployment":"mejia-prod","issuedAt":1764613480,
 //	 "keys":[{"alg":"ES256","id":"k_a1","publicKey":"<b64url of 65 bytes>","status":"active",
 //	          "uses":["admin"]}, ...],
 //	 "previous":"<b64url of 32 bytes>","threshold":2,"type":"g3deon.approvals.manifest","version":1}
 //
-// "deployment" is Config.Deployment. "version" is an integer of at least 1. "previous" is the
+// "deployment" is Config.Deployment. "version" is an integer of at least 1.
+//
+// "issuedAt" is when the administrators' tool built the body, integer Unix seconds from 0 to
+// 2^53-1, required in every version ("Invalid issue time" otherwise). It is the administrators'
+// word, signed with the rest, and only Verify reads it: Verify refuses every receipt with
+// ErrManifestStale once the manifest passed as trust is Config.MaxManifestAge old ("Too old", 30
+// days by default), or when its issuedAt is more than ClockSkew ahead of now ("Issued in the
+// future"). OpenGenesis, Next, Review and ReviewGenesis never look at a clock, so a Host replays a
+// chain of any age from the genesis; only the head's age counts. Issue times may go back from one
+// version to the next (the package does not refuse it; such a head is only staler), and a
+// successor that changes nothing but its version, previous and issuedAt is legal: it is how
+// administrators keep an unchanged deployment trusted. They publish one at least once per
+// MaxManifestAge; Host calls Verifier.CheckFresh at start, after each Next and on a timer, and
+// alerts before the head goes stale. Within the window, a withheld or rolled-back head is still
+// accepted: the age bounds how long a revocation can be held back, it does not deliver it.
+//
+// "previous" is the
 // previous manifest's Digest: absent in version 1 (a genesis with one is refused) and required after
 // it. Each key has "alg" "ES256" (the only one); "id" under the text rule; "publicKey", an
 // uncompressed P-256 point (0x04, X, Y: 65 bytes, base64url without padding); "status" "active" or
@@ -171,7 +187,7 @@
 // A refusal is ErrManifest whose "reason" pair is one of: "Too long", "Malformed JSON", "Not an
 // object", "Missing member", "Unknown member", "Invalid signatures", "Invalid signature encoding",
 // "Duplicate signer", "Invalid body encoding", "Malformed body", "Body not canonical", "Wrong type",
-// "Wrong deployment", "Invalid version", "Invalid threshold", "Threshold above admins", "Invalid
+// "Wrong deployment", "Invalid version", "Invalid issue time", "Invalid threshold", "Threshold above admins", "Invalid
 // keys", "Invalid key ID", "Duplicate key ID", "Invalid algorithm", "Invalid public key", "Duplicate
 // public key", "Invalid status", "Invalid uses", "Approve and admin", "Invalid previous", "Not
 // genesis", "Previous not allowed", "Genesis digest mismatch", "Version not greater", "Version jump
@@ -208,7 +224,8 @@
 // suffix or a local name and a passkey scoped to it is shared by every site under it. MaxTTL 0 takes
 // 5 minutes, may be at most 15 minutes and, when set, at least 10 seconds ("Below the minimum": no
 // person can read a statement and touch a passkey sooner); ClockSkew 0 takes 30 seconds and
-// may be at most 2 minutes; 1 to 16 origins. An origin is "https://" and a lowercase DNS host with an
+// may be at most 2 minutes; MaxManifestAge 0 takes 30 days and may be from 1 day to 90 days; 1 to
+// 16 origins. An origin is "https://" and a lowercase DNS host with an
 // optional port of ASCII digits from 1 to 65535 (not 443, not with a leading zero), or an Android
 // origin "android:apk-key-hash:" followed by exactly 43 base64url characters (a 32-byte hash). An
 // https origin's host must be the RP ID or end in "." plus the RP ID, else "Invalid origin"; Android
@@ -238,6 +255,7 @@
 //	91915 ErrInvalidConfig     InvalidArgument  Invalid approvals setting                setting, reason
 //	91916 ErrInvalidCall       Internal         Invalid call to approvals                argument, reason
 //	91917 ErrInvalidArgs       InvalidArgument  The action's arguments are not acceptable JSON  reason
+//	91918 ErrManifestStale     FailedPrecondition The trusted key manifest is too old or dated in the future  reason, version
 //
 // ErrReplay is never returned by this package: the caller's record of consumed nonces returns it, and
 // it is defined here so every program uses one code. ErrTTLTooLong has no pair (the maximum is a
@@ -257,9 +275,10 @@
 //   - ErrAssertion "check" is clientData, type, challenge, origin, topOrigin, crossOrigin,
 //     authenticatorData, rpIdHash, userPresent, userVerified, attestedData, backupState or extensions
 //     (package webauthn);
+//   - ErrManifestStale "reason" is "Too old" or "Issued in the future";
 //   - ErrManifest "reason" is the list in "The manifest" above;
 //   - ErrInvalidConfig "setting" is a field of Config (Deployment, RPID, Origins, GenesisDigest, MaxTTL,
-//     ClockSkew) and "reason" one of "Required", "Invalid", "Not a lowercase DNS name", "Single label",
+//     ClockSkew, MaxManifestAge) and "reason" one of "Required", "Invalid", "Not a lowercase DNS name", "Single label",
 //     "Too many", "Invalid origin", "Negative", "Below the minimum" or "Above the maximum";
 //   - ErrInvalidArgs "reason" is the strict reader's own (as above), "Null" (null anywhere in the
 //     arguments, from ArgsHash and jcs.CanonicalizeArgs as well as jcs.Decode) or, from jcs.Decode

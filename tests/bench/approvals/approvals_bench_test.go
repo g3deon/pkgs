@@ -111,7 +111,7 @@ func envelope(b testing.TB, body []byte) []byte {
 }
 
 func manifestBody(version int, previous []byte, keys []map[string]any) map[string]any {
-	d := map[string]any{"deployment": "bench-prod", "keys": keys, "threshold": 2, "type": "g3deon.approvals.manifest", "version": version}
+	d := map[string]any{"deployment": "bench-prod", "issuedAt": 1764613480, "keys": keys, "threshold": 2, "type": "g3deon.approvals.manifest", "version": version}
 	if previous != nil {
 		d["previous"] = b64(previous)
 	}

@@ -55,7 +55,15 @@ func genesisKeys() []fixture.Doc {
 
 func newWorld(t testing.TB, mods ...func(*approvals.Config)) *world {
 	t.Helper()
-	body := fixture.Canonical(fixture.BodyDoc(deployment, 1, "", 2, genesisKeys()...))
+	return newWorldIssued(t, fixture.ManifestIssuedAt, mods...)
+}
+
+// newWorldIssued is newWorld with a genesis whose issuedAt is the given Unix time.
+func newWorldIssued(t testing.TB, issuedAt int64, mods ...func(*approvals.Config)) *world {
+	t.Helper()
+	gdoc := fixture.BodyDoc(deployment, 1, "", 2, genesisKeys()...)
+	gdoc["issuedAt"] = issuedAt
+	body := fixture.Canonical(gdoc)
 	digest := fixture.BodyDigest(body)
 	cfg := approvals.Config{
 		Deployment:    deployment,

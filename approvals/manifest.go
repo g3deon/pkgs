@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"slices"
+	"time"
 
 	"go.g3deon.com/pkgs/approvals/jcs"
 	"go.g3deon.com/pkgs/approvals/webauthn"
@@ -43,6 +44,7 @@ const (
 	mReasonWrongType          = "Wrong type"
 	mReasonWrongDeployment    = "Wrong deployment"
 	mReasonVersion            = "Invalid version"
+	mReasonIssueTime          = "Invalid issue time"
 	mReasonThreshold          = "Invalid threshold"
 	mReasonThresholdAdmins    = "Threshold above admins"
 	mReasonKeys               = "Invalid keys"
@@ -89,12 +91,18 @@ type Manifest struct {
 	genesis    [32]byte
 	version    uint64
 	digest     [32]byte
+	issuedAt   time.Time
 	threshold  int
 	keys       []manifestKey
 }
 
 // Version is the manifest's version, 1 for the genesis.
 func (m *Manifest) Version() uint64 { return m.version }
+
+// IssuedAt is the time the manifest's body says it was issued (its "issuedAt", whole seconds, UTC):
+// the administrators' word, signed with the rest of the body. Only Verify and Verifier.CheckFresh
+// judge it, against a clock.
+func (m *Manifest) IssuedAt() time.Time { return m.issuedAt }
 
 // Digest is SHA-256("g3deon.approvals.v1.manifest-body\x00" || body): what the next manifest's
 // "previous" names and what Config.GenesisDigest pins for version 1.
@@ -146,7 +154,8 @@ func bodyChallenge(body []byte) [32]byte {
 
 // OpenGenesis trusts version 1, whose body digest the deployment pins (Config.GenesisDigest, set out
 // of band at installation, never by Atta). The pin is checked on the body's raw bytes before anything
-// in the body is parsed, so only the pinned document is ever read.
+// in the body is parsed, so only the pinned document is ever read. It takes no clock and never judges the
+// body's issuedAt against one: a chain of any age replays, and Verify judges the head's age.
 //
 // Cost: the envelope (at most 512 KiB, so a body of about 384 KiB, which travels as base64 inside it)
 // is parsed by the strict reader before any signature is checked. Measured on a 512 KiB document of
@@ -196,6 +205,9 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 // one, so no later manifest could ever revoke a key, and the manifest would be locked for good.
 // "previous" must be m's digest, every key of m must still be listed with its ID, algorithm and
 // public key, and a revoked key must stay revoked.
+//
+// Next takes no clock and never judges the body's issuedAt against one: a chain of any age replays.
+// Verify judges the head's age.
 //
 // Every rule about the body (everything but the signatures) is the one function Review runs too, so
 // what an administrator's tool reviews before anyone signs is exactly what Next will judge.
@@ -388,7 +400,7 @@ func readBody(deployment string, genesis [32]byte, body []byte) (*Manifest, *[32
 // bodyRules reads the body's members and applies the body rules. It returns the version as soon as it
 // has read it, so later refusals can name it.
 func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[32]byte, uint64, string) {
-	m, reason := members(b, []string{"deployment", "keys", "threshold", "type", "version"}, []string{"previous"})
+	m, reason := members(b, []string{"deployment", "issuedAt", "keys", "threshold", "type", "version"}, []string{"previous"})
 	if reason != "" {
 		return nil, nil, 0, manifestReason(reason)
 	}
@@ -402,6 +414,12 @@ func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[3
 	}
 	if d := m["deployment"]; d.Kind() != jcs.KindString || d.String() != deployment {
 		return nil, nil, version, mReasonWrongDeployment
+	}
+	// The issue time is judged after the deployment and before the keys. A float, an exponent or a number
+	// past 2^53-1 never gets here: the reader refuses the body.
+	issued := m["issuedAt"]
+	if issued.Kind() != jcs.KindInteger || issued.Int() < 0 {
+		return nil, nil, version, mReasonIssueTime
 	}
 	keys, reason := readKeys(m["keys"])
 	if reason != "" {
@@ -430,7 +448,10 @@ func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[3
 		previous = new([32]byte)
 		copy(previous[:], b)
 	}
-	return &Manifest{deployment: deployment, genesis: genesis, version: version, threshold: int(th.Int()), keys: keys}, previous, version, ""
+	return &Manifest{
+		deployment: deployment, genesis: genesis, version: version, issuedAt: time.Unix(issued.Int(), 0).UTC(),
+		threshold: int(th.Int()), keys: keys,
+	}, previous, version, ""
 }
 
 func readKeys(v jcs.Value) ([]manifestKey, string) {

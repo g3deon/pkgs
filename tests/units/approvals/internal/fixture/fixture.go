@@ -35,10 +35,17 @@ func KeyEntry(id string, key *ecdsa.PrivateKey, status string, uses ...string) D
 	}
 }
 
+// ManifestIssuedAt is the "issuedAt" of every body BodyDoc builds: the test statement's issuedAt
+// (1764699880) minus 24 hours, so a test now up to an hour before the statement is not "in the future"
+// and a test now days after it is not "too old". A test that needs another time sets the member on the
+// Doc.
+const ManifestIssuedAt int64 = 1764613480
+
 // BodyDoc is a manifest body. previous is the base64url digest of the previous body, or "" for none.
 func BodyDoc(deployment string, version int, previous string, threshold int, keys ...Doc) Doc {
 	d := Doc{
 		"deployment": deployment,
+		"issuedAt":   ManifestIssuedAt,
 		"keys":       keys,
 		"threshold":  threshold,
 		"type":       "g3deon.approvals.manifest",

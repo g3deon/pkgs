@@ -28,4 +28,5 @@ var (
 	ErrInvalidConfig    = fault.Define(91915, fault.InvalidArgument, "Invalid approvals setting")
 	ErrInvalidCall      = fault.Define(91916, fault.Internal, "Invalid call to approvals")
 	ErrInvalidArgs      = fault.Define(91917, fault.InvalidArgument, "The action's arguments are not acceptable JSON")
+	ErrManifestStale    = fault.Define(91918, fault.FailedPrecondition, "The trusted key manifest is too old or dated in the future")
 )

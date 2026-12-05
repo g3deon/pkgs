@@ -3,8 +3,8 @@ package approvals
 import (
 	"crypto/sha256"
 	"encoding/hex"
-
 	"go.g3deon.com/pkgs/fault"
+	"time"
 )
 
 // Change is what a successor body does to the manifest it follows: the whole of it, as the body's own
@@ -22,6 +22,13 @@ type Change struct {
 	// Revoked are the IDs of keys active in the head and revoked in the body, in the body's order.
 	// A key that was already revoked is not listed again.
 	Revoked []string
+	// FromIssuedAt and ToIssuedAt are the head's and the body's issuedAt (whole seconds, UTC); for a
+	// genesis FromIssuedAt is the zero time. Before signing, each administrator checks that ToIssuedAt
+	// is the present time by their own device's clock (within minutes), and notices when it is earlier
+	// than FromIssuedAt: the package does not refuse a time that goes back, but such a body goes stale
+	// sooner than its predecessor would have. Never sign a body dated in the future or a refresh in
+	// advance: the age limit holds only if every body is signed when it is dated.
+	FromIssuedAt, ToIssuedAt time.Time
 	// Challenge is what each administrator's passkey must sign for this body, the same 32 bytes Next
 	// verifies the signatures against: SHA-256("g3deon.approvals.v1.manifest\x00" || body).
 	Challenge [32]byte
@@ -49,8 +56,8 @@ type AddedKey struct {
 // administrators has signed Change.Challenge, and no other. The body is read by the same strict reader
 // and must already be canonical; its deployment, version (greater than m's and at most 1000 above
 // it), "previous" (m's digest), threshold, keys (none removed, reactivated or changed, no public key
-// reused, at least two active administrators, a threshold within them) and uses (one per key, fixed
-// for its life) are all judged. A
+// reused, at least two active administrators, a threshold within them), uses (one per key, fixed for
+// its life) and issuedAt (a required integer; no clock judges it: Verify does) are all judged. A
 // refusal is the ErrManifest Next returns for that body, with the same "reason" and "version" pairs,
 // for any body an envelope can carry (about 384 KiB, as base64 inside 512 KiB); beyond that Next says
 // "Too long", and Review says "Invalid body encoding" for an empty body or one over 512 KiB and judges
@@ -79,6 +86,7 @@ func (m *Manifest) Review(body []byte) (Change, error) {
 	}
 	c := describe(next, body)
 	c.FromVersion, c.FromThreshold, c.FromActiveAdmins = m.version, m.threshold, activeAdmins(m)
+	c.FromIssuedAt = m.issuedAt
 	c.Added = nil
 	for _, k := range next.keys {
 		old, listed := m.key(k.id)
@@ -119,7 +127,7 @@ func ReviewGenesis(deployment string, body []byte) (Change, error) {
 // describe is the "to" side of a Change: m as the body describes it, every key listed as added.
 func describe(m *Manifest, body []byte) Change {
 	c := Change{
-		ToVersion: m.version, ToThreshold: m.threshold, ToActiveAdmins: activeAdmins(m),
+		ToVersion: m.version, ToThreshold: m.threshold, ToActiveAdmins: activeAdmins(m), ToIssuedAt: m.issuedAt,
 		Challenge: bodyChallenge(body), Digest: bodyDigest(body),
 	}
 	for _, k := range m.keys {

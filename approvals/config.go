@@ -16,6 +16,10 @@ const (
 	maxClockSkew     = 2 * time.Minute
 	maxOrigins       = 16
 
+	defaultMaxManifestAge = 720 * time.Hour  // 30 days
+	minMaxManifestAge     = 24 * time.Hour   // 1 day
+	maxMaxManifestAge     = 2160 * time.Hour // 90 days
+
 	androidOriginPrefix = "android:apk-key-hash:"
 	androidHashChars    = 43 // 32 bytes in unpadded base64url
 )
@@ -34,9 +38,9 @@ const (
 	reasonBelowMin  = "Below the minimum"
 )
 
-// Config is the verifier's section of a program's configuration; config fills it. MaxTTL and
-// ClockSkew left at zero take the defaults in their tags, whether the struct was built by hand or the
-// environment gave 0: NewVerifier cannot tell the two apart.
+// Config is the verifier's section of a program's configuration; config fills it. MaxTTL, ClockSkew
+// and MaxManifestAge left at zero take the defaults in their tags, whether the struct was built by
+// hand or the environment gave 0: NewVerifier cannot tell the two apart.
 type Config struct {
 	// Deployment is this installation's ID, in every statement and manifest.
 	Deployment string `env:"APPROVALS_DEPLOYMENT" yaml:"deployment"`
@@ -55,6 +59,15 @@ type Config struct {
 	MaxTTL time.Duration `env:"APPROVALS_MAX_TTL" yaml:"maxTTL" default:"5m"`
 	// ClockSkew is how far a statement's IssuedAt may be ahead of the verifier's clock.
 	ClockSkew time.Duration `env:"APPROVALS_CLOCK_SKEW" yaml:"clockSkew" default:"30s"`
+	// MaxManifestAge is how long a manifest is trusted after its issuedAt: once the manifest passed to
+	// Verify as trust is older, Verify refuses every receipt (ErrManifestStale, reason "Too old"), so a
+	// Host that stops receiving manifests stops approving instead of trusting its last one for ever.
+	// From 1 day to 90 days; 0 takes 30 days. The administrators publish a successor (one that changes
+	// nothing but its version, previous and issuedAt, if nothing else is to change) before it runs out.
+	// A manifest dated more than ClockSkew ahead of the verifier's clock is refused too ("Issued in the
+	// future"). Only the head's age is judged, and only by Verify and Verifier.CheckFresh: OpenGenesis,
+	// Next, Review and ReviewGenesis take no clock, so a Host replays a chain of any age.
+	MaxManifestAge time.Duration `env:"APPROVALS_MAX_MANIFEST_AGE" yaml:"maxManifestAge" default:"720h"`
 }
 
 // Verifier checks approvals and manifests under one Config, which never changes. Only NewVerifier
@@ -66,17 +79,26 @@ type Verifier struct {
 	genesis    [32]byte
 	maxTTL     time.Duration
 	clockSkew  time.Duration
+	// maxManifestAge is how old the trust head may be.
+	maxManifestAge time.Duration
 }
 
-// NewVerifier fills MaxTTL and ClockSkew when zero, then refuses a setting out of range with
+// NewVerifier fills MaxTTL, ClockSkew and MaxManifestAge when zero, then refuses a setting out of range with
 // ErrInvalidConfig, whose pairs name the setting and a reason from a closed list ("Required",
 // "Invalid", "Not a lowercase DNS name", "Single label", "Too many", "Invalid origin", "Negative",
 // "Below the minimum", "Above the maximum") and never the value. An RP ID, or the host of an https
 // origin, that is a well-formed name of one label ("com", "localhost") is "Single label": it is a
 // public suffix or a local name, and a passkey scoped to it would be shared by every site under it. An
 // https origin whose host is neither the RP ID nor a subdomain of it is "Invalid origin". A
-// MaxTTL under 10 seconds is "Below the minimum" (0 takes the default).
+// MaxTTL under 10 seconds is "Below the minimum" (0 takes the default). A MaxManifestAge below 24
+// hours is "Below the minimum" (a refresh needs a threshold of administrators to review and sign, not
+// an hourly job, and a typo such as 30m meant as 30 days would stop every approval at once), above 90
+// days "Above the maximum" (the setting is also the window in which a withheld revocation or a
+// rolled-back head is still accepted), negative "Negative"; there is no way to switch the check off.
 func NewVerifier(cfg Config) (*Verifier, error) {
+	if cfg.MaxManifestAge == 0 {
+		cfg.MaxManifestAge = defaultMaxManifestAge
+	}
 	if cfg.MaxTTL == 0 {
 		cfg.MaxTTL = defaultMaxTTL
 	}
@@ -123,6 +145,12 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 		return nil, invalidConfig("ClockSkew", reasonNegative)
 	case cfg.ClockSkew > maxClockSkew:
 		return nil, invalidConfig("ClockSkew", reasonAboveMax)
+	case cfg.MaxManifestAge < 0:
+		return nil, invalidConfig("MaxManifestAge", reasonNegative)
+	case cfg.MaxManifestAge < minMaxManifestAge:
+		return nil, invalidConfig("MaxManifestAge", reasonBelowMin)
+	case cfg.MaxManifestAge > maxMaxManifestAge:
+		return nil, invalidConfig("MaxManifestAge", reasonAboveMax)
 	}
 	v := &Verifier{
 		deployment: cfg.Deployment,
@@ -130,6 +158,8 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 		origins:    append([]string(nil), cfg.Origins...),
 		maxTTL:     cfg.MaxTTL,
 		clockSkew:  cfg.ClockSkew,
+
+		maxManifestAge: cfg.MaxManifestAge,
 	}
 	copy(v.genesis[:], digest)
 	return v, nil

@@ -77,20 +77,24 @@ type Approval struct {
 //     complete: its Host, Proposal, Capability and JobVersion are set, its EvidenceHash is not the
 //     zero value, and its Nonce, IssuedAt and ExpiresAt are all set or all unset, never some
 //     (ErrInvalidCall, argument want.<field>, the first unset of the three in that order);
-//  2. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
-//  3. the receipt parses (ErrMalformed);
-//  4. its suite is "webauthn-es256" (ErrUnsupportedSuite);
-//  5. its statement matches, field by field in this order: deployment, host, proposal, capability,
+//  2. the trust head's age: its issuedAt no later than now + ClockSkew and now before issuedAt +
+//     MaxManifestAge (ErrManifestStale, pairs "reason" and "version"), before the receipt is read, so a
+//     stale head refuses every receipt;
+//  3. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
+//  4. the receipt parses (ErrMalformed);
+//  5. its suite is "webauthn-es256" (ErrUnsupportedSuite);
+//  6. its statement matches, field by field in this order: deployment, host, proposal, capability,
 //     jobVersion, argsHash (recomputed from want.Args), evidenceHash, then nonce, issuedAt and
 //     expiresAt, each only when the caller set the binding in want (Atta; want.Nonce non-nil,
 //     want.IssuedAt and want.ExpiresAt not the zero time, whole seconds) (ErrMismatch, pair "field");
-//  6. the time: expiresAt after issuedAt (else ErrMalformed), issuedAt no later than now + ClockSkew
+//  7. the time: expiresAt after issuedAt (else ErrMalformed), issuedAt no later than now + ClockSkew
 //     (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL (ErrTTLTooLong);
-//  7. the key is listed (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
+//  8. the key is listed (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
 //     (ErrKeyNotAllowed);
-//  8. the WebAuthn assertion over the statement's challenge, user verification required
+//  9. the WebAuthn assertion over the statement's challenge, user verification required
 //     (ErrAssertion with "check", or ErrSignature);
-//  9. the Approval.
+//
+// 10. the Approval.
 func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now time.Time) (Approval, error) {
 	// 1.
 	switch {
@@ -117,22 +121,26 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	if arg := partialBinding(want); arg != "" {
 		return Approval{}, fault.New(ErrInvalidCall, "argument", arg)
 	}
-	// 2.
+	// 2. Before anything of the receipt is read: a stale head refuses every receipt, malformed or not.
+	if err := v.checkHeadAge(trust, now); err != nil {
+		return Approval{}, err
+	}
+	// 3.
 	argsHash, err := ArgsHash(want.Args)
 	if err != nil {
 		return Approval{}, err
 	}
-	// 3.
+	// 4.
 	r, err := ParseReceipt(receipt)
 	if err != nil {
 		return Approval{}, err
 	}
 	s := r.Statement
-	// 4.
+	// 5.
 	if s.Suite != SuiteWebAuthnES256 {
 		return Approval{}, fault.New(ErrUnsupportedSuite)
 	}
-	// 5. The pair names the field, never the value.
+	// 6. The pair names the field, never the value.
 	for _, c := range [...]struct {
 		field string
 		ok    bool
@@ -153,7 +161,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 			return Approval{}, fault.New(ErrMismatch, "field", c.field)
 		}
 	}
-	// 6. The positivity check comes first so that a statement with expiresAt <= issuedAt is
+	// 7. The positivity check comes first so that a statement with expiresAt <= issuedAt is
 	// malformed whatever the clock says.
 	if !s.ExpiresAt.After(s.IssuedAt) {
 		return Approval{}, malformed(partStatement, reasonLifetime)
@@ -167,7 +175,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		// The maximum is a setting: its value stays out of the fault.
 		return Approval{}, fault.New(ErrTTLTooLong)
 	}
-	// 7.
+	// 8.
 	k, ok := trust.key(r.KeyID)
 	switch {
 	case !ok:
@@ -178,7 +186,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	case !k.approve:
 		return Approval{}, fault.New(ErrKeyNotAllowed, "keyId", r.KeyID, "use", useApprove)
 	}
-	// 8.
+	// 9.
 	challenge, err := s.Challenge()
 	if err != nil {
 		// Unreachable for a parsed statement; refuse rather than sign-check a challenge not built.
@@ -196,7 +204,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		}
 		return Approval{}, err
 	}
-	// 9.
+	// 10.
 	return Approval{
 		KeyID:          r.KeyID,
 		Nonce:          slices.Clone(s.Nonce), // not the array of Statement.Nonce: the caller may edit either
@@ -205,4 +213,45 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		Statement:      s,
 		NonceRetention: s.ExpiresAt.Add(v.clockSkew),
 	}, nil
+}
+
+// The "reason" values of ErrManifestStale, a closed list; the pair "version" is the head's.
+const (
+	staleTooOld = "Too old"
+	staleFuture = "Issued in the future"
+)
+
+// checkHeadAge is step 2 of Verify and all of CheckFresh: the head is trusted while
+// issuedAt - ClockSkew <= now < issuedAt + MaxManifestAge, the same shape as a statement's lifetime.
+// No pair holds the setting or the age.
+func (v *Verifier) checkHeadAge(trust *Manifest, now time.Time) error {
+	switch {
+	case trust.issuedAt.After(now.Add(v.clockSkew)):
+		return fault.New(ErrManifestStale, "reason", staleFuture, "version", trust.version)
+	case !now.Before(trust.issuedAt.Add(v.maxManifestAge)):
+		return fault.New(ErrManifestStale, "reason", staleTooOld, "version", trust.version)
+	}
+	return nil
+}
+
+// CheckFresh reports whether Verify would accept trust as the head at now: nil while
+// trust.IssuedAt() - ClockSkew <= now < trust.IssuedAt() + MaxManifestAge; otherwise ErrManifestStale
+// with "reason" ("Too old" or "Issued in the future") and "version". v nil, trust nil or opened under
+// another deployment or genesis, and a zero now, are ErrInvalidCall (arguments "v", "trust", "now"),
+// as in Verify, which runs the same check as its step 2.
+//
+// Host calls it at start, after each Next, and on a timer, to alert before approvals are refused:
+// CheckFresh(trust, now.Add(lead)) fails lead before the head goes stale. lead is the smaller of 7 days
+// and a quarter of MaxManifestAge (a week for the 30-day default, 6 hours for a 1-day setting): a lead
+// as long as the setting would fail all the time.
+func (v *Verifier) CheckFresh(trust *Manifest, now time.Time) error {
+	switch {
+	case v == nil:
+		return fault.New(ErrInvalidCall, "argument", "v")
+	case trust == nil || trust.deployment != v.deployment || trust.genesis != v.genesis:
+		return fault.New(ErrInvalidCall, "argument", "trust")
+	case now.IsZero():
+		return fault.New(ErrInvalidCall, "argument", "now")
+	}
+	return v.checkHeadAge(trust, now)
 }

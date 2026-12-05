@@ -15,6 +15,7 @@ import (
 	"go.g3deon.com/pkgs/approvals"
 	"go.g3deon.com/pkgs/approvals/jcs"
 	"go.g3deon.com/pkgs/fault"
+	"go.g3deon.com/pkgs/tests/units/approvals/internal/fixture"
 )
 
 // update rewrites testdata/vectors.json from the inputs below: `go test -run TestVectors -update`.
@@ -229,7 +230,7 @@ func vectorInputs() (args []string, evidence [][]byte) {
 func computeVectors(t *testing.T) vectors {
 	t.Helper()
 	args, evidence := vectorInputs()
-	v := vectors{Description: "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge; manifest body -> digest. Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM)."}
+	v := vectors{Description: "Test vectors of go.g3deon.com/pkgs/approvals: arguments -> canonical form -> ArgsHash; evidence -> EvidenceHash; statement -> Bytes -> Challenge; manifest body -> digest (the genesis, a version 2 and a no-change refresh of version 2 that changes only version, previous and issuedAt). Regenerate with go test -run TestVectors -update in tests/units/approvals. A port in another language must reproduce every line, and its reader must refuse every document under refused with that reason (a reader built on JSON.parse accepts duplicate names, floats, case collisions and a BOM)."}
 	for _, a := range args {
 		canon, err := jcs.Canonicalize([]byte(a), 1<<16)
 		if err != nil {
@@ -356,6 +357,32 @@ func TestVectors_AreIndependentlyConsistent(t *testing.T) {
 		if hex.EncodeToString(sum[:]) != s.ChallengeHex {
 			t.Errorf("statement %s: challenge does not follow from its bytes", s.Proposal)
 		}
+	}
+	// Every body carries issuedAt and the chain is a chain: the genesis passes ReviewGenesis, and each
+	// later body is reviewed and accepted by the head before it (the first is the world's genesis).
+	if len(v.Manifests) < 3 {
+		t.Fatalf("vectors.json holds %d manifests, want the genesis, a version 2 and a refresh", len(v.Manifests))
+	}
+	w := newWorld(t)
+	if _, err := approvals.ReviewGenesis(deployment, []byte(v.Manifests[0].Body)); err != nil || v.Manifests[0].Body != string(w.body) {
+		t.Errorf("manifest 0: ReviewGenesis error = %v, or not the world's genesis", err)
+	}
+	head := w.m
+	for i, m := range v.Manifests {
+		if !strings.Contains(m.Body, `"issuedAt":`) {
+			t.Errorf("manifest %d has no issuedAt", i)
+		}
+		if i == 0 {
+			continue
+		}
+		if _, err := head.Review([]byte(m.Body)); err != nil {
+			t.Errorf("manifest %d: Review against its predecessor error = %v", i, err)
+		}
+		next, err := head.Next(w.v, fixture.Envelope([]byte(m.Body), sign12...))
+		if err != nil {
+			t.Fatalf("manifest %d: Next error = %v", i, err)
+		}
+		head = next
 	}
 	for _, m := range v.Manifests {
 		sum := sha256.Sum256([]byte("g3deon.approvals.v1.manifest-body\x00" + m.Body))

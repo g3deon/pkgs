@@ -162,7 +162,9 @@ func blindBody(t testing.TB, deployment string, version uint64, previous []byte,
 	if previous != nil {
 		prev = `"previous":"` + blindB64.EncodeToString(previous) + `",`
 	}
-	return []byte(fmt.Sprintf(`{"deployment":%q,"keys":%s,%s"threshold":%d,"type":"g3deon.approvals.manifest","version":%d}`,
+	// The design changed (DEVOPS-562): every body carries issuedAt, here blindIssued minus 24 hours, so
+	// every blind Verify (now within an hour of blindIssued) sees a fresh head.
+	return []byte(fmt.Sprintf(`{"deployment":%q,"issuedAt":1764613480,"keys":%s,%s"threshold":%d,"type":"g3deon.approvals.manifest","version":%d}`,
 		deployment, blindKeysJSON(t, keys), prev, threshold, version))
 }
 

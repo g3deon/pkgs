@@ -54,7 +54,7 @@ than the one the person approved.
 | A network attacker between Atta, the app and Host | Replay, reorder, delay, swap receipts between proposals or Hosts | Reuse a receipt, or move it to another action or Host | One-use nonce recorded by each verifier, short lifetime checked against the verifier's clock with a maximum TTL of its own, every action field and the Host bound in the challenge |
 | A phishing site | Run a WebAuthn ceremony on its own origin | Obtain an assertion valid for our RP ID | The authenticator scopes the credential to the RP ID; the verifier checks `rpIdHash` and an exact origin list |
 | One administrator key lost or compromised (a key is not a person) | Sign one manifest | Change the manifest alone | A manifest needs `threshold` (≥ 2) distinct active admin keys of the previous manifest. The manifest counts keys, not people or authenticators, and no attestation is checked: two administrator passkeys in one sync account, or two keys enrolled by one person, meet a threshold of 2 with one compromise (security review M-6). What makes two keys two holders is the enrollment rule of "Manifest signing and enrollment": one administrator key per person, on separate accounts or separate hardware keys, and threshold + 1 administrators kept |
-| A stale or rolled-back manifest | Re-trust a revoked key | Be accepted | Version strictly increasing, each manifest bound to its predecessor's digest; Host replays its chain from the pinned genesis |
+| A stale or rolled-back manifest | Re-trust a revoked key | Be accepted | Version strictly increasing, each manifest bound to its predecessor's digest; Host replays its chain from the pinned genesis. Every body carries a signed `issuedAt` and `Verify` refuses receipts once the head is older than `Config.MaxManifestAge` (residual risk 4 says what that does not buy) |
 | A compromised Atta | Build any proposal and statement, replay old receipts, show the person anything | Make Host execute without a person's fresh signature for that Host | Host verifies with its own manifest chain, nonce set, clock and recomputed argument and evidence hashes. **Not covered** by this package: Atta showing the person one action while the challenge commits to another (residual risk 2), and Atta, which issues login challenges for the RP ID, passing a manifest challenge to two administrators as a "login" to obtain a threshold-signed manifest that adds a key of its own with use `approve`, which is permanent control of a Host (residual risk 1, which covers manifests). The defense of residual risk 2 is code in the app, so it holds only while Atta does not serve that code (row G2) |
 | **G1** Whoever builds a manifest body or enrolls a key: the manifest tool, the workstation it runs on, Atta or any channel that relays a registration | Put a key of its own, a changed use or a changed threshold in a body that two honest administrators then sign in a genuine ceremony; replace a public key between the registration ceremony and the body (WebAuthn L3 §13.4.4) | Get a key trusted that its holder did not enroll, or a change into a manifest that no administrator read | Not a defense of the signature: a passkey's prompt shows only the RP ID, and `Next` accepts every body that obeys the rules. The defense is the procedure in "Manifest signing and enrollment": the tool is protocol code, run on a device and from code Atta does not serve; each administrator runs `Manifest.Review` on their own device against their own copy of the head and reads the `Change` before signing; every added key's fingerprint is confirmed out of band with its holder; registration output is never relayed through Atta unverified. The package checks a body and describes it; it cannot make anyone read it (security review I-2) |
 | **G2** Whoever serves the approval ceremony's code (web or native); script running on any configured origin | Show the person one action and have the passkey sign another; do the same to an administrator signing a manifest | Obtain an approval or a manifest signature for what the person did not see | The boundary of residual risk 2: the ceremony's code is built and served independently of Atta, from an origin Atta does not serve, with no third-party script and a strict Content Security Policy, or is a native app with its own release path. Every origin in `Config.Origins` (up to 16) is a place where script could run, so each is held to the same rule. WebAuthn L3 §13.4.8: "Any malicious code executing on an origin within the scope of a Relying Party's public key credentials has the potential to invalidate any and all security guarantees WebAuthn may provide." Founder items 1 and 23 (security review I-3) |
@@ -104,6 +104,9 @@ Residual risks, stated for the review:
    `Expected.IssuedAt` and `Expected.ExpiresAt` bind the lifetime it issued (audit S1), but a
    compromised Atta issues what it likes.
 4. **Stale manifest at Host.** A revocation reaches Host only when Host receives the new manifest.
+   Since round 2, a Host that receives none refuses every approval once its head is `MaxManifestAge` old
+   (`ErrManifestStale`), so the delay is bounded by the setting, not removed: within it, a withheld or
+   rolled-back head is accepted.
 5. **The UV flag is the authenticator's word.** A software authenticator, or a key extracted from
    one, can set UV without a person. No attestation is checked (founder: no device-bound keys).
 6. **Synced passkeys** report a signature counter of 0, so the counter detects clones only for
@@ -122,7 +125,11 @@ Residual risks, stated for the review:
    counter compare-and-set and the decision to act are one transaction; the caller decides what a
    failed execution does to a consumed nonce; Host and deployment IDs are unique per RP ID; the
    executor decodes exactly `Expected.Args` with `jcs.Decode`; `now` is the verifier's own clock,
-   never a value from the request.
+   never a value from the request. The same holds for the manifest head: its age is measured by the
+   verifier's own clock, so a clock held back (an unauthenticated NTP an attacker spoofs, a restored VM
+   snapshot whose clock is not resynchronized, an operator) keeps a stale head fresh with no limit. Host
+   takes its time from an authenticated source and refuses to run while its clock is behind the highest
+   `issuedAt` of any manifest, or the highest statement time, it has seen.
 9. **Manifest forks.** Two different manifests of the same version, both validly signed by the
    threshold with the same `previous`, could be accepted by different verifiers. A colluding threshold
    of current administrators can produce one, **and so can a threshold of since-revoked ones** (audit
@@ -137,10 +144,16 @@ Residual risks, stated for the review:
    checkpoint (version and digest) out of band beside the genesis and refuse to run until the replayed
    chain reaches it; keep at least threshold + 1 active admins. Once the caller has taken one,
    `Next` refuses the other as a successor of it (its version is not greater), so one verifier that
-   keeps its head never accepts both. Manifests have no expiry: a Host that stops receiving them
-   keeps trusting the last one (the founder's maximum staleness, handoff item 21).
+   keeps its head never accepts both. A Host that stops receiving manifests refuses every approval once
+   its head is `MaxManifestAge` old (founder item 21, round 2).
 10. **Genesis pinning.** The genesis digest is set out of band, by whoever installs Host, never by
     Atta. Whoever can set it controls everything.
+11. **Losing the threshold now stops approvals.** Before round 2, losing the threshold of live
+    administrator keys froze the key set and approvals went on. Since round 2 a refresh needs the
+    threshold of the head's active administrators, so the same loss ends every approval within at most
+    `MaxManifestAge`, and only a new genesis, pinned and reinstalled on every Host, recovers. Keep at
+    least threshold + 1 active administrators (as `Change.ToActiveAdmins` advises) and treat an
+    administrator's lost passkey as urgent: revoke and replace it in the next refresh.
 
 ## Approaches
 
@@ -377,24 +390,27 @@ Order of checks (the first failure is returned):
    `JobVersion` non-empty, `EvidenceHash` not the zero value, and `Nonce`, `IssuedAt` and `ExpiresAt` all
    set (Atta) or all unset (Host), never some: a partial binding is `ErrInvalidCall` with `argument`
    `want.Nonce`, `want.IssuedAt` or `want.ExpiresAt`, the first unset one in that order (pair `argument`).
-2. `ArgsHash(want.Args)` (`ErrInvalidArgs`, pair `reason`: the arguments the caller holds are not
+2. The head's age (`ErrManifestStale`, pairs `reason` and `version`): `trust`'s `issuedAt <= now +
+   ClockSkew` ("Issued in the future") and `now < issuedAt + MaxManifestAge` ("Too old"), before the
+   receipt is read.
+3. `ArgsHash(want.Args)` (`ErrInvalidArgs`, pair `reason`: the arguments the caller holds are not
    acceptable JSON).
-3. Parse the receipt (`ErrMalformed`).
-4. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
-5. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
+4. Parse the receipt (`ErrMalformed`).
+5. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
+6. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
    `Config.Deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`,
    then `nonce`, `issuedAt` and `expiresAt`, each only when the caller set the binding in `want`
    (`want.Nonce` non-nil, `want.IssuedAt` and `want.ExpiresAt` not the zero time; all three or none, by
    step 1; compared in whole seconds). Atta sets all three, so the lifetime it issued is the lifetime
    enforced (WebAuthn §13.4.3: the challenge must match what was generated); Host leaves them unset.
-6. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `issuedAt <= now + ClockSkew`;
+7. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `issuedAt <= now + ClockSkew`;
    `now < expiresAt`; `expiresAt - issuedAt <= MaxTTL` (and `expiresAt > issuedAt`, else
    `ErrMalformed`).
-7. The key: listed in `trust` (`ErrUnknownKey`), `active` (`ErrKeyRevoked`), use `approve`
+8. The key: listed in `trust` (`ErrUnknownKey`), `active` (`ErrKeyRevoked`), use `approve`
    (`ErrKeyNotAllowed`).
-8. The assertion (`webauthn.VerifyAssertion`) with the statement's challenge, `RequireUV` true
+9. The assertion (`webauthn.VerifyAssertion`) with the statement's challenge, `RequireUV` true
    (`ErrAssertion` with pair `check`, or `ErrSignature`).
-9. Return the `Approval`.
+10. Return the `Approval`.
 
 ## The assertion (`webauthn`)
 
@@ -460,7 +476,7 @@ In this order (each refusal `ErrAssertion` with `check`, except the last):
 Body (the exact bytes are signed and must already be canonical):
 
 ```json
-{"deployment":"mejia-prod","keys":[
+{"deployment":"mejia-prod","issuedAt":1764613480,"keys":[
    {"alg":"ES256","id":"k_a1","publicKey":"<b64url, 65-byte uncompressed P-256 point>","status":"active","uses":["admin"]},
    {"alg":"ES256","id":"k_9f2c","publicKey":"...","status":"active","uses":["approve"]},
    {"alg":"ES256","id":"k_old","publicKey":"...","status":"revoked","uses":["approve"]}],
@@ -493,6 +509,7 @@ func (m *Manifest) Digest() [32]byte
 type Change struct {
 	FromVersion, ToVersion     uint64
 	FromThreshold, ToThreshold int
+	FromIssuedAt, ToIssuedAt   time.Time // the head's and the body's issuedAt (whole seconds, UTC)
 	Added       []AddedKey    // ID, Uses (the key's one use), Fingerprint (SHA-256 of the 65-byte point, hex), Revoked
 	Revoked     []string      // key IDs active in the head and revoked in the body
 	Challenge   [32]byte      // what each administrator's passkey signs: the challenge Next verifies
@@ -585,6 +602,16 @@ default is what is written here.
 8. **The head is agreed before anyone signs**: the administrators compare, by voice, the version and
    digest of the head each of them holds, so a stale or forked head is noticed before it is built on
    (residual risks 4 and 9).
+9. **The administrators re-sign at least once per window.** Before the head is `MaxManifestAge` old, the
+   administrators publish a successor, a refresh with no other change when none is due, through the
+   successor procedure (head compared, `Review` read, threshold signs). Default cadence: every 20 days
+   for the 30-day default (two thirds of the window), so one missed date is not an outage. Host alerts
+   before the head goes stale (`Verifier.CheckFresh`), and the administrators' tool shows the head's
+   `IssuedAt` and how long remains. **Never sign a body dated in the future, and never sign refreshes in
+   advance:** the tool refuses to build, or to show for signing, a body whose `issuedAt` is more than a
+   few minutes from the device's clock, because a chain of refreshes signed in one ceremony and dated a
+   month apart lets whoever holds it deliver one link a month, so Host trusts the key set of its first
+   link for a year and a revocation can be withheld for that year.
 
 **The genesis ceremony** (version 1; no head exists, so each administrator runs `ReviewGenesis`):
 
@@ -617,7 +644,8 @@ default is what is written here.
    head's keys unchanged except for what was agreed.
 3. Requirement 8: head version and digest compared. Then each signing administrator runs `Review` on
    the body, reads the `Change` and checks it is the change agreed: nothing added, revoked or changed
-   that was not agreed, the threshold as agreed, no key with `admin` that should have `approve` only.
+   that was not agreed, the threshold as agreed, no key with `admin` that should have `approve` only,
+   and that `ToIssuedAt` is the present time by the administrator's own clock.
 4. Each added key's fingerprint is confirmed with its holder (requirement 5).
 5. Each administrator signs the `Change.Challenge` they reviewed (requirement 4); the signatures are
    gathered into the envelope by any channel (a bad signature is refused by `Next`).
@@ -638,6 +666,8 @@ type Config struct {
 	GenesisDigest string        `env:"APPROVALS_GENESIS_DIGEST" yaml:"genesisDigest"` // b64url
 	MaxTTL        time.Duration `env:"APPROVALS_MAX_TTL"        yaml:"maxTTL"    default:"5m"`
 	ClockSkew     time.Duration `env:"APPROVALS_CLOCK_SKEW"     yaml:"clockSkew" default:"30s"`
+	// MaxManifestAge: how long a manifest is trusted after its issuedAt; 0 takes 30 days.
+	MaxManifestAge time.Duration `env:"APPROVALS_MAX_MANIFEST_AGE" yaml:"maxManifestAge" default:"720h"`
 }
 ```
 
@@ -652,9 +682,9 @@ list, more than 16 origins, or an origin that is neither `https://<host>[:port]`
 slash, lowercase host of at least two labels, the RP ID itself or a subdomain of it: `Invalid origin`
 otherwise; related origins, WebAuthn §5.11, are not supported in v1) nor `android:apk-key-hash:<43 base64url characters>` (§13.4.9 allows
 OS-specific origins; Android's native passkeys use this one; **Open for the founder**, item 6);
-`MaxTTL` above 15 minutes or, when set, below 10 seconds; `ClockSkew` above 2 minutes; negative
-durations. A zero `MaxTTL` or
-`ClockSkew` takes the default. `http://` origins are refused, `localhost` included (**Open for the
+`MaxTTL` above 15 minutes or, when set, below 10 seconds; `ClockSkew` above 2 minutes; `MaxManifestAge`
+below 24 hours or above 2160 hours (90 days); negative durations. A zero `MaxTTL`, `ClockSkew` or
+`MaxManifestAge` takes the default. `http://` origins are refused, `localhost` included (**Open for the
 founder**, item 7).
 
 ## Second factor (reserved)
@@ -686,6 +716,7 @@ founder**, item 8.
 | `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` |
 | `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` |
 | `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` |
+| `91918` | `ErrManifestStale` | `FailedPrecondition` | The trusted key manifest is too old or dated in the future | `reason`, `version` |
 
 `jcs` returns `ErrMalformed` with `part=json`, except `Decode` and `ArgsHash`, whose input is the
 caller's arguments: `ErrInvalidArgs`. `webauthn` returns `ErrAssertion`, `ErrSignature` and
@@ -843,9 +874,9 @@ the list since the fix rounds and the pre-pilot audit; the two lists agree (secu
     Recommendation: a dedicated RP ID for approvals and manifest signing, on an origin that never runs a
     login ceremony and is not served by Atta; at minimum, dedicated admin credentials that never log in.
     This extends item 1.
-21. **A maximum staleness for manifests** (audit D4). Manifests have no expiry, so a Host that stops
-    receiving them trusts the last one for ever. Decide a maximum age for the pilot (the package has no
-    clock rule for it; Host would refuse to run past it). Built on no default.
+21. **A maximum staleness for manifests** (audit D4). Built in round 2 (DEVOPS-562): a signed
+    `issuedAt` in every body and `Config.MaxManifestAge` (30 days by default, 1 to 90); `Verify` refuses
+    every receipt (`ErrManifestStale`) once the head is older. Open for the founder: the age itself.
 22. **Related origins are not supported in v1** (audit S8). An https origin outside the RP ID's scope
     (neither the RP ID nor a subdomain of it) is refused with `Invalid origin`; before S8 it was
     accepted. The stricter reading is the default; WebAuthn §5.11 related origins could loosen it if a
@@ -890,9 +921,9 @@ in this branch until that work lands (listed as pending in the handoff).
   sends messages or stores codes. What the package must give is the extension point (the reserved
   `factors` and suite) so a statement can say that a second factor was required and a receipt can
   carry the caller's proof that it was checked. Pending design.
-- **21 (maximum staleness of a manifest):** 30 days by default, configurable per deployment: past it,
-  Host refuses to approve and alerts. Manifests carry no time today, so this needs a signed issue time
-  in the body and a setting on the verifier. Pending.
+- **21 (maximum staleness of a manifest):** 30 days by default, configurable per deployment (1 to 90):
+  past it, `Verify` refuses every receipt with `ErrManifestStale` and Host alerts. Built in round 2
+  (DEVOPS-562) on a signed `issuedAt` in the body.
 - **Accepted as built:** 3, 4, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18 and 22.
 - **Not yet ruled:** 24 (the manifest signing and enrollment procedure, built on the written default).
   17 is the design, not a choice; 19 is superseded.
@@ -987,5 +1018,5 @@ names in the handoff's "Pre-pilot security audit (Fable)"):
   **S9** `FuzzVerifyFields`, `FuzzDecodeAgreement` and `FuzzCompareUTF16`.
 - **Outside the code, for the founder and the callers:** the login-challenge ruling (item 1, which now
   covers manifests); the app's TypeScript port (residual risk 2); the records in Atta and Host (risks
-  8 and 9); a maximum staleness for manifests, which have no expiry; and related origins (§5.11) not
+  8 and 9); the manifest age (item 21, built in round 2); and related origins (§5.11) not
   being supported in v1.
