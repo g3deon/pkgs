@@ -6,7 +6,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -174,14 +177,30 @@ func TestMain(m *testing.M) {
 }
 
 func emptyServer() {
-	url := os.Getenv(envURL)
-	if url == "" {
+	raw := os.Getenv(envURL)
+	if raw == "" {
 		return
 	}
-	raw, err := sql.Open("libsql", url)
+	// It drops every table, so it runs only on a server on this machine: a LIBSQL_TEST_URL pointed by
+	// mistake at a real database must make the run fail, never empty that database.
+	u, err := url.Parse(raw)
+	if err != nil || !isLoopback(u.Hostname()) {
+		fmt.Fprintf(os.Stderr, "%s must name a server on 127.0.0.1, ::1 or localhost; not emptying it\n", envURL)
+		os.Exit(2)
+	}
+	db, err := sql.Open("libsql", raw)
 	if err != nil {
-		return
+		fmt.Fprintf(os.Stderr, "emptying the test server: %v\n", err)
+		os.Exit(2)
 	}
-	defer raw.Close()
-	blindDropWhere(raw, func(string) bool { return false })
+	defer db.Close()
+	blindDropWhere(db, func(string) bool { return false })
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
