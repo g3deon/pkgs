@@ -357,12 +357,6 @@ func TestVerify_Key(t *testing.T) {
 			t.Errorf("Verify = %+v, %v, want accepted", a, err)
 		}
 	})
-	t.Run("a key with both uses", func(t *testing.T) {
-		t.Parallel()
-		if _, err := w.v.Verify(receiptFor(w.stmtDoc(t), "k_both", bothKey), w.want(), w.m, w.now); err != nil {
-			t.Errorf("Verify error = %v, want accepted", err)
-		}
-	})
 	t.Run("unknown key ID", func(t *testing.T) {
 		t.Parallel()
 		_, err := w.v.Verify(receiptFor(w.stmtDoc(t), "k_nobody", appr1), w.want(), w.m, w.now)

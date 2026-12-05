@@ -469,8 +469,9 @@ Body (the exact bytes are signed and must already be canonical):
 ```
 
 No person's name, no role: a key has an ID, a key, a status and uses. `approve` may sign approvals;
-`admin` may sign manifests; a key may hold both (**Open for the founder**, item 5: uses are what a key
-may sign, not who a person is).
+`admin` may sign manifests; a key holds exactly one of them, for its life (founder, 2026-12-04, item 25;
+a successor that changes the uses of a listed key is refused as `Uses changed`, item 30 of the round 2
+design): uses are what a key may sign, not who a person is.
 
 A body's digest is `SHA-256("g3deon.approvals.v1.manifest-body\x00" || body)`. Each signature is a
 WebAuthn assertion whose challenge is `SHA-256("g3deon.approvals.v1.manifest\x00" || body)`, verified
@@ -492,9 +493,8 @@ func (m *Manifest) Digest() [32]byte
 type Change struct {
 	FromVersion, ToVersion     uint64
 	FromThreshold, ToThreshold int
-	Added       []AddedKey    // ID, Uses ("admin", "approve"), Fingerprint (SHA-256 of the 65-byte point, hex), Revoked
+	Added       []AddedKey    // ID, Uses (the key's one use), Fingerprint (SHA-256 of the 65-byte point, hex), Revoked
 	Revoked     []string      // key IDs active in the head and revoked in the body
-	UsesChanged []UsesChange  // key IDs whose uses differ: ID, From, To
 	Challenge   [32]byte      // what each administrator's passkey signs: the challenge Next verifies
 }
 ```
@@ -502,9 +502,9 @@ type Change struct {
 `Next` and `Review` share one function for every rule about the body (`Next` = `Review`'s checks plus
 the signatures), so what is reviewed is exactly what `Next` will judge, and the same body gives the
 same `ErrManifest` (same `reason` and `version`) from both. `Change` lists exactly what a body can do
-to a manifest: its version and threshold, the keys it adds, the keys it revokes and the uses it
-changes (a key that gains `admin` can sign the next manifest, which is as grave as adding one); nothing
-else is possible, because every other change is a rule `Next` refuses. A genesis has no head to be
+to a manifest: its version and threshold, the keys it adds and the keys it revokes (a key's uses
+never change: a successor that changes them is refused, `Uses changed`, so a promotion is an added
+key); nothing else is possible, because every other change is a rule `Next` refuses. A genesis has no head to be
 reviewed against: `Review` does not cover version 1 (see the genesis ceremony below).
 
 Rules (`ErrManifest`, pairs `reason` and `version` once read; reasons are a closed list the plan
@@ -558,7 +558,7 @@ default is what is written here.
 3. **Each successor is built by the tool and reviewed by each administrator, independently.** Every
    administrator runs `Review` on the unsigned body, against their own copy of the head, on their own
    device, and reads the `Change` (versions, thresholds, keys added with their fingerprints, keys
-   revoked, uses changed) before signing. The body travels by any channel, because it is untrusted
+   revoked) before signing. The body travels by any channel, because it is untrusted
    until each administrator has reviewed it; the administrator's own copy of the head is the chain
    they replayed with `OpenGenesis` and `Next`, never one Atta handed over without replay.
 4. **The challenge the passkey signs is the `Change.Challenge` of the body that administrator
@@ -626,10 +626,7 @@ default is what is written here.
 
 **What this does not do.** `Review` cannot tell an honest key from a substituted one (the fingerprint
 confirmation does), cannot make an administrator read the `Change` (the procedure does), and does not
-cover the genesis. An administrator's device and passkey provider remain an attack surface (G3). A
-key that holds both `approve` and `admin` (item 5) is a passkey used every day for approvals that
-can also sign a manifest: the reviewer recommends refusing it for the pilot (item 25); the code still
-allows it.
+cover the genesis. An administrator's device and passkey provider remain an attack surface (G3).
 
 ## Config
 
@@ -806,8 +803,8 @@ at least 2 minutes before the final review, and the durations go in the handoff.
    (security review M-5). Where that code is served from is item 23.
 3. Numbers in arguments: canonical integers within ±(2^53-1) only (default); no floats.
 4. Approvals inside a cross-origin iframe: refused (default).
-5. "No roles": keys carry uses (`approve`, `admin`); whether one key may hold both (default: allowed;
-   see item 25).
+5. "No roles": keys carry uses (`approve`, `admin`); a key holds exactly one (done: item 25, founder
+   2026-12-04).
 6. Android native origins (`android:apk-key-hash:`) accepted when configured (default: allowed by
    syntax, only if listed).
 7. `http://localhost` origins for development: refused (default).
@@ -866,13 +863,12 @@ the list since the fix rounds and the pre-pilot audit; the two lists agree (secu
     run where Atta does not serve; each administrator runs `Review` on their own device; fingerprints
     confirmed out of band; one administrator key per person on separate accounts or hardware keys;
     threshold + 1 administrators). A gate for the first genesis.
-25. **Open for the founder: one key holding both `approve` and `admin`** (security review, section 6;
-    extends item 5). Today it is allowed, and the code stays as it is. Lead's default: allowed, as
-    today. Reviewer's recommendation, recorded here: refuse it for the pilot, because a passkey used
-    every day for approvals should not also be able to sign a manifest and, with item 1 open, it
-    doubles what one confused ceremony can do. The procedure of item 24 can enforce it without a code
-    change (the tool refuses to list such a key); a code change would be a new refusal in the body
-    rules, shared by `Review` and `Next`.
+25. **One key holding both `approve` and `admin`: refused (done, round 2, DEVOPS-561)** (security review,
+    section 6; extends item 5). The reviewer recommended refusing it for the pilot, because a passkey
+    used every day for approvals should not also be able to sign a manifest and, with item 1 open, it
+    doubles what one confused ceremony can do; the founder ruled so on 2026-12-04. It is a body rule
+    shared by `Review`, `Next`, `OpenGenesis` and `ReviewGenesis`, revoked keys included, and a key's
+    uses are fixed for its life (the round 2 design's item 30 keeps that open for the founder).
 
 ## Founder decisions (2026-12-04)
 
@@ -887,7 +883,8 @@ in this branch until that work lands (listed as pending in the handoff).
 - **2 (the TypeScript side):** a public repository, `g3deon/pkgs-ts`, holds the TypeScript twins of
   `pkgs` packages (approvals first, permissions later), each passing its Go twin's vectors.
 - **5 and 25 (one key with both `approve` and `admin`):** refused in the code: a body rule shared by
-  `Review`, `Next` and `OpenGenesis`. Pending.
+  `Review`, `Next`, `OpenGenesis` and `ReviewGenesis` (`Approve and admin`, revoked keys included), with
+  a key's uses fixed for its life (`Uses changed`). Done (round 2, DEVOPS-561).
 - **8 (second factor):** a one-time code (OTP) sent by email or WhatsApp. Sending and checking the code
   is the calling system's job: `approvals` is a general, public, self-contained package and never
   sends messages or stores codes. What the package must give is the extension point (the reserved

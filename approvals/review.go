@@ -22,9 +22,6 @@ type Change struct {
 	// Revoked are the IDs of keys active in the head and revoked in the body, in the body's order.
 	// A key that was already revoked is not listed again.
 	Revoked []string
-	// UsesChanged are the keys the head lists whose uses the body changes, in the body's order: a key
-	// that gains "admin" can sign the next manifest, which is as grave as adding one.
-	UsesChanged []UsesChange
 	// Challenge is what each administrator's passkey must sign for this body, the same 32 bytes Next
 	// verifies the signatures against: SHA-256("g3deon.approvals.v1.manifest\x00" || body).
 	Challenge [32]byte
@@ -36,7 +33,7 @@ type Change struct {
 // AddedKey is a key the body introduces.
 type AddedKey struct {
 	ID string
-	// Uses are "admin" and "approve" in that order, whichever order the body wrote them in.
+	// Uses are the key's one use, "admin" or "approve": a key holds exactly one, for its life.
 	Uses []string
 	// Fingerprint is the SHA-256 of the key's 65-byte uncompressed P-256 point (0x04, X, Y) as 64
 	// lowercase hexadecimal characters. It is what the key's holder confirms out of band before anyone
@@ -46,19 +43,14 @@ type AddedKey struct {
 	Revoked bool
 }
 
-// UsesChange is a key of the head whose uses differ in the body.
-type UsesChange struct {
-	ID       string
-	From, To []string // "admin" and "approve" in that order
-}
-
 // Review checks an unsigned successor body against m, the head it would follow, with the rules Next
 // applies to a body, and describes what it changes. It is the same function: Next is Review's checks
 // plus the signatures, and a body Review accepts is one Next accepts once the threshold of m's active
 // administrators has signed Change.Challenge, and no other. The body is read by the same strict reader
 // and must already be canonical; its deployment, version (greater than m's and at most 1000 above
 // it), "previous" (m's digest), threshold, keys (none removed, reactivated or changed, no public key
-// reused, at least two active administrators, a threshold within them) and uses are all judged. A
+// reused, at least two active administrators, a threshold within them) and uses (one per key, fixed
+// for its life) are all judged. A
 // refusal is the ErrManifest Next returns for that body, with the same "reason" and "version" pairs,
 // for any body an envelope can carry (about 384 KiB, as base64 inside 512 KiB); beyond that Next says
 // "Too long", and Review says "Invalid body encoding" for an empty body or one over 512 KiB and judges
@@ -93,13 +85,8 @@ func (m *Manifest) Review(body []byte) (Change, error) {
 		switch {
 		case !listed:
 			c.Added = append(c.Added, addedKey(k))
-		default:
-			if k.revoked && !old.revoked {
-				c.Revoked = append(c.Revoked, k.id)
-			}
-			if k.admin != old.admin || k.approve != old.approve {
-				c.UsesChanged = append(c.UsesChanged, UsesChange{ID: k.id, From: usesOf(old), To: usesOf(k)})
-			}
+		case k.revoked && !old.revoked:
+			c.Revoked = append(c.Revoked, k.id)
 		}
 	}
 	return c, nil
@@ -156,7 +143,7 @@ func activeAdmins(m *Manifest) int {
 	return n
 }
 
-// usesOf lists a key's uses in the fixed order "admin", "approve".
+// usesOf lists a key's uses: the one it holds ("admin" or "approve").
 func usesOf(k manifestKey) []string {
 	var uses []string
 	if k.admin {

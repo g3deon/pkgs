@@ -138,6 +138,13 @@ func FuzzManifest(f *testing.F) {
 		fixture.Envelope([]byte(` {"version":1}`), sign12...),
 		[]byte(`{}`), nil,
 	}
+	// A key holding both uses, active and revoked, in a genesis and in a successor (DEVOPS-561).
+	for _, status := range []string{"active", "revoked"} {
+		dual := fixture.KeyEntry("k_both", newKey, status, "approve", "admin")
+		seeds = append(seeds,
+			fixture.Envelope(genesisBodyWith(2, with(genesisKeys(), dual)...), sign12...),
+			fixture.Envelope(nextBody(w.m, 2, 2, with(genesisKeys(), dual)...), sign12...))
+	}
 	for _, s := range seeds {
 		f.Add(s)
 	}
@@ -180,6 +187,7 @@ func FuzzManifestReview(f *testing.F) {
 		nextBody(w.m, 2, 2, with(g, fixture.KeyEntry("k_new", oldKey, "active", "approve"))...),
 		nextBody(w.m, 2, 5, g...),
 		nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin"}; return d })...),
+		nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(d doc) doc { d["uses"] = []string{"admin"}; return d })...),
 		fixture.Canonical(fixture.BodyDoc(deployment, 2, b64(make([]byte, 32)), 2, g...)),
 		fixture.Canonical(fixture.BodyDoc(deployment, 2, "", 2, g...)),
 		fixture.Canonical(fixture.BodyDoc("mejia-test", 2, prev, 2, g...)),

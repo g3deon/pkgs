@@ -110,8 +110,7 @@ func TestOpenGenesis_Valid(t *testing.T) {
 	// Any two of the three administrators, or more.
 	for name, signers := range map[string][]signer{
 		"a2 and a3":                 sign23,
-		"all four admin keys":       {{ID: "k_a1", Key: adm1}, {ID: "k_a2", Key: adm2}, {ID: "k_a3", Key: adm3}, {ID: "k_both", Key: bothKey}},
-		"a key with both uses":      {{ID: "k_a1", Key: adm1}, {ID: "k_both", Key: bothKey}},
+		"all four admin keys":       {{ID: "k_a1", Key: adm1}, {ID: "k_a2", Key: adm2}, {ID: "k_a3", Key: adm3}, {ID: "k_a4", Key: adm4}},
 		"exactly the threshold (2)": sign12,
 	} {
 		if _, _, err := openWith(t, w.body, signers...); err != nil {
@@ -513,16 +512,8 @@ func TestNext_Valid(t *testing.T) {
 			t.Errorf("Next = %v, %v, want version 9", m, err)
 		}
 	})
-	t.Run("a key's uses may change: an approver becomes an admin who can sign the next manifest", func(t *testing.T) {
-		keys := mapKeys(genesisKeys(), "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin"}; return d })
-		m2, err := w.m.Next(w.v, fixture.Envelope(nextBody(w.m, 2, 2, keys...), sign12...))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := m2.Next(w.v, fixture.Envelope(nextBody(m2, 3, 2, keys...), []signer{{ID: "k_p1", Key: appr1}, {ID: "k_a1", Key: adm1}}...)); err != nil {
-			t.Errorf("the new admin's signature error = %v, want accepted", err)
-		}
-	})
+	// The subtest "a key's uses may change: an approver becomes an admin" is
+	// TestNext_AnApproverIsPromotedByAddingANewAdminKey now: a listed key's uses never change.
 	t.Run("the threshold may change, and binds the next manifest", func(t *testing.T) {
 		m2, err := w.m.Next(w.v, fixture.Envelope(nextBody(w.m, 2, 3, genesisKeys()...), sign12...)) // signed under v1's threshold of 2
 		if err != nil {
@@ -575,7 +566,7 @@ func TestNext_Refusals(t *testing.T) {
 			with(mapKeys(g, "k_old", func(doc) doc { return nil }), fixture.KeyEntry("k_new", oldKey, "active", "approve"))...), sign12, "Key removed", 2},
 		{"a public key reused under a new ID, the old one kept", nextBody(w.m, 2, 2, with(g, fixture.KeyEntry("k_new", oldKey, "active", "approve"))...), sign12, "Duplicate public key", 2},
 		{"a threshold above the active admins", nextBody(w.m, 2, 5, g...), sign12, "Threshold above admins", 2},
-		{"revoking admins below the threshold", nextBody(w.m, 2, 2, mapKeys(mapKeys(mapKeys(g, "k_a2", revoke), "k_a3", revoke), "k_both", revoke)...), sign12, "Threshold above admins", 2},
+		{"revoking admins below the threshold", nextBody(w.m, 2, 2, mapKeys(mapKeys(mapKeys(g, "k_a2", revoke), "k_a3", revoke), "k_a4", revoke)...), sign12, "Threshold above admins", 2},
 		{"another deployment", fixture.Canonical(fixture.BodyDoc("mejia-test", 2, b64(prev[:]), 2, g...)), sign12, "Wrong deployment", 2},
 		{"a body that is not canonical", []byte(strings.Replace(string(nextBody(w.m, 2, 2, g...)), `"deployment":`, ` "deployment" : `, 1)), sign12, "Body not canonical", 0},
 	}

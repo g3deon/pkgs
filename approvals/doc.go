@@ -95,7 +95,7 @@
 // least the previous manifest's threshold (at least 2) of its active admin keys, with a strictly
 // greater version that is at most 1000 above the previous one (a version at the ceiling, 2^53-1,
 // would forbid every later revocation, so a jump is capped), "previous" naming the previous digest,
-// no key removed, changed or reactivated. A Manifest remembers the Verifier's deployment and genesis
+// no key removed, changed, reactivated or given other uses. A Manifest remembers the Verifier's deployment and genesis
 // digest: Verify and Next refuse (ErrInvalidCall, argument trust or m) one opened under another.
 // Host keeps every manifest it accepted and replays them from the genesis at start. Next keeps no
 // state: the caller stores its chain and its highest version, and never calls Next twice on one
@@ -125,8 +125,8 @@
 // Manifest.Review checks an unsigned successor body against the head with the very body rules Next
 // applies (they share one function, so they cannot drift) and returns a Change: the versions and
 // thresholds, the active administrators before and after, the keys added (each with the SHA-256
-// fingerprint of its 65-byte uncompressed public point, in lowercase hex), revoked and given other
-// uses, the challenge each administrator's passkey must sign, which is the one Next verifies, and the
+// fingerprint of its 65-byte uncompressed public point, in lowercase hex) and revoked, the challenge
+// each administrator's passkey must sign, which is the one Next verifies, and the
 // body's digest; a refusal is the ErrManifest Next gives for that body (for any body an envelope can
 // carry). ReviewGenesis does the same for an unsigned genesis body, every key in Added and the digest
 // to pin as Config.GenesisDigest. The package never builds a
@@ -159,8 +159,12 @@
 // previous manifest's Digest: absent in version 1 (a genesis with one is refused) and required after
 // it. Each key has "alg" "ES256" (the only one); "id" under the text rule; "publicKey", an
 // uncompressed P-256 point (0x04, X, Y: 65 bytes, base64url without padding); "status" "active" or
-// "revoked"; "uses", a non-empty array without repeats of "approve" (may sign approvals) and "admin"
-// (may sign manifests). Key IDs and public keys are each unique. "threshold" is an integer from 2 up
+// "revoked"; "uses", an array of exactly one of "approve" (may sign approvals) and "admin" (may sign
+// manifests): a key that lists both is refused ("Approve and admin"), revoked or not, so a passkey used
+// for approvals can never sign a manifest and an administrator's passkey can never approve. A key's
+// uses are fixed for its life: a successor that changes the uses of a key it lists, active or revoked,
+// is refused ("Uses changed"), so a promotion is a new key whose fingerprint its holder confirms out of
+// band. Key IDs and public keys are each unique. "threshold" is an integer from 2 up
 // to the number of active admin keys and at most 16 (a manifest holds at most 16 signatures, so a
 // higher threshold could never be met).
 //
@@ -169,9 +173,10 @@
 // "Duplicate signer", "Invalid body encoding", "Malformed body", "Body not canonical", "Wrong type",
 // "Wrong deployment", "Invalid version", "Invalid threshold", "Threshold above admins", "Invalid
 // keys", "Invalid key ID", "Duplicate key ID", "Invalid algorithm", "Invalid public key", "Duplicate
-// public key", "Invalid status", "Invalid uses", "Invalid previous", "Not genesis", "Previous not
-// allowed", "Genesis digest mismatch", "Version not greater", "Version jump too large", "Previous mismatch", "Key removed", "Key
-// changed", "Key reactivated", "Signer not admin", "Invalid signature" and "Below threshold"; the
+// public key", "Invalid status", "Invalid uses", "Approve and admin", "Invalid previous", "Not
+// genesis", "Previous not allowed", "Genesis digest mismatch", "Version not greater", "Version jump
+// too large", "Previous mismatch", "Key removed", "Key changed", "Uses changed", "Key reactivated",
+// "Signer not admin", "Invalid signature" and "Below threshold"; the
 // "version" pair is added once the body's version has been read (never for the envelope's reasons,
 // "Genesis digest mismatch", or a refusal of Next's signatures).
 //

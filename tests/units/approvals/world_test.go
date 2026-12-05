@@ -25,7 +25,7 @@ var (
 	appr1    = authn.Key(3) // k_p1, approve
 	oldKey   = authn.Key(4) // k_old, approve, revoked
 	appr2    = authn.Key(5) // k_p2, approve
-	bothKey  = authn.Key(6) // k_both, approve and admin
+	adm4     = authn.Key(6) // k_a4, admin
 	hostCred = authn.Key(7) // Host's own key: never in a manifest
 )
 
@@ -49,7 +49,7 @@ func genesisKeys() []fixture.Doc {
 		fixture.KeyEntry("k_p1", appr1, "active", "approve"),
 		fixture.KeyEntry("k_old", oldKey, "revoked", "approve"),
 		fixture.KeyEntry("k_p2", appr2, "active", "approve"),
-		fixture.KeyEntry("k_both", bothKey, "active", "approve", "admin"),
+		fixture.KeyEntry("k_a4", adm4, "active", "admin"),
 	}
 }
 

@@ -1595,6 +1595,8 @@ func TestBlindManifestGenesisRefusals(t *testing.T) {
 		{name: "bad uses", body: body(blindDeployment, 1, nil, 2, append(append([]blindEntry{}, w.a1, w.a2), badUses)), reason: "Invalid uses"},
 		{name: "no uses", body: body(blindDeployment, 1, nil, 2, append(append([]blindEntry{}, w.a1, w.a2), noUses)), reason: "Invalid uses"},
 		{name: "bad key ID", body: body(blindDeployment, 1, nil, 2, append(append([]blindEntry{}, w.a1, w.a2), badID)), reason: "Invalid key ID"},
+		// The design changed (DEVOPS-561, founder item 25): a key holding both uses is refused.
+		{name: "approve and admin", body: body(blindDeployment, 1, nil, 2, append(append([]blindEntry{}, w.a1, w.a2), approveAdmin)), reason: "Approve and admin"},
 		{name: "previous in genesis", body: prevBody, reason: "Previous not allowed"},
 		{name: "version 2 as genesis", body: v2Body, reason: "Not genesis"},
 		{name: "pin mismatch", in: blindSigned(t, body(blindDeployment, 1, nil, 2, []blindEntry{w.a1, w.a2, w.a3, w.p1}), w.a1, w.a2), v: w.v, reason: "Genesis digest mismatch"},
@@ -1619,7 +1621,6 @@ func TestBlindManifestGenesisRefusals(t *testing.T) {
 		{name: "signature bad encoding", in: []byte(`{"body":"` + blindB64.EncodeToString(bodyOK) + `","signatures":[{"keyId":"k_a1","webauthn":{"authenticatorData":"!","clientDataJSON":"e30","signature":"AAAAAAAAAAA"}}]}`), v: w.v, reason: "Invalid signature encoding"},
 		{name: "too long", in: append(append([]byte(`{"body":"`), bytes.Repeat([]byte("A"), 1<<20)...), `","signatures":[]}`...), v: w.v, reason: "Too long"},
 	}
-	_ = approveAdmin
 	for _, c := range cases {
 		in, v := c.in, c.v
 		if in == nil {
@@ -1644,15 +1645,8 @@ func TestBlindManifestGenesisRefusals(t *testing.T) {
 	if !fault.Is(err, approvals.ErrManifest) || !(strings.Contains(err.Error(), "reason=Signer not admin") || strings.Contains(err.Error(), "reason=Below threshold")) {
 		t.Errorf("genesis signed by a revoked admin: %v", err)
 	}
-	// A key holding both uses counts as an admin and as an approver.
-	both := body(blindDeployment, 1, nil, 2, []blindEntry{w.a1, approveAdmin})
-	m, err := pinned(both).OpenGenesis(blindSigned(t, both, w.a1, approveAdmin))
-	if err != nil {
-		t.Fatalf("approve+admin genesis: %v", err)
-	}
-	if _, err := pinned(both).Verify(blindReceipt(t, blindStatement(t), approveAdmin.id, approveAdmin.key, blindDefaultAuth()), blindExpected(), m, blindNow()); err != nil {
-		t.Fatalf("approve+admin key approving: %v", err)
-	}
+	// (The block "a key holding both uses counts as an admin and as an approver" went with the design
+	// change of DEVOPS-561: it is the case "approve and admin" of the table above.)
 }
 
 func TestBlindManifestVersionPair(t *testing.T) {
@@ -1746,11 +1740,12 @@ func TestBlindManifestNext(t *testing.T) {
 		}
 		blindNoLeak(t, err, blindPub(t, w.a1.key), blindPub(t, w.a2.key), blindPub(t, w.p1.key), blindPub(t, blindKey(t, 20)), blindPub(t, newAdmin.key))
 	}
-	// An existing approver promoted to admin in v3 cannot sign v3: signers come from v2.
-	promoted := append([]blindEntry{}, w.keysV2...)
-	promoted[3].uses = []string{"approve", "admin"}
+	// A promoted approver (a new admin key; a listed key's uses never change, DEVOPS-561) added in v3
+	// cannot sign v3: signers come from v2.
+	promotedKey := blindEntry{id: "k_a5", key: blindKey(t, 14), status: "active", uses: []string{"admin"}}
+	promoted := append(append([]blindEntry{}, w.keysV2...), promotedKey)
 	pb := blindBody(t, blindDeployment, 3, d2[:], 2, promoted)
-	_, err := w.v2.Next(w.v, blindSigned(t, pb, w.a1, promoted[3]))
+	_, err := w.v2.Next(w.v, blindSigned(t, pb, w.a1, promotedKey))
 	blindWant(t, err, approvals.ErrManifest, "reason=Signer not admin")
 	if _, err := w.v2.Next(w.v, blindSigned(t, pb, w.a1, w.a2)); err != nil {
 		t.Fatalf("promotion signed by two admins: %v", err)

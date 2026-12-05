@@ -23,11 +23,10 @@ func fingerprint(pub []byte) string {
 	return hex.EncodeToString(d[:])
 }
 
-// changeKeys is the genesis' key list changed in the four ways Review must describe: k_p2 revoked, k_p1
-// also an admin, an approver k_p3 added and an administrator k_adm4 added.
+// changeKeys is the genesis' key list changed in the three ways Review must describe: k_p2 revoked, an
+// approver k_p3 added and an administrator k_adm4 added (a listed key's uses never change: "Uses changed").
 func changeKeys() []doc {
 	keys := mapKeys(genesisKeys(), "k_p2", revoke)
-	keys = mapKeys(keys, "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin"}; return d })
 	return with(keys,
 		fixture.KeyEntry("k_p3", newKey, "active", "approve"),
 		fixture.KeyEntry("k_adm4", newAdmin, "active", "admin"),
@@ -47,17 +46,14 @@ func TestReview_DescribesTheChange(t *testing.T) {
 	want := approvals.Change{
 		FromVersion: 1, ToVersion: 5,
 		FromThreshold: 2, ToThreshold: 3,
-		// k_a1, k_a2, k_a3 and k_both, then k_p1 made an admin and k_adm4 added.
-		FromActiveAdmins: 4, ToActiveAdmins: 6,
+		// k_a1, k_a2, k_a3 and k_a4, then k_adm4 added (the uses of k_p1 do not change).
+		FromActiveAdmins: 4, ToActiveAdmins: 5,
 		Digest: fixture.BodyDigest(body),
 		Added: []approvals.AddedKey{
 			{ID: "k_p3", Uses: []string{"approve"}, Fingerprint: fingerprint(authn.PublicKey(newKey))},
 			{ID: "k_adm4", Uses: []string{"admin"}, Fingerprint: fingerprint(authn.PublicKey(newAdmin))},
 		},
-		Revoked: []string{"k_p2"},
-		UsesChanged: []approvals.UsesChange{
-			{ID: "k_p1", From: []string{"approve"}, To: []string{"admin", "approve"}},
-		},
+		Revoked:   []string{"k_p2"},
 		Challenge: wantChallenge,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -102,13 +98,13 @@ func TestReview_ChangeCases(t *testing.T) {
 	}{
 		{"nothing changed", nextBody(w.m, 2, 2, g...), func(c approvals.Change) string {
 			if c.FromVersion != 1 || c.ToVersion != 2 || c.FromThreshold != 2 || c.ToThreshold != 2 ||
-				len(c.Added) != 0 || len(c.Revoked) != 0 || len(c.UsesChanged) != 0 {
+				len(c.Added) != 0 || len(c.Revoked) != 0 {
 				return "want only the version to differ"
 			}
 			return ""
 		}},
 		{"a key revoked", nextBody(w.m, 2, 2, mapKeys(g, "k_p1", revoke)...), func(c approvals.Change) string {
-			if !reflect.DeepEqual(c.Revoked, []string{"k_p1"}) || len(c.Added) != 0 || len(c.UsesChanged) != 0 {
+			if !reflect.DeepEqual(c.Revoked, []string{"k_p1"}) || len(c.Added) != 0 {
 				return "want exactly k_p1 revoked"
 			}
 			return ""
@@ -125,17 +121,11 @@ func TestReview_ChangeCases(t *testing.T) {
 			}
 			return ""
 		}},
-		{"a key with both uses added: uses in a fixed order", nextBody(w.m, 2, 2, with(g, fixture.KeyEntry("k_both2", newKey, "active", "approve", "admin"))...), func(c approvals.Change) string {
-			if len(c.Added) != 1 || !reflect.DeepEqual(c.Added[0].Uses, []string{"admin", "approve"}) || c.Added[0].Revoked {
-				return "want k_both2 with uses [admin approve]"
-			}
-			return ""
-		}},
-		{"a key stripped of admin", nextBody(w.m, 2, 2, mapKeys(g, "k_both", func(d doc) doc { d["uses"] = []string{"approve"}; return d })...), func(c approvals.Change) string {
-			if len(c.UsesChanged) != 1 || c.UsesChanged[0].ID != "k_both" ||
-				!reflect.DeepEqual(c.UsesChanged[0].From, []string{"admin", "approve"}) ||
-				!reflect.DeepEqual(c.UsesChanged[0].To, []string{"approve"}) {
-				return "want k_both's uses [admin approve] -> [approve]"
+		// A key holds one use, so a key added with both is a refusal (reviewRefusals), and a listed key's
+		// uses never change.
+		{"an administrator added: its one use", nextBody(w.m, 2, 2, with(g, fixture.KeyEntry("k_adm5", newKey, "active", "admin"))...), func(c approvals.Change) string {
+			if len(c.Added) != 1 || !reflect.DeepEqual(c.Added[0].Uses, []string{"admin"}) || c.Added[0].Revoked {
+				return "want k_adm5 with uses [admin]"
 			}
 			return ""
 		}},
@@ -242,7 +232,7 @@ func reviewRefusals(w *world) []struct {
 			with(mapKeys(g, "k_old", func(doc) doc { return nil }), fixture.KeyEntry("k_new", oldKey, "active", "approve"))...), "Key removed", 2},
 		{"a public key reused under a new ID, the old one kept", at(2, p, 2, with(g, fixture.KeyEntry("k_new", oldKey, "active", "approve"))...), "Duplicate public key", 2},
 		{"a threshold above the active admins", at(2, p, 5, g...), "Threshold above admins", 2},
-		{"revoking admins below the threshold", at(2, p, 2, mapKeys(mapKeys(mapKeys(g, "k_a2", revoke), "k_a3", revoke), "k_both", revoke)...), "Threshold above admins", 2},
+		{"revoking admins below the threshold", at(2, p, 2, mapKeys(mapKeys(mapKeys(g, "k_a2", revoke), "k_a3", revoke), "k_a4", revoke)...), "Threshold above admins", 2},
 		{"a threshold of 1", at(2, p, 1, g...), "Invalid threshold", 2},
 		{"a threshold of 17", at(2, p, 17, g...), "Invalid threshold", 2},
 		// Body rules.
@@ -267,6 +257,12 @@ func reviewRefusals(w *world) []struct {
 		{"an unknown use", at(2, p, 2, modKey("k_p1", func(d doc) doc { d["uses"] = []string{"sign"}; return d })...), "Invalid uses", 2},
 		{"a repeated use", at(2, p, 2, modKey("k_p1", func(d doc) doc { d["uses"] = []string{"approve", "approve"}; return d })...), "Invalid uses", 2},
 		{"a key with an unknown member", at(2, p, 2, modKey("k_p1", func(d doc) doc { d["name"] = "Ana"; return d })...), "Unknown member", 2},
+		// One key, one use (DEVOPS-561): both uses on one key, and a listed key's uses changed.
+		{"a new key with both uses", at(2, p, 2, with(g, fixture.KeyEntry("k_both2", newKey, "active", "approve", "admin"))...), "Approve and admin", 2},
+		{"an approver given admin on top", at(2, p, 2, modKey("k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin"}; return d })...), "Approve and admin", 2},
+		{"an administrator given approve on top", at(2, p, 2, modKey("k_a1", func(d doc) doc { d["uses"] = []string{"admin", "approve"}; return d })...), "Approve and admin", 2},
+		{"an administrator switched to approve", at(2, p, 2, modKey("k_a4", func(d doc) doc { d["uses"] = []string{"approve"}; return d })...), "Uses changed", 2},
+		{"an approver switched to admin", at(2, p, 2, modKey("k_p1", func(d doc) doc { d["uses"] = []string{"admin"}; return d })...), "Uses changed", 2},
 		// The body's bytes.
 		{"a body that is not canonical", []byte(strings.Replace(string(nextBody(w.m, 2, 2, g...)), `"deployment":`, ` "deployment" : `, 1)), "Body not canonical", 0},
 		{"a body that is not JSON", []byte("not json"), "Malformed body", 0},
@@ -318,7 +314,8 @@ func TestReview_AcceptsWhatNextAccepts(t *testing.T) {
 		{"the v2 of the Next tests", w.m, nextBody(w.m, 2, 2, w.v2Keys()...), sign12},
 		{"a version 3 on version 2", m2, nextBody(m2, 3, 2, w.v2Keys()...), sign23},
 		{"a step of 1000", w.m, nextBody(w.m, 1001, 2, g...), sign12},
-		{"an approver who becomes an admin", w.m, nextBody(w.m, 2, 2, mapKeys(g, "k_p1", func(d doc) doc { d["uses"] = []string{"approve", "admin"}; return d })...), sign12},
+		// An approver is promoted by adding a new administrator key: a listed key's uses never change.
+		{"a new administrator added", w.m, nextBody(w.m, 2, 2, with(g, fixture.KeyEntry("k_adm5", newKey, "active", "admin"))...), sign12},
 		{"the threshold raised", w.m, nextBody(w.m, 2, 3, g...), sign12},
 	}
 	for _, tt := range tests {

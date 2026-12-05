@@ -53,6 +53,7 @@ const (
 	mReasonDuplicatePubKey    = "Duplicate public key"
 	mReasonStatus             = "Invalid status"
 	mReasonUses               = "Invalid uses"
+	mReasonApproveAdmin       = "Approve and admin"
 	mReasonPrevious           = "Invalid previous"
 	mReasonNotGenesis         = "Not genesis"
 	mReasonPreviousNotAllowed = "Previous not allowed"
@@ -62,6 +63,7 @@ const (
 	mReasonPreviousMismatch   = "Previous mismatch"
 	mReasonKeyRemoved         = "Key removed"
 	mReasonKeyChanged         = "Key changed"
+	mReasonUsesChanged        = "Uses changed"
 	mReasonKeyReactivated     = "Key reactivated"
 	mReasonSignerNotAdmin     = "Signer not admin"
 	mReasonSignatureInvalid   = "Invalid signature"
@@ -267,6 +269,11 @@ func (m *Manifest) successor(body []byte) (*Manifest, error) {
 			return nil, manifestFault(mReasonKeyRemoved, ver)
 		case cur.raw != old.raw:
 			return nil, manifestFault(mReasonKeyChanged, ver)
+		case cur.admin != old.admin || cur.approve != old.approve:
+			// A key's use is fixed for its life, revoked or not: a promotion is a new key. Otherwise one
+			// credential would approve on a Host whose head is older while it signs manifests on the
+			// newer one, or keep signing forks of an older head after being demoted.
+			return nil, manifestFault(mReasonUsesChanged, ver)
 		case old.revoked && !cur.revoked:
 			return nil, manifestFault(mReasonKeyReactivated, ver)
 		}
@@ -463,6 +470,12 @@ func readKeys(v jcs.Value) ([]manifestKey, string) {
 		if k.admin, k.approve, reason = readUses(m["uses"]); reason != "" {
 			return nil, reason
 		}
+		// One key, one use (founder, 2026-12-04), revoked keys included: a passkey used for approvals can
+		// never sign a manifest, and an administrator's can never approve. A well-formed array of both
+		// uses, in either order, is this reason; a malformed array stays "Invalid uses".
+		if k.admin && k.approve {
+			return nil, mReasonApproveAdmin
+		}
 		for _, other := range keys {
 			if other.id == k.id {
 				return nil, mReasonDuplicateKeyID
@@ -476,7 +489,8 @@ func readKeys(v jcs.Value) ([]manifestKey, string) {
 	return keys, ""
 }
 
-// readUses reads a non-empty subset of {approve, admin} with no repeat.
+// readUses reads a non-empty subset of {approve, admin} with no repeat; readKeys then refuses the subset
+// that holds both.
 func readUses(v jcs.Value) (admin, approve bool, reason string) {
 	if v.Kind() != jcs.KindArray || len(v.Items()) < 1 || len(v.Items()) > 2 {
 		return false, false, mReasonUses
