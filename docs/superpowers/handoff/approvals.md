@@ -895,3 +895,109 @@ in this branch until that work lands (listed as pending in the handoff).
 - **Accepted as built:** 3, 4, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18 and 22.
 - **Not yet ruled:** 24 (the manifest signing and enrollment procedure, built on the written default).
   17 is the design, not a choice; 19 is superseded.
+
+## Round 2 (2026-12-04): DEVOPS-561, 562, 564 and 575
+
+Built on `feat/approvals` from `2a57ce5`, test first, one commit per ticket, to the design in
+`docs/superpowers/specs/2026-12-04-approvals-round2-design.md` as amended by the coordinator's rulings
+D-1 to D-11 (its "Changes after review" table). Nothing was pushed to `main`, merged, tagged or opened as
+a pull request.
+
+| Commit | Ticket | What it does |
+|---|---|---|
+| `0932c5f` | (design) | the design after its review |
+| `b923fb2` | 561 | a key holds one use, revoked keys included (`Approve and admin`), and a key's uses are fixed for its life (`Uses changed`); `Change.UsesChanged` and `UsesChange` removed |
+| `b9cfedb` | 562 | a required, signed `issuedAt` in every body (`Invalid issue time`); `Config.MaxManifestAge` (30 days, 1 to 90); `Verify` step 2 and `Verifier.CheckFresh`; `Manifest.IssuedAt`, `Change.FromIssuedAt`/`ToIssuedAt`; `ErrManifestStale` 91918 |
+| `3d37a71` | 564 | the key and the signature are checked before the statement is compared with `want` (M-1; the challenge is built without the lifetime rule, D-2); `Expected.Evidence` bytes replace `Expected.EvidenceHash` (M-2a); `Approval.Args` (M-2b); the counter texts (M-4); `FuzzVerifyUnsigned` |
+| `3056e8b` | 575 | the second-factor extension point: suite `webauthn-es256+factors`, signed `factors`, receipt proofs, `Expected.Factors`, `FactorCheck`, `FactorInput`, `Approval.Factors`, `ErrFactor` 91919, `Verify` step 10 |
+
+`Verify` now runs eleven checks: the call; the head's age; the arguments; the receipt; the suite; the key;
+the assertion; the statement against `want` (with `factors`); the time; each factor's `Check`; the
+`Approval`. `doc.go`, the base design (`2026-12-02-approvals-design.md`: threat rows, residual risks 4, 6,
+8, 9 and 11, procedure requirement 9, the `Verify` order, the structs, the faults table, founder items 8
+and 21) and the godoc follow each commit.
+
+### Validation, every commit
+
+On Go 1.27.4 windows/amd64 with `GOTOOLCHAIN=local`, both the default setting and `GOEXPERIMENT=nojsonv2`:
+`gofmt -l` over the three modules empty; `go vet ./...` in `approvals`, `tests/units/approvals` and
+`tests/bench/approvals`; `go test -count=1 ./...` in `approvals` (no test files) and `tests/units/approvals`;
+`go test -run XXX -bench . -benchtime 1x ./...` in the bench module. All green after each of the four
+commits. **`-race` was not run**: this machine has no C compiler (`gcc`), so the coordinator or CI runs it.
+
+### Fuzz runs, 2 minutes each (`-fuzz '^Target$' -fuzztime 2m`)
+
+Nothing failed and no corpus file was added in any run (a corpus file is committed only for a real failure
+that was fixed).
+
+| Commit | Target | Wall time | Result |
+|---|---|---|---|
+| 561 | `FuzzManifest` | 127 s | pass |
+| 561 | `FuzzManifestReview` | 124 s | pass |
+| 562 | `FuzzManifest` | 126 s | pass |
+| 562 | `FuzzManifestReview` | 123 s | pass |
+| 562 | `FuzzVerify` | 123 s | pass |
+| 564 | `FuzzVerify` | 126 s | pass |
+| 564 | `FuzzVerifyFields` | 123 s | pass |
+| 564 | `FuzzVerifyUnsigned` (new) | 122 s | pass (4.86 million executions) |
+| 575 | `FuzzParseReceipt` | 126 s | pass |
+| 575 | `FuzzVerify` | 123 s | pass |
+| 575 | `FuzzVerifyFields` (selector 11, `factors`) | 123 s | pass |
+| 575 | `FuzzVerifyUnsigned` | 124 s | pass |
+
+### Test counts after round 2
+
+From `go test -count=1 -v` on Go 1.27.4 windows/amd64, default setting, all passing (the same on
+`nojsonv2`): `tests/units/approvals` 167 functions, 979 with subtests (it was 120 and 764 before the
+round; ten seeds skip on purpose: two of `FuzzVerifyFields` whose want-side value is a length the call
+refuses, and eight of `FuzzVerifyUnsigned`, the validly signed seeds that only start the mutator);
+`.../jcs` 73, 538; `.../webauthn` 12, 127; `.../internal/authn` 4, 4; `.../internal/fixture` 3, 3.
+
+New test files: `manifest_uses_test.go` (561), `manifest_age_test.go` (562),
+`verify_signature_first_test.go` (564) and `factors_test.go` (575).
+
+### Vectors (`tests/units/approvals/testdata/vectors.json`)
+
+Regenerated with `go test -run 'TestVectors$' -update .` in commits 561, 562 and 575: the manifests (the
+dual-use key is now `k_a4`, every body has `"issuedAt":1764613480`, and a third manifest is a no-change
+refresh of version 2 dated 20 days later), and one statement (the base statement requiring `otp`, suite
+`webauthn-es256+factors`). The three v1 statement vectors are byte for byte as before. `g3deon/pkgs-ts`
+has not been synced: it syncs once from the file at the end of the round (design section 7).
+
+### `blind_test.go`
+
+Only the tests the design lists changed, each with a one-line comment: `blindBody` (the `issuedAt`),
+the dual-use acceptance block and its promoted key (561), `TestBlindVerifyCheckOrder`'s "time before
+key" becoming "key before time" and the `Evidence` API (564), and the `{"factors":[]}` case of
+`TestBlindParseReceiptRefusals` becoming `Invalid factors` (575).
+
+### Deviations from the design, and why
+
+1. **`FuzzVerifyUnsigned` skips validly signed inputs** by an independent oracle
+   (`webauthn.VerifyAssertion` under the manifest's key), because the property ("never a comparison or
+   time fault") is about unsigned receipts and the valid seeds legitimately reach `ErrExpired` at a late `now`.
+2. **Parse order of the new factor rules.** A statement's `factors` is read before its other members, so a
+   statement with several faults reports `Invalid factors` first; `Suite and factors disagree` is judged
+   after the text members and before `Wrong type`. The design fixes the rules, not their order against
+   the other members.
+3. **`faults.go`'s `ErrInvalidCall` pair comment** (design section 11, "minor") was aligned in the 575
+   commit, not 564 (it names `reason` from `jcs.Decode`). Comment only.
+4. **`jcs`'s `Decode` godoc** says the executor decodes `Approval.Args` (564); the design lists `doc.go`
+   and the base design but not this doc comment.
+5. **`factors` proofs are validated as `otp` only**: the one known type, as in the design; a second type
+   is one value in `validFactors`, `validFactorChecks` and the proof reader.
+
+### Left for the coordinator
+
+- `-race` on a machine with a C compiler (Mac or CI), for the four commits.
+- The `docs/ERRORS.md` 919 section: the paste is section 8 of the design and was not applied (the file is
+  outside this branch's scope by the brief); it matches the code (91918 and 91919 added).
+- The TypeScript twin (`g3deon/pkgs-ts`): sync the vectors once and add the body rules `Approve and admin`,
+  `Uses changed` and `Invalid issue time` (if it reads bodies), the statement's `factors` member and suite
+  coupling with the refusals of `Statement.Bytes`, and, in the app, refuse a ceremony for a factor
+  statement until the code has been checked.
+- The founder items 26 to 35 of the design (administrators re-sign every 20 days, the age range, issue
+  times going back, the future issue time and `ClockSkew`, uses fixed for life, who delivers manifests and
+  where Host takes its time from, `Evidence` bytes, `Approval.Args`, the factor list, the opaque proof),
+  each built on its default.
+- `README.md`, `docs/progress.svg`, `docs/bench/`, `.github/` and `docs/ERRORS.md` were not touched.
