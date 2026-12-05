@@ -45,7 +45,13 @@
 // FactorCheck verifies each one, and must check that it is bound to the challenge it is given, to
 // the factor's type and to the person who holds the signing key (FactorInput.KeyID): a proof that
 // does not name the signer lets the holder of any one passkey pass the factor with a code sent to
-// someone else. A statement without "factors" has the suite "webauthn-es256" and the bytes it had
+// someone else. Because the proofs are not signed and Verify keeps no state, one assertion may
+// arrive with any number of proofs and Check runs for each of them, so a proof must be
+// unguessable: a MAC or a signature of at least 128 bits, made by the system that checked the code,
+// over the challenge, the type and the key ID, and only after that system verified the code under
+// its own limit of attempts per challenge (a few tries, then the code is void); never the code
+// itself, and nothing derived from it without a secret. Compare it in constant time (hmac.Equal).
+// See FactorCheck. A statement without "factors" has the suite "webauthn-es256" and the bytes it had
 // before factors existed.
 //
 // # Domain tags
@@ -102,6 +108,16 @@
 // the challenge, the type and the person who holds the signing key (FactorInput.KeyID): the
 // statement names no approver, so a proof that does not name the signer lets the holder of any one
 // passkey pass the factor with a code sent to someone else.
+//
+// The proofs are not signed and Verify keeps no state, so the same assertion may arrive with any
+// number of proofs, and Check runs for each of them. A proof must therefore be unguessable: a MAC
+// or a signature of at least 128 bits, made by the system that checked the code, over the
+// challenge, the type and the key ID, and only after that system verified the code under its own
+// limit of attempts per challenge (a few tries, then the code is void). Never the code, and
+// nothing derived from it without a secret: with a guessable proof, the holder of one stolen
+// passkey signature finds the code through Verify inside the approval's lifetime. Compare in
+// constant time (hmac.Equal). Check needs no effect when the proof is such a MAC; a Check that
+// itself judges a guessable value must count attempts per challenge and void the code.
 //
 // Expected.Args must be acceptable JSON: empty (or blank) arguments are ErrInvalidArgs, before the
 // receipt is read; an action with no arguments passes "{}". Expected.Evidence is the evidence

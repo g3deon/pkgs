@@ -54,8 +54,19 @@ type Expected struct {
 // ID), so a proof made for one approval cannot serve another and a proof made for one signer cannot
 // serve another. A proof that does not depend on the challenge makes the factor worthless, and a
 // proof that does not name the signer lets the holder of any one passkey pass the factor with a
-// code sent to someone else. Check should have no effect: replay is refused by the caller's nonce
-// record, as for any approval. A panic in Check is not recovered: it is the caller's code.
+// code sent to someone else.
+//
+// The proofs are not signed and Verify keeps no state, so one assertion may arrive with any number
+// of proofs, and Check runs for each of them: whoever holds one stolen passkey signature can try
+// proofs through Verify for the approval's whole lifetime. So a proof must be unguessable: a MAC or
+// a signature of at least 128 bits, made by the system that checked the code, over the challenge,
+// the type and the key ID, and made only after that system verified the code under its own limit
+// of attempts per challenge (a few tries, then the code is void). Never the code itself, and
+// nothing derived from it without a secret (a hash of the code and the challenge falls to a
+// search). Compare it in constant time (hmac.Equal). Check needs no effect when the proof is such
+// a MAC; a Check that itself judges a guessable value must count the attempts per challenge and
+// void the code. Replay of an approval is refused by the caller's nonce record, as for any
+// approval. A panic in Check is not recovered: it is the caller's code.
 type FactorCheck struct {
 	Type  string
 	Check func(FactorInput) error

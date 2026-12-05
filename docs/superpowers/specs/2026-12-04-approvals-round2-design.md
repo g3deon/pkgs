@@ -982,6 +982,15 @@ bound to the challenge, to the factor type and to the signer's key ID, and keepi
 checks it; deciding which capabilities need which factors (Host's own table); and, in `Check`, verifying
 the proof. The package does not specify any of it.
 
+One rule is not left to taste (security review S2-1). The proofs are not signed and `Verify` keeps no
+state, so one assertion may arrive with any number of proofs and `Check` runs for each. A proof must be
+unguessable: a MAC or a signature of at least 128 bits, made by the system that checked the code, over the
+challenge, the type and the key ID, and only after that system verified the code under its own limit of
+attempts per challenge (a few tries, then the code is void). Never the code, and nothing derived from it
+without a secret. It is compared in constant time (`hmac.Equal`). `Check` needs no effect when the proof is
+such a MAC; a `Check` that itself judges a guessable value must count attempts per challenge and void the
+code. Proofs stay 1 to 1024 bytes (ruling 34); there is no minimum length.
+
 ### Threat model addition
 
 A row for the base design's table, verbatim:

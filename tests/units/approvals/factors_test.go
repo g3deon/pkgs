@@ -1,11 +1,13 @@
 package approvals_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -316,6 +318,62 @@ func TestVerify_AProofForAnotherSignerIsRefusedByABindingCheck(t *testing.T) {
 	}
 	_, err := w.v.Verify(w.factorReceipt(t, "k_p2", appr2, proofForP1), otpWant(w, bindingCheck), w.m, w.now)
 	wantFactor(t, err)
+}
+
+// The factor proofs are outside the passkey's signature and Verify keeps no state, so one assertion
+// can be submitted with any number of proofs. A Check that is bound to the challenge, the type and
+// the signer and has no effect, and whose proof is guessable (here the six-digit code itself), is
+// searched through Verify by the very actor the factor exists for: the holder of a stolen passkey.
+// This pins the hazard FactorCheck's doc warns about (security review S2-1); it does not change.
+func TestVerify_OneAssertionCanCarryManyProofs(t *testing.T) {
+	t.Parallel()
+	w := factorWorld(t)
+	const code = "731942" // what the calling system sent to the real approver's phone
+	calls := 0
+	check := func(in approvals.FactorInput) error {
+		calls++
+		// Bound to the challenge, the type and the signer, as the doc asks, and without effect.
+		if in.Type != approvals.FactorOTP || in.KeyID != "k_p1" || !bytes.Equal(in.Challenge, w.challenge(t)) {
+			return errors.New("another approval")
+		}
+		if string(in.Proof) != code {
+			return errors.New("wrong code")
+		}
+		return nil
+	}
+	stmt, err := w.stmt.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The thief signs once.
+	var d fixture.Doc
+	if err := json.Unmarshal(fixture.SignFactorReceipt(stmt, "k_p1", appr1, 1, proofDoc("otp", []byte("000000"))), &d); err != nil {
+		t.Fatal(err)
+	}
+	assertion := fmt.Sprint(d["webauthn"])
+	start := time.Now()
+	guesses, found := 0, ""
+	for i := 730000; i < 733000 && found == ""; i++ { // a slice of the 10^6 codes, to keep the test short
+		guess := fmt.Sprintf("%06d", i)
+		d["factors"] = []fixture.Doc{proofDoc("otp", []byte(guess))}
+		if fmt.Sprint(d["webauthn"]) != assertion {
+			t.Fatal("the assertion changed")
+		}
+		_, err := w.v.Verify(marshal(d), otpWant(w, check), w.m, w.now)
+		guesses++
+		switch {
+		case err == nil:
+			found = guess
+		case !fault.Is(err, approvals.ErrFactor):
+			t.Fatalf("guess %s: %v", guess, err)
+		}
+	}
+	per := time.Since(start) / time.Duration(guesses)
+	if found != code || calls != guesses {
+		t.Fatalf("found %q after %d guesses and %d calls of Check", found, guesses, calls)
+	}
+	t.Logf("one signature, %d proofs tried, Check called %d times, code found; %v per guess, so all 10^6 codes take %v on one core (MaxTTL is 5 to 15 minutes)",
+		guesses, calls, per, per*1_000_000)
 }
 
 func wantFactor(t *testing.T, err error) {
