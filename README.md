@@ -21,6 +21,7 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `database` + `qb` | Engine-independent SQL storage: dialects, migrations, common errors, a query builder |
 | `database/sqlite` | The SQLite engine |
 | `database/turso` | The Turso engine, on a local file |
+| `database/libsql` | The libSQL engine, on a remote database: Turso Cloud or `sqld` over http(s) |
 | `database/postgres` | The PostgreSQL engine |
 | `telemetry` | OpenTelemetry traces, metrics and logs over OTLP, off by default |
 | `snowflake` | 64-bit time-sortable IDs, unique across nodes |
@@ -52,7 +53,7 @@ collapsible block per package. Where a package was measured against other Go lib
 `x/text` for `currency`, Fiber and `net/http` for `httpserver`, the Redis clients for `kvstore`...),
 its block opens with a comparison of their times on the benchmarks they share, then a table per
 library or sub-package. PostgreSQL's,
-RabbitMQ's and S3's run against a local server in Docker (S3's against MinIO).
+RabbitMQ's, libSQL's and S3's run against a local server in Docker (S3's against MinIO, libSQL's against `sqld`).
 
 <!-- bench:start -->
 Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
@@ -434,6 +435,20 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | `SetIfAbsentParallel/valkey` | 17.2 µs | 168 B | 4 |
 | `IncrementParallel/redis` | 22.5 µs | 45 B | 1 |
 | `IncrementParallel/valkey` | 15.6 µs | 41 B | 1 |
+
+</details>
+
+<details><summary><b>libsql</b> (5 benchmarks)</summary>
+
+The libSQL driver, `libsql-client-go`, against an `sqld` in Docker, measured on its own run (12th Gen Intel(R) Core(TM) i7-12700H, linux/amd64, go1.26.11, 2026-12-04); `just bench-readme` replaces this note with its own measurements. `Insert` and `Tx` are `sqld`'s commit time. The comparison with `go-libsql` is in the [design](docs/superpowers/specs/2026-12-03-libsql-design.md#driver).
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
+|---|---:|---:|---:|
+| `Driver/PointRead` | 2.37 ms | 44.3 KiB | 447 |
+| `Driver/PointReadParallel` | 1.21 ms | 92.0 KiB | 525 |
+| `Driver/Insert` | 21.7 ms | 45.0 KiB | 430 |
+| `Driver/Tx` | 26.0 ms | 138 KiB | 1407 |
+| `Driver/Migrate` | 77.3 ms | 80.2 KiB | 737 |
 
 </details>
 
@@ -849,7 +864,8 @@ id := snowflake.ID(gen.Next())
 | [Designs](docs/superpowers/) | A design and a plan for each package |
 | `just check` | Format, vet and test every module with `-race` |
 | `just progress` | Redraw the test picture above |
-| `just integration` | Integration tests (PostgreSQL's only with `POSTGRES_TEST_URL`, S3's only with `OBJECTSTORE_S3_TEST_URL`) |
+| `just integration` | Integration tests (PostgreSQL's only with `POSTGRES_TEST_URL`, libSQL's only with `LIBSQL_TEST_URL`, S3's only with `OBJECTSTORE_S3_TEST_URL`) |
+| `just integration-libsql` | The libSQL integration tests against a throwaway `sqld` in Docker |
 | `just integration-s3` | The S3 integration tests against a throwaway MinIO in Docker |
 | `just bench <package>` | One package's benchmarks, with its gates |
 | `just bench-readme` | Every benchmark, into the tables above |
