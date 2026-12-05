@@ -65,19 +65,23 @@ func TestOpen_WrongPassword_ErrOpenWithoutPassword(t *testing.T) {
 	}
 }
 
-func TestOpen_NilLogger_PanicsNamingIt(t *testing.T) {
+func TestOpen_NilLogger_PanicsNamingItAndOpensNothing(t *testing.T) {
 	t.Parallel()
 	const want = "database: New needs a *slog.Logger"
-	// The panic leaves the one connection New was given open until the process ends: a nil logger is a
-	// wiring bug at program start, and the spec orders New after the ping.
+	// A nil logger is a wiring bug at program start; it is refused before any connection is made, so the
+	// panic leaves nothing open until the process ends. The proxy sees every connection the pool dials.
+	p := newProxy(t, hostPort(t))
 	var got any
 	func() {
 		defer func() { got = recover() }()
-		postgres.Open(t.Context(), postgres.Config{URL: urlFor("public", nil)}, nil)
+		postgres.Open(t.Context(), postgres.Config{URL: urlFor("public", func(u *url.URL) { u.Host = p.Addr() })}, nil)
 	}()
 
 	if got != want {
 		t.Errorf("Open(nil logger) panic = %v, want %q", got, want)
+	}
+	if n := p.Accepted(); n != 0 {
+		t.Errorf("Open(nil logger) dialed the server %d times, want none", n)
 	}
 }
 
