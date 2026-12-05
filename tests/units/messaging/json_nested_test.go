@@ -17,13 +17,18 @@ func refuse[T any](body string) error {
 	return handler(context.Background(), jsonMessage(body))
 }
 
-// requireField checks that err is an ErrDecode "Wrong type" with the pair field=want; an empty want is
-// no pair at all.
+// requireField checks that err is an ErrDecode "Wrong type". want is the pair on json v1, where the pair is
+// the decoder's own path of names; an empty want is no pair at all. On json v2 no field is ever named, so
+// the pair must be absent whatever want is.
 func requireField(t *testing.T, err error, want string) {
 	t.Helper()
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+	if jsonV2 {
+		want = ""
+	}
 	if want == "" {
-		if !fault.Is(err, messaging.ErrDecode) || strings.Contains(err.Error(), " field=") {
-			t.Errorf("error = %v, want ErrDecode with no field pair", err)
+		if !fault.Is(err, messaging.ErrDecode) || !strings.Contains(err.Error(), " reason=Wrong type") || strings.Contains(err.Error(), " field=") {
+			t.Errorf("error = %v, want ErrDecode, reason Wrong type and no field pair", err)
 		}
 		return
 	}
@@ -63,7 +68,7 @@ type order struct {
 // method's type: json v1 prefixes the method's Field with the holder's path ("total.currency", where a
 // walk of the Field from the root would name Payment.Currency instead). json v2 passes on the method's
 // own error, whose Field is relative to the type or invented, so a type that decodes itself makes the
-// path unprovable and there is no pair there (the exact rule).
+// path unprovable and there is no pair there (lead engineer, 2026-12-05).
 func TestJSON_FieldPairInsideATypeWithItsOwnUnmarshalJSON(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -84,9 +89,7 @@ func TestJSON_FieldPairInsideATypeWithItsOwnUnmarshalJSON(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			want := tt.wantField
-			if jsonV2 {
-				want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
-			}
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 
 			err := tt.run(tt.giveBody)
 
@@ -110,32 +113,29 @@ type amb struct {
 
 // A map key that has a dot in it must not steer the pair to another field: the wrong value is
 // Inner.N, whatever the sender made of the key. When the dotted Field reads two ways (the key
-// "x.a" is also the member "a" of a key "x"), json v2 gives no pair; json v1 names the member.
+// "x.a" is also the member "a" of a key "x"), json v1 still names the member from the type, and json v2
+// names no field.
 func TestJSON_FieldPairIsNotSteeredByADottedKey(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name     string
 		giveBody string
-		wantV2   string
 	}{
-		{"the key looks like a member", `{"m":{"x.a":{"n":"s"}}}`, ""},
-		{"the key ends in a member's name", `{"m":{"za":{"n":"s"}}}`, "m.n"},
-		{"the key is the member's name", `{"m":{"a":{"n":"s"}}}`, "m.n"},
-		{"the key is all dots", `{"m":{"...":{"n":"s"}}}`, "m.n"},
-		{"the key is empty", `{"m":{"":{"n":"s"}}}`, "m.n"},
-		{"the key is a path to the other member", `{"m":{"a.n":{"n":"s"}}}`, "m.n"},
+		{"the key looks like a member", `{"m":{"x.a":{"n":"s"}}}`},
+		{"the key ends in a member's name", `{"m":{"za":{"n":"s"}}}`},
+		{"the key is the member's name", `{"m":{"a":{"n":"s"}}}`},
+		{"the key is all dots", `{"m":{"...":{"n":"s"}}}`},
+		{"the key is empty", `{"m":{"":{"n":"s"}}}`},
+		{"the key is a path to the other member", `{"m":{"a.n":{"n":"s"}}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			want := "m.n"
-			if jsonV2 {
-				want = tt.wantV2
-			}
 
 			err := refuse[amb](tt.giveBody)
 
-			requireField(t, err, want)
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+			requireField(t, err, "m.n")
 		})
 	}
 }

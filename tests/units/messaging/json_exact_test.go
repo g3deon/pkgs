@@ -10,10 +10,9 @@ import (
 	"testing"
 )
 
-// The reproductions of the last check (JY-1 to JY-3): on json v2 the pair is present only when the path
-// is exact by construction (no type in T decodes itself, and the decoder's Field has one reading over
-// T). Each type below gave a wrong pair on json v2 when the pair came from a second decode; json v1
-// takes its Field from the type and is unchanged.
+// The reproductions of an earlier check (JY-1 to JY-3): each type below gave a wrong pair on json v2 when
+// the pair came from a second decode. json v2 now names no field, ever, and json v1 takes its Field from
+// the type and is unchanged.
 
 type (
 	// jyP1 refuses a `string` option on a slice on json v2 and ignores it on json v1.
@@ -88,9 +87,7 @@ func TestJSON_FieldPairIsLeftOutWhenTheFieldHasTwoReadings(t *testing.T) { // JY
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			want := tt.wantV1
-			if jsonV2 {
-				want = ""
-			}
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 
 			err := tt.run(tt.body)
 
@@ -132,9 +129,7 @@ func TestJSON_FieldPairOfAStatefulMethodIsLeftOut(t *testing.T) { // JY-2
 	err := refuse[jyPair](fmt.Sprintf(`{"x":"id%d","y":"id%d"}`, id, id))
 
 	want := "y"
-	if jsonV2 {
-		want = ""
-	}
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 	requireField(t, err, want)
 }
 
@@ -161,8 +156,6 @@ func TestJSON_FieldPairOfATypeWithARelativeFieldIsLeftOut(t *testing.T) { // JY-
 	err := refuse[jyRoot](`{"o":"x"}`)
 
 	want := "o.q"
-	if jsonV2 {
-		want = ""
-	}
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 	requireField(t, err, want)
 }

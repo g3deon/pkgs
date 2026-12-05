@@ -130,54 +130,43 @@
 // the same bytes will never decode later. The ErrDecode fault has the pairs "topic", "type" (what
 // reflect.Type.String gives for T: the package's name, not its path, and the type's name, such as
 // "messaging_test.blindPayment", "[]order.Line" or "map[string]int") and "reason": "Wrong type" (a value
-// the Go type cannot hold) with "field", the path from the body to the value in the type's own names,
-// joined by dots ("line.unitPrice"): each name is the one in the json tag, or the Go field's name when
-// there is none, never the spelling the payload used (JSON matches keys without regard to case, so a
-// payload's "ORDERID" is reported as "orderID"). It never holds a map key, a slice index or a byte of the
-// payload. The other reason is "Malformed JSON", which covers every other decode error: a syntax error,
+// the Go type cannot hold) or "Malformed JSON", which covers every other decode error: a syntax error,
 // truncated input or an empty body. The decoder's own error is not wrapped, because it can quote a byte of
 // the payload. A Permanent inside another fault, such as fault.Wrap(messaging.Permanent(err), code), still
 // dead-letters as permanent, and the dead letter's HeaderError is the outer fault's number.
 //
 // The body is decoded once, and a type's UnmarshalJSON, UnmarshalJSONFrom or UnmarshalText runs once.
-// On json v1 (GOEXPERIMENT=nojsonv2, or Go 1.26) the pair is the decoder's own Field, which holds only
-// the type's names (and, for a type's own UnmarshalJSON, the Field that method returned, with the holder's
-// path in front of it). On json v2 (Go 1.27's default) the Field is the payload's own path, with its
-// spelling, its indexes and its map keys, joined by dots, so the pair is built from the type, and it is
-// present only when the path is exact by construction: no type in T decodes itself and the decoder's Field
-// has one reading over T; otherwise it is absent. "No type in T decodes itself" means that no type
-// reachable from T, through pointers, slices, arrays, maps (their keys too) and struct fields (embedded
-// ones included), has json.Unmarshaler, encoding/json/v2's UnmarshalerFrom or encoding.TextUnmarshaler,
-// and so a method's own error (whose Field is relative to its type, or whatever the method chose) cannot
-// reach the pair. time.Time is the one exception: it has UnmarshalJSON, but json v2 decodes it with its
-// own code and its errors carry json's own path. "One reading" means that the dotted Field can be split
-// into struct fields, slice indexes and map keys (a key or a tag may hold a dot) in exactly one way, and
-// that way ends on the type of the value that failed; a Field that reads two ways, or none, or is longer
-// than 1024 bytes, gives no pair. So on json v2 a type that decodes itself (currency.Amount, json.Number,
-// a type with its own UnmarshalJSON) anywhere in T leaves every "Wrong type" of that T without a pair,
-// including the ones of other members.
 //
-// The pair "field" is also left out, and a "Wrong type" has no field, when no struct field is on the
-// path to the value: the wrong value is the body itself ([1] for a struct) or an element of a slice or a
-// map whose type is not a struct ("[1,\"x\"]" for []int, {"k":"x"} for map[string]int). On Go 1.26
-// built with GOEXPERIMENT=jsonv2 it is always left out.
+// A "Wrong type" has the pair "field" on json v1 only. On json v1 (GOEXPERIMENT=nojsonv2, or Go 1.26)
+// "field" is the decoder's own Field: the full path from the body to the value in the type's own names,
+// joined by dots ("line.unitPrice"), each name the one in the json tag or the Go field's name when there is
+// none, never the spelling the payload used (JSON matches keys without regard to case, so a payload's
+// "ORDERID" is reported as "orderID"), and never a map key, a slice index or a byte of the payload. The
+// pair is left out when no struct field is on the path to the value: the wrong value is the body itself
+// ([1] for a struct) or an element of a slice or a map whose type is not a struct ("[1,\"x\"]" for []int,
+// {"k":"x"} for map[string]int). A type's own UnmarshalJSON can return any text in the Field it returns,
+// which json v1 puts after the path of the field that holds the type ("total.amountMinor" for a
+// currency.Amount).
+//
+// On json v2 (Go 1.27's default, or Go 1.26 built with GOEXPERIMENT=jsonv2) no field is ever named: the
+// "Wrong type" fault has its code and reason and no "field" pair. The Field of json v2's error is the
+// payload's own path (its spelling, its slice indexes, its map keys), and it is not a reliable path to the
+// field of the type: what it points at is not always a value of the error's Type, and a type's own method
+// chooses its own Field. A missing pair is safe; a guessed one could name a wrong field, so none is
+// guessed (lead engineer, 2026-12-05).
 //
 // Go 1.27's json v2 (the default) and json v1 (GOEXPERIMENT=nojsonv2, or Go 1.26) differ in these ways
-// that the pair and the reason show:
+// that the reason shows (the pair is as above):
 //
-//   - A field of an embedded struct is named by its own name on json v2 ("id") and by the embedded
-//     type's name in front of it on json v1 ("Base.id", and "inner.Deep.id" for an unexported embedded
-//     type): a Go name, never the payload's.
 //   - A bad value of a field with the tag option ",string" (the text is no number, or the value is not
 //     quoted), a number for a time.Time and a string that is no number for a json.Number are
-//     "Wrong type" on json v2 (with its field, except for a json.Number, which decodes itself), and
-//     "Malformed JSON" on json v1.
+//     "Wrong type" on json v2 and "Malformed JSON" on json v1.
 //   - A nil embedded pointer to an unexported struct that the body has a member for ({"e":1} for a type
-//     with an embedded *emb that has the field "e") is "Wrong type" on json v2, with no pair (the error
-//     names the root's type, and no reading of "e" ends on it), and "Malformed JSON" on json v1.
+//     with an embedded *emb that has the field "e") is "Wrong type" on json v2 and "Malformed JSON" on
+//     json v1.
 //   - A struct with a field whose tag has the option ",format:" is refused on json v2 for every body, the
-//     empty object included, as "Wrong type" with no pair (json v2 reports an unsupported format, and its
-//     legacy mode does not hide it); json v1 ignores the option and decodes the body.
+//     empty object included, as "Wrong type" (json v2 reports an unsupported format, and its legacy mode
+//     does not hide it); json v1 ignores the option and decodes the body.
 //
 // # Names and limits
 //

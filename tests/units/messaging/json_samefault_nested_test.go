@@ -11,8 +11,8 @@ import (
 
 // Members that json v2 refuses and json v1's options let pass (a name that folds to two fields, a
 // `string` option on a slice, a struct json cannot fill), deeper in the body than the real fault and in a
-// place whose path ends with the fault's path. The pair is the real fault's, exactly, on both settings:
-// it comes from the first decode, which stops on the real one, and the Field has one reading.
+// place whose path ends with the fault's path. json v1 names the real fault's field, exactly; json v2 names
+// no field.
 type (
 	// jxTw holds two members that differ only in case, twice: deep ("in") and at the root ("name").
 	jxTw struct {
@@ -129,9 +129,7 @@ func TestJSON_AMethodNeverRunsTwice(t *testing.T) {
 		t.Errorf("the method ran %d times, want 1", got)
 	}
 	want := "h.qty" // json v1 prefixes the method's Field with the holder's path
-	if jsonV2 {
-		want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
-	}
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 	requireField(t, err, want)
 }
 
@@ -145,9 +143,7 @@ type jxNum struct {
 func TestJSON_FieldPairOfAJSONNumber(t *testing.T) {
 	t.Parallel()
 	want := "num"
-	if jsonV2 {
-		want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
-	}
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 
 	err := refuse[jxNum](`{"num":{}}`)
 

@@ -1,14 +1,10 @@
 package messaging_test
 
-import (
-	"sync"
-	"testing"
-	"time"
-)
+import "testing"
 
-// On json v2 the pair is left out when a type that decodes itself is reachable from T, wherever the
-// member that failed is: the rule does not look at where the method is, only at whether the error can be
-// a method's. json v1 has no such rule: it names the member.
+// Types that decode themselves, reachable from T. json v1 names the member that failed, wherever the
+// method is (its own error carries the Field it chose); json v2 names no field, ever (lead engineer,
+// 2026-12-05).
 type (
 	sdJSON  struct{}
 	sdText  struct{}
@@ -46,7 +42,7 @@ type reachRoot[T any] struct {
 	X   T   `json:"x"`
 }
 
-func TestJSON_FieldPairIsLeftOutWhenATypeThatDecodesItselfIsReachable(t *testing.T) {
+func TestJSON_FieldPairWithATypeThatDecodesItselfReachable(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
@@ -68,10 +64,8 @@ func TestJSON_FieldPairIsLeftOutWhenATypeThatDecodesItselfIsReachable(t *testing
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			want := "bad"
-			if jsonV2 {
-				want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
-			}
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+			want := "bad" // json v1
 
 			err := tt.run(`{"bad":"x"}`)
 
@@ -80,64 +74,11 @@ func TestJSON_FieldPairIsLeftOutWhenATypeThatDecodesItselfIsReachable(t *testing
 	}
 }
 
-// What is not reachable by json is not a reason to leave the pair out: a field json skips (unexported, or
-// tagged "-"), a type with no method, and time.Time, which json v2 decodes with its own code.
-func TestJSON_FieldPairIsKeptWhenNoTypeThatDecodesItselfIsReachable(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		run  func(string) error
-	}{
-		{"a type with no method", refuse[reachRoot[sdPlain]]},
-		{"an unexported field and a field tagged -", refuse[reachRoot[sdHidden]]},
-		{"a time.Time", refuse[reachRoot[time.Time]]},
-		{"a pointer to a time.Time", refuse[reachRoot[*time.Time]]},
-		{"a slice of time.Time", refuse[reachRoot[[]time.Time]]},
-		{"a map of pointers to time.Time", refuse[reachRoot[map[string]*time.Time]]},
-		{"an interface", refuse[reachRoot[any]]},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := tt.run(`{"bad":"x"}`)
-
-			requireField(t, err, "bad")
-		})
-	}
-}
-
-// The answer for a type is the same for every handler on every goroutine, and a type that refers to
-// itself ends.
-func TestJSON_FieldPairIsTheSameOnManyGoroutines(t *testing.T) {
-	t.Parallel()
-	var wg sync.WaitGroup
-	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 20 {
-				if err := refuse[reachRoot[sdSelf]](`{"bad":"x"}`); jsonV2 == hasPair(err) {
-					t.Errorf("error = %v, want a pair only on json v1", err)
-					return
-				}
-				if err := refuse[reachRoot[sdPlain]](`{"bad":"x"}`); !hasPair(err) {
-					t.Errorf("error = %v, want a pair", err)
-					return
-				}
-			}
-		}()
-	}
-	wg.Wait()
-}
-
 // T itself decodes itself: json v1 passes its error on with the Field it chose, json v2 names no field.
-func TestJSON_FieldPairIsLeftOutWhenTDecodesItself(t *testing.T) {
+func TestJSON_FieldPairWhenTDecodesItself(t *testing.T) {
 	t.Parallel()
-	want := "q"
-	if jsonV2 {
-		want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
-	}
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+	want := "q" // json v1
 
 	err := refuse[jyText](`"x"`)
 
