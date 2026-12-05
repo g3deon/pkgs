@@ -10,6 +10,7 @@ package httpserver
 // tags must then be rewritten.
 
 import (
+	"encoding"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -54,10 +55,10 @@ func typeFieldPath(typ reflect.Type, raw []byte, typeErr *json.UnmarshalTypeErro
 	v := reflect.New(typ)
 	err := jsonv2.Unmarshal(raw, v.Interface(), json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
 	se, ok := err.(*jsonv2.SemanticError)
-	if !ok || !sameFault(se, typeErr) {
+	w := &walker{fieldsOf: map[reflect.Type][]jsonField{}}
+	if !ok || !sameFault(w, typ, se, typeErr) {
 		return ""
 	}
-	w := &walker{fieldsOf: map[reflect.Type][]jsonField{}}
 	names, at, ok := w.tokens(typ, pointerTokens(string(se.JSONPointer)))
 	if !ok {
 		return ""
@@ -75,7 +76,13 @@ func typeFieldPath(typ reflect.Type, raw []byte, typeErr *json.UnmarshalTypeErro
 // fields, a `string` option on a type that cannot take it), and a type's UnmarshalJSON may answer
 // differently the second time, so the re-decode can stop earlier, on another member, and its path would
 // name a wrong field, which the client can choose and which goes back to it.
-func sameFault(se *jsonv2.SemanticError, typeErr *json.UnmarshalTypeError) bool {
+//
+// The Go type must be the fault's, and the path must be the fault's Field (the pointer with "/" turned
+// into "."). A Field shorter than the path (a suffix of it, or none) is what a type's own method reports:
+// its Field is relative to the method's type. It is accepted only when the part of the pointer in front
+// of it ends on a type that decodes itself; anywhere else a shorter Field is another member that has the
+// same type and a path that ends the same way (a deeper twin, the client's choice), and is refused.
+func sameFault(w *walker, typ reflect.Type, se *jsonv2.SemanticError, typeErr *json.UnmarshalTypeError) bool {
 	if inner, ok := errors.AsType[*json.UnmarshalTypeError](se.Err); ok {
 		// json v1's options pass a method's error on as it is: it is typeErr itself.
 		return inner.Field == typeErr.Field && inner.Type == typeErr.Type && inner.Value == typeErr.Value
@@ -83,11 +90,34 @@ func sameFault(se *jsonv2.SemanticError, typeErr *json.UnmarshalTypeError) bool 
 	if se.GoType != typeErr.Type {
 		return false
 	}
-	// The legacy Field is this pointer with "/" turned into "."; a method that returns json v2's own
-	// SemanticError has a pointer relative to itself there and an absolute one here, so the legacy Field
-	// is a suffix. A json.Number reports no Field under legacy semantics.
-	path := strings.ReplaceAll(strings.TrimPrefix(string(se.JSONPointer), "/"), "/", ".")
-	return typeErr.Field == "" || path == typeErr.Field || strings.HasSuffix(path, "."+typeErr.Field)
+	pointer := string(se.JSONPointer)
+	path := strings.ReplaceAll(strings.TrimPrefix(pointer, "/"), "/", ".")
+	var prefix string // the pointer of the type that holds the Field
+	switch {
+	case path == typeErr.Field:
+		return true
+	case typeErr.Field == "" && se.GoType == numberType:
+		return true // a json.Number reports no Field under legacy semantics
+	case typeErr.Field == "":
+		prefix = pointer
+	case strings.HasSuffix(path, "."+typeErr.Field):
+		// Turning "/" into "." keeps the length: the pointer is cut where the Field and its dot begin.
+		prefix = pointer[:len(path)-len(typeErr.Field)]
+	default:
+		return false
+	}
+	_, end, ok := w.tokens(typ, pointerTokens(prefix))
+	return ok && decodesItself(end)
+}
+
+var numberType = reflect.TypeFor[json.Number]()
+
+// decodesItself reports whether t, or a pointer to it, has a method json calls to decode it.
+func decodesItself(t reflect.Type) bool {
+	p := reflect.PointerTo(t)
+	return p.Implements(reflect.TypeFor[json.Unmarshaler]()) ||
+		p.Implements(reflect.TypeFor[jsonv2.UnmarshalerFrom]()) ||
+		p.Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
 }
 
 // pointerTokens are the tokens of a JSON Pointer (RFC 6901), unescaped: "~1" is "/" and "~0" is "~".
