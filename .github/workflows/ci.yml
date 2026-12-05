@@ -17,3 +17,30 @@ jobs:
       - uses: extractions/setup-just@v2
       # gofmt, vet and every module's tests with the race detector (SQLite needs cgo: gcc is there).
       - run: just check
+
+  # approvals' jcs.Decode relies on encoding/json, which Go 1.27 runs on json v2 by default; its
+  # guarantees are asserted on both 1.27 settings (security review I-1), besides the 1.26 job above.
+  # A new Go release needs the same two runs.
+  approvals-go127:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goexperiment: ["", "nojsonv2"]
+    name: approvals (Go 1.27, GOEXPERIMENT=${{ matrix.goexperiment || 'default' }})
+    env:
+      GOEXPERIMENT: ${{ matrix.goexperiment }}
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - run: go version && go env GOEXPERIMENT
+      - working-directory: approvals
+        run: go vet ./... && go test -race -count=1 ./...
+      - working-directory: tests/units/approvals
+        run: go vet ./... && go test -race -count=1 ./...
+      - working-directory: tests/bench/approvals
+        run: go vet ./...
