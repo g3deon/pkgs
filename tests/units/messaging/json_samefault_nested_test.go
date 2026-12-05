@@ -9,11 +9,10 @@ import (
 	"testing"
 )
 
-// A second decode with json v2's own rules can stop on a member that json v1's options let pass (a name
-// that folds to two fields, a `string` option on a slice, a struct json cannot fill), deeper in the body
-// than the fault the first decode reported, and in a place whose path ends with the fault's path. The
-// pair then must not name that member: the sender chooses it. Every type below has such a member at one
-// depth and the real fault at another; json v1, with no second decode, names the real one.
+// Members that json v2 refuses and json v1's options let pass (a name that folds to two fields, a
+// `string` option on a slice, a struct json cannot fill), deeper in the body than the real fault and in a
+// place whose path ends with the fault's path. The pair is the real fault's, exactly, on both settings:
+// it comes from the first decode, which stops on the real one, and the Field has one reading.
 type (
 	// jxTw holds two members that differ only in case, twice: deep ("in") and at the root ("name").
 	jxTw struct {
@@ -63,15 +62,15 @@ type (
 	}
 )
 
-func TestJSON_FieldPairIsLeftOutWhenAnEarlierMemberOfTheSameTypeIsRefused(t *testing.T) {
+func TestJSON_FieldPairNamesTheRealFaultNextToAnEarlierRefusedMember(t *testing.T) {
 	t.Parallel()
 	_ = jxOpaque{}.v
 	_ = jxOpaque2{}.w
 	tests := []struct {
-		name   string
-		run    func(string) error
-		body   string
-		wantV1 string
+		name string
+		run  func(string) error
+		body string
+		want string
 	}{
 		{"a case twin at two depths", refuse[jxTwRoot], `{"in":{"Name":1},"name":5}`, "name"},
 		{"a case twin at two depths, spelled in another case", refuse[jxTwRoot], `{"in":{"Name":1},"Name":5}`, "name"},
@@ -84,84 +83,56 @@ func TestJSON_FieldPairIsLeftOutWhenAnEarlierMemberOfTheSameTypeIsRefused(t *tes
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			want := tt.wantV1
-			if jsonV2 {
-				want = ""
-			}
 
 			err := tt.run(tt.body)
 
-			requireField(t, err, want)
+			requireField(t, err, tt.want)
 		})
 	}
 }
 
-// fxRoot holds a type that decodes itself and answers with a type error. The second time it is asked
-// about a body it answers with an error that differs from the first by one member.
+// fxRoot holds a type that decodes itself. A method must never run twice for a body, whatever the
+// setting: the package decodes once, and its pair never needs a second run.
 type (
 	fxRoot struct {
-		H fxFlip `json:"h"`
+		H fxCount `json:"h"`
 	}
-	fxFlip struct {
+	fxCount struct {
 		Qty int `json:"qty"`
 	}
 )
 
 var (
-	fxSeen sync.Map
+	fxCalls sync.Map // body id (int64) to the number of times the method ran
 	// fxIDs numbers the bodies: the test runs again under -cpu 1,4 in the same process.
 	fxIDs atomic.Int64
 )
 
-func (*fxFlip) UnmarshalJSON(b []byte) error {
-	var in struct {
-		ID   int64
-		Diff string
-	}
+func (*fxCount) UnmarshalJSON(b []byte) error {
+	var in struct{ ID int64 }
 	if err := json.Unmarshal(b, &in); err != nil {
 		return err
 	}
-	err := &json.UnmarshalTypeError{Value: "string", Type: reflect.TypeFor[int](), Field: "qty"}
-	if _, again := fxSeen.LoadOrStore(in.ID, true); again {
-		switch in.Diff {
-		case "field":
-			err.Field = "other"
-		case "type":
-			err.Type = reflect.TypeFor[string]()
-		case "value":
-			err.Value = "number"
-		}
-	}
-	return err
+	n, _ := fxCalls.LoadOrStore(in.ID, new(atomic.Int64))
+	n.(*atomic.Int64).Add(1)
+	return &json.UnmarshalTypeError{Value: "string", Type: reflect.TypeFor[int](), Field: "qty"}
 }
 
-// A method's type error is trusted when the second decode gets the same one: the same Field, Type and
-// Value. One that differs in any of the three is not the fault the first decode reported.
-func TestJSON_FieldPairOfAMethodThatAnswersDifferentlyTheSecondTime(t *testing.T) {
+func TestJSON_AMethodNeverRunsTwice(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name   string
-		diff   string
-		wantV2 string
-	}{
-		{"the same error", "none", "h.qty"},
-		{"another Field", "field", ""},
-		{"another Type", "type", ""},
-		{"another Value", "value", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			want := "h.qty" // json v1 asks the method once
-			if jsonV2 {
-				want = tt.wantV2
-			}
+	id := fxIDs.Add(1)
 
-			err := refuse[fxRoot](fmt.Sprintf(`{"h":{"id":%d,"diff":%q}}`, fxIDs.Add(1), tt.diff))
+	err := refuse[fxRoot](fmt.Sprintf(`{"h":{"id":%d}}`, id))
 
-			requireField(t, err, want)
-		})
+	n, _ := fxCalls.Load(id)
+	if got := n.(*atomic.Int64).Load(); got != 1 {
+		t.Errorf("the method ran %d times, want 1", got)
 	}
+	want := "h.qty" // json v1 prefixes the method's Field with the holder's path
+	if jsonV2 {
+		want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
+	}
+	requireField(t, err, want)
 }
 
 // jxNum holds a json.Number, which reports no Field under legacy semantics.
@@ -169,13 +140,18 @@ type jxNum struct {
 	Num json.Number `json:"num"`
 }
 
-// A json.Number is refused by json v2 with a path and no Field to compare, and the pair is its name.
+// A json.Number is refused with its field on json v1; json v2 gives its own error, a type that decodes
+// itself, so no pair there.
 func TestJSON_FieldPairOfAJSONNumber(t *testing.T) {
 	t.Parallel()
+	want := "num"
+	if jsonV2 {
+		want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
+	}
 
 	err := refuse[jxNum](`{"num":{}}`)
 
-	requireField(t, err, "num")
+	requireField(t, err, want)
 }
 
 // jxFold holds a twin of its own member under another case, and a member of its own type: json v2 stops

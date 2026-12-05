@@ -60,39 +60,32 @@ type order struct {
 }
 
 // The path of a type error inside a type with its own UnmarshalJSON starts at the body, not at the
-// method's type: json v2 passes on the method's own error, whose Field is relative to the type, and a
-// walk of that Field from the root can name another member, like Payment.Currency here.
-//
-// currency.Amount decodes through a shape of its own (amountMinor and currency are not members of the
-// Go type, which has no exported field), so on json v2 nothing proves that the method's Field is a name
-// of the type and not the payload's spelling or a key: the pair stops at the Amount's own field
-// ("total"), which is right, where json v1 adds the method's Field ("total.currency"). The alias idiom
-// decodes through the same fields, so its inner Field is checked and kept.
+// method's type: json v1 prefixes the method's Field with the holder's path ("total.currency", where a
+// walk of the Field from the root would name Payment.Currency instead). json v2 passes on the method's
+// own error, whose Field is relative to the type or invented, so a type that decodes itself makes the
+// path unprovable and there is no pair there (the exact rule).
 func TestJSON_FieldPairInsideATypeWithItsOwnUnmarshalJSON(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
 		run       func(string) error
 		giveBody  string
-		wantField string
-		// wantFieldV2, when set, is what json v2 gives instead: see the Amount cases.
-		wantFieldV2 string
+		wantField string // json v1
 	}{
-		{"alias idiom, a member that is a root member too", refuse[order], `{"id":"o1","lines":[{"id":"x"}]}`, "lines.id", ""},
-		{"alias idiom, the other member", refuse[order], `{"lines":[{"id":1},{"qty":"x"}]}`, "lines.qty", ""},
-		{"alias idiom, an element that is not an object", refuse[order], `{"lines":[5]}`, "lines", ""},
-		{"alias idiom, another case", refuse[order], `{"id":"o1","lines":[{"ID":"x"}]}`, "lines.id", ""},
-		{"Amount, the member of the root's name", refuse[payment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency", "total"},
-		{"Amount, the other member", refuse[payment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor", "total"},
-		{"Amount, not an object", refuse[payment], `{"total":"x"}`, "total", ""},
+		{"alias idiom, a member that is a root member too", refuse[order], `{"id":"o1","lines":[{"id":"x"}]}`, "lines.id"},
+		{"alias idiom, the other member", refuse[order], `{"lines":[{"id":1},{"qty":"x"}]}`, "lines.qty"},
+		{"alias idiom, an element that is not an object", refuse[order], `{"lines":[5]}`, "lines"},
+		{"alias idiom, another case", refuse[order], `{"id":"o1","lines":[{"ID":"x"}]}`, "lines.id"},
+		{"Amount, the member of the root's name", refuse[payment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency"},
+		{"Amount, the other member", refuse[payment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor"},
+		{"Amount, not an object", refuse[payment], `{"total":"x"}`, "total"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
 			want := tt.wantField
-			if jsonV2 && tt.wantFieldV2 != "" {
-				want = tt.wantFieldV2
+			if jsonV2 {
+				want = "" // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
 			}
 
 			err := tt.run(tt.giveBody)
@@ -116,27 +109,33 @@ type amb struct {
 }
 
 // A map key that has a dot in it must not steer the pair to another field: the wrong value is
-// Inner.N, whatever the sender made of the key.
+// Inner.N, whatever the sender made of the key. When the dotted Field reads two ways (the key
+// "x.a" is also the member "a" of a key "x"), json v2 gives no pair; json v1 names the member.
 func TestJSON_FieldPairIsNotSteeredByADottedKey(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name     string
 		giveBody string
+		wantV2   string
 	}{
-		{"the key looks like a member", `{"m":{"x.a":{"n":"s"}}}`},
-		{"the key ends in a member's name", `{"m":{"za":{"n":"s"}}}`},
-		{"the key is the member's name", `{"m":{"a":{"n":"s"}}}`},
-		{"the key is all dots", `{"m":{"...":{"n":"s"}}}`},
-		{"the key is empty", `{"m":{"":{"n":"s"}}}`},
-		{"the key is a path to the other member", `{"m":{"a.n":{"n":"s"}}}`},
+		{"the key looks like a member", `{"m":{"x.a":{"n":"s"}}}`, ""},
+		{"the key ends in a member's name", `{"m":{"za":{"n":"s"}}}`, "m.n"},
+		{"the key is the member's name", `{"m":{"a":{"n":"s"}}}`, "m.n"},
+		{"the key is all dots", `{"m":{"...":{"n":"s"}}}`, "m.n"},
+		{"the key is empty", `{"m":{"":{"n":"s"}}}`, "m.n"},
+		{"the key is a path to the other member", `{"m":{"a.n":{"n":"s"}}}`, "m.n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			want := "m.n"
+			if jsonV2 {
+				want = tt.wantV2
+			}
 
 			err := refuse[amb](tt.giveBody)
 
-			requireField(t, err, "m.n")
+			requireField(t, err, want)
 		})
 	}
 }
