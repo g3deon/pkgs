@@ -17,3 +17,23 @@ jobs:
       - uses: extractions/setup-just@v2
       # gofmt, vet and every module's tests with the race detector (SQLite needs cgo: gcc is there).
       - run: just check
+
+  # Go 1.27 runs encoding/json on json v2 by default (the check job above); GOEXPERIMENT=nojsonv2 is
+  # json v1, which a program may still build with. Decoding asserts both settings (messaging's and
+  # httpserver's decode errors, currency's tests, approvals' jcs.Decode), so every module runs on both
+  # (DEVOPS-565).
+  check-nojsonv2:
+    runs-on: ubuntu-latest
+    name: check (Go 1.27, GOEXPERIMENT=nojsonv2)
+    env:
+      GOEXPERIMENT: nojsonv2
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - uses: extractions/setup-just@v2
+      - run: go version && go env GOEXPERIMENT
+      - run: just check
