@@ -2,10 +2,32 @@
 
 Status: proposed by the Opus designer, 2026-12-04, for DEVOPS-561, DEVOPS-562, DEVOPS-564 and
 DEVOPS-575, from the founder's decisions of 2026-12-04 (items 8, 21 and 25 of the base design) and the
-security review's M-1 to M-4. Not approved yet. It amends
+security review's M-1 to M-4; amended the same day after its independent review
+(`docs/superpowers/reviews/2026-12-04-approvals-round2-design-review.md`, findings D-1 to D-11, rulings
+in "Changes after review"). The founder has not ruled on the open items yet. It amends
 `docs/superpowers/specs/2026-12-02-approvals-design.md` (the "base design" below); where the two
 disagree, this addendum wins once approved. Items marked **Open for the founder** are built on the
 default stated and listed again in section 10.
+
+## Changes after review
+
+The review's verdict was "approve with required changes": one Blocker (D-1) and four Important
+findings (D-2 to D-5), then six minor ones. The coordinator ruled on each; this is what changed and
+where (the sections below are the amended text).
+
+| Finding | Ruling | What changed |
+|---|---|---|
+| **D-1** (Blocker) a factor proof binds the approval, not the person | Accepted as written | Section 4: `FactorCheck`'s doc says `Check` must verify that the proof is bound to the challenge, the factor type **and the person who holds `FactorInput.KeyID`**; the same words in `doc.go`, in "What stays the caller's job" and in the defense cell of the threat row; new test `TestVerify_AProofForAnotherSignerIsRefusedByABindingCheck` with a reference HMAC check (a test constant, no real secret). `FactorInput` is kept as designed |
+| **D-2** the reorder makes step 7 judge the lifetime | Accepted | Section 3: step 7 computes the challenge of the parsed statement without the lifetime rule (an unexported writer), so step 9's lifetime check stays reachable and keeps its true reason (`Lifetime not positive`); `TestVerify_Time`'s lifetime subtests and `FuzzVerifyFields`' property hold unchanged; `FuzzVerifyUnsigned` also forbids that reason |
+| **D-3** switching a key's use across versions is a dual-use key in time | Accepted: **a key's uses are fixed for life is the default** | Section 1: `successor` refuses a change of `uses` on a listed key, revoked or not, as the new `ErrManifest` reason `Uses changed` (after `Key changed`); `Change.UsesChanged` and `UsesChange` are removed; tests, fixtures, blind tests, `doc.go` and item 30 follow. Item 30 is **Open for the founder**: default fixed; the alternative, allowed, with the two windows it opens described |
+| **D-4** Host's clock and successors signed ahead of time bypass the age limit | Accepted as written | Section 2: two sentences in the M-3 row, requirement 9 gains "never sign a body dated in the future, never sign refreshes in advance", residual risk 8 names the manifest head |
+| **D-5** losing the threshold now stops approvals | Accepted as written | Section 2: a new residual risk (11) and item 26's text |
+| **D-6** the early warning does not fit a short `MaxManifestAge`; `CheckFresh` with nil `v` | Applied | Section 2: the lead is the smaller of 7 days and a quarter of `MaxManifestAge`; `v == nil` is `ErrInvalidCall argument=v`; both in `TestCheckFresh` |
+| **D-7** the kind of `ErrManifestStale` | **`FailedPrecondition` kept.** `docs/ERRORS.md` does not require `Unavailable`: its kinds say who caused the failure only loosely, and the same file gives `FailedPrecondition` to deployment state that no caller caused (`91103 ErrNoConfigDir`, `91104 ErrMissingFile`, `90411 ErrMigrationChanged`, `91003 ErrClosed`). The risk the review names (an expected fault's code reaching a client through `httpserver`) is closed where the fault is raised: Host refuses the action and alerts its operators, it does not return this fault to the person (section 2, Faults) | Section 2: that reasoning is written into Faults |
+| **D-8** what M-1 still reveals, worded precisely | Applied | Section 3 |
+| **D-9** a pre-575 verifier refuses at the receipt level | Applied | Section 4: `part=receipt reason=Unknown member` |
+| **D-10** fuzz and test gaps | Applied | Sections 3 and 9: `FuzzVerifyUnsigned` states the M-1 property itself and forbids `Lifetime not positive`; seeds with valid client data under another key's signature and with a listed approver and a well-formed wrong signature; `FuzzVerifyFields` selector 6 seeds the evidence bytes; the commits name `internal/codes/codes.go` and `faults.go`; section 2 cites `manifest_test.go:503` as the existing proof that a no-change successor is legal |
+| **D-11** smaller text gaps | Applied | `AddedKey.Uses` text updated, `Expected.Evidence` memory and provenance sentences, administrator keys never in the same passkey provider account as the person's approver key (item 24's procedure), `want.EvidenceHash` removed from every list that names it |
 
 The four tickets are designed together because they share three things: the manifest body (561 adds a
 key rule, 562 a member), `Verify` (562 adds a step, 564 reorders it and changes `Expected`, 575 adds a
@@ -20,7 +42,7 @@ statement vector). The final shape of all three is fixed here once, so the TypeS
 
 | Ticket | Body | `Verify` | API | Faults | Vectors |
 |---|---|---|---|---|---|
-| 561 | a key may not hold both `approve` and `admin`, revoked keys included | none (no listed key can hold both) | none | `ErrManifest` reason `Approve and admin` | manifest bodies (the test world's `k_both`) |
+| 561 | a key may not hold both `approve` and `admin`, revoked keys included; a listed key's uses never change | none (no listed key can hold both) | none (`Change.UsesChanged` and `UsesChange` are not added: the change is refused) | `ErrManifest` reasons `Approve and admin`, `Uses changed` | manifest bodies (the test world's `k_both`) |
 | 562 | required member `issuedAt` (integer Unix seconds) | new step 2: the trust head's age | `Config.MaxManifestAge`, `Manifest.IssuedAt`, `Verifier.CheckFresh`, `Change.FromIssuedAt`/`ToIssuedAt` | new `91918 ErrManifestStale`; `ErrManifest` reason `Invalid issue time` | manifest bodies, plus a no-change refresh |
 | 564 | none | key and signature before the field comparison (M-1) | `Expected.Evidence` replaces `Expected.EvidenceHash`; `Approval.Args` (M-2) | `ErrInvalidCall` argument `want.Evidence` | none |
 | 575 | none | `factors` compared, then each factor's proof checked by the caller's function, last | `Statement.Factors`, `SuiteWebAuthnES256Factors`, `FactorOTP`, `Expected.Factors`, `FactorCheck`, `FactorInput`, `FactorProof`, `Receipt.Factors`, `Approval.Factors` | new `91919 ErrFactor`; `ErrMalformed` reasons `Invalid factors`, `Factors disagree`, `Suite and factors disagree`; `ErrMismatch` field `factors`; `ErrInvalidCall` arguments `want.Factors`, `Statement.Factors` | one statement vector with factors; the v1 statement vectors unchanged |
@@ -58,21 +80,36 @@ algorithm`, `Invalid public key`, `Invalid status`, `Invalid uses`, **`Approve a
 for a well-formed array of both uses, in either order. The array form of `uses` stays (a later use is a
 new value), so the wire format does not change.
 
-**Uses may still change between versions**, from `approve` to `admin` or back, as long as each manifest
-lists one use per key: an approver becomes an administrator by losing `approve`. **Open for the
-founder** (item 30): default allowed; the stricter option, a key's use fixed for life (a change refused
-as `Key changed`, so a promotion is a new key with its fingerprint confirmed out of band), is a one-line
-change in `successor` and removes `Change.UsesChanged`.
+**A key's uses are fixed for its life** (review D-3, ruled by the coordinator). `successor` refuses a
+body in which a key the head lists has other uses than it had, whether the key is active or revoked:
+`ErrManifest`, `reason=Uses changed`, with the `version` pair. A promotion or a demotion is a new key,
+with its fingerprint confirmed out of band as the procedure of item 24 already requires for every added
+key. Why, from the review (E7): if a key could switch from `approve` to `admin` between versions, a
+Host whose head is still the older version (delivery is slow, or a revocation is withheld, which the age
+limit bounds only to `MaxManifestAge`) would accept that credential's approvals while the same
+credential already co-signs successors of the newer version as an administrator: one credential with
+both uses for up to the age window, and it would be the one that went through every daily approval
+ceremony. A key switched from `admin` to `approve` keeps its power to sign over every older head
+(signers come from the head being extended, residual risk 9): an everyday approval credential would stay
+a manifest signer for any fork of the older head. The body rule is complete within one manifest
+(`Duplicate public key` and "keys are never removed" mean one credential is never listed under two IDs),
+so the cross-version rule closes the only bypass left.
 
-Consequence for `Review`: under this rule a uses change always flips both flags, so the comparison
-`k.admin != old.admin || k.approve != old.approve` in `review.go` can no longer tell its halves apart; the
-mutant that drops the `approve` half (the one the I-2 validator found surviving) is now equivalent. Keep
-the comparison as written.
+**Open for the founder** (item 30): default **fixed** (as above). The alternative is to allow a uses
+change, with each manifest still listing one use per key (an approver becomes an administrator by
+losing `approve`); it would need `Change.UsesChanged` back, and it opens both windows above: the
+promoted key approves on lagging Hosts while it co-signs manifests, and the demoted key keeps signing
+forks of older heads. Those two windows would then be part of the threat model, stated as such.
+
+Order inside the key loop of `successor` (the first broken rule wins): `Key removed`, `Key changed`
+(the public key), **`Uses changed`**, `Key reactivated`.
 
 ### API
 
-No signature changes. `manifest.go` gains the constant `mReasonApproveAdmin = "Approve and admin"` in
-the closed list, between `mReasonUses` and `mReasonPrevious`.
+`Change.UsesChanged` and the type `UsesChange` are removed (the change they described is refused; the
+package is untagged, so the API can still change). `AddedKey.Uses` stays, a slice that now holds exactly
+one use. `manifest.go` gains `mReasonApproveAdmin = "Approve and admin"` between `mReasonUses` and
+`mReasonPrevious`, and `mReasonUsesChanged = "Uses changed"` after `mReasonKeyChanged`.
 
 ### Doc text
 
@@ -86,20 +123,24 @@ with:
 ```go
 // "uses", an array of exactly one of "approve" (may sign approvals) and "admin" (may sign manifests):
 // a key that lists both is refused ("Approve and admin"), revoked or not, so a passkey used for
-// approvals can never sign a manifest and an administrator's passkey can never approve. A key's use
-// may change from one version to the next (an approver becomes an administrator by losing "approve"),
-// and Change.UsesChanged shows it.
+// approvals can never sign a manifest and an administrator's passkey can never approve. A key's
+// uses are fixed for its life: a successor that changes the uses of a key it lists, active or
+// revoked, is refused ("Uses changed"), so a promotion is a new key whose fingerprint its holder
+// confirms out of band.
 ```
 
-In the reason list of the same section, insert `"Approve and admin"` after `"Invalid uses"`.
+In the reason list of the same section, insert `"Approve and admin"` after `"Invalid uses"` and
+`"Uses changed"` after `"Key changed"`.
 
-`review.go`, the doc of `Change.UsesChanged`: replace "a key that gains "admin" can sign the next
-manifest, which is as grave as adding one" with "a key that switches from "approve" to "admin" can sign
-the next manifest, which is as grave as adding one".
+`review.go`: the doc of `Change.UsesChanged` and the type `UsesChange` go with the code; the doc of
+`AddedKey.Uses` ("admin and approve in that order, whichever order the body wrote them in") becomes
+"the key's one use ("admin" or "approve")" (review D-11); `Review`'s doc drops "and uses" from the list
+of what is judged and says "a key whose uses differ" among the refusals.
 
 Base design: "The manifest" ("a key may hold both (**Open for the founder**, item 5 ...)") becomes "a key
-holds exactly one of them (founder, 2026-12-04, item 25)"; the paragraph "What this does not do" drops
-its last sentence about dual-use keys; items 5 and 25 are marked done.
+holds exactly one of them, for life (founder, 2026-12-04, item 25; item 30 of the round 2 design)"; the
+paragraph "What this does not do" drops its last sentence about dual-use keys; items 5 and 25 are marked
+done.
 
 ### Tests (red first), `tests/units/approvals`
 
@@ -115,12 +156,13 @@ its last sentence about dual-use keys; items 5 and 25 are marked done.
   `[]`, `["sign"]` are `Invalid uses`, never the new reason.
 - `TestManifest_ApproveAndAdminIsJudgedBeforeDuplicates`: a second entry with a duplicate ID and both
   uses is `Approve and admin`.
-- `TestNext_AnApproverBecomesAnAdminByLosingApprove`: replaces the subtest "a key's uses may change: an
-  approver becomes an admin who can sign the next manifest" (`manifest_test.go:516`); the promoted key
-  signs version 3.
-- `TestReview_AKeySwitchingUsesIsAUsesChange`: replaces
-  `TestReview_AKeyGainingOnlyApproveIsAUsesChange`; `admin` → `approve` and `approve` → `admin`, `From`
-  and `To` each one use.
+- `TestNext_AnApproverIsPromotedByAddingANewAdminKey`: replaces the subtest "a key's uses may change: an
+  approver becomes an admin who can sign the next manifest" (`manifest_test.go:516`); a new admin key
+  is added in version 2 and signs version 3.
+- `TestNext_RefusesAUsesChange`: `approve` → `admin` and `admin` → `approve` on a listed key, on an
+  active and on a revoked key, each `ErrManifest reason=Uses changed version=2`, from `Next` and from
+  `Review` (same fault and pairs); judged after `Key changed` and before `Key reactivated`.
+- `TestReview_AKeyGainingOnlyApproveIsAUsesChange` is deleted with `Change.UsesChanged`.
 - `TestVerify_Key`, subtest "a key with both uses" (`verify_test.go:360`): deleted; the property it
   pinned no longer exists.
 
@@ -132,14 +174,14 @@ its last sentence about dual-use keys; items 5 and 25 are marked done.
   active administrators, so every threshold and admin count in the tests stays as it is.
 - Every reference to `k_both`/`bothKey` follows the rename: `manifest_test.go:113-114` (the signer set
   "a key with both uses" is deleted, "all four admin keys" keeps `k_a4`), `manifest_test.go:578`,
-  `manifest_review_test.go:134-138` (becomes "an administrator switched to approve": `[admin]` →
-  `[approve]`), `manifest_review_test.go:245`, `manifest_review_genesis_test.go:40` (comment).
+  `manifest_review_test.go:134-138` (becomes "an administrator switched to approve", now a refusal
+  as `Uses changed`), `manifest_review_test.go:245`, `manifest_review_genesis_test.go:40` (comment).
 - Bodies built with both uses that expected acceptance: `manifest_test.go:517`,
   `manifest_review_test.go:30, 50, 59, 321` (k_p1 made an admin: becomes `["admin"]`),
   `manifest_review_test.go:128-131` (a key with both uses added: becomes a refusal case),
   `manifest_review_genesis_test.go:18-23` (replaced, above).
 - `fuzz_test.go:182`, the `FuzzManifestReview` seed with k_p1 given both uses: kept, it is now a refusal
-  seed for the new reason.
+  seed for the new reason; a seed with k_p1 switched to `admin` alone is added (`Uses changed`).
 - `testdata/vectors.json`, `manifests`: both bodies list `k_both` with both uses; regenerated (section
   7).
 - `tests/bench/approvals/approvals_bench_test.go:88`: check that no bench key is given both uses.
@@ -151,8 +193,9 @@ its last sentence about dual-use keys; items 5 and 25 are marked done.
   It becomes a refusal: the case `approveAdmin` joins the table with `reason: "Approve and admin"`, the
   `_ = approveAdmin` line and the acceptance block are removed.
 - `TestBlindManifestNext` (`blind_test.go:1749-1756`): "an existing approver promoted to admin in v3"
-  sets `promoted[3].uses = []string{"approve", "admin"}`; it becomes `[]string{"admin"}`. The test's
-  point (signers come from v2) is unchanged.
+  sets `promoted[3].uses = []string{"approve", "admin"}`; the promoted key becomes a new key (a new
+  admin key added in v3, since a listed key's uses are fixed). The test's point (signers come from v2)
+  is unchanged.
 
 ## 2. DEVOPS-562: the manifest's age (founder decision 21; closes the M-3 part of DEVOPS-564)
 
@@ -256,9 +299,11 @@ func (m *Manifest) IssuedAt() time.Time
 // trust.IssuedAt() - ClockSkew <= now < trust.IssuedAt() + MaxManifestAge; otherwise ErrManifestStale
 // with "reason" ("Too old" or "Issued in the future") and "version". trust nil or opened under another
 // deployment or genesis is ErrInvalidCall (argument "trust"); a zero now is ErrInvalidCall ("now").
-// Verify runs the same check as its step 2. Host calls it at start, after each Next, and on a timer, to
-// alert before approvals are refused: CheckFresh(trust, now.Add(7*24*time.Hour)) fails a week before
-// the head goes stale.
+// Verify runs the same check as its step 2. v nil is ErrInvalidCall (argument "v"), as in Verify.
+// Host calls it at start, after each Next, and on a timer, to alert before approvals are refused:
+// CheckFresh(trust, now.Add(lead)) fails lead before the head goes stale. lead is the smaller of 7 days
+// and a quarter of MaxManifestAge (a week for the 30-day default, 6 hours for a 1-day setting): a
+// lead as long as the setting would fail all the time.
 func (v *Verifier) CheckFresh(trust *Manifest, now time.Time) error
 ```
 
@@ -285,6 +330,16 @@ verifier's state that is out of date, which is what `FailedPrecondition` means. 
 person who approved as such: Host refuses the action, alerts its operators, and shows the person that
 approvals are paused.
 
+**The kind was reviewed (D-7) and kept.** The review pointed out that `docs/ERRORS.md` marks
+`FailedPrecondition` as `Expected: yes` and that `httpserver` sends the code and message of an expected
+fault to the client, where `Unavailable` would keep the code out of client answers. The file does not
+require `Unavailable` for a deployment's state: it gives `FailedPrecondition` to such states elsewhere
+(`91103 ErrNoConfigDir`, `91104 ErrMissingFile`, `90411 ErrMigrationChanged`, `91003 ErrClosed`), and
+the approvals codes are never mapped to a client status by this package (`91903` to `91909` already
+reach a client as `PermissionDenied` only through the app's own choice). The leak the review fears
+needs Host to return the fault to a sender, which the paragraph above and the paste's note rule out;
+the code itself says nothing a sender could not see from "approvals are paused".
+
 New `ErrManifest` reason `Invalid issue time`. New `ErrInvalidConfig` setting `MaxManifestAge`.
 
 ### The threat table row for a stale or rolled-back manifest (M-3), rewritten
@@ -292,7 +347,7 @@ New `ErrManifest` reason `Invalid issue time`. New `ErrInvalidConfig` setting `M
 Replaces the row "A stale or rolled-back manifest" of the base design's threat table, verbatim:
 
 ```markdown
-| A stale or rolled-back manifest, and **the channel that delivers manifests to Host**, which is a trust boundary: Atta, any sync service, Host's own storage, a restored backup or snapshot | Withhold a newer manifest; deliver an older one; truncate Host's stored chain; restore an old snapshot of it. Never forge a manifest: it cannot sign one | Have a manifest accepted twice or backwards; have a revoked key trusted beyond the manifest age limit | `Next` accepts only a strictly greater version bound by `previous` to the head's digest, so a verifier that persists its head never goes back; Host replays its chain from the pinned genesis and persists the head (residual risk 9). Every body carries a signed `issuedAt`, and `Verify` refuses every receipt (`ErrManifestStale`) once the head passed as `trust` is older than `Config.MaxManifestAge` (30 days by default, 1 to 90), so withholding manifests ends in a refusal and an alert, never in trust for ever. **What the age limit does not buy:** within the window a rollback is still accepted. A Host that holds, or is handed, a head older than a revocation keeps approving with the revoked key until that head is `MaxManifestAge` old; a restored snapshot rolls the nonce set, the counters and the head back together (G5). The limit bounds how long a withheld revocation lasts; it does not make revocation immediate (residual risk 4), and it does nothing against a fork signed by since-revoked administrators (residual risk 9), which only the head record and the pinned checkpoint close. Whoever delivers manifests decides how soon a revocation lands, within that bound: it should not be Atta alone (founder item 31) |
+| A stale or rolled-back manifest, and **the channel that delivers manifests to Host**, which is a trust boundary: Atta, any sync service, Host's own storage, a restored backup or snapshot | Withhold a newer manifest; deliver an older one; truncate Host's stored chain; restore an old snapshot of it. Never forge a manifest: it cannot sign one | Have a manifest accepted twice or backwards; have a revoked key trusted beyond the manifest age limit | `Next` accepts only a strictly greater version bound by `previous` to the head's digest, so a verifier that persists its head never goes back; Host replays its chain from the pinned genesis and persists the head (residual risk 9). Every body carries a signed `issuedAt`, and `Verify` refuses every receipt (`ErrManifestStale`) once the head passed as `trust` is older than `Config.MaxManifestAge` (30 days by default, 1 to 90), so withholding manifests ends in a refusal and an alert, never in trust for ever. **What the age limit does not buy:** within the window a rollback is still accepted. A Host that holds, or is handed, a head older than a revocation keeps approving with the revoked key until that head is `MaxManifestAge` old; a restored snapshot rolls the nonce set, the counters and the head back together (G5). The limit bounds how long a withheld revocation lasts; it does not make revocation immediate (residual risk 4), and it does nothing against a fork signed by since-revoked administrators (residual risk 9), which only the head record and the pinned checkpoint close. **The age is measured by Host's own clock:** a clock held or set back keeps a stale head trusted (residual risk 8 applies to the head too; Host takes its time from an authenticated source and refuses to run while its clock is behind the highest `issuedAt` or statement time it has seen). **A successor signed ahead of time with a future `issuedAt` is trusted when its time comes:** the age limit holds only if every body is signed when it is dated (procedure requirement 9). Whoever delivers manifests decides how soon a revocation lands, within that bound: it should not be Atta alone, nor the only source, and Host's clock source is part of the same decision (founder item 31) |
 ```
 
 Residual risk 4 becomes: "**Stale manifest at Host.** A revocation reaches Host only when Host receives
@@ -303,16 +358,38 @@ no expiry: a Host that stops receiving them keeps trusting the last one (the fou
 staleness, handoff item 21)." becomes "A Host that stops receiving manifests refuses every approval once
 its head is `MaxManifestAge` old (founder item 21, round 2)."
 
+Residual risk 8 (the caller's records), the sentence on the nonce record's clock, gains: "The same holds
+for the manifest head: its age is measured by the verifier's own clock, so a clock held back (an
+unauthenticated NTP an attacker spoofs, a restored VM snapshot whose clock is not resynchronized, an
+operator) keeps a stale head fresh with no limit. Host takes its time from an authenticated source and
+refuses to run while its clock is behind the highest `issuedAt` of any manifest, or the highest
+statement time, it has seen." (D-4.)
+
+New residual risk 11 (D-5): "**Losing the threshold now stops approvals.** Before round 2, losing the
+threshold of live administrator keys froze the key set and approvals went on. Since round 2 a refresh
+needs the threshold of the head's active administrators (`checkSigners`), so the same loss ends every
+approval within at most `MaxManifestAge`, and only a new genesis, pinned and reinstalled on every Host,
+recovers. Keep at least threshold + 1 active administrators (as `Change.ToActiveAdmins` advises) and
+treat an administrator's lost passkey as urgent: revoke and replace it in the next refresh."
+
 ### The procedure (base design, "Manifest signing and enrollment")
 
 Requirement 9, new: **"The administrators re-sign at least once per window.** Before the head is
 `MaxManifestAge` old, the administrators publish a successor, a refresh with no other change when none
 is due, through the successor procedure (head compared, `Review` read, threshold signs). Default
 cadence: every 20 days for the 30-day default (two thirds of the window), so one missed date is not an
-outage. Host alerts a week before the head goes stale (`CheckFresh` with `now` plus seven days), and the
-administrators' tool shows the head's `IssuedAt` and how long remains." Step 3 of "Every later
-manifest" adds: "and that `ToIssuedAt` is the present time by the administrator's own clock". **Open
-for the founder** (item 26).
+outage. Host alerts before the head goes stale (`CheckFresh` with `now` plus the lead, a week for the
+30-day default), and the administrators' tool shows the head's `IssuedAt` and how long remains.
+**Never sign a body dated in the future, and never sign refreshes in advance:** the administrators' tool
+refuses to build, or to show for signing, a body whose `issuedAt` is more than a few minutes from the
+device's clock, because a chain of refreshes signed in one ceremony and dated a month apart lets whoever
+holds it deliver one link a month, so Host trusts the key set of its first link for a year and a
+revocation can be withheld for that year." Step 3 of "Every later manifest" adds: "and that
+`ToIssuedAt` is the present time by the administrator's own clock". The procedure of item 24 also says
+that an administrator key is never in the same passkey provider account as that person's approver key
+(security review M-6, extended: round 2 splits the two uses into two credentials, and one sync account
+holding both would give the split back; D-11). **Open for the founder** (item 26, which now also states
+that losing the threshold stops approvals: residual risk 11).
 
 ### Doc text
 
@@ -358,7 +435,9 @@ doc gets the same sentence.
   accepted by the body rules.
 - `TestManifest_IssuedAtIsReported`: `Manifest.IssuedAt()` is the body's value, UTC, whole seconds.
 - `TestNext_ANoChangeSuccessorIsLegal`: same keys and threshold, version + 1, new `issuedAt`: accepted;
-  its `Change` has no `Added`, `Revoked` or `UsesChanged` and the two times.
+  its `Change` has no `Added` or `Revoked` and the two times. (`manifest_test.go:503` already accepts a
+  version 3 with version 2's keys, `m2keys`, "a version 3 that changes nothing": the existing proof that
+  a no-change successor is legal.)
 - `TestNext_AnIssueTimeMayGoBack`: accepted by `Next` and `Review`; `Change.ToIssuedAt` before
   `FromIssuedAt`.
 - `TestNext_NeverJudgesTheAge`: a genesis and a successor dated ten years before the test's `now`
@@ -376,9 +455,11 @@ doc gets the same sentence.
   trust and are refused with the genesis as trust.
 - `TestVerify_ARefreshRestoresApprovals`: stale head refused; after `Next` to a no-change refresh, the
   same receipt verifies.
-- `TestCheckFresh`: the same edges and faults as `Verify`; nil trust, a trust of another genesis and a
-  zero `now` are `ErrInvalidCall`; the early-warning call with `now + 7 days` fails while `Verify` at
-  `now` passes.
+- `TestCheckFresh`: the same edges and faults as `Verify`; a nil verifier (`argument=v`), nil trust, a
+  trust of another genesis and a zero `now` are `ErrInvalidCall`; the early-warning call with `now` plus
+  the lead (the smaller of 7 days and a quarter of `MaxManifestAge`: 7 days for the default, 6 hours for
+  a 1-day setting, whose call at `now + 7 days` would fail all the time) fails while `Verify` at `now`
+  passes.
 - `TestReview_ReportsIssueTimes`, `TestReviewGenesis_ReportsIssueTime` (`FromIssuedAt` zero).
 - `TestErrManifestStale_FaultTable` in `faults_test.go`: code, kind, message.
 
@@ -425,10 +506,12 @@ The new order (the full list, with 562 and 575, is section 6): call checks; the 
 the arguments; parse; suite; **the key** (listed, active, `approve`); **the assertion**; then the
 statement compared with `want`; then the time; then the factor proofs.
 
-What a sender without a valid signature can still learn: whether a key ID is listed, active and an
-approver (`ErrUnknownKey`, `ErrKeyRevoked`, `ErrKeyNotAllowed`), which the manifest already says to
-anyone who holds it; that the suite is unknown; that the receipt is malformed. Nothing that depends on
-`want`. What a holder of a valid approver key can still learn: which field of a statement they signed
+What a sender without a valid signature can still learn: whether a key ID the sender names is listed,
+active and an approver, and so which listed IDs are administrators (`ErrUnknownKey`, `ErrKeyRevoked`,
+`ErrKeyNotAllowed`), which the manifest says to whoever holds it (a sender usually does not hold it, so
+this is a target list for phishing administrator keys; the pairs echo only the sender's own text, so
+nothing secret leaks, and it is accepted as residual); that the suite is unknown; that the receipt is
+malformed. Nothing that depends on `want` (review D-8, E5). What a holder of a valid approver key can still learn: which field of a statement they signed
 differs from a pending action, by signing guesses; that sender is trusted to approve any action of the
 deployment (threat row G4 of the security review: an approval is one person's word), so it is stated,
 not defended. Host and Atta should still answer a sender with one refusal and keep the fault for their
@@ -438,6 +521,19 @@ The time stays after the comparison: an expired statement for another action is 
 `ErrMismatch`, as today, so `FuzzVerifyFields`' property (a bound `issuedAt` shifted by 30 days is a
 mismatch on `issuedAt`, not `ErrNotYetValid`) holds unchanged. The lifetime's positivity
 (`Lifetime not positive`) stays the first time check.
+
+**Step 7 computes the challenge without the lifetime rule** (review D-2, ruled by the coordinator).
+`Statement.Challenge` goes through `Bytes`, whose `validate` refuses `expiresAt <= issuedAt`; after the
+reorder a parsed statement with such a lifetime would reach it at step 7 and `Verify` would return its
+"unreachable" fallback (`Wrong type`), a false reason, with step 9's first check never firing and
+`FuzzVerifyFields` seed #48 failing (review E3). `Statement.Bytes` is split into `validate` and an
+unexported writer (`appendBytes`); `Verify` computes the challenge of the parsed statement with an
+unexported `challenge()` that skips only the lifetime check. That is safe because `ParseReceipt` already
+enforces every other rule `validate` applies (text, non-zero hashes, nonce length, non-negative times)
+and step 5 the suite. `Statement.Bytes` and `Statement.Challenge` (the issuer's) keep refusing a
+non-positive lifetime. With that, review E4 shows that only the two listed tests change, and
+`TestVerify_Time`'s lifetime subtests ("expiresAt equal to/before issuedAt is malformed whatever the
+clock says") must still pass unchanged.
 
 `Verify`'s doc comment, the list of checks, verbatim (final form, after 575; commit 3 writes it without
 `want.Factors`, `factors` and step 10, which commit 4 adds):
@@ -464,17 +560,19 @@ mismatch on `issuedAt`, not `ErrNotYetValid`) holds unchanged. The lifetime's po
 //     jobVersion, argsHash (recomputed from want.Args), evidenceHash (recomputed from want.Evidence),
 //     factors (the types of want.Factors), then nonce, issuedAt and expiresAt, each only when the
 //     caller set the binding in want (Atta; whole seconds) (ErrMismatch, pair "field");
-//  9. the time: expiresAt after issuedAt (else ErrMalformed), issuedAt no later than now + ClockSkew
-//     (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL (ErrTTLTooLong);
+//  9. the time: expiresAt after issuedAt (else ErrMalformed, "Lifetime not positive": step 7 builds
+//     the challenge without this rule so that it is judged here), issuedAt no later than now +
+//     ClockSkew (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL
+//     (ErrTTLTooLong);
 // 10. each second factor the statement requires, in the statement's order: the matching
 //     want.Factors Check, given the receipt's proof, the statement's challenge and the key ID, returns
 //     nil (ErrFactor, pair "type"; the Check's own error is not kept);
 // 11. the Approval.
 //
 // The signature is checked (7) before the statement is compared with want (8): a sender without an
-// approver's passkey learns from a refusal only what the manifest already says (whether a key ID is
-// listed, active and an approver), never which field of a guessed action is wrong, so the faults
-// cannot be used to confirm the arguments or evidence of a pending action. Someone who holds an
+// approver's passkey learns from a refusal only whether a key ID it names is listed, active and an
+// approver (which the manifest says to whoever holds it), never which field of a guessed action is
+// wrong, so the faults cannot be used to confirm the arguments or evidence of a pending action. Someone who holds an
 // approver's passkey can still learn it by signing guesses: an approval is that person's word. A
 // caller still answers its sender with one refusal and keeps the fault for its own logs.
 ```
@@ -491,7 +589,13 @@ untagged and has no caller yet, so this is the cheapest moment. `nil` is `ErrInv
 (`argument=want.Evidence`), as the zero hash was: the caller forgot it. An action with no evidence passes
 `[]byte{}` (non-nil, empty), as an action with no arguments passes `{}`. No size limit is added: the
 evidence's size is the caller's, and hashing is linear. `Statement.EvidenceHash` and the function
-`EvidenceHash` do not change (Atta hashes when it issues).
+`EvidenceHash` do not change (Atta hashes when it issues). `Verify` hashes the evidence right after
+`ArgsHash(want.Args)`, unconditionally and before the receipt is read, so the time the hash takes never
+depends on the receipt (review D-8: no `want`-dependent work runs before the signature check that varies
+with the receipt). Two costs of bytes, stated in the field's doc (D-11): Host holds the whole evidence in
+memory, where before it could hash a large file as a stream; and the evidence must come from Host's own
+records, never from Atta's message (as threat row G7 says for capabilities), or the comparison is Atta's
+word against Atta's word again.
 
 The rejected alternative, keeping the hash and documenting the hazard, is the founder's to choose; its
 doc text would be: "EvidenceHash must be computed by the caller from the evidence it holds; a hash copied
@@ -500,7 +604,10 @@ from the receipt makes the comparison compare the receipt with itself."
 ```go
 	// Evidence is the evidence the caller holds for this action, as bytes; Verify hashes it with
 	// EvidenceHash and compares the result with the statement's evidenceHash. nil is ErrInvalidCall
-	// (want.Evidence): the caller forgot it. An action with no evidence passes []byte{}.
+	// (want.Evidence): the caller forgot it. An action with no evidence passes []byte{}. The evidence
+	// is held in memory whole (Verify cannot hash a stream) and must come from the caller's own
+	// records, never from Atta's message: evidence taken from the sender is the sender's word
+	// compared with itself.
 	Evidence []byte
 ```
 
@@ -509,7 +616,10 @@ from the receipt makes the comparison compare the receipt with itself."
 `want.Args`. The executor decodes `jcs.Decode(approval.Args, ...)`: what was verified is what is run, by
 construction, rather than by the executor remembering to decode the very slice it passed. `Decode` of
 the canonical bytes reads the same values as `Decode` of the original (it canonicalizes first), so
-nothing changes for an executor that keeps decoding `want.Args`.
+nothing changes for an executor that keeps decoding `want.Args`. Implementation: `Verify` must return
+the very `canon` slice that `ArgsHash` hashed (an unexported helper returns the canonical bytes and
+their hash together), never canonicalize again with another limit, and never alias `want.Args`
+(`CanonicalizeArgs` allocates a fresh slice); `TestVerify_ApprovalArgsAreTheCanonicalArguments` pins it.
 
 ```go
 	// Args is the canonical form of want.Args, the bytes ArgsHash hashed, in a slice of its own. The
@@ -581,9 +691,16 @@ M-1:
   bad assertion, expired, other host) is `ErrUnknownKey` whatever `want` and `now`; under a listed key it
   is `ErrAssertion`; a valid signature for another host, expired, is `ErrMismatch field=host`; a valid
   signature, right action, expired, is `ErrExpired`.
-- `FuzzVerifyUnsigned` (new): a valid receipt whose `webauthn` object is replaced by fixed junk, then the
-  statement mutated by the fuzzer; `Verify` never returns `ErrMismatch`, `ErrExpired`, `ErrNotYetValid`,
-  `ErrTTLTooLong` or `ErrFactor`.
+- `TestVerify_TimeLifetimeSubtestsHoldUnchanged` is not a new test: `TestVerify_Time`'s two lifetime
+  subtests (`expiresAt` equal to / before `issuedAt` is `ErrMalformed reason=Lifetime not positive`
+  whatever the clock says) must pass unchanged after the reorder (review D-2).
+- `FuzzVerifyUnsigned` (new), its property **is the M-1 property itself** (review D-10): for a receipt
+  whose assertion is not valid, `Verify` returns the identical fault (code and pairs) for the fuzzer's
+  `want` and for the world's `want`, at two values of `now`. It also forbids `ErrMalformed
+  reason=Lifetime not positive` (D-2), `ErrMismatch`, `ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`
+  and `ErrFactor`. Its seeds include a receipt with valid client data and a signature by another key
+  (reaching `ErrSignature`) and a listed approver with a well-formed but wrong signature, not only
+  "fixed junk", which never gets past `ErrAssertion`.
 
 M-2:
 - `TestVerify_EvidenceIsHashedByVerify`: `want.Evidence` the evidence verifies; other bytes are
@@ -605,7 +722,9 @@ M-4: text only; no test.
   `Evidence: w.evidence`; every unit test that sets `want.EvidenceHash` follows (33 references outside
   the blind file, most through `want()`).
 - `fuzz_test.go`, `FuzzVerifyFields`, selector 6 on the `want` side: `want.Evidence = b`, `differs =
-  EvidenceHash(b) != orig hash`, and `invalid = b == nil`.
+  EvidenceHash(b) != orig hash`, and `invalid = b == nil`; its seed is the evidence bytes
+  (`w.evidence`), not `orig.evidence`, the hash, or the fuzzer never exercises acceptance on that side
+  (review D-10).
 - `example_test.go` and the `doc.go` usage block: `EvidenceHash: approvals.EvidenceHash(evidence)` in
   both `Expected` literals becomes `Evidence: evidence` (CONVENTIONS: the two read alike).
 - `tests/bench/approvals/approvals_bench_test.go:173`: `Evidence: []byte("evidence")`.
@@ -641,8 +760,9 @@ never sees or stores a code, and never defines what a proof is. It gives three t
 | `otp` | `otp` with a `Check` | verifies only if the receipt carries an `otp` proof and `Check` returns nil, else `ErrMalformed` (proof missing) or `ErrFactor` |
 | `otp` | `otp` with a nil `Check` | `ErrInvalidCall argument=want.Factors`, before the receipt is read |
 
-A verifier built before 575 refuses a factor statement as `ErrMalformed part=statement reason=Unknown
-member` (the v1 reader refuses unknown members), so an old Host fails closed too. Host decides which
+A verifier built before 575 refuses a factor receipt as `ErrMalformed part=receipt reason=Unknown member`
+(the v1 reader checks the receipt's own members first, and a factor receipt carries a receipt-level
+`factors`; review D-9), so an old Host fails closed too. Host decides which
 factors a capability needs from its own table, never from the statement or from Atta (security review
 G7): that is what makes the third row hold.
 
@@ -682,9 +802,14 @@ in the statement's order, one per required type:
 ```
 
 The proofs are outside the passkey's signature: they are produced by the calling system after it
-checks the code, possibly after the person signed. What binds a proof to this approval is the proof
-itself, as the caller's `Check` verifies it against the challenge it is given (below). A v1 receipt (no
-`factors`) parses and verifies exactly as today.
+checks the code, possibly after the person signed. What binds a proof to this approval **and to the
+person who signed it** is the proof itself, as the caller's `Check` verifies it against the challenge,
+the factor type and the key ID it is given (below). The statement does not name an approver (any
+`approve` key may approve any action, security review G4), so the system that sends the code cannot
+learn from the statement whose phone to use: the mapping from the signing key ID to a person and a
+channel is the caller's, and a proof that does not name the signer lets the holder of any one passkey
+pass the factor with a code sent to someone else (review D-1). A v1 receipt (no `factors`) parses and
+verifies exactly as today.
 
 ### API
 
@@ -737,10 +862,14 @@ type FactorProof struct {
 // once, for an approval that passed every other check, with the receipt's proof for Type; nil accepts
 // the factor. Any error refuses the approval as ErrFactor (pair "type"); the error itself is not kept,
 // so it may hold what a fault must not. Check must verify that the proof is bound to
-// FactorInput.Challenge (for example a MAC or signature by the system that checked the code, over the
-// challenge and the type), so a proof made for one approval cannot serve another; a proof that does not
-// depend on the challenge makes the factor worthless. Check should have no effect: replay is refused
-// by the caller's nonce record, as for any approval.
+// FactorInput.Challenge, FactorInput.Type and the person who holds FactorInput.KeyID: the code was
+// sent to that person's own channel, and the proof names that person or that key ID (for example a
+// MAC or signature by the system that checked the code, over the challenge, the type and the key ID),
+// so a proof made for one approval cannot serve another and a proof made for one signer cannot serve
+// another. A proof that does not depend on the challenge makes the factor worthless, and a proof that
+// does not name the signer lets the holder of any one passkey pass the factor with a code sent to
+// someone else. Check should have no effect: replay is refused by the caller's nonce record, as for
+// any approval.
 type FactorCheck struct {
 	Type  string
 	Check func(FactorInput) error
@@ -796,16 +925,18 @@ proven", pair `type`. It never wraps the caller's error. New `ErrMismatch` field
 ### What stays the caller's job
 
 Sending the code; choosing the channel; generating, storing, expiring and rate-limiting codes;
-checking the code the person types; producing a proof bound to the challenge (and to the factor type)
-and keeping the key that makes and checks it; deciding which capabilities need which factors (Host's own
-table); and, in `Check`, verifying the proof. The package does not specify any of it.
+checking the code the person types; knowing which person and which channel belong to a key ID (the
+mapping from `FactorInput.KeyID` to the person whose phone or mailbox gets the code); producing a proof
+bound to the challenge, to the factor type and to the signer's key ID, and keeping the key that makes and
+checks it; deciding which capabilities need which factors (Host's own table); and, in `Check`, verifying
+the proof. The package does not specify any of it.
 
 ### Threat model addition
 
 A row for the base design's table, verbatim:
 
 ```markdown
-| **G4** A thief of an approver's passkey (a taken-over sync account, a cloned or extracted key) without the person's email or phone | Produce a valid assertion with UV for any statement | Approve an action whose capability requires a second factor | The statement says `factors: ["otp"]` inside the signed challenge, and `Verify` refuses it unless the caller declared the factor and its `Check` accepted a proof bound to that challenge (575). **Not covered:** the system that sends and checks the code (if Atta is that system, a compromised Atta makes proofs at will, so the factor adds nothing against residual risk 2's attacker); a takeover of the person's email account or phone number; capabilities the caller's table does not mark. The package checks that a proof was accepted, not how |
+| **G4** A thief of an approver's passkey (a taken-over sync account, a cloned or extracted key) without the person's email or phone | Produce a valid assertion with UV for any statement | Approve an action whose capability requires a second factor | The statement says `factors: ["otp"]` inside the signed challenge, and `Verify` refuses it unless the caller declared the factor and its `Check` accepted a proof bound to that challenge **and to the signer's key ID** (575, review D-1: a proof that does not name the signer lets this thief pass the factor with a code sent to someone else). **Not covered:** the system that sends and checks the code (if Atta is that system, a compromised Atta makes proofs at will, so the factor adds nothing against residual risk 2's attacker); a takeover of the person's email account or phone number; capabilities the caller's table does not mark. The package checks that a proof was accepted, not how |
 ```
 
 (The security review's G4, "a legitimate approver acting alone", keeps its own meaning there; this row
@@ -826,7 +957,10 @@ unknown (so the "factors" of a future second factor is refused in v1)." with:
 // "expiresAt" and "host"; it is inside the challenge, so the passkey signs the requirement. Its receipt
 // has a member "factors": one {"proof":"<b64url, 1 to 1024 bytes>","type":"otp"} per required type,
 // in the statement's order. The proofs are not signed by the passkey; the caller's FactorCheck verifies
-// each one, and must check that it is bound to the challenge it is given. A statement without
+// each one, and must check that it is bound to the challenge it is given, to the factor's type and
+// to the person who holds the signing key (FactorInput.KeyID): a proof that does not name the
+// signer lets the holder of any one passkey pass the factor with a code sent to someone else. A
+// statement without
 // "factors" has the suite "webauthn-es256" and the bytes it had before factors existed.
 ```
 
@@ -838,7 +972,10 @@ unknown (so the "factors" of a future second factor is refused in v1)." with:
 // those types (ErrMismatch, field factors): a caller that declares none never accepts a statement
 // that requires one, and an issuer that leaves out a factor the caller requires is refused. Each
 // Check runs last, only for an approval that passed every other check, and any error it returns is
-// ErrFactor (pair "type"), without the error itself.
+// ErrFactor (pair "type"), without the error itself. Check must verify that the proof is bound to
+// the challenge, the type and the person who holds the signing key (FactorInput.KeyID): the
+// statement names no approver, so a proof that does not name the signer lets the holder of any one
+// passkey pass the factor with a code sent to someone else.
 ```
 
 `receipt.go`, `ParseReceipt`'s doc: "with every member required and unknown members refused (so
@@ -872,6 +1009,10 @@ marked done; item 18's "the second factor (reserved and refused)" is struck.
 - `TestVerify_FactorRequiredByTheCallerOnly`: the third row.
 - `TestVerify_FactorCheckReceivesTheProofTheChallengeAndTheKey`: the `FactorInput` equals the receipt's
   proof, `Statement.Challenge()` and the key ID; mutating it inside `Check` changes nothing returned.
+- `TestVerify_AProofForAnotherSignerIsRefusedByABindingCheck` (review D-1): a reference `Check` in the
+  test file, an HMAC-SHA-256 over the challenge, the type and the key ID under a test constant key (no
+  real secret), accepts the proof made for `k_p1` and refuses the same proof under `k_p2` (`ErrFactor
+  type=otp`). It documents the pattern and pins that `KeyID` reaches `Check`.
 - `TestVerify_FactorCheckRefusal`: `Check` returning an error whose text holds a code gives `ErrFactor
   type=otp`, and the text appears nowhere in the fault.
 - `TestVerify_FactorCheckRunsLast`: `Check` is not called for an unknown key, a bad signature, a
@@ -909,16 +1050,19 @@ Each commit is test-first (the red tests of its section, then the code), leaves 
 changes, and runs every fuzz target it touches for at least 2 minutes (durations in the handoff).
 
 1. **561** `feat(approvals): refuse a key holding both approve and admin (DEVOPS-561)`. Rename
-   `k_both` → `k_a4`; the body rule; vectors regenerated (manifests only).
+   `k_both` → `k_a4`; the body rule `Approve and admin` and the successor rule `Uses changed`;
+   `Change.UsesChanged` and `UsesChange` removed; vectors regenerated (manifests only).
 2. **562** `feat(approvals): signed manifest issue time and MaxManifestAge (DEVOPS-562)`. The body
-   member, the setting, `Manifest.IssuedAt`, `CheckFresh`, `Change` times, `ErrManifestStale`, step 2
-   of `Verify` (inserted before today's step 2); the M-3 threat row and residual risks 4 and 9;
+   member, the setting, `Manifest.IssuedAt`, `CheckFresh`, `Change` times, `ErrManifestStale` (new code in
+   `approvals/internal/codes/codes.go`, pairs in the comment of `approvals/faults.go`), step 2 of
+   `Verify` (inserted before today's step 2); the M-3 threat row, residual risks 4, 8, 9 and 11;
    requirement 9 of the procedure; vectors regenerated (manifests, plus the refresh).
 3. **564** `feat(approvals): signature before the statement comparison, evidence bytes, canonical arguments (DEVOPS-564)`.
    The reorder (M-1), `Expected.Evidence` and `Approval.Args` (M-2), the counter texts (M-4);
    `FuzzVerifyUnsigned`. No vector changes.
 4. **575** `feat(approvals): second-factor extension point (DEVOPS-575)`. Constants, `Statement.Factors`,
-   receipt `factors`, `Expected.Factors`, the comparison field and step 10, `ErrFactor`, the G-row;
+   receipt `factors`, `Expected.Factors`, the comparison field and step 10, `ErrFactor` (new code in
+   `approvals/internal/codes/codes.go`, pairs in the comment of `approvals/faults.go`), the G-row;
    one statement vector added.
 
 The faults table of `docs/ERRORS.md` is not edited on this branch: section 8 is the paste for the
@@ -959,8 +1103,8 @@ file at the end of the round, against this table:
 `TestVectors_AreIndependentlyConsistent` gains: every manifest body has `issuedAt` and passes
 `ReviewGenesis` or `Review` against the previous one; the factor statement's `bytes` parse back to its
 fields and its challenge is recomputed. What the TypeScript twin must add, besides the new vectors: the
-body rules `Approve and admin` and `Invalid issue time` if it reads bodies (the administrators' tool
-does); the statement's `factors` member and suite coupling in its statement builder, with the refusals of
+body rules `Approve and admin`, `Uses changed` (a listed key's uses never change) and `Invalid issue
+time` if it reads bodies (the administrators' tool does); the statement's `factors` member and suite coupling in its statement builder, with the refusals of
 `Statement.Bytes`; and, in the app, refusing a ceremony for a factor statement until the code has been
 checked (the app is where the person types it).
 
@@ -984,7 +1128,7 @@ checked (the app is where the person types it).
 | `91911` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` (from `Verify`; `webauthn` alone does not know it) |
 | `91912` | `ErrReplay` | `PermissionDenied` | The approval was already used | none; never returned by this package: the caller's record of consumed nonces returns it |
 | `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
-| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Approve and admin` and `Invalid issue time` are the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
+| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Approve and admin`, `Uses changed` and `Invalid issue time` are the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
 | `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting` (`Deployment`, `RPID`, `Origins`, `GenesisDigest`, `MaxTTL`, `ClockSkew`, `MaxManifestAge`), `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
 | `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.Evidence`, `want.Factors`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `Statement.Factors`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Map key decoder`, `Promoted decoder`, `Inexact number target`, `String option target`, `Number target`, `Tag name`, `Tag option`, `Streaming decoder`, `Unexported embed tag`, `Unexported embed pointer`, `Decoder panic`) from `jcs.Decode` for a target it cannot read faithfully |
 | `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` and `Name not exact` from `jcs.Decode`) |
@@ -1005,10 +1149,10 @@ of time) and tells the person that approvals are paused.
 | Target | Change |
 |---|---|
 | `FuzzManifest` | seeds: a body with a dual-use key (active and revoked), a body without `issuedAt`, with `issuedAt` negative, a string, 2^53-1 |
-| `FuzzManifestReview` | the same seeds plus a no-change refresh and a successor dated earlier; the property is unchanged (Review and Next agree) and gains: an accepted body's `Change.ToIssuedAt` equals `Next`'s `IssuedAt()` |
+| `FuzzManifestReview` | the same seeds plus a no-change refresh, a successor dated earlier and a key whose uses change (`Uses changed`); the property is unchanged (Review and Next agree) and gains: an accepted body's `Change.ToIssuedAt` equals `Next`'s `IssuedAt()` |
 | `FuzzVerify` | the world's manifest carries `issuedAt` (fixture); seeds add a valid factor receipt (verified with a `Check` that accepts one fixed proof), so a mutation that still verifies must also keep that proof |
-| `FuzzVerifyFields` | selector 6 on `want` sets `Evidence`; a new selector 11 `factors`: on the statement side the fuzzer's string becomes the `factors` array (with the matching suite), on the `want` side the declared types; refused exactly when the two differ (`ErrMismatch field=factors`), or `ErrMalformed`/`ErrInvalidCall` for an invalid list |
-| `FuzzVerifyUnsigned` | new (M-1): never a comparison, time or factor fault without a valid signature |
+| `FuzzVerifyFields` | its property holds unchanged after the reorder (D-2); selector 6 on `want` sets `Evidence`, seeded with the evidence bytes; a new selector 11 `factors`: on the statement side the fuzzer's string becomes the `factors` array (with the matching suite), on the `want` side the declared types; refused exactly when the two differ (`ErrMismatch field=factors`), or `ErrMalformed`/`ErrInvalidCall` for an invalid list |
+| `FuzzVerifyUnsigned` | new (M-1, review D-10): for a receipt whose assertion is not valid, the identical fault for the fuzzer's `want` and the world's, at two values of `now`; never a comparison, time, `Lifetime not positive` or factor fault; seeds reach `ErrAssertion` and `ErrSignature` |
 | `FuzzParseReceipt` | seeds: a factor receipt, and one per new reason |
 | `FuzzParse`, `FuzzCanonicalize`, `FuzzDecodeAgreement`, `FuzzCompareUTF16`, `FuzzDecodeExactNames`, `FuzzClientData`, `FuzzAuthenticatorData` | none |
 
@@ -1018,8 +1162,12 @@ Each is built on its default until the founder rules. Numbered after the base de
 
 26. **Administrators re-sign at least once per window** (562). Default: a refresh (no change but
     version, `previous` and `issuedAt`) every 20 days for the 30-day default, by the successor
-    procedure; Host alerts a week before staleness (`CheckFresh` with `now` + 7 days). Without it, an
-    unchanged deployment refuses every approval after 30 days. A duty on people, not code.
+    procedure, never signed in advance and never dated in the future; Host alerts before staleness
+    (`CheckFresh` with `now` plus the lead, a week for the default). Without it, an unchanged deployment
+    refuses every approval after 30 days. **Losing the threshold of live administrator keys now stops
+    every approval within `MaxManifestAge`** (it used to freeze the key set and let approvals go on):
+    only a new genesis, reinstalled on every Host, recovers, so keep at least threshold + 1 active
+    administrators (residual risk 11). A duty on people, not code.
 27. **The range of `MaxManifestAge`** (562). Default: 30 days, from 1 day to 90 days.
 28. **Issue times may go backwards across versions** (562). Default: not enforced (both directions fail
     closed, and enforcing would make a mis-dated body permanent). Alternative: a body rule `Issue time
@@ -1027,13 +1175,20 @@ Each is built on its default until the founder rules. Numbered after the base de
 29. **A manifest's future issue time is judged with `ClockSkew`** (562). Default: the approvals' skew
     (30 s, at most 2 min); a tool clock further ahead pauses approvals until Host's clock catches up.
     Alternative: a setting of its own.
-30. **A key's use may change between versions** (561). Default: allowed (approve → admin by losing
-    approve). Alternative: one use for a key's life (`Key changed`), so a promotion is a new key with its
-    fingerprint confirmed.
-31. **Who delivers manifests to Host** (562, M-3). The age limit bounds a withheld revocation to
-    `MaxManifestAge`; within it the deliverer decides. Recommendation: Host pulls manifests from a store
-    that Atta does not control (or from two sources), and the administrators confirm the new head's
-    digest with each Host's operator. No code.
+30. **Open for the founder: a key's uses are fixed for its life** (561, review D-3). Default: fixed; a
+    successor that changes the uses of a key it lists, active or revoked, is refused (`Uses changed`),
+    so a promotion or a demotion is a new key with its fingerprint confirmed. Alternative: **allowed**
+    (approve → admin by losing approve, each manifest still one use per key), which needs
+    `Change.UsesChanged` back and opens two windows: the promoted key approves on a Host whose head is
+    still the older version while the same credential co-signs successors of the newer one as an
+    administrator, up to `MaxManifestAge`; and the demoted key keeps its power to sign forks of any older
+    head in which it was an administrator (residual risk 9).
+31. **Who delivers manifests to Host, and where Host takes its time from** (562, M-3, review D-4). The
+    age limit bounds a withheld revocation to `MaxManifestAge`; within it the deliverer decides, and the
+    bound itself holds only on an honest Host clock. Recommendation: Host pulls manifests from a store
+    that Atta does not control (or from two sources), takes its time from an authenticated source and
+    refuses to run while its clock is behind the highest time it has seen, and the administrators
+    confirm the new head's digest with each Host's operator. No code.
 32. **`Expected.Evidence` bytes instead of `Expected.EvidenceHash`** (564, M-2a; public API). Default:
     bytes. Alternative: keep the hash and document the copy hazard (text in section 3).
 33. **`Approval.Args`, the canonical arguments** (564, M-2b; public API, additive). Default: added.
@@ -1044,7 +1199,8 @@ Each is built on its default until the founder rules. Numbered after the base de
     and the caller checks them after, which is not fail-closed (a caller can skip it), so not
     recommended.
 
-Decided here, not open: 561 applies to revoked keys (section 1); M-1 is solved by the order, not by an
+Decided here, not open: 561 applies to revoked keys (section 1); a key's uses are fixed for life unless
+the founder rules otherwise (item 30); M-1 is solved by the order, not by an
 opaque refusal (section 3); a no-change successor is legal (section 2); freshness is never checked in
 `Next` or `OpenGenesis` (the ticket's constraint).
 
