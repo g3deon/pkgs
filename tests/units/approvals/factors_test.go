@@ -48,8 +48,8 @@ func (w *world) factorReceipt(t testing.TB, keyID string, key *ecdsa.PrivateKey,
 // otpKey is the test constant behind the reference Check below: no real secret.
 var otpKey = []byte("test-only key of the system that checked the code")
 
-// otpProof is what the reference system makes after it checked the code sent to the holder of keyID:
-// an HMAC over the challenge, the factor's type and the key ID.
+// otpProof is what the reference system makes after it checked the code sent to the holder of
+// keyID: an HMAC over the challenge, the factor's type and the key ID.
 func otpProof(challenge []byte, typ, keyID string) []byte {
 	m := hmac.New(sha256.New, otpKey)
 	m.Write(challenge)
@@ -60,7 +60,8 @@ func otpProof(challenge []byte, typ, keyID string) []byte {
 	return m.Sum(nil)
 }
 
-// bindingCheck is a Check that accepts only a proof bound to the challenge, the type and the signer.
+// bindingCheck is a Check that accepts only a proof bound to the challenge, the type and the
+// signer.
 func bindingCheck(in approvals.FactorInput) error {
 	if !hmac.Equal(in.Proof, otpProof(in.Challenge, in.Type, in.KeyID)) {
 		return errors.New("proof does not match")
@@ -410,8 +411,8 @@ func TestVerify_FactorCallBugs(t *testing.T) {
 	}
 }
 
-// The proofs are outside the passkey's signature: changing one keeps the signature valid and reaches
-// Check with the new bytes. It is the check that binds a proof.
+// The proofs are outside the passkey's signature: changing one keeps the signature valid and
+// reaches Check with the new bytes. It is the check that binds a proof.
 func TestVerify_AProofIsNotSignedByThePasskey(t *testing.T) {
 	t.Parallel()
 	w := factorWorld(t)
@@ -439,5 +440,200 @@ func TestVerify_V1ReceiptsUnchanged(t *testing.T) {
 	}
 	if a.Factors != nil {
 		t.Errorf("Approval.Factors = %v, want nil for a v1 statement", a.Factors)
+	}
+}
+
+// R2-1: Verify judges want.Factors once, at step 1, and uses that snapshot for the rest of the
+// call: a Check that edits the caller's slice, through the slice or through a second alias of its
+// array, changes neither this result nor what Approval holds. (With one known type the Check is
+// looked up before it runs, so this holds before and after the snapshot; it pins the rule for the
+// second type.)
+func TestVerify_UsesTheFactorDeclarationAsItWasWhenCalled(t *testing.T) {
+	t.Parallel()
+	w := factorWorld(t)
+	proof := otpProof(w.challenge(t), "otp", "k_p1")
+	receipt := w.factorReceipt(t, "k_p1", appr1, proof)
+	for name, verdict := range map[string]error{"accepting": nil, "refusing": errors.New("no")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			declared := make([]approvals.FactorCheck, 1, 4)
+			alias := declared[:1:1]
+			calls := 0
+			declared[0] = approvals.FactorCheck{Type: approvals.FactorOTP, Check: func(approvals.FactorInput) error {
+				calls++
+				declared[0].Check = nil
+				alias[0].Type = "sms"
+				declared[0] = approvals.FactorCheck{Type: "sms"}
+				return verdict
+			}}
+			want := w.want()
+			want.Factors = declared
+			a, err := w.v.Verify(receipt, want, w.m, w.now)
+			if calls != 1 {
+				t.Fatalf("Check ran %d times, want once", calls)
+			}
+			if verdict != nil {
+				wantFactor(t, err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("error = %v, want accepted", err)
+			}
+			if !slices.Equal(a.Factors, []string{"otp"}) || !slices.Equal(a.Statement.Factors, []string{"otp"}) {
+				t.Errorf("Approval.Factors = %v and Statement.Factors = %v, want [otp] for both", a.Factors, a.Statement.Factors)
+			}
+			// The caller's slice was really edited, so the declaration is now a call bug.
+			_, err = w.v.Verify(receipt, want, w.m, w.now)
+			wantCallBug(t, err, "want.Factors")
+		})
+	}
+}
+
+func TestParseReceipt_FactorsAreReadAfterWebAuthn(t *testing.T) {
+	t.Parallel()
+	w := factorWorld(t)
+	var d fixture.Doc
+	if err := json.Unmarshal(w.factorReceipt(t, "k_p1", appr1, []byte("proof")), &d); err != nil {
+		t.Fatal(err)
+	}
+	// Two decoded bytes: a signature of the wrong length. The receipt's own factors are invalid too.
+	d["webauthn"].(map[string]any)["signature"] = "AA"
+	d["factors"] = []any{}
+	_, err := approvals.ParseReceipt(marshal(d))
+	wantMalformed(t, err, "webauthn", "Wrong length")
+}
+
+// R2-4: the parse order, one first reason per position. Every row breaks two members, the one named
+// first and one that comes later in the order: the earlier one is the reason given.
+func TestParseReceipt_FirstReasonWins(t *testing.T) {
+	t.Parallel()
+	w := factorWorld(t)
+	good := w.factorReceipt(t, "k_p1", appr1, []byte("proof"))
+	doc := func(t *testing.T) fixture.Doc {
+		var d fixture.Doc
+		if err := json.Unmarshal(good, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	stmtOf := func(d fixture.Doc) map[string]any { return d["statement"].(map[string]any) }
+	assertionOf := func(d fixture.Doc) map[string]any { return d["webauthn"].(map[string]any) }
+	badFactors := func(d fixture.Doc) { stmtOf(d)["factors"] = []any{} }
+	tests := []struct {
+		name       string
+		mutate     func(d fixture.Doc)
+		wantPart   string
+		wantReason string
+	}{
+		{"an unknown receipt member before the key ID", func(d fixture.Doc) {
+			d["x"] = 1
+			d["keyId"] = 1
+		}, "receipt", "Unknown member"},
+		{"a missing receipt member before the receipt's factors", func(d fixture.Doc) {
+			delete(d, "keyId")
+			d["factors"] = []any{}
+		}, "receipt", "Missing member"},
+		{"the key ID before the statement", func(d fixture.Doc) {
+			d["keyId"] = 1
+			badFactors(d)
+		}, "receipt", "Not a string"},
+		{"the statement's members before its factors", func(d fixture.Doc) {
+			badFactors(d)
+			delete(stmtOf(d), "host")
+		}, "statement", "Missing member"},
+		{"an unknown statement member before its factors", func(d fixture.Doc) {
+			badFactors(d)
+			stmtOf(d)["x"] = 1
+		}, "statement", "Unknown member"},
+		{"the statement's factors before its text members", func(d fixture.Doc) {
+			badFactors(d)
+			stmtOf(d)["capability"] = 1
+		}, "statement", "Invalid factors"},
+		{"the statement's factors before the suite agreement", func(d fixture.Doc) {
+			stmtOf(d)["factors"] = []any{"sms"}
+			stmtOf(d)["suite"] = approvals.SuiteWebAuthnES256
+		}, "statement", "Invalid factors"},
+		{"the statement's factors before its type", func(d fixture.Doc) {
+			badFactors(d)
+			stmtOf(d)["type"] = "other"
+		}, "statement", "Invalid factors"},
+		{"the text members before the suite agreement", func(d fixture.Doc) {
+			stmtOf(d)["host"] = 1
+			stmtOf(d)["suite"] = approvals.SuiteWebAuthnES256
+		}, "statement", "Not a string"},
+		{"the suite agreement before the statement's type", func(d fixture.Doc) {
+			stmtOf(d)["suite"] = approvals.SuiteWebAuthnES256
+			stmtOf(d)["type"] = "other"
+		}, "statement", "Suite and factors disagree"},
+		{"the suite agreement before the hashes", func(d fixture.Doc) {
+			delete(stmtOf(d), "factors")
+			stmtOf(d)["argsHash"] = "AA"
+		}, "statement", "Suite and factors disagree"},
+		{"the statement's type before its hashes", func(d fixture.Doc) {
+			stmtOf(d)["type"] = "other"
+			stmtOf(d)["argsHash"] = "AA"
+		}, "statement", "Wrong type"},
+		{"the statement before the assertion", func(d fixture.Doc) {
+			stmtOf(d)["type"] = "other"
+			assertionOf(d)["signature"] = "AA"
+		}, "statement", "Wrong type"},
+		{"the statement's factors before the assertion", func(d fixture.Doc) {
+			badFactors(d)
+			assertionOf(d)["signature"] = "AA"
+		}, "statement", "Invalid factors"},
+		{"the assertion before the receipt's factors", func(d fixture.Doc) {
+			assertionOf(d)["signature"] = "AA"
+			d["factors"] = []any{}
+		}, "webauthn", "Wrong length"},
+		{"the receipt's factors before their agreement with the statement", func(d fixture.Doc) {
+			d["factors"] = []any{proofDoc("otp", []byte("p")), proofDoc("sms", []byte("p"))}
+		}, "receipt", "Invalid factors"},
+		{"the receipt's factors before their agreement, when there is none to agree with", func(d fixture.Doc) {
+			delete(stmtOf(d), "factors")
+			stmtOf(d)["suite"] = approvals.SuiteWebAuthnES256
+			d["factors"] = []any{}
+		}, "receipt", "Invalid factors"},
+		{"two proofs against one type", func(d fixture.Doc) {
+			d["factors"] = []any{proofDoc("otp", []byte("p")), proofDoc("otp", []byte("p"))}
+		}, "receipt", "Factors disagree"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := doc(t)
+			tt.mutate(d)
+			_, err := approvals.ParseReceipt(marshal(d))
+			wantMalformed(t, err, tt.wantPart, tt.wantReason)
+		})
+	}
+}
+
+// The blind tester's ambiguities (round 2), as the code settles them: the factor rules decide a
+// proof's refusal before the general base64url rule.
+func TestParseReceipt_ProofRulesTakePrecedence(t *testing.T) {
+	t.Parallel()
+	w := factorWorld(t)
+	var base fixture.Doc
+	if err := json.Unmarshal(w.factorReceipt(t, "k_p1", appr1, []byte("proof")), &base); err != nil {
+		t.Fatal(err)
+	}
+	for name, give := range map[string]fixture.Doc{
+		"not canonical base64url (padded)":       {"proof": "cHJvb2Y=", "type": "otp"},
+		"not canonical base64url (stray bits)":   {"proof": "cHJvb2Z", "type": "otp"},
+		"not canonical base64url (std alphabet)": {"proof": "+/+/", "type": "otp"},
+		"over 1024 bytes":                        proofDoc("otp", make([]byte, 1025)),
+		"an unknown type":                        proofDoc("sms", []byte("proof")),
+		"a type that is not text":                {"proof": b64([]byte("proof")), "type": 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := fixture.Doc{}
+			for k, v := range base {
+				d[k] = v
+			}
+			d["factors"] = []any{give}
+			_, err := approvals.ParseReceipt(marshal(d))
+			wantMalformed(t, err, "receipt", "Invalid factors")
+		})
 	}
 }

@@ -60,13 +60,13 @@ type Config struct {
 	// ClockSkew is how far a statement's IssuedAt may be ahead of the verifier's clock.
 	ClockSkew time.Duration `env:"APPROVALS_CLOCK_SKEW" yaml:"clockSkew" default:"30s"`
 	// MaxManifestAge is how long a manifest is trusted after its issuedAt: once the manifest passed to
-	// Verify as trust is older, Verify refuses every receipt (ErrManifestStale, reason "Too old"), so a
-	// Host that stops receiving manifests stops approving instead of trusting its last one for ever.
+	// Verify as trust is older, Verify refuses every receipt (ErrManifestStale, reason "Too old"), so
+	// a Host that stops receiving manifests stops approving instead of trusting its last one for ever.
 	// From 1 day to 90 days; 0 takes 30 days. The administrators publish a successor (one that changes
-	// nothing but its version, previous and issuedAt, if nothing else is to change) before it runs out.
-	// A manifest dated more than ClockSkew ahead of the verifier's clock is refused too ("Issued in the
-	// future"). Only the head's age is judged, and only by Verify and Verifier.CheckFresh: OpenGenesis,
-	// Next, Review and ReviewGenesis take no clock, so a Host replays a chain of any age.
+	// nothing but its version, previous and issuedAt, if nothing else is to change) before it runs
+	// out. A manifest dated more than ClockSkew ahead of the verifier's clock is refused too ("Issued
+	// in the future"). Only the head's age is judged, and only by Verify and Verifier.CheckFresh:
+	// OpenGenesis, Next, Review and ReviewGenesis take no clock, so a Host replays a chain of any age.
 	MaxManifestAge time.Duration `env:"APPROVALS_MAX_MANIFEST_AGE" yaml:"maxManifestAge" default:"720h"`
 }
 
@@ -83,18 +83,19 @@ type Verifier struct {
 	maxManifestAge time.Duration
 }
 
-// NewVerifier fills MaxTTL, ClockSkew and MaxManifestAge when zero, then refuses a setting out of range with
-// ErrInvalidConfig, whose pairs name the setting and a reason from a closed list ("Required",
-// "Invalid", "Not a lowercase DNS name", "Single label", "Too many", "Invalid origin", "Negative",
-// "Below the minimum", "Above the maximum") and never the value. An RP ID, or the host of an https
-// origin, that is a well-formed name of one label ("com", "localhost") is "Single label": it is a
-// public suffix or a local name, and a passkey scoped to it would be shared by every site under it. An
-// https origin whose host is neither the RP ID nor a subdomain of it is "Invalid origin". A
-// MaxTTL under 10 seconds is "Below the minimum" (0 takes the default). A MaxManifestAge below 24
-// hours is "Below the minimum" (a refresh needs a threshold of administrators to review and sign, not
-// an hourly job, and a typo such as 30m meant as 30 days would stop every approval at once), above 90
-// days "Above the maximum" (the setting is also the window in which a withheld revocation or a
-// rolled-back head is still accepted), negative "Negative"; there is no way to switch the check off.
+// NewVerifier fills MaxTTL, ClockSkew and MaxManifestAge when zero, then refuses a setting out of
+// range with ErrInvalidConfig, whose pairs name the setting and a reason from a closed list
+// ("Required", "Invalid", "Not a lowercase DNS name", "Single label", "Too many", "Invalid origin",
+// "Negative", "Below the minimum", "Above the maximum") and never the value. An RP ID, or the host
+// of an https origin, that is a well-formed name of one label ("com", "localhost") is "Single
+// label": it is a public suffix or a local name, and a passkey scoped to it would be shared by
+// every site under it. An https origin whose host is neither the RP ID nor a subdomain of it is
+// "Invalid origin". A MaxTTL under 10 seconds is "Below the minimum" (0 takes the default). A
+// MaxManifestAge below 24 hours is "Below the minimum" (a refresh needs a threshold of
+// administrators to review and sign, not an hourly job, and a typo such as 30m meant as 30 days
+// would stop every approval at once), above 90 days "Above the maximum" (the setting is also the
+// window in which a withheld revocation or a rolled-back head is still accepted), negative
+// "Negative"; there is no way to switch the check off.
 func NewVerifier(cfg Config) (*Verifier, error) {
 	if cfg.MaxManifestAge == 0 {
 		cfg.MaxManifestAge = defaultMaxManifestAge
@@ -169,9 +170,10 @@ func invalidConfig(setting, reason string) error {
 	return fault.New(ErrInvalidConfig, "setting", setting, "reason", reason)
 }
 
-// validRPID is a lowercase DNS name: labels of lowercase letters, digits and hyphens, 1 to 63 bytes,
-// not starting or ending with a hyphen, at most 253 bytes in all, no scheme, port, path or trailing
-// dot. A name whose last label is all digits is an IP address in disguise, which is not an RP ID.
+// validRPID is a lowercase DNS name: labels of lowercase letters, digits and hyphens, 1 to 63
+// bytes, not starting or ending with a hyphen, at most 253 bytes in all, no scheme, port, path or
+// trailing dot. A name whose last label is all digits is an IP address in disguise, which is not an
+// RP ID.
 func validRPID(s string) bool {
 	if len(s) == 0 || len(s) > 253 {
 		return false
@@ -196,16 +198,17 @@ func validRPID(s string) bool {
 	return false
 }
 
-// originReason is "" for an origin that is acceptable, "Single label" for an https origin whose host
-// is a well-formed name of one label, and "Invalid origin" for anything else. An origin is
-// https://<host>[:port] with a lowercase host of at least two labels, no path, no trailing slash, no
-// user info and no explicit default port (a browser never writes :443, so such an origin would never
-// match), or android:apk-key-hash:<43 canonical base64url characters>.
+// originReason is "" for an origin that is acceptable, "Single label" for an https origin whose
+// host is a well-formed name of one label, and "Invalid origin" for anything else. An origin is
+// https://<host>[:port] with a lowercase host of at least two labels, no path, no trailing slash,
+// no user info and no explicit default port (a browser never writes :443, so such an origin would
+// never match), or android:apk-key-hash:<43 canonical base64url characters>.
 //
-// An https host must also be rpID or end in "." + rpID, else "Invalid origin": a passkey is scoped to
-// its RP ID, so an origin outside it could not complete an honest ceremony, and listing one only widens
-// who may run it (related origins, WebAuthn 5.11, are not supported in v1). Android origins have no
-// host and are exempt. The label count is judged first, so "https://localhost" stays a single label.
+// An https host must also be rpID or end in "." + rpID, else "Invalid origin": a passkey is scoped
+// to its RP ID, so an origin outside it could not complete an honest ceremony, and listing one only
+// widens who may run it (related origins, WebAuthn 5.11, are not supported in v1). Android origins
+// have no host and are exempt. The label count is judged first, so "https://localhost" stays a
+// single label.
 func originReason(o, rpID string) string {
 	if rest, ok := strings.CutPrefix(o, androidOriginPrefix); ok {
 		if len(rest) != androidHashChars {

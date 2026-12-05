@@ -264,3 +264,42 @@ func TestParseReceipt_ErrorsNeverHoldTheInput(t *testing.T) {
 		t.Errorf("error = %v, must not hold the input", err)
 	}
 }
+
+// A time above 2^53-1 cannot appear in a statement: the strict reader refuses the number before the
+// statement rules see it, so "Time out of range" is for a negative time only.
+func TestParseReceipt_TimeAbove2To53IsTheReaders(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	good := string(w.receipt(t))
+	for _, name := range []string{"issuedAt", "expiresAt"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			i := strings.Index(good, `"`+name+`":`)
+			if i < 0 {
+				t.Fatalf("no %s in %s", name, good)
+			}
+			j := i + len(name) + 3
+			k := j
+			for good[k] >= '0' && good[k] <= '9' {
+				k++
+			}
+			for lit, reason := range map[string]string{
+				"9007199254740991": "",
+				"9007199254740992": "Number out of range",
+				"-1":               "Time out of range",
+			} {
+				_, err := approvals.ParseReceipt([]byte(good[:j] + lit + good[k:]))
+				switch {
+				case reason == "":
+					if err != nil {
+						t.Errorf("%s %s: error = %v, want accepted", name, lit, err)
+					}
+				case reason == "Number out of range":
+					wantMalformed(t, err, "json", reason)
+				default:
+					wantMalformed(t, err, "statement", reason)
+				}
+			}
+		})
+	}
+}

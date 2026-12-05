@@ -28,7 +28,9 @@ type Expected struct {
 	// proof. The statement must require exactly these types, no more and no fewer (ErrMismatch, field
 	// "factors"), so a caller that declares none never accepts a statement that requires one, and a
 	// statement that requires none is refused by a caller that declares one. Each type once, each a
-	// known type, each with a Check (ErrInvalidCall, argument want.Factors).
+	// known type, each with a Check (ErrInvalidCall, argument want.Factors). Verify judges and copies
+	// the slice once, when called, and uses that copy to the end: a Check that edits the caller's
+	// slice changes nothing in this call.
 	Factors []FactorCheck
 	// Nonce, IssuedAt and ExpiresAt are Atta's binding, all set or all unset: Atta sets the nonce and
 	// the times it issued, so a statement with the right action but another nonce or other times (a
@@ -42,26 +44,26 @@ type Expected struct {
 	ExpiresAt time.Time
 }
 
-// FactorCheck is the caller's acknowledgement of one second factor and its check. Verify calls Check
-// once, for an approval that passed every other check, with the receipt's proof for Type; nil accepts
-// the factor. Any error refuses the approval as ErrFactor (pair "type"); the error itself is not kept,
-// so it may hold what a fault must not. Check must verify that the proof is bound to
+// FactorCheck is the caller's acknowledgement of one second factor and its check. Verify calls
+// Check once, for an approval that passed every other check, with the receipt's proof for Type; nil
+// accepts the factor. Any error refuses the approval as ErrFactor (pair "type"); the error itself
+// is not kept, so it may hold what a fault must not. Check must verify that the proof is bound to
 // FactorInput.Challenge, FactorInput.Type and the person who holds FactorInput.KeyID: the code was
 // sent to that person's own channel, and the proof names that person or that key ID (for example a
-// MAC or signature by the system that checked the code, over the challenge, the type and the key ID),
-// so a proof made for one approval cannot serve another and a proof made for one signer cannot serve
-// another. A proof that does not depend on the challenge makes the factor worthless, and a proof that
-// does not name the signer lets the holder of any one passkey pass the factor with a code sent to
-// someone else. Check should have no effect: replay is refused by the caller's nonce record, as for
-// any approval. A panic in Check is not recovered: it is the caller's code.
+// MAC or signature by the system that checked the code, over the challenge, the type and the key
+// ID), so a proof made for one approval cannot serve another and a proof made for one signer cannot
+// serve another. A proof that does not depend on the challenge makes the factor worthless, and a
+// proof that does not name the signer lets the holder of any one passkey pass the factor with a
+// code sent to someone else. Check should have no effect: replay is refused by the caller's nonce
+// record, as for any approval. A panic in Check is not recovered: it is the caller's code.
 type FactorCheck struct {
 	Type  string
 	Check func(FactorInput) error
 }
 
 // FactorInput is what Verify gives a FactorCheck: the factor's type, the receipt's proof for it (a
-// copy), the statement's challenge (the WebAuthn challenge the passkey signed over, a copy) and the ID
-// of the key that signed it.
+// copy), the statement's challenge (the WebAuthn challenge the passkey signed over, a copy) and the
+// ID of the key that signed it.
 type FactorInput struct {
 	Type      string
 	Proof     []byte
@@ -127,26 +129,26 @@ type Approval struct {
 	NonceRetention time.Time
 }
 
-// Verify says yes only to a receipt signed, with user verification, by a passkey that trust lists as
-// active for approvals, over a statement that names this deployment and exactly the action in want,
-// within its short lifetime. It has no state and no effects: the caller must, atomically with each
-// other and with the decision to act, record Approval.Nonce (refusing a repeat as ErrReplay) and run
-// CheckCounter on Approval.SignCount. Replay is keyed on the nonce, never on the signature bytes,
-// which ECDSA lets anyone rewrite. The counter update is a compare-and-set (two concurrent receipts
-// with one count both pass a read-then-write), and now is the verifier's own clock, never a value
-// taken from the request.
+// Verify says yes only to a receipt signed, with user verification, by a passkey that trust lists
+// as active for approvals, over a statement that names this deployment and exactly the action in
+// want, within its short lifetime. It has no state and no effects: the caller must, atomically with
+// each other and with the decision to act, record Approval.Nonce (refusing a repeat as ErrReplay)
+// and run CheckCounter on Approval.SignCount. Replay is keyed on the nonce, never on the signature
+// bytes, which ECDSA lets anyone rewrite. The counter update is a compare-and-set (two concurrent
+// receipts with one count both pass a read-then-write), and now is the verifier's own clock, never
+// a value taken from the request.
 //
 // The checks run in this order and the first failure is returned:
 //
 //  1. the call: v is not nil; trust is a Manifest this verifier opened (its deployment and its
-//     genesis digest); now is not the zero time; want's Host, Proposal, Capability and JobVersion are
-//     set and its Evidence is not nil; its Nonce, IssuedAt and ExpiresAt are all set or all unset,
-//     never some (ErrInvalidCall, argument want.<field>, the first unset of the three in that order);
-//     want.Factors names known factors, each once, each with a Check (ErrInvalidCall, argument
-//     want.Factors);
+//     genesis digest); now is not the zero time; want's Host, Proposal, Capability and JobVersion
+//     are set and its Evidence is not nil; its Nonce, IssuedAt and ExpiresAt are all set or all
+//     unset, never some (ErrInvalidCall, argument want.<field>, the first unset of the three in
+//     that order); want.Factors names known factors, each once, each with a Check (ErrInvalidCall,
+//     argument want.Factors);
 //  2. the trust head's age: its issuedAt no later than now + ClockSkew and now before issuedAt +
-//     MaxManifestAge (ErrManifestStale, pairs "reason" and "version"), before the receipt is read, so a
-//     stale head refuses every receipt;
+//     MaxManifestAge (ErrManifestStale, pairs "reason" and "version"), before the receipt is read,
+//     so a stale head refuses every receipt;
 //  3. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
 //  4. the receipt parses (ErrMalformed);
 //  5. its suite is "webauthn-es256" or "webauthn-es256+factors" (ErrUnsupportedSuite);
@@ -155,27 +157,29 @@ type Approval struct {
 //  7. the WebAuthn assertion over the statement's challenge, user verification required
 //     (ErrAssertion with "check", or ErrSignature);
 //  8. the statement matches, field by field in this order: deployment, host, proposal, capability,
-//     jobVersion, argsHash (recomputed from want.Args), evidenceHash (recomputed from want.Evidence),
-//     factors (the types of want.Factors), then nonce, issuedAt and expiresAt, each only when the
-//     caller set the binding in want (Atta; want.Nonce non-nil, want.IssuedAt and want.ExpiresAt not
-//     the zero time, whole seconds) (ErrMismatch, pair "field");
+//     jobVersion, argsHash (recomputed from want.Args), evidenceHash (recomputed from
+//     want.Evidence), factors (the types of want.Factors), then nonce, issuedAt and expiresAt, each
+//     only when the caller set the binding in want (Atta; want.Nonce non-nil, want.IssuedAt and
+//     want.ExpiresAt not the zero time, whole seconds) (ErrMismatch, pair "field");
 //  9. the time: expiresAt after issuedAt (else ErrMalformed, "Lifetime not positive": step 7 builds
 //     the challenge without this rule so that it is judged here), issuedAt no later than now +
 //     ClockSkew (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL
 //     (ErrTTLTooLong);
 //  10. each second factor the statement requires, in the statement's order: the matching
-//     want.Factors Check, given the receipt's proof, the statement's challenge and the key ID, returns
-//     nil (ErrFactor, pair "type"; the Check's own error is not kept);
+//     want.Factors Check, given the receipt's proof, the statement's challenge and the key ID,
+//     returns nil (ErrFactor, pair "type"; the Check's own error is not kept);
 //  11. the Approval.
 //
 // The signature is checked (7) before the statement is compared with want (8): a sender without an
 // approver's passkey learns from a refusal only whether a key ID it names is listed, active and an
 // approver (which the manifest says to whoever holds it), never which field of a guessed action is
 // wrong, so the faults cannot be used to confirm the arguments or evidence of a pending action.
-// Someone who holds an approver's passkey can still learn it by signing guesses: an approval is that
-// person's word. A caller still answers its sender with one refusal and keeps the fault for its own
-// logs.
-func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now time.Time) (Approval, error) {
+// Someone who holds an approver's passkey can still learn it by signing guesses: an approval is
+// that person's word. A caller still answers its sender with one refusal and keeps the fault for
+// its own logs.
+func (v *Verifier) Verify(
+	receipt []byte, want Expected, trust *Manifest, now time.Time,
+) (Approval, error) {
 	// 1.
 	switch {
 	case v == nil:
@@ -201,7 +205,10 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	if arg := partialBinding(want); arg != "" {
 		return Approval{}, fault.New(ErrInvalidCall, "argument", arg)
 	}
-	if !validFactorChecks(want.Factors) {
+	// The caller's declaration is judged once and copied once: the Check that runs at step 10 is the
+	// one judged here, whatever the caller does to its own slice meanwhile.
+	factors := slices.Clone(want.Factors)
+	if !validFactorChecks(factors) {
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Factors")
 	}
 	// 2. Before anything of the receipt is read: a stale head refuses every receipt, malformed or not.
@@ -215,7 +222,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		return Approval{}, err
 	}
 	evidenceHash := EvidenceHash(want.Evidence)
-	wantTypes := factorTypes(want.Factors)
+	wantTypes := factorTypes(factors)
 	// 4.
 	r, err := ParseReceipt(receipt)
 	if err != nil {
@@ -297,8 +304,11 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	// matching, in time), never for a sender's junk. The statement's types equal want's (step 8), and
 	// ParseReceipt made the receipt's proofs the same types in the same order.
 	for i, typ := range s.Factors {
-		check := factorCheck(want.Factors, typ)
-		in := FactorInput{Type: typ, Proof: slices.Clone(r.Factors[i].Proof), Challenge: slices.Clone(challenge), KeyID: r.KeyID}
+		check := factorCheck(factors, typ)
+		in := FactorInput{
+			Type: typ, Proof: slices.Clone(r.Factors[i].Proof), KeyID: r.KeyID,
+			Challenge: slices.Clone(challenge),
+		}
 		if err := check(in); err != nil {
 			// The Check's own error may hold what a fault must not (a code, a proof): it is dropped.
 			return Approval{}, fault.New(ErrFactor, "type", typ)
@@ -306,8 +316,9 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	}
 	// 11.
 	return Approval{
-		KeyID:          r.KeyID,
-		Nonce:          slices.Clone(s.Nonce), // not the array of Statement.Nonce: the caller may edit either
+		KeyID: r.KeyID,
+		// Not the array of Statement.Nonce: the caller may edit either.
+		Nonce:          slices.Clone(s.Nonce),
 		SignCount:      res.SignCount,
 		Flags:          res.Flags,
 		Statement:      s,
@@ -323,9 +334,9 @@ const (
 	staleFuture = "Issued in the future"
 )
 
-// checkHeadAge is step 2 of Verify and all of CheckFresh: the head is trusted while
-// issuedAt - ClockSkew <= now < issuedAt + MaxManifestAge, the same shape as a statement's lifetime.
-// No pair holds the setting or the age.
+// checkHeadAge is step 2 of Verify and all of CheckFresh: the head is trusted while issuedAt -
+// ClockSkew <= now < issuedAt + MaxManifestAge, the same shape as a statement's lifetime. No pair
+// holds the setting or the age.
 func (v *Verifier) checkHeadAge(trust *Manifest, now time.Time) error {
 	switch {
 	case trust.issuedAt.After(now.Add(v.clockSkew)):
@@ -337,15 +348,16 @@ func (v *Verifier) checkHeadAge(trust *Manifest, now time.Time) error {
 }
 
 // CheckFresh reports whether Verify would accept trust as the head at now: nil while
-// trust.IssuedAt() - ClockSkew <= now < trust.IssuedAt() + MaxManifestAge; otherwise ErrManifestStale
-// with "reason" ("Too old" or "Issued in the future") and "version". v nil, trust nil or opened under
-// another deployment or genesis, and a zero now, are ErrInvalidCall (arguments "v", "trust", "now"),
-// as in Verify, which runs the same check as its step 2.
+// trust.IssuedAt() - ClockSkew <= now < trust.IssuedAt() + MaxManifestAge; otherwise
+// ErrManifestStale with "reason" ("Too old" or "Issued in the future") and "version". v nil, trust
+// nil or opened under another deployment or genesis, and a zero now, are ErrInvalidCall (arguments
+// "v", "trust", "now"), as in Verify, which runs the same check as its step 2.
 //
 // Host calls it at start, after each Next, and on a timer, to alert before approvals are refused:
-// CheckFresh(trust, now.Add(lead)) fails lead before the head goes stale. lead is the smaller of 7 days
-// and a quarter of MaxManifestAge (a week for the 30-day default, 6 hours for a 1-day setting): a lead
-// as long as the setting would fail all the time.
+// CheckFresh(trust, now.Add(lead)) fails lead before the head goes stale. lead is the smaller of 7
+// days and a quarter of the effective setting, Verifier.MaxManifestAge (not Config.MaxManifestAge,
+// which is 0 when left at the default): a week for the 30-day default, 6 hours for a 1-day setting.
+// A lead as long as the setting would fail all the time.
 func (v *Verifier) CheckFresh(trust *Manifest, now time.Time) error {
 	switch {
 	case v == nil:
@@ -356,6 +368,17 @@ func (v *Verifier) CheckFresh(trust *Manifest, now time.Time) error {
 		return fault.New(ErrInvalidCall, "argument", "now")
 	}
 	return v.checkHeadAge(trust, now)
+}
+
+// MaxManifestAge is the effective age limit of a trust head: the Config's setting, or 720 hours
+// when the Config left it 0. It is the base for the CheckFresh alert lead, min(7 days,
+// MaxManifestAge() / 4), which Config.MaxManifestAge cannot give a Host that kept the default (0 /
+// 4 is no lead). A nil Verifier has no setting and returns 0.
+func (v *Verifier) MaxManifestAge() time.Duration {
+	if v == nil {
+		return 0
+	}
+	return v.maxManifestAge
 }
 
 // factorTypes are the types of the caller's declared factors, sorted as a statement's are.

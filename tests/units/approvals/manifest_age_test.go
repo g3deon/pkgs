@@ -11,8 +11,8 @@ import (
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/fixture"
 )
 
-// DEVOPS-562 (founder decision 21, review D-4 to D-6): every body carries a signed issuedAt, and Verify
-// refuses every receipt once the head passed as trust is older than Config.MaxManifestAge.
+// DEVOPS-562 (founder decision 21, review D-4 to D-6): every body carries a signed issuedAt, and
+// Verify refuses every receipt once the head passed as trust is older than Config.MaxManifestAge.
 
 const day = 24 * time.Hour
 
@@ -222,8 +222,8 @@ func TestManifest_IssuedAtIsReported(t *testing.T) {
 }
 
 // A successor that changes nothing but its version, previous and issuedAt is legal: it is how the
-// administrators keep an unchanged deployment trusted. (manifest_test.go already accepts a version 3
-// with version 2's keys, "a version 3 that changes nothing".)
+// administrators keep an unchanged deployment trusted. (manifest_test.go already accepts a version
+// 3 with version 2's keys, "a version 3 that changes nothing".)
 func TestNext_ANoChangeSuccessorIsLegal(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -511,5 +511,70 @@ func TestReviewGenesis_ReportsIssueTime(t *testing.T) {
 	}
 	if !c.FromIssuedAt.IsZero() || !c.ToIssuedAt.Equal(unix(fixture.ManifestIssuedAt)) {
 		t.Errorf("Change times = %v, %v, want the zero time and %v", c.FromIssuedAt, c.ToIssuedAt, unix(fixture.ManifestIssuedAt))
+	}
+}
+
+// R2-2: Host builds the CheckFresh lead from the effective setting, which a Config that left
+// MaxManifestAge at 0 does not hold, so the Verifier reports it.
+func TestVerifier_MaxManifestAge(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct{ set, want time.Duration }{
+		"0 is the default of 30 days": {0, 30 * day},
+		"24 hours":                    {day, day},
+		"20 days":                     {20 * day, 20 * day},
+		"90 days":                     {90 * day, 90 * day},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, maxAge(tt.set))
+			got := w.v.MaxManifestAge()
+			if got != tt.want {
+				t.Fatalf("MaxManifestAge() = %v, want %v", got, tt.want)
+			}
+			// It is the setting CheckFresh judges by.
+			issued := w.m.IssuedAt()
+			if err := w.v.CheckFresh(w.m, issued.Add(got-time.Second)); err != nil {
+				t.Errorf("one second before the age: error = %v", err)
+			}
+			wantStale(t, w.v.CheckFresh(w.m, issued.Add(got)), "Too old", 1)
+		})
+	}
+	t.Run("a nil verifier has no setting", func(t *testing.T) {
+		t.Parallel()
+		var v *approvals.Verifier
+		if got := v.MaxManifestAge(); got != 0 {
+			t.Errorf("MaxManifestAge() on nil = %v, want 0", got)
+		}
+	})
+}
+
+// The documented lead, min(7 days, MaxManifestAge / 4), computed from the accessor alone: a Host
+// that keeps the default gets a week, not the 0 that Config.MaxManifestAge / 4 gives.
+func TestVerifier_MaxManifestAgeGivesTheCheckFreshLead(t *testing.T) {
+	t.Parallel()
+	lead := func(v *approvals.Verifier) time.Duration { return min(7*day, v.MaxManifestAge()/4) }
+	for name, tt := range map[string]struct{ set, lead time.Duration }{
+		"the default":    {0, 7 * day},
+		"a 1-day":        {day, 6 * time.Hour},
+		"a 20-day":       {20 * day, 5 * day},
+		"the 90-day max": {90 * day, 7 * day},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, maxAge(tt.set))
+			l := lead(w.v)
+			if l != tt.lead {
+				t.Fatalf("lead = %v, want %v", l, tt.lead)
+			}
+			age := w.v.MaxManifestAge()
+			now := w.m.IssuedAt().Add(age - l + time.Second)
+			if err := w.v.CheckFresh(w.m, now); err != nil {
+				t.Fatalf("CheckFresh at now: error = %v", err)
+			}
+			wantStale(t, w.v.CheckFresh(w.m, now.Add(l)), "Too old", 1)
+			if err := w.v.CheckFresh(w.m, now.Add(-2*time.Second).Add(l)); err != nil {
+				t.Errorf("before the lead: error = %v", err)
+			}
+		})
 	}
 }

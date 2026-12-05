@@ -208,7 +208,8 @@ func FuzzManifest(f *testing.F) {
 	}
 	genesisDigest, v2Digest := w.m.Digest(), fixture.BodyDigest(body2)
 	f.Fuzz(func(t *testing.T, b []byte) {
-		// A fresh verifier each time: the Manifest values are immutable, and Next must not depend on state.
+		// A fresh verifier each time: the Manifest values are immutable, and Next must not depend on
+		// state.
 		if m, err := w.v.OpenGenesis(b); err == nil {
 			if m.Version() != 1 || m.Digest() != genesisDigest {
 				t.Fatalf("OpenGenesis accepted another manifest: version %d digest %x", m.Version(), m.Digest())
@@ -222,12 +223,12 @@ func FuzzManifest(f *testing.F) {
 	})
 }
 
-// FuzzManifestReview compares Review with Next on one mutated body. The test authenticator signs every
-// input with the head's own administrators (the fuzzer cannot sign), so the signatures are always
-// valid and the only thing that can refuse the manifest is its body: Review and Next must then agree on
-// every body, the same acceptance and, for a refusal, the same fault with the same pairs, and an
-// accepted body's Change must name the version Next gives and the challenge the signatures are over.
-// Seeds are f.Add at run time, from the same builders as the unit tests.
+// FuzzManifestReview compares Review with Next on one mutated body. The test authenticator signs
+// every input with the head's own administrators (the fuzzer cannot sign), so the signatures are
+// always valid and the only thing that can refuse the manifest is its body: Review and Next must
+// then agree on every body, the same acceptance and, for a refusal, the same fault with the same
+// pairs, and an accepted body's Change must name the version Next gives and the challenge the
+// signatures are over. Seeds are f.Add at run time, from the same builders as the unit tests.
 func FuzzManifestReview(f *testing.F) {
 	w := newWorld(f)
 	g := genesisKeys()
@@ -297,11 +298,11 @@ var verifyFieldNames = [...]string{
 }
 
 // FuzzVerifyFields is the target that can see a dropped check (audit S9): the others only test
-// self-consistency, because a fuzzer cannot sign. Here the test authenticator signs every input with
-// the right key, so the receipt is genuine whatever the fuzzer chose, and the only thing that can
-// refuse it is the comparison with Expected. One field is replaced, in the statement or in want; the
-// verifier must refuse exactly when the field then differs from the other side, and accept when it
-// does not. Nonce, issuedAt and expiresAt are bound in want, as Atta binds them.
+// self-consistency, because a fuzzer cannot sign. Here the test authenticator signs every input
+// with the right key, so the receipt is genuine whatever the fuzzer chose, and the only thing that
+// can refuse it is the comparison with Expected. One field is replaced, in the statement or in
+// want; the verifier must refuse exactly when the field then differs from the other side, and
+// accept when it does not. Nonce, issuedAt and expiresAt are bound in want, as Atta binds them.
 func FuzzVerifyFields(f *testing.F) {
 	w := newWorld(f)
 	orig := struct {
@@ -358,7 +359,8 @@ func FuzzVerifyFields(f *testing.F) {
 	f.Add(uint8(6), true, "", int64(0), slices.Clone(w.evidence))
 	f.Add(uint8(8), false, "", int64(orig.issued)+30*24*3600, []byte(nil)) // the audit's shifted lifetime
 	f.Add(uint8(9), false, "", int64(orig.issued)+5*60, []byte(nil))       // 2 minutes stretched to 5
-	// time.Unix(-62135596800, 0) is the zero time.Time, unset to Verify: want's binding is then partial.
+	// time.Unix(-62135596800, 0) is the zero time.Time, unset to Verify: want's binding is then
+	// partial.
 	const zeroTimeUnix = -62135596800
 	f.Add(uint8(8), true, "", int64(zeroTimeUnix), []byte(nil))
 	f.Add(uint8(9), true, "", int64(zeroTimeUnix), []byte(nil))
@@ -515,13 +517,20 @@ func FuzzVerifyUnsigned(f *testing.F) {
 		f.Fatal(err)
 	}
 	// A listed approver's assertion is junk, or valid in form and signed by a key the manifest does
-	// not list (ErrAssertion and ErrSignature: neither is "fixed junk" that never gets past the first).
+	// not list (ErrAssertion and ErrSignature: neither is "fixed junk" that never gets past the
+	// first).
 	flat := w.stmtDoc(f)
 	flat["expiresAt"] = flat["issuedAt"] // a lifetime Verify calls malformed once the signature passed
+	// A validly signed statement with a non-positive lifetime (R2-5): Verify builds its challenge
+	// without the lifetime rule, so the oracle below must count this receipt as signed and skip it.
+	back := w.stmtDoc(f)
+	back["expiresAt"] = w.stmt.IssuedAt.Unix() - 60
 	seeds := append(receiptSeeds(f, w),
 		w.junkReceipt(f, "k_p1"), w.junkReceipt(f, "k_a1"), w.junkReceipt(f, "k_old"), w.junkReceipt(f, "k_nobody"),
 		w.forgedReceipt(f),
 		fixture.SignReceipt(fixture.Canonical(flat), "k_p1", hostCred, 1),
+		fixture.SignReceipt(fixture.Canonical(flat), "k_p1", appr1, 1),
+		fixture.SignReceipt(fixture.Canonical(back), "k_p1", appr1, 1),
 		fixture.ReceiptJSON(stmt, "k_p1", assertWith(hostCred, authn.AuthData(fixture.RPID, authn.UP|authn.UV, 1), authn.ClientData("webauthn.get", []byte("not the challenge"), fixture.Origin, ""))))
 	for _, s := range seeds {
 		f.Add(s, "host_02", []byte(`{"a":1}`), []byte("other evidence"), false, []byte(nil), int64(0))
@@ -533,13 +542,25 @@ func FuzzVerifyUnsigned(f *testing.F) {
 	f.Fuzz(func(t *testing.T, receipt []byte, host string, args, evidence []byte, bind bool, nonce []byte, issued int64) {
 		if r, err := approvals.ParseReceipt(receipt); err == nil {
 			if pub, ok := keys[r.KeyID]; ok {
-				if challenge, err := r.Statement.Challenge(); err == nil {
-					_, err := webauthn.VerifyAssertion(r.WebAuthn, pub, webauthn.Options{
-						Challenge: challenge, RPID: fixture.RPID, Origins: []string{fixture.Origin}, RequireUV: true,
-					})
-					if err == nil {
-						t.Skip("the assertion is valid: the property is about the unsigned")
-					}
+				// The oracle's challenge is rebuilt from the receipt's own statement object, with no
+				// lifetime rule, as Verify builds it at step 7: SHA-256 of the tag and the statement's
+				// canonical bytes. Statement.Challenge would refuse expiresAt <= issuedAt and count a
+				// validly signed receipt as unsigned.
+				var env struct {
+					Statement json.RawMessage `json:"statement"`
+				}
+				if err := json.Unmarshal(receipt, &env); err != nil {
+					t.Fatalf("a receipt that parsed does not unmarshal: %v", err)
+				}
+				canon, err := jcs.Canonicalize(env.Statement, 1<<20)
+				if err != nil {
+					t.Fatalf("a statement that parsed does not canonicalize: %v", err)
+				}
+				_, err = webauthn.VerifyAssertion(r.WebAuthn, pub, webauthn.Options{
+					Challenge: fixture.StatementChallenge(canon), RPID: fixture.RPID, Origins: []string{fixture.Origin}, RequireUV: true,
+				})
+				if err == nil {
+					t.Skip("the assertion is valid: the property is about the unsigned")
 				}
 			}
 		}

@@ -83,9 +83,9 @@ type manifestKey struct {
 }
 
 // Manifest is a trusted, versioned list of keys. Only OpenGenesis and Next make one, so every
-// Manifest in memory has passed the rules of the design; it is immutable. It remembers the deployment
-// and the genesis digest of the Verifier that opened it, and only that Verifier (or one of the same
-// Config) accepts it as trust, or as the head Next extends.
+// Manifest in memory has passed the rules of the design; it is immutable. It remembers the
+// deployment and the genesis digest of the Verifier that opened it, and only that Verifier (or one
+// of the same Config) accepts it as trust, or as the head Next extends.
 type Manifest struct {
 	deployment string
 	genesis    [32]byte
@@ -152,20 +152,21 @@ func bodyChallenge(body []byte) [32]byte {
 	return [32]byte(h.Sum(nil))
 }
 
-// OpenGenesis trusts version 1, whose body digest the deployment pins (Config.GenesisDigest, set out
-// of band at installation, never by Atta). The pin is checked on the body's raw bytes before anything
-// in the body is parsed, so only the pinned document is ever read. It takes no clock and never judges the
-// body's issuedAt against one: a chain of any age replays, and Verify judges the head's age.
+// OpenGenesis trusts version 1, whose body digest the deployment pins (Config.GenesisDigest, set
+// out of band at installation, never by Atta). The pin is checked on the body's raw bytes before
+// anything in the body is parsed, so only the pinned document is ever read. It takes no clock and
+// never judges the body's issuedAt against one: a chain of any age replays, and Verify judges the
+// head's age.
 //
-// Cost: the envelope (at most 512 KiB, so a body of about 384 KiB, which travels as base64 inside it)
-// is parsed by the strict reader before any signature is checked. Measured on a 512 KiB document of
-// one value per two bytes ([1,1,...]), that allocates 103 MiB in all (about 200 times its size) and
-// peaks at 62 to 70 MiB of heap (about 120 to 140 times; [[],[],...] and [{},{},...] 65 MiB in all and
-// 33 to 49 MiB at the peak): tests/bench/approvals, TestEnvelopeMemory, Go 1.26, GOGC default. A
-// caller that receives manifests from the network bounds their size below that limit and the number
-// it handles at once. The genesis is its own signing set:
-// at least its threshold of its own active admin keys sign it, with user verification, and the pin
-// makes that trustworthy. A refusal is ErrManifest with a "reason" from the closed list in doc.go.
+// Cost: the envelope (at most 512 KiB, so a body of about 384 KiB, which travels as base64 inside
+// it) is parsed by the strict reader before any signature is checked. Measured on a 512 KiB
+// document of one value per two bytes ([1,1,...]), that allocates 103 MiB in all (about 200 times
+// its size) and peaks at 62 to 70 MiB of heap (about 120 to 140 times; [[],[],...] and [{},{},...]
+// 65 MiB in all and 33 to 49 MiB at the peak): tests/bench/approvals, TestEnvelopeMemory, Go 1.26,
+// GOGC default. A caller that receives manifests from the network bounds their size below that
+// limit and the number it handles at once. The genesis is its own signing set: at least its
+// threshold of its own active admin keys sign it, with user verification, and the pin makes that
+// trustworthy. A refusal is ErrManifest with a "reason" from the closed list in doc.go.
 func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 	if v == nil {
 		return nil, fault.New(ErrInvalidCall, "argument", "v")
@@ -195,16 +196,16 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 }
 
 // Next accepts the manifest that follows m. Host keeps every manifest it accepted and, at start,
-// replays them from the genesis with OpenGenesis and Next; it never reopens a stored manifest alone.
-// Every signature must be a WebAuthn assertion over the body's raw bytes (the manifest challenge)
-// with user verification, and at least m's threshold of m's active admin keys must have signed,
-// before the body is parsed: a sender with no admin key cannot make the
-// verifier parse a large body, and those refusals name no version, which is not read yet. Then the
-// version must be greater than m's (equal or lower is refused: anti-rollback) and at most 1000 above
-// it ("Version jump too large"): a version at the reader's ceiling (2^53-1) would leave no greater
-// one, so no later manifest could ever revoke a key, and the manifest would be locked for good.
-// "previous" must be m's digest, every key of m must still be listed with its ID, algorithm and
-// public key, and a revoked key must stay revoked.
+// replays them from the genesis with OpenGenesis and Next; it never reopens a stored manifest
+// alone. Every signature must be a WebAuthn assertion over the body's raw bytes (the manifest
+// challenge) with user verification, and at least m's threshold of m's active admin keys must have
+// signed, before the body is parsed: a sender with no admin key cannot make the verifier parse a
+// large body, and those refusals name no version, which is not read yet. Then the version must be
+// greater than m's (equal or lower is refused: anti-rollback) and at most 1000 above it ("Version
+// jump too large"): a version at the reader's ceiling (2^53-1) would leave no greater one, so no
+// later manifest could ever revoke a key, and the manifest would be locked for good. "previous"
+// must be m's digest, every key of m must still be listed with its ID, algorithm and public key,
+// and a revoked key must stay revoked.
 //
 // Next takes no clock and never judges the body's issuedAt against one: a chain of any age replays.
 // Verify judges the head's age.
@@ -212,29 +213,29 @@ func (v *Verifier) OpenGenesis(manifest []byte) (*Manifest, error) {
 // Every rule about the body (everything but the signatures) is the one function Review runs too, so
 // what an administrator's tool reviews before anyone signs is exactly what Next will judge.
 //
-// Next keeps no state. The caller stores the chain it accepted and the highest version, and never calls
-// Next twice on the same predecessor with different successors: both would be accepted (each is a
-// valid successor of m), and only the caller's record of the head says which one it took. A verifier
-// that sees two manifests of one version with different digests must stop and alert.
+// Next keeps no state. The caller stores the chain it accepted and the highest version, and never
+// calls Next twice on the same predecessor with different successors: both would be accepted (each
+// is a valid successor of m), and only the caller's record of the head says which one it took. A
+// verifier that sees two manifests of one version with different digests must stop and alert.
 //
 // The signers are m's own active admin keys, so a key revoked in a later manifest can still sign a
-// successor of any manifest in which it was active: with the real version 2 revoking k_a2 and k_a3, a
-// forged version 2 signed by those two and adding a key of its own is refused by Next on the real
+// successor of any manifest in which it was active: with the real version 2 revoking k_a2 and k_a3,
+// a forged version 2 signed by those two and adding a key of its own is refused by Next on the real
 // head (it is not greater) and accepted by Next on the genesis. It is not only a colluding
-// threshold that can fork the chain. What closes it is the caller's record: persist the head (version
-// and digest), never call Next on an older manifest, pass the head as trust to Verify, pin a head
-// checkpoint out of band beside the genesis and refuse to run until the replayed chain reaches it,
-// and keep at least threshold + 1 active admins so a threshold of live keys is never one lost
-// passkey away.
+// threshold that can fork the chain. What closes it is the caller's record: persist the head
+// (version and digest), never call Next on an older manifest, pass the head as trust to Verify, pin
+// a head checkpoint out of band beside the genesis and refuse to run until the replayed chain
+// reaches it, and keep at least threshold + 1 active admins so a threshold of live keys is never
+// one lost passkey away.
 //
-// Cost: as OpenGenesis, the envelope (at most 512 KiB) is parsed before any signature is checked, which
-// allocates up to about 200 times its size (103 MiB) and peaks at up to about 140 times (70 MiB of
-// heap), so a caller that receives manifests from the network bounds their size and the number it
-// handles at once.
+// Cost: as OpenGenesis, the envelope (at most 512 KiB) is parsed before any signature is checked,
+// which allocates up to about 200 times its size (103 MiB) and peaks at up to about 140 times (70
+// MiB of heap), so a caller that receives manifests from the network bounds their size and the
+// number it handles at once.
 //
 // m must come from a Verifier of the same Config as v (the same deployment and the same genesis
-// digest): m remembers the genesis of the verifier that opened it, and another one is ErrInvalidCall
-// with argument "m".
+// digest): m remembers the genesis of the verifier that opened it, and another one is
+// ErrInvalidCall with argument "m".
 func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 	if m == nil {
 		return nil, fault.New(ErrInvalidCall, "argument", "m")
@@ -257,8 +258,8 @@ func (m *Manifest) Next(v *Verifier, manifest []byte) (*Manifest, error) {
 
 // successor applies every rule a body must meet to follow m, signatures aside: it is the one place
 // those rules live, shared by Next (which has checked the signatures before it reads the body) and
-// Review (which checks none), so the two can never disagree about a body. It returns the manifest the
-// body describes.
+// Review (which checks none), so the two can never disagree about a body. It returns the manifest
+// the body describes.
 func (m *Manifest) successor(body []byte) (*Manifest, error) {
 	next, previous, err := readBody(m.deployment, m.genesis, body)
 	if err != nil {
@@ -295,11 +296,14 @@ func (m *Manifest) successor(body []byte) (*Manifest, error) {
 
 // checkSigners verifies every signature of env over its raw body against signing, the set that may
 // sign this manifest: a signature by any other key, or an invalid one, refuses the whole manifest
-// (never skipped); at least the signing set's threshold of distinct keys must sign. Envelope parsing
-// already refused two signatures by one key ID. version is 0 when the body has not been read.
+// (never skipped); at least the signing set's threshold of distinct keys must sign. Envelope
+// parsing already refused two signatures by one key ID. version is 0 when the body has not been
+// read.
 func (v *Verifier) checkSigners(env *envelope, signing *Manifest, version uint64) error {
 	challenge := bodyChallenge(env.body)
-	opts := webauthn.Options{Challenge: challenge[:], RPID: v.rpID, Origins: v.origins, RequireUV: true}
+	opts := webauthn.Options{
+		Challenge: challenge[:], RPID: v.rpID, Origins: v.origins, RequireUV: true,
+	}
 	for _, s := range env.signers {
 		k, ok := signing.key(s.keyID)
 		if !ok || k.revoked || !k.admin {
@@ -378,9 +382,9 @@ func readSigners(v jcs.Value) ([]signer, string) {
 	return out, ""
 }
 
-// readBody parses a body once, requires it to be in canonical form (the exact bytes are signed, so one
-// document has one signed form), and applies the body rules. A refusal names the body's version as soon
-// as it has been read.
+// readBody parses a body once, requires it to be in canonical form (the exact bytes are signed, so
+// one document has one signed form), and applies the body rules. A refusal names the body's version
+// as soon as it has been read.
 func readBody(deployment string, genesis [32]byte, body []byte) (*Manifest, *[32]byte, error) {
 	root, err := jcs.Parse(body, maxManifest)
 	if err != nil {
@@ -397,10 +401,13 @@ func readBody(deployment string, genesis [32]byte, body []byte) (*Manifest, *[32
 	return m, previous, nil
 }
 
-// bodyRules reads the body's members and applies the body rules. It returns the version as soon as it
-// has read it, so later refusals can name it.
-func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[32]byte, uint64, string) {
-	m, reason := members(b, []string{"deployment", "issuedAt", "keys", "threshold", "type", "version"}, []string{"previous"})
+// bodyRules reads the body's members and applies the body rules. It returns the version as soon as
+// it has read it, so later refusals can name it.
+func bodyRules(
+	deployment string, genesis [32]byte, b jcs.Value,
+) (*Manifest, *[32]byte, uint64, string) {
+	required := []string{"deployment", "issuedAt", "keys", "threshold", "type", "version"}
+	m, reason := members(b, required, []string{"previous"})
 	if reason != "" {
 		return nil, nil, 0, manifestReason(reason)
 	}
@@ -415,8 +422,8 @@ func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[3
 	if d := m["deployment"]; d.Kind() != jcs.KindString || d.String() != deployment {
 		return nil, nil, version, mReasonWrongDeployment
 	}
-	// The issue time is judged after the deployment and before the keys. A float, an exponent or a number
-	// past 2^53-1 never gets here: the reader refuses the body.
+	// The issue time is judged after the deployment and before the keys. A float, an exponent or a
+	// number past 2^53-1 never gets here: the reader refuses the body.
 	issued := m["issuedAt"]
 	if issued.Kind() != jcs.KindInteger || issued.Int() < 0 {
 		return nil, nil, version, mReasonIssueTime
@@ -434,7 +441,8 @@ func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[3
 	th := m["threshold"]
 	switch {
 	case th.Kind() != jcs.KindInteger || th.Int() < minThreshold || th.Int() > maxSignatures:
-		// Above maxSignatures no later version could collect the signatures: the manifest would lock itself.
+		// Above maxSignatures no later version could collect the signatures: the manifest would lock
+		// itself.
 		return nil, nil, version, mReasonThreshold
 	case th.Int() > int64(admins):
 		return nil, nil, version, mReasonThresholdAdmins
@@ -449,7 +457,8 @@ func bodyRules(deployment string, genesis [32]byte, b jcs.Value) (*Manifest, *[3
 		copy(previous[:], b)
 	}
 	return &Manifest{
-		deployment: deployment, genesis: genesis, version: version, issuedAt: time.Unix(issued.Int(), 0).UTC(),
+		deployment: deployment, genesis: genesis, version: version,
+		issuedAt:  time.Unix(issued.Int(), 0).UTC(),
 		threshold: int(th.Int()), keys: keys,
 	}, previous, version, ""
 }
@@ -510,8 +519,8 @@ func readKeys(v jcs.Value) ([]manifestKey, string) {
 	return keys, ""
 }
 
-// readUses reads a non-empty subset of {approve, admin} with no repeat; readKeys then refuses the subset
-// that holds both.
+// readUses reads a non-empty subset of {approve, admin} with no repeat; readKeys then refuses the
+// subset that holds both.
 func readUses(v jcs.Value) (admin, approve bool, reason string) {
 	if v.Kind() != jcs.KindArray || len(v.Items()) < 1 || len(v.Items()) > 2 {
 		return false, false, mReasonUses

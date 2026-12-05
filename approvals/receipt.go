@@ -54,8 +54,8 @@ type Receipt struct {
 }
 
 // FactorProof is a receipt's proof for one second factor: its type and the bytes the calling system
-// produced when it checked the factor. The proof is opaque to this package and is not covered by the
-// passkey's signature; the caller's FactorCheck decides what it means.
+// produced when it checked the factor. The proof is opaque to this package and is not covered by
+// the passkey's signature; the caller's FactorCheck decides what it means.
 type FactorProof struct {
 	Type  string
 	Proof []byte
@@ -67,19 +67,51 @@ type FactorProof struct {
 //	 "webauthn":{"authenticatorData":"<b64url>","clientDataJSON":"<b64url>","signature":"<b64url>"}}
 //
 // at most 16 KiB, through the strict reader, with every member required but "factors" (present
-// exactly when the statement requires factors: see Statement.Factors) and unknown members refused. A
-// receipt with factors adds {"factors":[{"proof":"<b64url, 1 to 1024 bytes>","type":"otp"}, ...]},
-// one proof per required type in the statement's order. Byte fields are base64url without
+// exactly when the statement requires factors: see Statement.Factors) and unknown members refused.
+// A receipt with factors adds {"factors":[{"proof":"<b64url, 1 to 1024 bytes>","type":"otp"},
+// ...]}, one proof per required type in the statement's order. Byte fields are base64url without
 // padding in their one canonical spelling; authenticator data is 37 to 1024 bytes, client data 1 to
 // 4096, the signature 8 to 72 (a text that is not the canonical spelling of some bytes is "Invalid
-// base64url", checked before its length, which is "Wrong length"); an argsHash or evidenceHash of 32
-// zero bytes is "Zero hash" (no real hash is that, and Statement.Bytes never writes one); the
+// base64url", checked before its length, which is "Wrong length"); an argsHash or evidenceHash of
+// 32 zero bytes is "Zero hash" (no real hash is that, and Statement.Bytes never writes one); the
 // statement follows Statement's rules, its suite excepted (an unknown suite is Verify's
-// ErrUnsupportedSuite); a statement's "factors" is an array of 1 to 4 known, sorted, distinct types,
-// else "Invalid factors", and agrees with its suite, else "Suite and factors disagree"; the receipt's
-// proofs are 1 to 4 objects of exactly "proof" and "type", else "Invalid factors", and agree with the
-// statement's types, else "Factors disagree". Every refusal is ErrMalformed with "part" (json,
-// receipt, statement or webauthn) and a "reason" from a closed list, never a piece of the input.
+// ErrUnsupportedSuite). Every refusal is ErrMalformed with "part" (json, receipt, statement or
+// webauthn) and a "reason" from a closed list, never a piece of the input.
+//
+// The rules are read in this order, and the first one broken is the reason given:
+//
+//  1. the document, by the strict reader (part json: its own reasons, "Number out of range" among
+//     them);
+//  2. the receipt's members: an object, with no unknown member, none of the three required ones
+//     missing (part receipt: "Not an object", "Unknown member", "Missing member");
+//  3. "keyId": "Not a string", "Invalid key ID";
+//  4. the statement (part statement), in this order: its members (the same three reasons); its
+//     "factors", when present, an array of 1 to 4 known, sorted, distinct types ("Invalid
+//     factors"); its text members capability, deployment, host, jobVersion, proposal and suite
+//     ("Not a string", "Invalid text"); the suite's agreement with "factors", when the suite is one
+//     of the two known ones ("Suite and factors disagree"); "type" ("Wrong type"); argsHash,
+//     evidenceHash, nonce ("Invalid base64url", "Wrong length", "Zero hash"); issuedAt and
+//     expiresAt ("Not an integer", "Time out of range");
+//  5. "webauthn" (part webauthn): authenticatorData, clientDataJSON, signature ("Invalid
+//     base64url", "Wrong length");
+//  6. the receipt's "factors", when present: 1 to 4 objects of exactly "proof" and "type"
+//     ("Invalid factors", part receipt);
+//  7. the proofs' agreement with the statement's types, both absent or the same types in the same
+//     order ("Factors disagree", part receipt).
+//
+// So a statement's "factors" is judged before its other members' values, and its agreement with the
+// suite after the text members and before "type"; the receipt's "factors" is read after "webauthn",
+// and a broken assertion is reported even when the receipt's own "factors" is also invalid.
+//
+// A proof is judged by the factor rules alone. A proof that is not the canonical spelling of some
+// bytes, one of 0 or more than 1024 bytes, one whose type is not text or is not a known type, and
+// an object with another member set are all "Invalid factors", never "Invalid base64url" or "Wrong
+// length" (the factor rule takes precedence over the general base64url rule). "Factors disagree" is
+// for proofs that are well-formed and differ from the statement's types: in number, or, once a
+// second type exists, in type; today there is one known type, so a proof of another type is
+// "Invalid factors". An issuedAt or expiresAt above 2^53-1 never reaches the statement rules: the
+// strict reader refuses the number first ("Number out of range", part json), so "Time out of range"
+// means a negative time.
 func ParseReceipt(b []byte) (Receipt, error) {
 	root, err := jcs.Parse(b, maxReceipt)
 	if err != nil {
@@ -147,8 +179,8 @@ func malformed(part, reason string) error {
 	return fault.New(ErrMalformed, "part", part, "reason", reason)
 }
 
-// members checks that an object has exactly the required members (plus any of the optional ones) and
-// returns them by name; reason is "" when it does.
+// members checks that an object has exactly the required members (plus any of the optional ones)
+// and returns them by name; reason is "" when it does.
 func members(v jcs.Value, required, optional []string) (map[string]jcs.Value, string) {
 	if v.Kind() != jcs.KindObject {
 		return nil, reasonNotObject
@@ -192,8 +224,8 @@ func bytesOf(v jcs.Value, lo, hi int) ([]byte, string) {
 		return nil, reasonNotString
 	}
 	// A text that is not the one canonical spelling of some bytes (padding, the standard alphabet,
-	// stray bits) is Invalid base64url whatever its length; only then is the length judged. The text is
-	// already bounded by the document's own limit.
+	// stray bits) is Invalid base64url whatever its length; only then is the length judged. The text
+	// is already bounded by the document's own limit.
 	b, ok := decodeB64(v.String())
 	if !ok {
 		return nil, reasonBadBase64
@@ -258,7 +290,8 @@ func parseStatement(v jcs.Value) (Statement, string) {
 			return Statement{}, reason
 		}
 		copy(f.dst[:], b)
-		// No ArgsHash or EvidenceHash is all zero bytes: such a statement was never issued by Statement.Bytes.
+		// No ArgsHash or EvidenceHash is all zero bytes: such a statement was never issued by
+		// Statement.Bytes.
 		if *f.dst == [32]byte{} {
 			return Statement{}, reasonZeroHash
 		}

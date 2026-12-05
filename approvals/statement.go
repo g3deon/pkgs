@@ -15,8 +15,9 @@ import (
 // SuiteWebAuthnES256Factors is refused, so a receipt carrying another proof is never half-checked.
 const SuiteWebAuthnES256 = "webauthn-es256"
 
-// SuiteWebAuthnES256Factors is a WebAuthn assertion, ES256 on P-256, over Statement.Challenge, plus a
-// proof for each second factor Statement.Factors requires, which the caller checks (Expected.Factors).
+// SuiteWebAuthnES256Factors is a WebAuthn assertion, ES256 on P-256, over Statement.Challenge, plus
+// a proof for each second factor Statement.Factors requires, which the caller checks
+// (Expected.Factors).
 const SuiteWebAuthnES256Factors = "webauthn-es256+factors"
 
 // FactorOTP is a one-time code sent to the person by the calling system (by email, WhatsApp or any
@@ -25,7 +26,8 @@ const FactorOTP = "otp"
 
 const maxFactors = 4
 
-// validFactors says whether f is a list a statement may carry: 1 to 4 known types, sorted, each once.
+// validFactors says whether f is a list a statement may carry: 1 to 4 known types, sorted, each
+// once.
 func validFactors(f []string) bool {
 	if len(f) < 1 || len(f) > maxFactors {
 		return false
@@ -40,7 +42,8 @@ func validFactors(f []string) bool {
 
 // The domain tags of every digest this module computes. Each one is distinct, so a digest made for
 // one purpose can never be read as another: an approval challenge is never a manifest challenge, an
-// argument hash or an evidence hash. The NUL ends the tag, so no tag is a prefix of another's input.
+// argument hash or an evidence hash. The NUL ends the tag, so no tag is a prefix of another's
+// input.
 const (
 	tagArgs         = "g3deon.approvals.v1.args\x00"
 	tagEvidence     = "g3deon.approvals.v1.evidence\x00"
@@ -69,10 +72,10 @@ type Statement struct {
 	ArgsHash     [32]byte // ArgsHash(args)
 	EvidenceHash [32]byte // EvidenceHash(evidence)
 	JobVersion   string
-	// Factors are the second factors this approval requires besides the passkey, sorted, each once,
-	// 1 to 4 of the known types (FactorOTP); nil for none. Non-empty only with the suite
-	// SuiteWebAuthnES256Factors, and empty only with SuiteWebAuthnES256. They are inside the challenge,
-	// so the person's passkey signs that the approval needs them.
+	// Factors are the second factors this approval requires besides the passkey, sorted, each once, 1
+	// to 4 of the known types (FactorOTP); nil for none. Non-empty only with the suite
+	// SuiteWebAuthnES256Factors, and empty only with SuiteWebAuthnES256. They are inside the
+	// challenge, so the person's passkey signs that the approval needs them.
 	Factors   []string
 	Nonce     []byte    // 16 to 64 random bytes, from Atta
 	IssuedAt  time.Time // whole seconds
@@ -114,8 +117,8 @@ func EvidenceHash(evidence []byte) [32]byte {
 //	 "nonce":"<b64url>","proposal":"...","suite":"webauthn-es256","type":"g3deon.approvals.approval"}
 //
 // It refuses a statement that breaks the rules the verifier applies (an issuer bug), so Atta cannot
-// emit one Host would refuse: an unsupported suite is ErrUnsupportedSuite; any other broken field is
-// ErrInvalidCall naming it, a zero ArgsHash or EvidenceHash (a field never filled) among them.
+// emit one Host would refuse: an unsupported suite is ErrUnsupportedSuite; any other broken field
+// is ErrInvalidCall naming it, a zero ArgsHash or EvidenceHash (a field never filled) among them.
 func (s Statement) Bytes() ([]byte, error) {
 	if err := s.validate(); err != nil {
 		return nil, err
@@ -123,7 +126,8 @@ func (s Statement) Bytes() ([]byte, error) {
 	return s.appendBytes(), nil
 }
 
-// appendBytes writes the canonical document of a statement that passed validate (or validateFields).
+// appendBytes writes the canonical document of a statement that passed validate (or
+// validateFields).
 func (s Statement) appendBytes() []byte {
 	// Every name sorts in ASCII, every value needs no escape (the text rule excludes quote,
 	// backslash and controls), so the document is written directly in canonical order; the tests
@@ -180,10 +184,10 @@ func (s Statement) Challenge() ([]byte, error) {
 }
 
 // challenge is Challenge for a statement the receipt reader parsed, without the rule that the
-// lifetime is positive: Verify checks the signature over the challenge (step 7) before it judges the time (step 9),
-// and a statement with expiresAt <= issuedAt must still be refused there with its true reason,
-// "Lifetime not positive". That is safe because ParseReceipt already enforces every other rule
-// validateFields applies, and Verify the suite.
+// lifetime is positive: Verify checks the signature over the challenge (step 7) before it judges
+// the time (step 9), and a statement with expiresAt <= issuedAt must still be refused there with
+// its true reason, "Lifetime not positive". That is safe because ParseReceipt already enforces
+// every other rule validateFields applies, and Verify the suite.
 func (s Statement) challenge() ([]byte, error) {
 	if err := s.validateFields(); err != nil {
 		return nil, err
@@ -208,7 +212,8 @@ func (s Statement) validateFields() error {
 		return fault.New(ErrUnsupportedSuite)
 	}
 	// The suite and the member are tied both ways, so each meaning has one encoding.
-	if (s.Suite == SuiteWebAuthnES256Factors) != (len(s.Factors) > 0) || (len(s.Factors) > 0 && !validFactors(s.Factors)) {
+	if (s.Suite == SuiteWebAuthnES256Factors) != (len(s.Factors) > 0) ||
+		(len(s.Factors) > 0 && !validFactors(s.Factors)) {
 		return fault.New(ErrInvalidCall, "argument", "Statement.Factors")
 	}
 	for _, f := range [...]struct{ name, value string }{
@@ -257,8 +262,8 @@ func validText(s string) bool {
 
 // decodeB64 reads base64url without padding (RFC 4648 section 5) in its one canonical spelling:
 // Go's decoder skips carriage returns and line feeds (a JSON escape can put one in a string) and
-// ignores non-zero trailing bits, so the text must equal the re-encoding of what it decoded. Padding
-// and the standard alphabet fail the decode.
+// ignores non-zero trailing bits, so the text must equal the re-encoding of what it decoded.
+// Padding and the standard alphabet fail the decode.
 func decodeB64(s string) ([]byte, bool) {
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil || base64.RawURLEncoding.EncodeToString(b) != s {

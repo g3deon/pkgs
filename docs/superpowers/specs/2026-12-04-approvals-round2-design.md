@@ -29,6 +29,22 @@ where (the sections below are the amended text).
 | **D-10** fuzz and test gaps | Applied | Sections 3 and 9: `FuzzVerifyUnsigned` states the M-1 property itself and forbids `Lifetime not positive`; seeds with valid client data under another key's signature and with a listed approver and a well-formed wrong signature; `FuzzVerifyFields` selector 6 seeds the evidence bytes; the commits name `internal/codes/codes.go` and `faults.go`; section 2 cites `manifest_test.go:503` as the existing proof that a no-change successor is legal |
 | **D-11** smaller text gaps | Applied | `AddedKey.Uses` text updated, `Expected.Evidence` memory and provenance sentences, administrator keys never in the same passkey provider account as the person's approver key (item 24's procedure), `want.EvidenceHash` removed from every list that names it |
 
+## Changes after the round 2 code review
+
+The review (`docs/superpowers/reviews/2026-12-04-approvals-round2-code-review.md`) found no Blocker and
+no Important finding; its seven minor items were ruled and applied as follows.
+
+| Finding | Change |
+|---|---|
+| R2-1 | `Verify` judges `want.Factors` once at step 1 and keeps one private copy; steps 8 and 10 use only that copy. `Expected.Factors`'s doc says so. |
+| R2-2 | `func (v *Verifier) MaxManifestAge() time.Duration` returns the effective setting (720 h when the Config left it 0), the base for the `CheckFresh` lead `min(7 days, MaxManifestAge() / 4)`; `CheckFresh`'s doc and the handoff's alert example use it. |
+| R2-3 | A test pins that `webauthn` is read before the receipt's `factors`. |
+| R2-4 | The parse position of the new rules is written in section 4 and in `ParseReceipt`'s doc, with one test per position. |
+| R2-5 | `FuzzVerifyUnsigned`'s oracle builds the challenge without the lifetime rule, and seeds a signed non-positive lifetime. |
+| R2-6 | Import grouping restored in `review.go`, `doc.go`'s usage block aligned with `example_test.go`, long lines wrapped. |
+| R2-7 | The residual risks are in the handoff's pilot checklist. |
+| Blind finding | A body without `issuedAt` is `Missing member`, like every member of a body: the code was right, the doc text of `issuedAt` (here, in `doc.go` and in `Review`'s doc) said `Invalid issue time`. Fixed in the text; the one blind subtest was edited to expect `Missing member`. |
+
 The four tickets are designed together because they share three things: the manifest body (561 adds a
 key rule, 562 a member), `Verify` (562 adds a step, 564 reorders it and changes `Expected`, 575 adds a
 field and a step) and the committed vectors (561 and 562 change the manifest vectors, 575 adds a
@@ -302,9 +318,15 @@ func (m *Manifest) IssuedAt() time.Time
 // Verify runs the same check as its step 2. v nil is ErrInvalidCall (argument "v"), as in Verify.
 // Host calls it at start, after each Next, and on a timer, to alert before approvals are refused:
 // CheckFresh(trust, now.Add(lead)) fails lead before the head goes stale. lead is the smaller of 7 days
-// and a quarter of MaxManifestAge (a week for the 30-day default, 6 hours for a 1-day setting): a
-// lead as long as the setting would fail all the time.
+// and a quarter of the effective setting, Verifier.MaxManifestAge (not Config.MaxManifestAge, which is
+// 0 when left at the default): a week for the 30-day default, 6 hours for a 1-day setting. A lead as
+// long as the setting would fail all the time.
 func (v *Verifier) CheckFresh(trust *Manifest, now time.Time) error
+
+// MaxManifestAge is the effective age limit of a trust head: the Config's setting, or 720 hours when
+// the Config left it 0. It is the base for the CheckFresh alert lead, min(7 days, MaxManifestAge() / 4).
+// A nil Verifier has no setting and returns 0.
+func (v *Verifier) MaxManifestAge() time.Duration
 ```
 
 `Manifest` gains a field `issuedAt time.Time`, read by `bodyRules`. `Change` gains:
@@ -378,7 +400,7 @@ Requirement 9, new: **"The administrators re-sign at least once per window.** Be
 `MaxManifestAge` old, the administrators publish a successor, a refresh with no other change when none
 is due, through the successor procedure (head compared, `Review` read, threshold signs). Default
 cadence: every 20 days for the 30-day default (two thirds of the window), so one missed date is not an
-outage. Host alerts before the head goes stale (`CheckFresh` with `now` plus the lead, a week for the
+outage. Host alerts before the head goes stale (`CheckFresh` with `now` plus the lead, `min(7 days, Verifier.MaxManifestAge() / 4)`: a week for the
 30-day default), and the administrators' tool shows the head's `IssuedAt` and how long remains.
 **Never sign a body dated in the future, and never sign refreshes in advance:** the administrators' tool
 refuses to build, or to show for signing, a body whose `issuedAt` is more than a few minutes from the
@@ -398,7 +420,9 @@ that losing the threshold stops approvals: residual risk 11).
 
 ```go
 // "issuedAt" is when the administrators' tool built the body, integer Unix seconds from 0 to
-// 2^53-1, required in every version ("Invalid issue time" otherwise). It is the administrators'
+// 2^53-1, required in every version ("Missing member" when absent, like every member of a body;
+// "Invalid issue time" when it is not an integer or is negative; a number above 2^53-1 or a float is
+// refused by the strict reader as "Malformed body"). It is the administrators'
 // word, signed with the rest, and only Verify reads it: Verify refuses every receipt with
 // ErrManifestStale once the manifest passed as trust is Config.MaxManifestAge old ("Too old", 30
 // days by default), or when its issuedAt is more than ClockSkew ahead of now ("Issued in the
@@ -408,7 +432,9 @@ that losing the threshold stops approvals: residual risk 11).
 // successor that changes nothing but its version, previous and issuedAt is legal: it is how
 // administrators keep an unchanged deployment trusted. They publish one at least once per
 // MaxManifestAge; Host calls Verifier.CheckFresh at start, after each Next and on a timer, and
-// alerts before the head goes stale. Within the window, a withheld or rolled-back head is still
+// alerts before the head goes stale, with a lead of min(7 days, Verifier.MaxManifestAge() / 4): the
+// accessor gives the effective setting, which Config.MaxManifestAge does not when it was left at 0.
+// Within the window, a withheld or rolled-back head is still
 // accepted: the age bounds how long a revocation can be held back, it does not deliver it.
 ```
 
@@ -457,7 +483,7 @@ doc gets the same sentence.
   same receipt verifies.
 - `TestCheckFresh`: the same edges and faults as `Verify`; a nil verifier (`argument=v`), nil trust, a
   trust of another genesis and a zero `now` are `ErrInvalidCall`; the early-warning call with `now` plus
-  the lead (the smaller of 7 days and a quarter of `MaxManifestAge`: 7 days for the default, 6 hours for
+  the lead (the smaller of 7 days and a quarter of `Verifier.MaxManifestAge()`: 7 days for the default, 6 hours for
   a 1-day setting, whose call at `now + 7 days` would fail all the time) fails while `Verify` at `now`
   passes.
 - `TestReview_ReportsIssueTimes`, `TestReviewGenesis_ReportsIssueTime` (`FromIssuedAt` zero).
@@ -893,18 +919,43 @@ copy; nil for a v1 statement).
 the plain suite, empty with the factor suite, unsorted, repeated, more than 4 or an unknown type is
 `ErrInvalidCall` (`argument=Statement.Factors`).
 
-`ParseReceipt`, the new rules, in this order:
+`ParseReceipt`, the whole order as the code reads it, the new rules among the old ones. The first rule
+broken is the reason given, and `ParseReceipt`'s doc says the same:
 
-- the statement's `factors`, when present: an array of 1 to 4 strings, each a known type, sorted, no
-  repeats, else `part=statement reason=Invalid factors`. Then, when the suite is one of the two known
-  ones, `factors` present with `webauthn-es256` or absent with `webauthn-es256+factors` is
-  `part=statement reason=Suite and factors disagree`; an unknown suite is still left to `Verify`
-  (`ErrUnsupportedSuite`), as today;
-- after `webauthn`, the receipt's `factors`, when present: an array of 1 to 4 objects with exactly
-  `proof` (canonical base64url, 1 to 1024 bytes) and `type` (a known type), else `part=receipt
-  reason=Invalid factors`;
-- then the receipt's proofs and the statement's types must agree: both absent, or the same types in
-  the same order, else `part=receipt reason=Factors disagree`.
+1. the document, by the strict reader (`part=json`: the reader's own reasons);
+2. the receipt's members: an object, no unknown member (the optional `factors` is known), none of
+   `keyId`, `statement`, `webauthn` missing (`part=receipt`: `Not an object`, `Unknown member`,
+   `Missing member`);
+3. `keyId` (`Not a string`, `Invalid key ID`);
+4. the statement (`part=statement`), in this order: its members (the same three reasons); then its
+   `factors`, when present, an array of 1 to 4 strings, each a known type, sorted, no repeats, else
+   `Invalid factors` (so it is judged **before every other statement member's value**); then the text
+   members `capability`, `deployment`, `host`, `jobVersion`, `proposal`, `suite`; then, when the suite is
+   one of the two known ones, `factors` present with `webauthn-es256` or absent with
+   `webauthn-es256+factors` is `Suite and factors disagree` (**after the text members, before
+   `type`**); an unknown suite is still left to `Verify` (`ErrUnsupportedSuite`), as today; then `type`;
+   then `argsHash`, `evidenceHash`, `nonce`, `issuedAt`, `expiresAt`;
+5. `webauthn` (`part=webauthn`);
+6. after `webauthn`, the receipt's `factors`, when present: an array of 1 to 4 objects with exactly
+   `proof` (canonical base64url, 1 to 1024 bytes) and `type` (a known type), else `part=receipt
+   reason=Invalid factors`. A broken assertion is therefore reported even when the receipt's own
+   `factors` is also invalid;
+7. the receipt's proofs and the statement's types must agree: both absent, or the same types in the
+   same order, else `part=receipt reason=Factors disagree`.
+
+How the rules meet, as the code does it (fixed here after the blind round's four ambiguities):
+
+- A proof is judged by the factor rules alone. A proof that is not the canonical spelling of some bytes,
+  one of 0 or more than 1024 bytes, and one whose `type` is not text or not a known type are all
+  `Invalid factors`, never `Invalid base64url` or `Wrong length`: the factor rule takes precedence over
+  the general base64url rule.
+- A proof whose type differs from the statement's: an **unknown** type is `Invalid factors` (step 6);
+  `Factors disagree` (step 7) is for well-formed proofs that differ from the statement's types, in
+  number or in type. With one known type today, only a difference in number can reach step 7; a
+  difference in type becomes reachable with the second type.
+- An `issuedAt` or `expiresAt` above 2^53-1 cannot appear in a statement the package reads: the strict
+  reader refuses the number first (`part=json reason=Number out of range`), so `Time out of range`
+  means a negative time.
 
 ### Verify
 

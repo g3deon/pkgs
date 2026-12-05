@@ -518,29 +518,30 @@ func TestBlindR2InvalidIssueTime(t *testing.T) {
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
+			// edited: the doc was corrected (missing issuedAt is Missing member, like every member); blind round 2 finding
+			reason := "Invalid issue time"
 			if name == "missing" {
-				t.Skip(`BLIND-FINDING: a body without "issuedAt" is refused with reason "Missing member", ` +
-					`but doc.go says issuedAt is "required in every version ("Invalid issue time" otherwise)"`)
+				reason = "Missing member"
 			}
 			g := blindR2GenesisDoc(fixture.ManifestIssuedAt)
 			edit(g)
 			gbody := fixture.Canonical(g)
 			_, err := approvals.ReviewGenesis(blindR2Dep, gbody)
-			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", "Invalid issue time")
+			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", reason)
 			v, err := approvals.NewVerifier(blindR2Config(gbody))
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, err = v.OpenGenesis(fixture.Envelope(gbody, blindR2Signers...))
-			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", "Invalid issue time")
+			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", reason)
 
 			v2, head := blindR2Default(t)
 			s := blindR2SuccessorDoc(head, 2, fixture.ManifestIssuedAt+60, blindR2Keys()...)
 			edit(s)
 			_, err = head.Review(fixture.Canonical(s))
-			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", "Invalid issue time")
+			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", reason)
 			_, err = blindR2Next(v2, head, s)
-			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", "Invalid issue time")
+			blindR2Is(t, err, approvals.ErrManifest, "91914", "reason", reason)
 		})
 	}
 
