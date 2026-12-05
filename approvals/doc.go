@@ -449,17 +449,22 @@
 //	}
 //	fmt.Println("approved by", approval.KeyID)
 //
-//	// Before acting, Host records the nonce and the counter, atomically with the decision to act (a
-//	// map stands for the database transaction), and refuses a nonce it has already seen.
+//	// Before acting, Host records the nonce and the counter, atomically with the decision to act (two
+//	// maps stand for the database transaction), and refuses a nonce it has already seen and a count
+//	// that does not grow. The counter is compared with the count stored for the key, and the new
+//	// count is stored beside the nonce: with nothing stored, CheckCounter accepts every count.
 //	used := map[string]time.Time{}
+//	counts := map[string]uint32{}
 //	record := func(a approvals.Approval) error {
 //		if _, seen := used[string(a.Nonce)]; seen {
 //			return fault.New(approvals.ErrReplay)
 //		}
-//		if err := approvals.CheckCounter(0, false, a.SignCount); err != nil {
+//		stored, known := counts[a.KeyID]
+//		if err := approvals.CheckCounter(stored, known, a.SignCount); err != nil {
 //			return err
 //		}
 //		used[string(a.Nonce)] = a.NonceRetention
+//		counts[a.KeyID] = a.SignCount
 //		return nil
 //	}
 //	fmt.Println("first use:", record(approval))

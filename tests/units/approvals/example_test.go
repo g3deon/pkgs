@@ -2,6 +2,9 @@ package approvals_test
 
 import (
 	"fmt"
+	"os"
+	"strings"
+	"testing"
 	"time"
 
 	"go.g3deon.com/pkgs/approvals"
@@ -93,17 +96,22 @@ func Example() {
 	}
 	fmt.Println("approved by", approval.KeyID)
 
-	// Before acting, Host records the nonce and the counter, atomically with the decision to act (a
-	// map stands for the database transaction), and refuses a nonce it has already seen.
+	// Before acting, Host records the nonce and the counter, atomically with the decision to act (two
+	// maps stand for the database transaction), and refuses a nonce it has already seen and a count
+	// that does not grow. The counter is compared with the count stored for the key, and the new
+	// count is stored beside the nonce: with nothing stored, CheckCounter accepts every count.
 	used := map[string]time.Time{}
+	counts := map[string]uint32{}
 	record := func(a approvals.Approval) error {
 		if _, seen := used[string(a.Nonce)]; seen {
 			return fault.New(approvals.ErrReplay)
 		}
-		if err := approvals.CheckCounter(0, false, a.SignCount); err != nil {
+		stored, known := counts[a.KeyID]
+		if err := approvals.CheckCounter(stored, known, a.SignCount); err != nil {
 			return err
 		}
 		used[string(a.Nonce)] = a.NonceRetention
+		counts[a.KeyID] = a.SignCount
 		return nil
 	}
 	fmt.Println("first use:", record(approval))
@@ -125,4 +133,49 @@ func Example() {
 	// first use: <nil>
 	// second use: 91912 The approval was already used
 	// 91903 The approval is for another action field=argsHash
+}
+
+// The example is what gets copied, so its counter check must be one: with nothing stored, CheckCounter
+// accepts every count (known false), and an example that never stores the count never refuses a clone
+// that counts backwards. Both the example here and the one in doc.go keep the count and compare with
+// it (security review S2-6).
+func TestExample_TheCounterCheckUsesAStoredCount(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"example_test.go", "../../../approvals/doc.go"} {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(src)
+		// In this file only the example itself counts: the needles below are in the test.
+		if _, after, ok := strings.Cut(text, "func Example() {"); ok {
+			text, _, _ = strings.Cut(after, "// Output:")
+		}
+		if strings.Contains(text, "CheckCounter(0, false,") {
+			t.Errorf("%s calls CheckCounter(0, false, ...), which accepts every count", path)
+		}
+		for _, want := range []string{"counts := map[string]uint32{}", "stored, known := counts[a.KeyID]", "CheckCounter(stored, known, a.SignCount)", "counts[a.KeyID] = a.SignCount"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not contain %q", path, want)
+			}
+		}
+	}
+	// What the example's lines do: the count is stored beside the nonce, and a lower one is refused.
+	counts := map[string]uint32{}
+	check := func(count uint32) error {
+		stored, known := counts["k_p1"]
+		if err := approvals.CheckCounter(stored, known, count); err != nil {
+			return err
+		}
+		counts["k_p1"] = count
+		return nil
+	}
+	for _, count := range []uint32{41, 42} {
+		if err := check(count); err != nil {
+			t.Fatalf("count %d: %v", count, err)
+		}
+	}
+	if err := check(40); !fault.Is(err, approvals.ErrCounter) {
+		t.Fatalf("a count that goes back: error = %v, want ErrCounter", err)
+	}
 }
