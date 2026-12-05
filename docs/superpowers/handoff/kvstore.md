@@ -1,5 +1,8 @@
 # kvstore: handoff to the founder
 
+**Done:** merged to `main` and tagged `kvstore/v0.1.0` and `kvstore/redis/v0.1.0` 2026-12-01;
+`kvstore/redis` requires `kvstore` v0.1.0 with no `replace`. The rest of this file is the record of the handoff.
+
 Branch `feat/kvstore` (worktree `.t3/worktrees/pkgs/feat-kvstore-*`), cut from `main` at `bb7ec3f`.
 Not pushed, not merged, not tagged. Built 2026-12-01 by the founder's process: an Opus designer, Sonnet
 implementers with TDD, an Opus review of Tasks 1–4 (Tasks 5 and 6 were reviewed in the first final

@@ -323,22 +323,22 @@ func TestAmount_JSON_Unmarshal(t *testing.T) {
 		}
 	})
 
-	t.Run("a wrong type is encoding/json's own error with the field path", func(t *testing.T) {
+	t.Run("a wrong type is encoding/json's own error, whose field path the outer decoder completes", func(t *testing.T) {
 		t.Parallel()
 		tests := []struct {
-			name      string
-			give      string
-			wantField string
+			name       string
+			give       string
+			wantMember string // relative to the Amount; "" when the Amount itself is the wrong type
 		}{
-			{"a float", `{"premium":{"amountMinor":1.0,"currency":"DOP"}}`, "premium.amountMinor"},
-			{"an exponent", `{"premium":{"amountMinor":1e3,"currency":"DOP"}}`, "premium.amountMinor"},
-			{"a string", `{"premium":{"amountMinor":"150025","currency":"DOP"}}`, "premium.amountMinor"},
-			{"above MaxInt64", `{"premium":{"amountMinor":9223372036854775808,"currency":"DOP"}}`, "premium.amountMinor"},
-			{"below MinInt64", `{"premium":{"amountMinor":-9223372036854775809,"currency":"DOP"}}`, "premium.amountMinor"},
-			{"a number for the currency", `{"premium":{"amountMinor":5,"currency":214}}`, "premium.currency"},
-			{"an array", `{"premium":[1]}`, "premium"},
-			{"a string, not an object", `{"premium":"x"}`, "premium"},
-			{"a number, not an object", `{"premium":1}`, "premium"},
+			{"a float", `{"premium":{"amountMinor":1.0,"currency":"DOP"}}`, "amountMinor"},
+			{"an exponent", `{"premium":{"amountMinor":1e3,"currency":"DOP"}}`, "amountMinor"},
+			{"a string", `{"premium":{"amountMinor":"150025","currency":"DOP"}}`, "amountMinor"},
+			{"above MaxInt64", `{"premium":{"amountMinor":9223372036854775808,"currency":"DOP"}}`, "amountMinor"},
+			{"below MinInt64", `{"premium":{"amountMinor":-9223372036854775809,"currency":"DOP"}}`, "amountMinor"},
+			{"a number for the currency", `{"premium":{"amountMinor":5,"currency":214}}`, "currency"},
+			{"an array", `{"premium":[1]}`, ""},
+			{"a string, not an object", `{"premium":"x"}`, ""},
+			{"a number, not an object", `{"premium":1}`, ""},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -350,8 +350,8 @@ func TestAmount_JSON_Unmarshal(t *testing.T) {
 				if !errors.As(err, &typeErr) {
 					t.Fatalf("Unmarshal(%s) error = %v, want a *json.UnmarshalTypeError", tt.give, err)
 				}
-				if typeErr.Field != tt.wantField {
-					t.Errorf("Field = %q, want %q", typeErr.Field, tt.wantField)
+				if typeErr.Field != wantTypeErrorField("premium", tt.wantMember) {
+					t.Errorf("Field = %q, want %q", typeErr.Field, wantTypeErrorField("premium", tt.wantMember))
 				}
 				if got.Premium != preset {
 					t.Errorf("Premium = %v after a failure, want %v, unchanged", got.Premium, preset)

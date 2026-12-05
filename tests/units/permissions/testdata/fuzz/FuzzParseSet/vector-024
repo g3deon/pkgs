@@ -1,0 +1,2 @@
+go test fuzz v1
+string(" [ \"godeye:x.y\" , {\"resources\":[\"7\",\"12\",\"7\"],\"permission\":\"atta:agents.edit.selected\"}, \"atta:jobs.retry\" ] ")

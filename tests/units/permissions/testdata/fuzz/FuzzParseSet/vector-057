@@ -1,0 +1,2 @@
+go test fuzz v1
+string("[{\"permissio\\u006e\":\"atta:jobs.retry\"}]")

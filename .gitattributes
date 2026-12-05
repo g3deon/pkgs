@@ -1,0 +1,8 @@
+# Line endings are LF everywhere, so gofmt and just work the same on Windows as in CI.
+* text=auto eol=lf
+# The vectors are the contract another implementation copies: their bytes, and so their hash, must
+# not depend on a checkout's core.autocrlf. Same for the fuzz corpus the unit tests read.
+permissions/vectors.json -text
+tests/units/permissions/testdata/** -text
+# The ISO 4217 lists are kept byte for byte as published, CRLF included.
+tools/currencytable/iso4217/*.xml -text

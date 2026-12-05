@@ -16,15 +16,39 @@ and of the integration modules that need no server (`tools/progress`, adapted fr
 are in `tests/units/tools`). A box is a package and holds all its tests: `pkgs` has no requirements
 file, so Atta's "area and requirement" became just the package (read from the founder's 2026-11-30
 "fewer subdivisions"), a call the founder may overturn. A package that ran no test (a build failure,
-a `TestMain` that stops) fails the recipe without touching the picture. PostgreSQL's and S3's
-integration modules need a server (PostgreSQL, MinIO) and are left out (`just integration-postgres`,
-`just integration-s3`). Redraw the picture when a package is added or its tests
+a `TestMain` that stops) fails the recipe without touching the picture. PostgreSQL's, S3's and
+libSQL's integration modules need a server (PostgreSQL, MinIO, sqld) and are left out (`just
+integration-postgres`, `just integration-s3`, `just integration-libsql`). Redraw the picture when a package is added or its tests
 change.
 
 `.github/workflows/ci.yml` (badge "CI" in the README) runs `just check` on Linux for every push to
 `main` and every pull request; it passed on PRs #2 and #3. The README is short on purpose (founder,
 2026-11-30): the badges, one table of packages, the picture, install and usage; the rest is in
 `docs/`.
+
+## G3deon's tools (`g3`)
+
+They live in `g3deon/tools`, checked out beside this repository, and run as `g3` (installed by `just
+install` there). `g3 tools` lists every tool and its command (skills, `g3 check`, brand, banners,
+papers, sounds); `g3 doctor` says which programs are missing. Use them instead of copying a tool or
+a skill into this repository.
+
+**Skills work like `node_modules`.** `skills-lock.json` is the manifest and lock: it pins each skill
+to a source commit and a content hash, and it is committed. The skills themselves (`.agents/`,
+`.claude/skills/`) and Superpowers' working state (`.superpowers/`) are git-ignored and never
+pushed.
+
+- `just skills` runs `g3 skills add base go`: it merges the catalog's pinned entries into the lock
+  (never bumping one already pinned), restores exactly what the lock pins with a pinned `skills` CLI
+  and `--frozen-lockfile`, and copies G3deon's private skills (`g3deon-architecture`).
+- `g3 skills` lists the groups (`base`, `go`, `web`, `design`, `motion`, `backend`, `rust`); `g3
+  skills add <group|skill>` adds one. `base` is always included.
+- To look for a skill, use the `find-skills` skill (in `base`). A skill worth keeping goes into
+  `tools/skills/catalog.json` with its `commit` and `computedHash` (`g3` refuses an entry without
+  them), then into this project with `g3 skills add`; never `npx skills add` straight into a
+  project.
+- Bumping a skill is a commit of `skills-lock.json` of its own, never a side effect.
+- `g3 check` runs the checks of the technologies this project uses.
 
 ## Blind tests (2026-11-30)
 
@@ -52,8 +76,10 @@ rule). All fixed; one blind test (`ExpiredToken`) was edited to the documented r
 Fourteen modules are built, reviewed, merged and tagged `<module>/v0.1.0`: `fault`, `logger`,
 `encryption`, `autoenv`, `config`, `fieldmask`, `httpserver`, `database` (with `qb`),
 `database/sqlite`, `database/turso`, `database/postgres`, `telemetry`, `snowflake` and `password`;
-`messaging` and `messaging/rabbitmq` were tagged `v0.1.0` on 2026-12-01, and `objectstore`,
-`objectstore/local` and `objectstore/s3` on 2026-12-02 (see below).
+`messaging`, `messaging/rabbitmq`, `kvstore`, `kvstore/redis`, `notify`, `notify/email` and
+`notify/whatsapp` were tagged `v0.1.0` on 2026-12-01, `objectstore`,
+`objectstore/local` and `objectstore/s3` on 2026-12-02, and `ids`, `currency` and `permissions` on 2026-12-04
+(see below): every module on `main` is tagged.
 Every package module requires its siblings at `v0.1.0` with no `replace`; the test modules keep
 theirs. The repository is `github.com/g3deon/pkgs`, public (founder, 2026-11-29), so `go get` needs
 no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and `go get
@@ -88,7 +114,7 @@ reviewer and blind-tested.
 `ids` (14, 2026-11-30; design in `docs/superpowers/specs/2026-11-30-ids-design.md`) is one function,
 `ParseList(raw, max) ([]int64, error)`, faults of module `917`, the item rule (and reasons) of
 `snowflake.Parse` without importing it; its unit tests compare the two by fuzzing. Built by Sonnet
-agents (engineer, blind tester, benchmarks) and reviewed by Opus; not merged or tagged yet.
+agents (engineer, blind tester, benchmarks) and reviewed by Opus; merged to `main`, tagged `ids/v0.1.0` 2026-12-04.
 
 `kvstore` (16, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-kvstore-design.md`, handoff in
 `docs/superpowers/handoff/kvstore.md`): five methods, every write with a TTL, faults of module `910`,
@@ -96,8 +122,8 @@ agents (engineer, blind tester, benchmarks) and reviewed by Opus; not merged or 
 `valkey-go` (median ratio 1.04 against rueidis's 1.09 and go-redis's 1.44, which also allocates 9–14
 times per call against 1–4; the run was on a loaded machine), tested against Redis 8.12, Valkey 9.2
 and once Redis 6.2. Built by Sonnet agents, reviewed by Opus (six final rounds) and blind-tested.
-Merged to `main` 2026-12-01, not pushed or tagged; `kvstore/redis` requires `kvstore` v0.0.0 with
-`replace` until `kvstore/v0.1.0` is tagged. Founder (2026-12-01) accepted the defaults of the nine open
+Merged to `main` and tagged `kvstore/v0.1.0` and `kvstore/redis/v0.1.0` 2026-12-01; `kvstore/redis`
+requires `kvstore` v0.1.0 with no `replace`. Founder (2026-12-01) accepted the defaults of the nine open
 items: valkey-go over rueidis, `REDIS_URL` from the environment only, a fault never names the key, a key
 of 1 to 1024 bytes and a value of at most 1 MiB, no key prefix, one endpoint (no Cluster or Sentinel),
 the benchmark verdict kept, the `PTTL`-guarded `Increment` script, and no cap on a `Get` without a
@@ -141,11 +167,77 @@ the tests is Chainguard's image pinned by digest (the official images are no lon
 `objectstore/local/v0.1.0` and `objectstore/s3/v0.1.0` 2026-12-02; the design's 19 open items stand on
 their defaults until the founder rules on them.
 
+`currency` (20, 2026-12-01; designs in `docs/superpowers/specs/2026-12-01-currency-design.md` and
+`2026-12-01-currency-amount-design.md`, handoff in `docs/superpowers/handoff/currency.md`) is a `uint16`
+numeric code over a compact table (258 dense rows, a numeric index and a two-level alphabetic index: 23,084
+bytes of arrays against 75,152 flat, accepted by the 1 ns rule) generated from SIX's ISO 4217 lists one
+(2026-09-17) and three (2026-01-01), `Parse` in any case, and an `Amount` (`int64` minor units and a
+`Currency`, checked arithmetic, `Split`, JSON `{"amountMinor","currency"}`), with faults `90301`-`90306`;
+go-money failed the gates. Merged; tagged `currency/v0.1.0` 2026-12-04.
+
+`permissions` (21, 2026-12-02, DEVOPS-511; design in `docs/superpowers/specs/2026-12-02-permissions-design.md`,
+an example integration in `docs/superpowers/specs/2026-12-03-permissions-limited-scopes.md`, handoff in
+`docs/superpowers/handoff/permissions.md`): a generic library (founder, 2026-12-04: `pkgs` is open source and
+G3deon is one consumer). A service declares a catalog, an issuer assigns grants and denials, an enforcer loads
+a set and asks `Allows(set, requirement)`, a pure check with no allocation. A permission is
+`service:domain.action[.scope]`; a scope is `all` (covers every scope of its permission), `own` (no resource
+list: the owning service says whether the caller owns the resource, `req.On(id).Owned(true)`) or a list whose
+grant carries resource IDs (`{"permission":"atta:agents.edit.selected","resources":["12"]}`, text IDs
+`[A-Za-z0-9_-]{1,64}`, exact comparison). A grant may be a denial (`"deny":true`, for a whole permission or for
+resources) and a denial always wins, `all` included; `own` cannot be denied. An enforcer loads a set with
+`Catalog.Admit`, which keeps every denial and what the catalog admits and lists what it refuses
+(`Catalog.CheckSet`, all or nothing, is the issuer's). `Set.Coverage` answers a list in eight states (none,
+some, all, own, their combinations and "except" the denied IDs) for a query filter; `Denies` and `Set.Denied`
+answer denials. `Format` and `LogValue` print counts, never a resource ID (`%p`, `%w` and a `Set` nested in
+another value given to slog's JSON handler stay the caller's). Strict JSON reader (keys after unescaping,
+duplicates, surrogates, BOM all `Malformed JSON`) so serde and Go agree; `permissions/vectors.json` (version 2)
+is the contract GodEye passes too. Faults of module `918`. In G3deon's integration (the analysis, labelled an
+example): tokens carry identity only; a set is one user's in one organization, looked up in Com and cached in
+`kvstore`, dropped by a `messaging` event from an outbox, with a revocation floor so a removed grant never
+survives; Com down with nothing cached is 503; a handler loads what it acts on within the caller's
+organization before `Allows`. Three rounds: designed by Opus (rounds 1-2) and Fable (round 3) and coordinated by
+Opus, built by Sonnet with TDD, reviewed by Opus and by Fable for security, blind-tested in three rounds (98 tests,
+all passing), fuzzed on Windows (round 2: about 182 million executions; round 3: about 287 million, 15 minutes
+a target; no failure). Every open item was decided by the founder on 2026-12-04 (the design's status). Merged
+to `main` 2026-12-03 (rounds 1-2) and 2026-12-04 (round 3), and tagged
+`permissions/v0.1.0` 2026-12-04 (at `a79c65f`), the tag GodEye copies the vectors from.
+
+`database/libsql` (22, 2026-12-03; design in `docs/superpowers/specs/2026-12-03-libsql-design.md`) is the
+engine of `database` for a remote libSQL database: Turso Cloud, and `sqld` on a machine. The driver is
+`libsql-client-go` (pure Go, pinned at a pseudo-version, deprecated upstream and untagged): the founder
+pinned it on 2026-12-03 and, after the evaluation of 2026-12-04 (`tests/bench/libsql`: it passes every gate on
+sqld and on Cloud; `go-libsql` is faster, 1.00 against 1.15, but does not build on Go 1.26.11, runs only the
+first statement of a migration file and needs the token in the URL; `tursogo` has no remote mode; a Hrana
+client of our own is about a week and would still read SQLite's messages), chose to keep it that day. The
+engine wraps the driver's connector so that no error carries a statement, a URL or a token, adds the `Ping`
+the driver lacks, and classifies by SQLite's message (Hrana gives the primary code only). Checked on a
+Turso Cloud database the founder made (destroyed afterwards): foreign keys on in every connection, idle
+connections safe, and one bug found and fixed (`Ping` failed every other call because Cloud closes a stream
+after each statement outside a transaction). Blind round (2026-12-04): 44 tests by an Opus agent that saw
+only `go doc`, 41 passing at first and 3 failing, now all passing. They found: an `ErrOpen` that names the
+host while the docs said "a fixed reason" (the host is intended, as in PostgreSQL's; the docs say so), a
+trigger whose `RAISE` imitates SQLite's message, classified as SQLite's (Hrana gives no extended code to tell
+them apart, so the docs state the limitation, open item for the founder), and the driver's bare errors
+(`Transaction timed out`, a transaction idle past 10 seconds: sqld's bodiless 400, Cloud's message and 404)
+that `Wrap` did not read as `ErrTimeout` (now they do, as the connector's). Built by the backend engineer
+(Opus 5.5, as the commits say), blind-tested by one Opus agent and fixed by another. The Opus final review
+(2026-12-04) found no blockers and two things to fix, both fixed: `database.Migrate` failed on Cloud (it
+keeps one connection and runs `PRAGMA foreign_keys=OFF` apart from the `BEGIN`, and Cloud closes a stream
+after a statement outside a transaction; now the pragma and the `BEGIN` travel in one request, tested on
+Cloud with a rebuild of a table a child references with `ON DELETE CASCADE`, and on sqld) and `Commit` and
+`Rollback` had no time limit (the driver's use a context that never ends; now they go through the
+connection, the commit with the transaction's context and the rollback within 5 seconds). Smaller fixes: an
+answer cut short or not JSON is `ErrUnavailable`, and the docs of `ErrOpen`'s fields and this paragraph's
+bench sentence. Nothing of the review is left pending. Not merged or tagged yet.
+
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
-package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
-older ones compare candidate libraries). `just bench-readme` runs them all, `-count 5`, saves the raw
+package has a module in `tests/bench/<package>` (most of the new ones measure the package's own API; the
+older ones and `libsql` compare candidate libraries, the drivers in `libsql`'s case). `just bench-readme` runs them all, `-count 5`, saves the raw
 output to `docs/bench/raw.txt` and writes the medians between the README's `bench:start`/`bench:end`
-markers (`tools/benchtable`, tests in `tests/units/tools`). Run it with nothing else on the machine;
+markers (`tools/benchtable`, tests in `tests/units/tools`): a collapsible block per package; when it
+compared libraries, a `#### Comparison` of their times side by side (only benchmarks two of them
+share, by exact name), then a `####` subtitle and table per library or sub-package (founder,
+2026-12-04). Run it with nothing else on the machine;
 it needs cgo, and when `POSTGRES_TEST_URL`, `REDIS_TEST_URL`, `VALKEY_TEST_URL`, `RABBITMQ_TEST_URL` or
 `OBJECTSTORE_S3_TEST_URL` is unset it starts a throwaway PostgreSQL, Redis, Valkey, RabbitMQ or MinIO in Docker
 (Kiri on the founder's Mac: 2 CPUs, 4 GiB, so PostgreSQL's times are not comparable with the local
@@ -255,6 +347,8 @@ In the order proposed for building (a package comes after those it imports); the
 | 18 | `objectstore` (+ `local`, `s3`) | Bytes under a key: memory, a directory or any S3-compatible store (tested on MinIO), streaming both ways; one conformance suite every driver passes | `minio-go` (chosen by `tests/bench/objectstore`), AWS SDK v2 |
 | 19 | `notify` (+ `email`, `whatsapp`) | A message to a person: a WhatsApp template or an email | — |
 | 20 | `currency` | ISO 4217 currencies as a database stores them (numeric code) | standard library, `Rhymond/go-money` |
+| 21 | `permissions` | Service permissions `service:domain.action[.scope]`: catalogs per service, grant sets, `Allows` (deny by default, no wildcards; scopes `all`, `own` and resource lists; explicit denials that always win), vectors for GodEye's Rust | standard library |
+| 22 | `database/libsql` | The libSQL engine, on a remote database: Turso Cloud or `sqld` over http(s) | `libsql-client-go`, `go-libsql`, `tursogo` |
 
 `telemetry` moved after the first release (proposal): with OpenTelemetry opt-in, nothing there needs it.
 

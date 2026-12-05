@@ -42,7 +42,7 @@ func TestRender_MissingCPU_SaysSo(t *testing.T) {
 	}
 }
 
-func TestRender_OneDetailsBlockPerPackageWithItsTable(t *testing.T) {
+func TestRender_OneCollapsibleBlockPerPackage(t *testing.T) {
 	out := string(benchtable.Render(sampleReport(), "go1.26.0", "2026-11-30"))
 
 	want := `Measured on Apple M5, darwin/arm64, go1.26.0, 2026-11-30, median of 5 runs.
@@ -56,7 +56,7 @@ func TestRender_OneDetailsBlockPerPackageWithItsTable(t *testing.T) {
 
 </details>
 
-<details><summary><b>sqlite/mattn</b> (1 benchmark)</summary>
+<details><summary><b>sqlite</b> (1 benchmark)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
@@ -94,5 +94,80 @@ func TestRender_ThroughRead_IsDeterministic(t *testing.T) {
 
 	if string(a) != string(b) {
 		t.Fatalf("two renders differ:\n%s\n%s", a, b)
+	}
+}
+
+func bench(name string, ns float64) benchtable.Benchmark {
+	return benchtable.Benchmark{Name: name, Time: ns}
+}
+
+// A package whose labels are libraries measured on the same benchmarks gets one table that puts
+// their times side by side, before each library's own table.
+func TestRender_CandidatesOfOnePackageAreComparedSideBySide(t *testing.T) {
+	rep := benchtable.Report{CPU: "Apple M5", GOOS: "darwin", GOARCH: "arm64", Runs: 5,
+		Packages: []benchtable.Package{
+			{Label: "currency/gomoney", Benchmarks: []benchtable.Benchmark{bench("NumericHit", 566), bench("AmountNew", 15.2)}},
+			{Label: "currency/pkgs", Benchmarks: []benchtable.Benchmark{bench("NumericHit", 3.05), bench("Scan", 2.12), bench("AmountNew", 1.63)}},
+			{Label: "currency/xtext", Benchmarks: []benchtable.Benchmark{bench("NumericHit", 1.84)}},
+		}}
+
+	out := string(benchtable.Render(rep, "go1.26.0", "2026-11-30"))
+
+	want := `<details><summary><b>currency</b> (6 benchmarks)</summary>
+
+#### Comparison
+
+Time per operation of each candidate (fastest in bold; — not measured):
+
+| Benchmark | ` + "`gomoney`" + ` | ` + "`pkgs`" + ` | ` + "`xtext`" + ` |
+|---|---:|---:|---:|
+| ` + "`NumericHit`" + ` | 566 ns | 3.05 ns | **1.84 ns** |
+| ` + "`AmountNew`" + ` | 15.2 ns | **1.63 ns** | — |
+
+#### currency/gomoney
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
+`
+	if !strings.Contains(out, want) {
+		t.Fatalf("got:\n%s\nwant it to contain:\n%s", out, want)
+	}
+	if strings.Count(out, "<details>") != 1 || strings.Count(out, "#### currency/") != 3 || !strings.HasSuffix(out, "|\n\n</details>\n") {
+		t.Fatalf("want one block holding a subtitle per library:\n%s", out)
+	}
+}
+
+// A benchmark only one library ran compares nothing, and a library that shares no benchmark with
+// the others (an in-memory store beside network clients) stays out of the comparison.
+func TestRender_ComparisonKeepsOnlySharedBenchmarksAndTheLibrariesThatRanThem(t *testing.T) {
+	rep := benchtable.Report{Runs: 5, Packages: []benchtable.Package{
+		{Label: "kvstore/goredis", Benchmarks: []benchtable.Benchmark{bench("Get/redis", 71400), bench("Only", 1)}},
+		{Label: "kvstore/memory", Benchmarks: []benchtable.Benchmark{bench("Get", 51.4)}},
+		{Label: "kvstore/redis", Benchmarks: []benchtable.Benchmark{bench("Get/redis", 61600)}},
+	}}
+
+	out := string(benchtable.Render(rep, "go1.26.0", "2026-11-30"))
+
+	if !strings.Contains(out, "| Benchmark | `goredis` | `redis` |\n") {
+		t.Fatalf("want goredis and redis compared, memory left out:\n%s", out)
+	}
+	if strings.Count(out, "`Only`") != 1 {
+		t.Fatalf("a benchmark only one library ran was compared:\n%s", out)
+	}
+	if !strings.Contains(out, "| `Get/redis` | 71.4 µs | **61.6 µs** |") {
+		t.Fatalf("got:\n%s", out)
+	}
+}
+
+// A package measured on its own, or whose libraries share no benchmark, has no comparison table.
+func TestRender_NothingSharedMeansNoComparison(t *testing.T) {
+	rep := benchtable.Report{Runs: 5, Packages: []benchtable.Package{
+		{Label: "objectstore/miniogo", Benchmarks: []benchtable.Benchmark{bench("S3/Stat", 1)}},
+		{Label: "objectstore/pkgs", Benchmarks: []benchtable.Benchmark{bench("MemoryStat", 1)}},
+	}}
+
+	out := string(benchtable.Render(rep, "go1.26.0", "2026-11-30"))
+
+	if strings.Contains(out, "Time per operation") || strings.Contains(out, "#### Comparison") || strings.Count(out, "#### objectstore/") != 2 {
+		t.Fatalf("got:\n%s", out)
 	}
 }

@@ -45,9 +45,9 @@ never sent by a server.
 | `907` | `telemetry` | | `914` | `objectstore` |
 | `908` | `messaging` | | `915` | `autoenv` |
 | `902` | `logger` | | `916` | `fieldmask` |
-| `917` | `ids` | | | |
+| `917` | `ids` | | `918` | `permissions` |
 
-A package not in the table takes the next free number (`918` onward) when it is designed.
+A package not in the table takes the next free number (`919` onward) when it is designed.
 
 ## Codes
 
@@ -58,7 +58,7 @@ Each package lists its codes here when it is designed.
 | Code | Var | Kind | Message | Details |
 |---|---|---|---|---|
 | `90101` | `ErrRouteNotFound` | `NotFound` | Route not found | pairs `method`, `path` (≤ 256 bytes) |
-| `90102` | `ErrInvalidBody` | `InvalidArgument` | The request body is invalid | `Fields` as in "Bodies"; metadata `maxBytes` when too large; pair `field` (≤ 64 bytes) for an unknown field |
+| `90102` | `ErrInvalidBody` | `InvalidArgument` | The request body is invalid | `Fields` as in the httpserver design, "Bodies" (`docs/superpowers/specs/2026-11-29-httpserver-design.md`); metadata `maxBytes` when too large; pair `field` (≤ 64 bytes) for an unknown field |
 | `90103` | `ErrInvalidParameter` | `InvalidArgument` | A request parameter is invalid | `Fields{<parameter>: "Required" \| "Too long" \| "Not an integer"}` |
 | `90104` | `ErrUnauthenticated` | `Unauthenticated` | Authentication required | |
 | `90105` | `ErrPermissionDenied` | `PermissionDenied` | Permission denied | pair `permission` |
@@ -102,7 +102,7 @@ To be filled.
 | `90411` | `ErrMigrationChanged` | `FailedPrecondition` | An applied migration was changed or removed |
 | `90412` | `ErrMigrate` | `Internal` | A migration failed |
 
-The engines (`database/sqlite`, `database/postgres`, `database/turso`) share module 904 and define no codes of their own.
+The engines (`database/sqlite`, `database/postgres`, `database/turso`, `database/libsql`) share module 904 and define no codes of their own. An `ErrOpen` of `database/postgres` (with `database`) and `database/libsql` that follows a refused or failed connection names `host`, with its port for libsql, never the URL, a password or a token; `database/libsql` names a fixed `reason` for a URL it refuses. On `database/libsql` a trigger's `RAISE(ABORT, ...)` is `ErrQuery` unless its message imitates SQLite's own, which is classified as SQLite's (the server gives no extended result code).
 
 ### 905 snowflake
 
@@ -299,3 +299,24 @@ Pairs never hold a setting's value. `field` is the Go path (`HTTP.Port`), `key` 
 | `91702` | `ErrTooManyIDs` | `InvalidArgument` | Too many IDs | `count` (items as written, repeats included), `max` |
 
 Both codes reach clients as they are.
+
+### 918 permissions
+
+| Code | Var | Kind | Message | Pairs |
+|---|---|---|---|---|
+| `91801` | `ErrInvalidPermission` | `InvalidArgument` | Invalid permission | `reason`: `Empty`, `Too long`, `Invalid character`, `No service`, `Too many colons`, `Too few segments`, `Too many segments`, `Empty segment`, `Segment too long`, `Segment must start with a letter`, `Reserved word`; `grant` (zero-based) inside a set; never the text |
+| `91802` | `ErrInvalidGrant` | `InvalidArgument` | Invalid grant | `permission` (absent for `Zero grant`), `reason`: `Resources not allowed`, `No resources`, `Too many resources`, `Invalid resource`, `Zero grant`, `Own cannot be denied` (a denial of the scope `own`); `resourceIndex` (with `Invalid resource`); `grant` (zero-based) inside a set; never a resource |
+| `91803` | `ErrInvalidSet` | `InvalidArgument` | Invalid permission set | `reason`: `Too large`, `Malformed JSON`, `Too many grants` |
+| `91804` | `ErrInvalidRequirement` | `InvalidArgument` | Invalid permission requirement | `permission`, `reason`: `Resource without a scope`, `Resource with scope all`, `Scope needs a resource`, `Invalid resource`; a text that is not a permission is `91801` |
+| `91805` | `ErrInvalidCatalog` | `InvalidArgument` | Invalid permission catalog | `field` (`service`, `permissions`, `name`, `description`, `scopes`; absent for `Too large`, `Malformed JSON` and `Zero catalog`), `index` (the permission's, when there is one), `reason`, `name` (once the name is valid); `reason`: `Too large`, `Malformed JSON`, `Zero catalog` (a zero `Catalog`'s `Check`, `CheckSet` or `Admit`, with no other pair), `Empty segment`, `Invalid character`, `Segment too long`, `Segment must start with a letter`, `Reserved word` (`all` as the service, or as a name's domain or action; as a scope it is allowed), `No permissions`, `Too many permissions`, `Empty`, `Too long`, `Not domain.action`, `Repeated name`, `Control character`, `Too many scopes` (over 32 scopes in one permission), `Repeated scope` |
+| `91806` | `ErrNotInCatalog` | `InvalidArgument` | The permission is not in the catalog | `permission`, `reason`: `Other service`, `Unknown permission`, `Scope not allowed`, `Scope required`, `Scope not admitted` |
+
+A permission text is named in a pair only once it parsed, since it is then a catalog word and not
+personal data; a refused text, a resource ID and a description never appear. All six are the
+caller's to fix and none is a program's fault at runtime except through a wrong constant. A denial
+that `Catalog.Check` refuses is `91806` with the reasons a grant gets; a bad value of the key `deny`
+is `Malformed JSON`. A refusal by `Allows` is not a fault: `Allows` is a bool, and the HTTP edge
+answers a false with `httpserver`'s `90105`. The reasons are also the strings
+`permissions/vectors.json` pins, so another implementation refuses with the same words.
+`Catalog.Admit` reports a refused grant as text (the permission and one of `91806`'s reasons) and returns
+only `91805` with `Zero catalog`.

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\n    \"service\": \"atta\",\n    \"permissions\": [\n     {\n      \"name\": \"jobs\",\n      \"description\": \"x\"\n     }\n    ]\n   }")

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("[\"b:x.y\",\"a:x.y\",\"a:x.y.all\",\"a:x.yy\",\"a:x.y.a\"]")

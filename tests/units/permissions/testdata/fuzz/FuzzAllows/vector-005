@@ -1,0 +1,8 @@
+go test fuzz v1
+string("[\n    \"atta:jobs.retry\"\n   ]")
+string("godeye:jobs.retry")
+string("")
+string("")
+string("")
+bool(false)
+bool(false)

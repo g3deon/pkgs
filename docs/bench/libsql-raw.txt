@@ -1,0 +1,293 @@
+# Raw output of the libSQL driver comparison (docs/superpowers/specs/2026-12-03-libsql-design.md, section Driver), 2026-12-04.
+# Machine: 12th Gen Intel(R) Core(TM) i7-12700H, Docker 27.5.1 on WSL (sqld in a container on the same host).
+# sqld: ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb27... (the digest of scripts/integration-libsql.sh). Not the output of just bench-readme: it is not merged into docs/bench/raw.txt (other machine).
+
+# ---- just bench libsql (golang:1.26 = go1.26.11, default tags: libsql-client-go only), gates then benchmarks
+just 1.40.0
+go version go1.26.11 linux/amd64
+cd tests/bench/libsql && go test -count=1 -v -run 'TestGates' ./... && go test -run '^$' -bench . -benchmem -count 5 ./...
+?   	go.g3deon.com/pkgs/tests/bench/libsql/benchkit	[no test files]
+    gate clientgo/sqld multi_statement_exec: pass
+    gate clientgo/sqld interactive_tx: pass
+    gate clientgo/sqld unique_message: pass
+    gate clientgo/sqld foreign_key_enforced: pass
+    gate clientgo/sqld foreign_keys_on: pass
+    gate clientgo/sqld ping_reaches_server: FAIL Ping() = nil with no server listening
+    finding clientgo/sqld idle_reuse: pass
+    finding clientgo/sqld error_types: *fmt.wrapError > *errors.errorString
+    finding clientgo/sqld error_holds_statement: false
+    finding clientgo/sqld error_has_code_method: false
+    finding clientgo pure_go: pass
+    finding clientgo token_via: header (libsql.WithAuthToken)
+    finding clientgo platforms: pure Go: every GOOS/GOARCH Go builds for
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/clientgo	128.764s
+?   	go.g3deon.com/pkgs/tests/bench/libsql/probe/clientgo	[no test files]
+?   	go.g3deon.com/pkgs/tests/bench/libsql/benchkit	[no test files]
+goos: linux
+goarch: amd64
+pkg: go.g3deon.com/pkgs/tests/bench/libsql/clientgo
+cpu: 12th Gen Intel(R) Core(TM) i7-12700H
+BenchmarkDriver/PointRead-20         	     559	   2472353 ns/op	   46379 B/op	     448 allocs/op
+BenchmarkDriver/PointRead-20         	     500	   2356811 ns/op	   43538 B/op	     446 allocs/op
+BenchmarkDriver/PointRead-20         	     480	   2925448 ns/op	   45406 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     626	   1911165 ns/op	   45121 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     559	   2371073 ns/op	   46095 B/op	     448 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1255	    908593 ns/op	   97374 B/op	     527 allocs/op
+BenchmarkDriver/PointReadParallel-20 	     958	   1238788 ns/op	   95767 B/op	     527 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1226	    974187 ns/op	   94214 B/op	     524 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1152	   1211641 ns/op	   93724 B/op	     525 allocs/op
+BenchmarkDriver/PointReadParallel-20 	     838	   1352493 ns/op	   94238 B/op	     525 allocs/op
+BenchmarkDriver/Insert-20            	      64	  24799759 ns/op	   46758 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      72	  21653059 ns/op	   45549 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      60	  20326054 ns/op	   48381 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      72	  23917151 ns/op	   46111 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      81	  19649915 ns/op	   45289 B/op	     430 allocs/op
+BenchmarkDriver/Tx-20                	      50	  28723234 ns/op	  143060 B/op	    1408 allocs/op
+BenchmarkDriver/Tx-20                	      52	  25975466 ns/op	  141497 B/op	    1407 allocs/op
+BenchmarkDriver/Tx-20                	      51	  24200632 ns/op	  138334 B/op	    1405 allocs/op
+BenchmarkDriver/Tx-20                	      60	  24233570 ns/op	  139148 B/op	    1406 allocs/op
+BenchmarkDriver/Tx-20                	      56	  30279727 ns/op	  143331 B/op	    1407 allocs/op
+BenchmarkDriver/Migrate-20           	      16	  64653335 ns/op	   75733 B/op	     740 allocs/op
+BenchmarkDriver/Migrate-20           	      21	  77268342 ns/op	   82137 B/op	     735 allocs/op
+BenchmarkDriver/Migrate-20           	      20	  88741632 ns/op	   88712 B/op	     737 allocs/op
+BenchmarkDriver/Migrate-20           	      19	  99187242 ns/op	   77345 B/op	     736 allocs/op
+BenchmarkDriver/Migrate-20           	      15	  67073434 ns/op	   84893 B/op	     741 allocs/op
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/clientgo	49.981s
+?   	go.g3deon.com/pkgs/tests/bench/libsql/probe/clientgo	[no test files]
+
+# ---- gates on sqld and Turso Cloud, both candidates (go1.26.10, -tags golibsql), idle 12s
+    gate clientgo/sqld multi_statement_exec: pass
+    gate clientgo/sqld interactive_tx: pass
+    gate clientgo/sqld unique_message: pass
+    gate clientgo/sqld foreign_key_enforced: pass
+    gate clientgo/sqld foreign_keys_on: pass
+    gate clientgo/sqld ping_reaches_server: FAIL Ping() = nil with no server listening
+    finding clientgo/sqld idle_reuse: pass
+    finding clientgo/sqld error_types: *fmt.wrapError > *errors.errorString
+    finding clientgo/sqld error_holds_statement: false
+    finding clientgo/sqld error_has_code_method: false
+    gate clientgo/cloud multi_statement_exec: pass
+    gate clientgo/cloud interactive_tx: pass
+    gate clientgo/cloud unique_message: pass
+    gate clientgo/cloud foreign_key_enforced: pass
+    gate clientgo/cloud foreign_keys_on: pass
+    gate clientgo/cloud ping_reaches_server: FAIL Ping() = nil with no server listening
+    finding clientgo/cloud idle_reuse: pass
+    finding clientgo/cloud error_types: *fmt.wrapError > *errors.errorString
+    finding clientgo/cloud error_holds_statement: false
+    finding clientgo/cloud error_has_code_method: false
+    finding clientgo pure_go: pass
+    finding clientgo token_via: header (libsql.WithAuthToken)
+    finding clientgo platforms: pure Go: every GOOS/GOARCH Go builds for
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/clientgo	85.019s
+    gate golibsql/sqld multi_statement_exec: FAIL Exec returned no error but the second statement did not take effect: failed to execute query SELECT count(*) FROM pkgs_test_golibsql_b_108_2 error code = 1: Error executing statement: Hrana: `stream e...
+    gate golibsql/sqld interactive_tx: pass
+    gate golibsql/sqld unique_message: pass
+    gate golibsql/sqld foreign_key_enforced: pass
+    gate golibsql/sqld foreign_keys_on: pass
+    gate golibsql/sqld ping_reaches_server: FAIL Ping() = nil with no server listening
+    finding golibsql/sqld idle_reuse: pass
+    finding golibsql/sqld error_types: *errors.errorString
+    finding golibsql/sqld error_holds_statement: true
+    finding golibsql/sqld error_has_code_method: false
+    gate golibsql/cloud multi_statement_exec: FAIL Exec returned no error but the second statement did not take effect: failed to execute query SELECT count(*) FROM pkgs_test_golibsql_b_108_12 error code = 1: Error executing statement: Hrana: `stream ...
+    gate golibsql/cloud interactive_tx: pass
+    gate golibsql/cloud unique_message: pass
+    gate golibsql/cloud foreign_key_enforced: pass
+    gate golibsql/cloud foreign_keys_on: pass
+    gate golibsql/cloud ping_reaches_server: FAIL Ping() = nil with no server listening
+    finding golibsql/cloud idle_reuse: pass
+    finding golibsql/cloud error_types: *errors.errorString
+    finding golibsql/cloud error_holds_statement: true
+    finding golibsql/cloud error_has_code_method: false
+    finding golibsql pure_go: FAIL does not build without cgo for linux/amd64 (github.com/tursodatabase/go-libsql: build constraints exclude all Go files in /g); linux/arm64 (github.com/tursodatabase/go-libsql: build constraints exclud...
+    finding golibsql token_via: url (the authToken query parameter)
+    finding golibsql platforms: native libraries shipped for darwin_arm64, linux_amd64, linux_arm64 (the README names darwin amd64 too, its directory is absent)
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/golibsql	81.350s
+
+# ---- idle_reuse at 70s on sqld and Turso Cloud (go1.26.10)
+    finding clientgo/sqld idle_reuse: pass
+    finding clientgo/cloud idle_reuse: pass
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/clientgo	447.472s
+    finding golibsql/sqld idle_reuse: pass
+    finding golibsql/cloud idle_reuse: pass
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/golibsql	432.082s
+
+# ---- benchmarks, three interleaved runs, -count 5, go1.26.10, -tags golibsql
+# run 1 clientgo
+goos: linux
+goarch: amd64
+pkg: go.g3deon.com/pkgs/tests/bench/libsql/clientgo
+cpu: 12th Gen Intel(R) Core(TM) i7-12700H
+BenchmarkDriver/PointRead-20         	     426	   3008362 ns/op	   44032 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     477	   2673496 ns/op	   45145 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     430	   2886829 ns/op	   44265 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     490	   2493510 ns/op	   44156 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     552	   2363010 ns/op	   44091 B/op	     447 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1022	   1232280 ns/op	  105355 B/op	     532 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1012	   1118164 ns/op	   99758 B/op	     527 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1028	   1079041 ns/op	   88449 B/op	     523 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1260	    964492 ns/op	   91209 B/op	     525 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1191	    871182 ns/op	   90237 B/op	     524 allocs/op
+BenchmarkDriver/Insert-20            	      46	  62702521 ns/op	   48835 B/op	     431 allocs/op
+BenchmarkDriver/Insert-20            	      45	  77736792 ns/op	   48672 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      74	  68242198 ns/op	   46952 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      69	  59732982 ns/op	   44502 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      62	  19194947 ns/op	   44367 B/op	     429 allocs/op
+BenchmarkDriver/Tx-20                	      44	  31045071 ns/op	  142235 B/op	    1406 allocs/op
+BenchmarkDriver/Tx-20                	      48	  42084947 ns/op	  146600 B/op	    1409 allocs/op
+BenchmarkDriver/Tx-20                	      48	  22004960 ns/op	  147744 B/op	    1407 allocs/op
+BenchmarkDriver/Tx-20                	      62	  21830463 ns/op	  142797 B/op	    1408 allocs/op
+BenchmarkDriver/Tx-20                	      42	  30991255 ns/op	  137347 B/op	    1405 allocs/op
+BenchmarkDriver/Migrate-20           	      18	  61501567 ns/op	   76612 B/op	     733 allocs/op
+BenchmarkDriver/Migrate-20           	      15	  70696706 ns/op	   74058 B/op	     738 allocs/op
+BenchmarkDriver/Migrate-20           	      16	  74405343 ns/op	   77691 B/op	     738 allocs/op
+BenchmarkDriver/Migrate-20           	      18	  80962062 ns/op	   75054 B/op	     732 allocs/op
+BenchmarkDriver/Migrate-20           	      16	  74101080 ns/op	   91561 B/op	     743 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/clientgo	69.091s
+# run 1 golibsql
+goos: linux
+goarch: amd64
+pkg: go.g3deon.com/pkgs/tests/bench/libsql/golibsql
+cpu: 12th Gen Intel(R) Core(TM) i7-12700H
+BenchmarkDriver/PointRead-20         	     289	   5444556 ns/op	    1456 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     321	   3860333 ns/op	    1458 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     339	   4201420 ns/op	    1459 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     292	   4376807 ns/op	    1456 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     224	   7491813 ns/op	    1452 B/op	      63 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1564	    664936 ns/op	    1602 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2142	    621091 ns/op	    1602 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2468	    752952 ns/op	    1602 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1620	    693869 ns/op	    1601 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1502	   1011003 ns/op	    1598 B/op	      66 allocs/op
+BenchmarkDriver/Insert-20            	      55	  21864646 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      50	  35103730 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      63	  20744173 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      61	  20010209 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      51	  29605327 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Tx-20                	      38	  30187573 ns/op	    2753 B/op	     101 allocs/op
+BenchmarkDriver/Tx-20                	      44	  29258728 ns/op	    2752 B/op	     101 allocs/op
+BenchmarkDriver/Tx-20                	      33	  43660608 ns/op	    2556 B/op	     100 allocs/op
+BenchmarkDriver/Tx-20                	      42	  35674436 ns/op	    2555 B/op	     100 allocs/op
+BenchmarkDriver/Tx-20                	      37	  33402418 ns/op	    2553 B/op	     100 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/golibsql	39.183s
+# run 2 clientgo
+goos: linux
+goarch: amd64
+pkg: go.g3deon.com/pkgs/tests/bench/libsql/clientgo
+cpu: 12th Gen Intel(R) Core(TM) i7-12700H
+BenchmarkDriver/PointRead-20         	     427	   3426762 ns/op	   45848 B/op	     448 allocs/op
+BenchmarkDriver/PointRead-20         	     472	   3092874 ns/op	   45955 B/op	     448 allocs/op
+BenchmarkDriver/PointRead-20         	     448	   3693649 ns/op	   46046 B/op	     448 allocs/op
+BenchmarkDriver/PointRead-20         	     436	   2339125 ns/op	   44114 B/op	     446 allocs/op
+BenchmarkDriver/PointRead-20         	     552	   2780600 ns/op	   45718 B/op	     447 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1053	   1253392 ns/op	  100329 B/op	     531 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1040	   1230624 ns/op	   92964 B/op	     526 allocs/op
+BenchmarkDriver/PointReadParallel-20 	     901	   1460294 ns/op	   98054 B/op	     529 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1087	   1011134 ns/op	   89592 B/op	     524 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1172	   1091177 ns/op	   88290 B/op	     526 allocs/op
+BenchmarkDriver/Insert-20            	      74	  24524777 ns/op	   48681 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      63	  21165726 ns/op	   43149 B/op	     429 allocs/op
+BenchmarkDriver/Insert-20            	      61	  21016643 ns/op	   43846 B/op	     429 allocs/op
+BenchmarkDriver/Insert-20            	      68	  24755720 ns/op	   47936 B/op	     430 allocs/op
+BenchmarkDriver/Insert-20            	      56	  20579254 ns/op	   42397 B/op	     429 allocs/op
+BenchmarkDriver/Tx-20                	      45	  34894102 ns/op	  145426 B/op	    1409 allocs/op
+BenchmarkDriver/Tx-20                	      50	  27810862 ns/op	  141325 B/op	    1408 allocs/op
+BenchmarkDriver/Tx-20                	      50	  24814506 ns/op	  144312 B/op	    1408 allocs/op
+BenchmarkDriver/Tx-20                	      38	  34178316 ns/op	  138269 B/op	    1407 allocs/op
+BenchmarkDriver/Tx-20                	      42	  36181954 ns/op	  140785 B/op	    1407 allocs/op
+BenchmarkDriver/Migrate-20           	      13	 447263279 ns/op	   80638 B/op	     743 allocs/op
+BenchmarkDriver/Migrate-20           	      15	 310454355 ns/op	   99617 B/op	     745 allocs/op
+BenchmarkDriver/Migrate-20           	       2	 509177438 ns/op	  179100 B/op	     879 allocs/op
+BenchmarkDriver/Migrate-20           	      12	 519985628 ns/op	   88479 B/op	     743 allocs/op
+BenchmarkDriver/Migrate-20           	       1	1075783862 ns/op	  243176 B/op	    1006 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/clientgo	62.427s
+# run 2 golibsql
+goos: linux
+goarch: amd64
+pkg: go.g3deon.com/pkgs/tests/bench/libsql/golibsql
+cpu: 12th Gen Intel(R) Core(TM) i7-12700H
+BenchmarkDriver/PointRead-20         	     266	   4883058 ns/op	    1454 B/op	      63 allocs/op
+BenchmarkDriver/PointRead-20         	     363	   3146487 ns/op	    1460 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     399	   3686718 ns/op	    1462 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     290	   4674340 ns/op	    1456 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     320	   3526445 ns/op	    1458 B/op	      64 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1819	    642914 ns/op	    1604 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2402	    535731 ns/op	    1599 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2326	    588326 ns/op	    1600 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1773	    651486 ns/op	    1600 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1898	    576046 ns/op	    1594 B/op	      66 allocs/op
+BenchmarkDriver/Insert-20            	      62	  22367883 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      66	  20703286 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      70	  20302094 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      54	  32262493 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      64	  19974190 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Tx-20                	      39	  49341962 ns/op	    2579 B/op	     100 allocs/op
+BenchmarkDriver/Tx-20                	      36	  35130731 ns/op	    2825 B/op	     101 allocs/op
+BenchmarkDriver/Tx-20                	      37	  31914720 ns/op	    2739 B/op	     101 allocs/op
+BenchmarkDriver/Tx-20                	      30	  44039831 ns/op	    2543 B/op	     100 allocs/op
+BenchmarkDriver/Tx-20                	      36	  32858649 ns/op	    2545 B/op	     100 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/golibsql	42.018s
+# run 3 clientgo
+goos: linux
+goarch: amd64
+pkg: go.g3deon.com/pkgs/tests/bench/libsql/clientgo
+cpu: 12th Gen Intel(R) Core(TM) i7-12700H
+BenchmarkDriver/PointRead-20         	     366	   2791718 ns/op	   43623 B/op	     446 allocs/op
+BenchmarkDriver/PointRead-20         	     490	   2382656 ns/op	   44485 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     592	   2526661 ns/op	   43611 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     450	   2421907 ns/op	   45318 B/op	     447 allocs/op
+BenchmarkDriver/PointRead-20         	     493	   2299544 ns/op	   45372 B/op	     447 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1045	   1094044 ns/op	   92266 B/op	     524 allocs/op
+BenchmarkDriver/PointReadParallel-20 	     966	   1093179 ns/op	  101779 B/op	     530 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1024	   1359172 ns/op	   96228 B/op	     530 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1040	    982768 ns/op	   87584 B/op	     524 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1201	    972097 ns/op	   90940 B/op	     523 allocs/op
+BenchmarkDriver/Insert-20            	      72	  22306947 ns/op	   44863 B/op	     429 allocs/op
+BenchmarkDriver/Insert-20            	      67	  16419837 ns/op	   45314 B/op	     429 allocs/op
+BenchmarkDriver/Insert-20            	      63	  16683248 ns/op	   43578 B/op	     429 allocs/op
+BenchmarkDriver/Insert-20            	      61	  18992814 ns/op	   44371 B/op	     429 allocs/op
+BenchmarkDriver/Insert-20            	      51	  29907732 ns/op	   45284 B/op	     429 allocs/op
+BenchmarkDriver/Tx-20                	      46	  32179640 ns/op	  136201 B/op	    1406 allocs/op
+BenchmarkDriver/Tx-20                	      48	  26035355 ns/op	  140284 B/op	    1407 allocs/op
+BenchmarkDriver/Tx-20                	      50	  32271716 ns/op	  137888 B/op	    1407 allocs/op
+BenchmarkDriver/Tx-20                	      54	  24063429 ns/op	  143476 B/op	    1409 allocs/op
+BenchmarkDriver/Tx-20                	      40	  28038947 ns/op	  141030 B/op	    1407 allocs/op
+BenchmarkDriver/Migrate-20           	      14	  77642955 ns/op	   77749 B/op	     741 allocs/op
+BenchmarkDriver/Migrate-20           	      14	 116498237 ns/op	   68728 B/op	     737 allocs/op
+BenchmarkDriver/Migrate-20           	      14	  72843395 ns/op	   80748 B/op	     741 allocs/op
+BenchmarkDriver/Migrate-20           	      16	  85886250 ns/op	   75925 B/op	     738 allocs/op
+BenchmarkDriver/Migrate-20           	       2	 656474008 ns/op	  193228 B/op	     896 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/clientgo	45.844s
+# run 3 golibsql
+goos: linux
+goarch: amd64
+pkg: go.g3deon.com/pkgs/tests/bench/libsql/golibsql
+cpu: 12th Gen Intel(R) Core(TM) i7-12700H
+BenchmarkDriver/PointRead-20         	     344	   3113321 ns/op	    1460 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     356	   2817045 ns/op	    1460 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     339	   3251775 ns/op	    1459 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     352	   3406218 ns/op	    1460 B/op	      64 allocs/op
+BenchmarkDriver/PointRead-20         	     324	   4041944 ns/op	    1458 B/op	      64 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2078	    562006 ns/op	    1597 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2702	    640926 ns/op	    1602 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    1261	    872910 ns/op	    1602 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2146	    517869 ns/op	    1598 B/op	      66 allocs/op
+BenchmarkDriver/PointReadParallel-20 	    2396	    485316 ns/op	    1600 B/op	      66 allocs/op
+BenchmarkDriver/Insert-20            	      58	  20319189 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      61	  29099772 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      66	  19944122 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      48	  33059710 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Insert-20            	      62	  18392742 ns/op	     240 B/op	      11 allocs/op
+BenchmarkDriver/Tx-20                	      42	  38166379 ns/op	    3173 B/op	     102 allocs/op
+BenchmarkDriver/Tx-20                	      34	  38073196 ns/op	    2536 B/op	     100 allocs/op
+BenchmarkDriver/Tx-20                	      38	  32957350 ns/op	    2594 B/op	     100 allocs/op
+BenchmarkDriver/Tx-20                	      36	  29771576 ns/op	    2607 B/op	     101 allocs/op
+BenchmarkDriver/Tx-20                	      42	  47404665 ns/op	    2682 B/op	     101 allocs/op
+PASS
+ok  	go.g3deon.com/pkgs/tests/bench/libsql/golibsql	51.013s

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("[{\n    \"permission\": \"atta:agents.edit.all\",\n    \"resources\": []\n   }]")
