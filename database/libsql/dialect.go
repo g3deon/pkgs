@@ -19,7 +19,12 @@ func (dialect) Placeholder(int) string { return "?" }
 // is not mapped here either, so a repository sees the same codes on every SQLite-family engine.
 func (dialect) Classify(err error) (fault.Code, string) {
 	var re *remoteError
-	if errors.As(err, &re) && re.code != (fault.Code{}) {
+	if !errors.As(err, &re) {
+		// What the driver said bare (a program with its own *sql.DB of the driver, wrapping its errors):
+		// read it as the connector would have, so both give one code.
+		re, _ = sanitize(err).(*remoteError)
+	}
+	if re != nil && re.code != (fault.Code{}) {
 		return re.code, ""
 	}
 	message := err.Error()

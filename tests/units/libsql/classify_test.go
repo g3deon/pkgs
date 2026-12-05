@@ -2,6 +2,7 @@ package libsql_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -109,6 +110,14 @@ func TestWrap_OtherServerMessages_NothingKept(t *testing.T) {
 		{"unknown", reply{err: "something about leaky-literal"}, database.ErrQuery},
 		// sqld ends a transaction held past its limit and says only this.
 		{"transaction timed out", reply{err: "Transaction timed out"}, database.ErrTimeout},
+		// A transaction idle for more than 10 seconds: sqld forgets the stream and answers a bare 400 (an
+		// empty body; every other 400 of its has a text), Cloud says the transaction was rolled back and then
+		// that the stream is gone.
+		{"stream expired, bare 400", reply{status: 400}, database.ErrTimeout},
+		{"Cloud: transaction rolled back, idle", reply{err: "SQLite error: interactive transaction was rolled back because the stream was idle for too long"}, database.ErrTimeout},
+		{"Cloud: stream not found", reply{status: 404, body: `{"error":"stream not found"}`}, database.ErrTimeout},
+		{"404 of another kind", reply{status: 404, body: "leaky-literal"}, database.ErrQuery},
+		{"404 with no body", reply{status: 404}, database.ErrQuery},
 		{"bad request", reply{status: 400, body: `{"error":"leaky-literal"}`}, database.ErrQuery},
 		{"unauthorized", reply{status: 401, body: `{"error":"leaky-literal"}`}, database.ErrUnavailable},
 		{"forbidden", reply{status: 403, body: "leaky-literal"}, database.ErrUnavailable},
@@ -164,5 +173,44 @@ func TestWrap_CanceledContext_ErrCanceled(t *testing.T) {
 
 	if got := db.Wrap(err); !fault.Is(got, database.ErrCanceled) {
 		t.Errorf("Wrap() = %v, want ErrCanceled", got)
+	}
+}
+
+// Wrap reads what the engine's connection gives, and also what the driver says bare: a program that
+// holds a *sql.DB of the same driver (a tool, a test) and wraps its errors must get the same codes.
+func TestWrap_DriverErrorNotFromTheEngine_SameCode(t *testing.T) {
+	tests := []struct {
+		name string
+		give reply
+		want fault.Code
+	}{
+		{"transaction timed out", reply{err: "Transaction timed out"}, database.ErrTimeout},
+		{"stream expired", reply{status: 400}, database.ErrTimeout},
+		{"unique", reply{err: "SQLite error: UNIQUE constraint failed: p.e"}, database.ErrUniqueViolation},
+		{"unauthorized", reply{status: 401, body: "leaky-literal"}, database.ErrUnavailable},
+		{"bad request", reply{status: 400, body: "leaky-literal"}, database.ErrQuery},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t)
+			db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, discard())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			f.answer(func(sql string) (reply, bool) { return tt.give, sql == statement })
+			raw, err := sql.Open("libsql", f.srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+
+			_, err = raw.ExecContext(context.Background(), statement)
+			got := db.Wrap(err)
+
+			if !fault.Is(got, tt.want) {
+				t.Errorf("Wrap() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

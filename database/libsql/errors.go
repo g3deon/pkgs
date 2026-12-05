@@ -27,6 +27,10 @@ type remoteError struct {
 
 func (e *remoteError) Error() string { return e.text }
 
+// idleRolledBack is Turso Cloud's own account of a transaction it ended because no request came for
+// about 10 seconds (observed 2026-12-04, not from the SQLite message set).
+const idleRolledBack = "interactive transaction was rolled back because the stream was idle for too long"
+
 // sqliteMarker precedes the server's message in every form the driver gives it. The last one counts: the
 // statement's text comes before the message, never after.
 const sqliteMarker = "SQLite error: "
@@ -58,10 +62,23 @@ func sanitize(err error) error {
 		root = next
 	}
 	message := root.Error()
+	// Cloud ends a transaction left idle by saying so in SQLite's voice, and answers the next statement
+	// with a stream that is gone. Neither is a mistake of the statement: the transaction is over.
+	if strings.Contains(message, idleRolledBack) {
+		return &remoteError{text: sqliteMarker + idleRolledBack, code: database.ErrTimeout}
+	}
+	if strings.Contains(message, "stream not found") {
+		return &remoteError{text: "libsql: the transaction expired on the server", code: database.ErrTimeout}
+	}
 	if i := strings.LastIndex(message, sqliteMarker); i >= 0 {
 		return &remoteError{text: strings.TrimSpace(message[i:])}
 	}
 	if m := httpStatus.FindStringSubmatch(message); m != nil {
+		// sqld forgets a stream idle for 10 seconds and answers the next request on it with a 400 that has no
+		// body; every other 400 it sends says what is wrong with the request.
+		if m[1] == "400" && strings.TrimSpace(message[len(m[0]):]) == "" {
+			return &remoteError{text: "libsql: the transaction expired on the server", code: database.ErrTimeout}
+		}
 		return &remoteError{text: "libsql: the server answered HTTP " + m[1], code: statusCode(m[1])}
 	}
 	// sqld ends a transaction that stays open longer than its limit (5 seconds in the pinned version, and

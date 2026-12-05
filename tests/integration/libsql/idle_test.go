@@ -13,6 +13,7 @@ import (
 	"go.g3deon.com/pkgs/database"
 	"go.g3deon.com/pkgs/database/libsql"
 	"go.g3deon.com/pkgs/database/qb"
+	"go.g3deon.com/pkgs/fault"
 )
 
 const (
@@ -134,6 +135,44 @@ func TestIdleConnection_UsedAgainAfterTheServerForgotItsStream(t *testing.T) {
 			})
 			if err != nil {
 				t.Errorf("transaction after %s idle: %v", idle, err)
+			}
+		})
+	}
+}
+
+// A transaction left idle past the server's expiry (about 10 seconds) is rolled back by it: the next
+// statement fails with what the server says (sqld: a 400 with no body; Cloud: its own message, then a
+// stream that is gone), and the caller must get ErrTimeout, the code that says to run it again.
+func TestInTx_IdleBetweenStatements_ErrTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits 12 seconds by design")
+	}
+	for _, tg := range targets(t) {
+		t.Run(tg.name, func(t *testing.T) {
+			t.Parallel()
+			db := openOn(t, tg)
+			ctx := context.Background()
+			dropTable(t, db, idleTable)
+			if _, err := db.Exec(ctx, qb.Raw(idleTableSetup), nil); err != nil {
+				t.Fatalf("creating the table: %v", err)
+			}
+			t.Cleanup(func() { dropTable(t, db, idleTable) })
+
+			err := db.InTx(ctx, func(ctx context.Context) error {
+				if _, err := db.Exec(ctx, qb.Raw("INSERT INTO "+idleTable+" (id, n) VALUES (1, 1)"), nil); err != nil {
+					return db.Wrap(err)
+				}
+				time.Sleep(12 * time.Second)
+				_, err := db.Exec(ctx, qb.Raw("INSERT INTO "+idleTable+" (id, n) VALUES (2, 2)"), nil)
+				return db.Wrap(err)
+			})
+
+			if !fault.Is(err, database.ErrTimeout) {
+				t.Errorf("statement after 12 s idle in a transaction: error = %v, want ErrTimeout", err)
+			}
+			var n int
+			if err := db.QueryRow(ctx, qb.Raw("SELECT count(*) FROM "+idleTable), nil).Scan(&n); err != nil || n != 0 {
+				t.Errorf("rows after the ended transaction = %d, %v, want 0", n, err)
 			}
 		})
 	}

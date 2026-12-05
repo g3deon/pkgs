@@ -158,3 +158,54 @@ func TestMigrate_Guard_OrphanFails(t *testing.T) {
 		t.Errorf("Migrate() error = %v, want ErrMigrate", err)
 	}
 }
+
+// The commit of a transaction the server ended is the case the docs call ErrTimeout, whichever way the
+// server says it: sqld's text, or the bare 400 and Cloud's text of a transaction left idle.
+func TestInTx_ServerEndedTheTransaction_CommitIsTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		give reply
+	}{
+		{"sqld, write lock held too long", reply{err: "Transaction timed out"}},
+		{"sqld, stream idle", reply{status: 400}},
+		{"Cloud, stream idle", reply{err: "SQLite error: interactive transaction was rolled back because the stream was idle for too long"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFake(t)
+			f.answer(func(sql string) (reply, bool) { return tt.give, sql == "COMMIT" })
+			db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, discard())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			err = db.InTx(context.Background(), func(context.Context) error { return nil })
+
+			if !fault.Is(err, database.ErrTimeout) {
+				t.Errorf("InTx() error = %v, want ErrTimeout", err)
+			}
+		})
+	}
+}
+
+// A transaction idle past the server's limit is gone when the statement fails: the caller gets
+// ErrTimeout, which says to run the transaction again.
+func TestInTx_StreamExpired_StatementIsTimeout(t *testing.T) {
+	f := newFake(t)
+	db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	err = db.InTx(context.Background(), func(ctx context.Context) error {
+		f.expireStreams()
+		_, err := db.Exec(ctx, qb.Raw("UPDATE t SET n = 1"), nil)
+		return db.Wrap(err)
+	})
+
+	if !fault.Is(err, database.ErrTimeout) {
+		t.Errorf("InTx() error = %v, want ErrTimeout", err)
+	}
+}
