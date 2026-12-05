@@ -220,12 +220,19 @@ trigger whose `RAISE` imitates SQLite's message, classified as SQLite's (Hrana g
 them apart, so the docs state the limitation, open item for the founder), and the driver's bare errors
 (`Transaction timed out`, a transaction idle past 10 seconds: sqld's bodiless 400, Cloud's message and 404)
 that `Wrap` did not read as `ErrTimeout` (now they do, as the connector's). Built by the backend engineer
-(Opus 5.5, as the commits say), blind-tested by one Opus agent and fixed by another; reviewed by Opus:
-pending. Not merged or tagged yet.
+(Opus 5.5, as the commits say), blind-tested by one Opus agent and fixed by another. The Opus final review
+(2026-12-04) found no blockers and two things to fix, both fixed: `database.Migrate` failed on Cloud (it
+keeps one connection and runs `PRAGMA foreign_keys=OFF` apart from the `BEGIN`, and Cloud closes a stream
+after a statement outside a transaction; now the pragma and the `BEGIN` travel in one request, tested on
+Cloud with a rebuild of a table a child references with `ON DELETE CASCADE`, and on sqld) and `Commit` and
+`Rollback` had no time limit (the driver's use a context that never ends; now they go through the
+connection, the commit with the transaction's context and the rollback within 5 seconds). Smaller fixes: an
+answer cut short or not JSON is `ErrUnavailable`, and the docs of `ErrOpen`'s fields and this paragraph's
+bench sentence. Nothing of the review is left pending. Not merged or tagged yet.
 
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
-package has a module in `tests/bench/<package>` (the new ones measure the package's own API; the
-older ones compare candidate libraries). `just bench-readme` runs them all, `-count 5`, saves the raw
+package has a module in `tests/bench/<package>` (most of the new ones measure the package's own API; the
+older ones and `libsql` compare candidate libraries, the drivers in `libsql`'s case). `just bench-readme` runs them all, `-count 5`, saves the raw
 output to `docs/bench/raw.txt` and writes the medians between the README's `bench:start`/`bench:end`
 markers (`tools/benchtable`, tests in `tests/units/tools`): a collapsible block per package; when it
 compared libraries, a `#### Comparison` of their times side by side (only benchmarks two of them
