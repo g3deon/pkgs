@@ -19,6 +19,6 @@ import (
 // are Go names that no payload holds: an embedded struct's field is reported with the embedded type's
 // name in front ("Base.id", where json v2's path is "id"), and so is an unexported embedded struct's.
 // The error of a type's own UnmarshalJSON has the path of the body in front of it, as json v1 adds it.
-func typeFieldPath(_ reflect.Type, _ []byte, typeErr *json.UnmarshalTypeError) string {
+func typeFieldPath(_ reflect.Type, typeErr *json.UnmarshalTypeError) string {
 	return typeErr.Field
 }

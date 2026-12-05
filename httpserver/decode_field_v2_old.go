@@ -11,4 +11,4 @@ import (
 // encoding/json reports json v2's raw path (map keys, slice indexes and the client's spelling), and the
 // API that decode_field_v2.go reads the type's own path with is Go 1.27's, so the key is left out there
 // (the answer names the body). A missing key is safe; the raw path would not be.
-func typeFieldPath(reflect.Type, []byte, *json.UnmarshalTypeError) string { return "" }
+func typeFieldPath(reflect.Type, *json.UnmarshalTypeError) string { return "" }
