@@ -222,7 +222,7 @@
 //     topic or the topic list; "too many", "below the minimum", "above the maximum" or "not whole
 //     milliseconds" for RetryDelays. A wildcard in a queue or a topic is "malformed" here.
 //   - JSON returns Permanent(ErrDecode) with "topic", "type" and "reason" ("Malformed JSON" or "Wrong
-//     type"), and "field" for the latter when the wrong value is inside the body.
+//     type"), and, on json v1 only, "field" for the latter when the wrong value is inside the body.
 //   - Config.Resolve returns ErrInvalidConfig with "setting" ("Concurrency", "HandlerTimeout" or
 //     "RetryDelays") and "reason": "below the minimum", "above the maximum", "too many" (RetryDelays
 //     only) or "not whole milliseconds" (RetryDelays only).

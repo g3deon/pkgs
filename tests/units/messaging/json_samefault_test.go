@@ -115,8 +115,8 @@ func TestJSON_FieldPairOfANameThatHoldsAnEscape(t *testing.T) {
 	requireField(t, err, "x~1y")
 }
 
-// Twins in a slice: the Field spells the name as the body does, an exact match ends the reading (a folded
-// pass after it would read it two ways and drop the pair).
+// Twins in a slice that differ only in case: json v1 names the one the body matched; json v2 names no
+// field.
 type (
 	fcTwinLine struct {
 		A int `json:"name"`

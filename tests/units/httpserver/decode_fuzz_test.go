@@ -196,7 +196,7 @@ func FuzzDecodeFieldsKey(f *testing.F) {
 		{0, `{"self":{"sl":[1]},"sl":"x"}`},
 		{0, `{"self":{"op":{}},"op":5}`},
 		{0, `{"kids":{"k":{"sl":[1]}},"sl":"x"}`},
-		// JY-1: a dot in a map key makes two pointers one Field: two readings, no pair.
+		// JY-1: a dot in a map key makes two pointers one Field (a wrong field on the old walker).
 		{0, `{"kids":{"x.self":{"sl":[1]},"x":{"self":{"sl":"s"}}}}`},
 		{0, `{"kids":{"x.self":{"op":{}},"x":{"self":{"op":5}}}}`},
 		{0, `{"kids":{"x.self":{"tw":{"Name":1}},"x":{"self":{"tw":5}}}}`},

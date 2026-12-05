@@ -45,8 +45,7 @@ const (
 // (the wrong value is the body itself, or an element of a slice or a map whose type is not a struct). A
 // type's own UnmarshalJSON can return any text in the Field it returns, which json v1 adds to the path of
 // the field that holds the type ("premium.amountMinor" for a currency.Amount), and an embedded struct's
-// field is named with the embedded type's name in front of it ("Base.id"). The body is decoded once, and a
-// type's UnmarshalJSON, UnmarshalJSONFrom or UnmarshalText runs once.
+// field is named with the embedded type's name in front of it ("Base.id").
 //
 // On json v2 (Go 1.27's default, or Go 1.26 built with GOEXPERIMENT=jsonv2) no field is ever named: the key
 // is always "body", with the reason "Wrong type". The Field of json v2's error is the client's own path (its
@@ -54,6 +53,9 @@ const (
 // it points at is not always a value of the error's Type, and a type's own method chooses its own Field. A
 // missing key is safe; a guessed one goes back to the client and could name a wrong field, so none is
 // guessed (lead engineer, 2026-12-05).
+//
+// On both settings the body is decoded once, and a type's UnmarshalJSON, UnmarshalJSONFrom or UnmarshalText
+// runs once.
 //
 // Two more differences between the settings: json v2 reports a nil embedded pointer to an unexported
 // struct that the body has a member for as a wrong type (key "body"), where json v1 reports a malformed

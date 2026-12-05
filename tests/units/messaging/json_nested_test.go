@@ -27,9 +27,7 @@ func requireField(t *testing.T, err error, want string) {
 		want = ""
 	}
 	if want == "" {
-		if !fault.Is(err, messaging.ErrDecode) || !strings.Contains(err.Error(), " reason=Wrong type") || strings.Contains(err.Error(), " field=") {
-			t.Errorf("error = %v, want ErrDecode, reason Wrong type and no field pair", err)
-		}
+		requireRefusalNoField(t, err, "Wrong type")
 		return
 	}
 	requireRefusal(t, err, messaging.ErrDecode, "field", want, "Wrong type")
@@ -67,8 +65,8 @@ type order struct {
 // The path of a type error inside a type with its own UnmarshalJSON starts at the body, not at the
 // method's type: json v1 prefixes the method's Field with the holder's path ("total.currency", where a
 // walk of the Field from the root would name Payment.Currency instead). json v2 passes on the method's
-// own error, whose Field is relative to the type or invented, so a type that decodes itself makes the
-// path unprovable and there is no pair there (lead engineer, 2026-12-05).
+// own error, whose Field is relative to the type or invented; json v2 names no field at all, so there is
+// no pair there (lead engineer, 2026-12-05).
 func TestJSON_FieldPairInsideATypeWithItsOwnUnmarshalJSON(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -141,9 +139,16 @@ func TestJSON_FieldPairIsNotSteeredByADottedKey(t *testing.T) {
 }
 
 // requireRefusalNoField checks that err is an ErrDecode with the reason and no field pair.
+// requireRefusalNoField wants ErrDecode with exactly the pairs topic, type and reason, in that order: no
+// "field" and no other pair that could carry the decoder's Field (no-field re-check JN-1).
 func requireRefusalNoField(t *testing.T, err error, reason string) {
 	t.Helper()
-	if !fault.Is(err, messaging.ErrDecode) || !strings.Contains(err.Error(), " reason="+reason) || strings.Contains(err.Error(), " field=") {
-		t.Errorf("error = %v, want ErrDecode, reason %q and no field pair", err, reason)
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	if !fault.Is(err, messaging.ErrDecode) || !strings.HasSuffix(text, " reason="+reason) ||
+		strings.Count(text, "=") != 3 || !strings.Contains(text, " topic=") || !strings.Contains(text, " type=") {
+		t.Errorf("error = %v, want ErrDecode with only the pairs topic, type and reason %q", err, reason)
 	}
 }

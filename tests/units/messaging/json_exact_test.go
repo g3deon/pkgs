@@ -66,9 +66,9 @@ type (
 )
 
 // A dot in a map key (or in a tag) makes two different pointers read as one dotted Field: the sender
-// writes the key. The Field then has more than one reading over the type, so there is no pair on json v2;
-// json v1 names the member from the type.
-func TestJSON_FieldPairIsLeftOutWhenTheFieldHasTwoReadings(t *testing.T) { // JY-1
+// writes the key. json v2 names no field (its Field is not a reliable path), so there is no pair; json v1
+// names the member from the type.
+func TestJSON_FieldPairIsLeftOutWhenTheKeyHasADot(t *testing.T) { // JY-1
 	t.Parallel()
 	tests := []struct {
 		name   string
@@ -133,8 +133,8 @@ func TestJSON_FieldPairOfAStatefulMethodIsLeftOut(t *testing.T) { // JY-2
 	requireField(t, err, want)
 }
 
-// jyText decodes itself from text and fails with a Field relative to itself, which the walk would read
-// over the root: the root has a member with that name and type. json v1 puts the holder's path in front
+// jyText decodes itself from text and fails with a Field relative to itself, which would name a wrong
+// field if read over the root: the root has a member with that name and type. json v1 puts the holder's path in front
 // of it ("o.q"); json v2 gives the Field as it is.
 type (
 	jyText struct{ Q int }

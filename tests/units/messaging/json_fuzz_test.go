@@ -127,7 +127,7 @@ var fzTargets = []fzTarget{
 }
 
 // FuzzJSONFieldPair decodes any body into the types above through JSON. It never panics, a body that
-// decodes reaches the handler, and the "field" pair of a "Wrong type" is exact: on json v1 it is the
+// decodes reaches the handler, and the "field" pair of a "Wrong type" is as ruled: on json v1 it is the
 // decoder's own Field, and on json v2 it is absent, whatever the type and the body (lead engineer,
 // 2026-12-05). The oracle compares the whole string, computed here and not by the package.
 func FuzzJSONFieldPair(f *testing.F) {
@@ -156,7 +156,7 @@ func FuzzJSONFieldPair(f *testing.F) {
 		{0, `{"self":{"sl":[1]},"sl":"x"}`},
 		{0, `{"self":{"op":{}},"op":5}`},
 		{0, `{"kids":{"k":{"sl":[1]}},"sl":"x"}`},
-		// JY-1: a dot in a map key makes two pointers one Field: two readings, no pair.
+		// JY-1: a dot in a map key makes two pointers one Field (a wrong field on the old walker).
 		{0, `{"kids":{"x.self":{"sl":[1]},"x":{"self":{"sl":"s"}}}}`},
 		{0, `{"kids":{"x.self":{"op":{}},"x":{"self":{"op":5}}}}`},
 		{0, `{"kids":{"x.self":{"tw":{"Name":1}},"x":{"self":{"tw":5}}}}`},

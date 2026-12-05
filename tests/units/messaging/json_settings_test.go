@@ -21,8 +21,7 @@ type (
 
 // Two differences between the settings that the package doc lists. A nil embedded pointer to an
 // unexported struct, with a body member for one of its fields: json v1 cannot set it and reports a
-// malformed body; json v2 reports a wrong type, and the pair is left out, as the error's Type is the
-// root's and no reading of "e" ends on it.
+// malformed body; json v2 reports a wrong type, with no pair, as it names no field.
 func TestJSON_ANilEmbeddedPointerToAnUnexportedStruct(t *testing.T) {
 	t.Parallel()
 

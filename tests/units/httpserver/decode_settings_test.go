@@ -22,8 +22,7 @@ type (
 
 // Two differences between the settings that Decode's doc lists. A nil embedded pointer to an unexported
 // struct, with a body member for one of its fields: json v1 cannot set it and reports a malformed body;
-// json v2 reports a wrong type, and the key is "body", as the error's Type is the root's and no reading
-// of "e" ends on it.
+// json v2 reports a wrong type with the key "body", as it names no field.
 func TestDecode_ANilEmbeddedPointerToAnUnexportedStruct(t *testing.T) {
 	fields, _ := refuseInto[stNilE](t, `{"e":1}`)
 
