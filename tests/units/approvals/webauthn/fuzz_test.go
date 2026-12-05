@@ -27,6 +27,10 @@ func FuzzClientData(f *testing.F) {
 		"\xef\xbb\xbf" + string(authn.ClientData("webauthn.get", challenge, origin, "")),
 		`{"type":"webauthn.get","challenge":"` + b64 + `","origin":"` + origin + `","crossOrigin":true}`,
 		`{"type":"webauthn.get","challenge":"` + b64 + `","origin":"` + origin + `","topOrigin":"https://example.com"}`,
+		// Case variants of the two members the oracle below looks for: the unit test pins them,
+		// these keep the fuzzer next to them. Unguided runs (no coverage) flip such letters at once.
+		`{"type":"webauthn.get","challenge":"` + b64 + `","origin":"` + origin + `","CrossOrigIn":true}`,
+		`{"type":"webauthn.get","challenge":"` + b64 + `","origin":"` + origin + `","TopOrigin":"https://example.com"}`,
 		`{"type":"webauthn.get","type":"webauthn.get","challenge":"` + b64 + `","origin":"` + origin + `"}`,
 		`{}`, ``, `[`,
 	} {

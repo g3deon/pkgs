@@ -339,6 +339,53 @@ func TestVerifyAssertion_ClientDataChecks(t *testing.T) {
 	}
 }
 
+// A member whose name equals one of the five the reader looks up under Unicode simple folding, but
+// is not that name byte for byte, is refused: a reader that matches names without case (encoding/json
+// into a struct) would read it as the member, while this package would see an unknown one (security
+// review S2-2). The two exact names keep their own reasons.
+func TestVerifyAssertion_ClientDataRefusesFoldedMemberNames(t *testing.T) {
+	t.Parallel()
+	key := authn.Key(2)
+	ad := authn.AuthData(rpID, authn.UP|authn.UV, 1)
+	b64 := base64.RawURLEncoding.EncodeToString(testChallenge)
+	head := `{"type":"webauthn.get","challenge":"` + b64 + `","origin":"` + origin + `",`
+	tests := []struct {
+		name      string
+		giveTail  string
+		wantCheck string // "" accepted
+	}{
+		{"crossOrigin true", `"crossOrigin":true}`, "crossOrigin"},
+		{"topOrigin", `"topOrigin":"https://evil.example"}`, "topOrigin"},
+		{"CrossOrigin", `"CrossOrigin":true}`, "clientData"},
+		{"crossorigin", `"crossorigin":true}`, "clientData"},
+		{"CrossOrigIn, the input the fuzzer wrote", `"CrossOrigIn":true}`, "clientData"},
+		{"crossOrigin with U+017F for its s", `"croſsOrigin":true}`, "clientData"},
+		{"TopOrigin", `"TopOrigin":"https://evil.example"}`, "clientData"},
+		{"TOPORIGIN", `"TOPORIGIN":"https://evil.example"}`, "clientData"},
+		{"crossOrigin false in another case", `"CROSSORIGIN":false}`, "clientData"},
+		{"Type beside type", `"Type":"x"}`, "clientData"},
+		{"Challenge beside challenge", `"Challenge":"x"}`, "clientData"},
+		{"ORIGIN beside origin", `"ORIGIN":"x"}`, "clientData"},
+		// encoding/json does not match these to crossOrigin, so they stay unknown members.
+		{"names that only look alike are unknown members", `"cross_origin":true,"cross-origin":true,"crossOrigin ":true}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cd := []byte(head + tt.giveTail)
+			a := webauthn.Assertion{AuthenticatorData: ad, ClientDataJSON: cd, Signature: authn.Sign(key, ad, cd)}
+			_, err := webauthn.VerifyAssertion(a, &key.PublicKey, opts(testChallenge))
+			if tt.wantCheck == "" {
+				if err != nil {
+					t.Fatalf("VerifyAssertion error = %v, want accepted", err)
+				}
+				return
+			}
+			wantCheck(t, err, tt.wantCheck)
+		})
+	}
+}
+
 func TestVerifyAssertion_SignatureChecks(t *testing.T) {
 	t.Parallel()
 	key := authn.Key(0)

@@ -3,6 +3,7 @@ package webauthn
 import (
 	"crypto/subtle"
 	"encoding/base64"
+	"strings"
 
 	"go.g3deon.com/pkgs/approvals/jcs"
 )
@@ -10,6 +11,9 @@ import (
 // maxClientData bounds the client data this package reads: real ones are a few hundred bytes, and
 // the receipt allows 4096.
 const maxClientData = 4096
+
+// knownMembers are the client data members this package reads.
+var knownMembers = [...]string{"type", "challenge", "origin", "crossOrigin", "topOrigin"}
 
 // checkClientData runs WebAuthn Level 3 §7.2's steps on the client data (the "Let JSONtext ...",
 // "C.type", "C.challenge", "C.origin", "C.crossOrigin" and "C.topOrigin" steps) and returns the
@@ -30,6 +34,19 @@ func checkClientData(cData []byte, o Options) string {
 	c, err := jcs.Parse(body, maxClientData)
 	if err != nil || c.Kind() != jcs.KindObject {
 		return checkClientDataFailed
+	}
+	// A member that is one of the names below under Unicode simple folding, but not byte for byte,
+	// is refused: a reader that matches names without case (encoding/json into a struct) would
+	// read it as that member, and this package, which looks names up exactly, as an unknown one.
+	// Two readings of one signed document (security review S2-2). strings.EqualFold is exactly
+	// simple folding, as jcs's foldName is, and the reader has already refused invalid UTF-8, so it
+	// is the smaller choice than exporting foldName from jcs.
+	for _, m := range c.Members() {
+		for _, known := range knownMembers {
+			if m.Name != known && strings.EqualFold(m.Name, known) {
+				return checkClientDataFailed
+			}
+		}
 	}
 	typ, okType := stringMember(c, "type")
 	challenge, okChallenge := stringMember(c, "challenge")

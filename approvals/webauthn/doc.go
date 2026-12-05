@@ -7,8 +7,11 @@
 //
 //  1. The client data: UTF-8 with a leading byte order mark stripped; the strict JSON reader of
 //     package jcs, tolerant of unknown members (§5.8.1) and refusing duplicate names, invalid UTF-8
-//     and numbers that are not integers [clientData, also for a type, challenge or origin that is
-//     not a string and a crossOrigin that is not a boolean]; "type" is "webauthn.get" [type];
+//     and numbers that are not integers; also a member whose name is "type", "challenge", "origin",
+//     "crossOrigin" or "topOrigin" under Unicode simple folding without being that name byte for
+//     byte ("CrossOrigin", "TOPORIGIN"), because a reader that matches names without case would
+//     read it as the member [clientData, also for a type, challenge or origin that is not a string
+//     and a crossOrigin that is not a boolean]; "type" is "webauthn.get" [type];
 //     "challenge" equals, as a string, the base64url encoding without padding of the expected
 //     challenge, compared in constant time [challenge]; "origin" is exactly one of the configured
 //     origins (§13.4.9) [origin]; no "topOrigin" [topOrigin]; "crossOrigin" absent or false
@@ -45,7 +48,9 @@
 // The client data is read by the strict reader, which accepts only integers, so a member a future
 // revision adds to the client data (§5.8.1 allows it) that holds a non-integer number, or a string
 // with a noncharacter, fails closed as a "clientData" refusal rather than being skipped. Members
-// the reader accepts and this package does not know are ignored.
+// the reader accepts and this package does not know are ignored, unless their name folds to one of
+// the five it reads (see 1): names are looked up exactly, so no second spelling of them may exist.
+// Underscores, dashes and spaces are not folding: "cross_origin" is an unknown member.
 //
 // # Usage
 //
