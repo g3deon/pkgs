@@ -313,3 +313,213 @@ Merge the round on its own merits. With it, land R2-3's test, and if you like, R
 R2-6's style fixes, which change no behavior. File R2-1 and R2-2 as follow-ups: R2-1 before a second
 factor type is added, R2-2 before Host's freshness alert is written. `-race` still has to run on a
 machine with a C compiler.
+
+## Re-check of the fixes
+
+Date: 2026-12-04. Re-checker: Claude Opus 5.5, an independent review sub-agent that wrote none of the
+code. Scope: `644bd38` (fix) and `86b7d8e` (handoff) against R2-1 to R2-7 above and the blind round 2
+finding (a missing `issuedAt`), with the coordinator's rulings. Read: the whole diff `8848c5d..86b7d8e`.
+Mutation testing and fuzzing ran in two scratch worktrees at `86b7d8e`, both removed afterwards. This
+section is the only write.
+
+### Verdict
+
+**Closed.** Every finding from R2-1 to R2-7 and the blind finding is closed as the coordinator ruled. The fix
+adds no fail-open, no oracle and no alias. `doc.go`, `ParseReceipt`'s doc, `Review`'s doc and the round 2
+design agree with the code on every point I checked. There are three new Minor findings. R2F-1 is a
+test gap. R2F-2 and R2F-3 are stale handoff text. None is in the code, and none blocks the round. **R2F-2
+and R2F-3 must be fixed before `DEVOPS-566` is closed**, because the closer pastes that text into
+shared files.
+
+What I checked:
+
+- **The code diff is small.** With whitespace and comments filtered out, `644bd38` changes these code
+  lines: the R2-1 copy (`factors := slices.Clone(want.Factors)`, then `factors` in
+  `validFactorChecks`, `factorTypes` and `factorCheck`); the new accessor
+  `Verifier.MaxManifestAge`; and line wraps in `verify.go`, `manifest.go`
+  (`bodyRules`'s `required` list, same members), `review.go` (the restored import groups) and
+  `statement.go`. The changes in `jcs/decode.go`, `counter.go`, `faults.go` and `receipt.go` are comments
+  only. `Approval.Nonce`'s trailing comment moved to its own line, and the value is unchanged.
+- **R2-1.** `slices.Clone` keeps a nil declaration nil and an empty one empty, so the nil/empty
+  semantics of step 1 and `factorTypes` do not change. After step 1, nothing reads
+  `want.Factors` again (mutant C7 sets it to nil after the copy and survives). `FactorCheck` holds a
+  string and a func, so a shallow copy is a full snapshot. The copy cannot fail open: a wrong copy is
+  killed (C5, C6). As the handoff says, the snapshot cannot be told apart from the old code while there is one
+  known type, so C1 to C4 are equivalent today. `TestVerify_UsesTheFactorDeclarationAsItWasWhenCalled`
+  pins the rule for the second type, which matches the ruling.
+- **R2-2.** The accessor returns the effective `v.maxManifestAge`, which `NewVerifier` fills with
+  720 h when the setting is 0. It returns 0 for a nil verifier. It is the same value `checkHeadAge` judges by. `doc.go`,
+  `CheckFresh`'s doc, the design and the pilot checklist all give the lead as
+  `min(7 days, MaxManifestAge()/4)`. All seven accessor mutants are killed.
+- **R2-3.** `TestParseReceipt_FactorsAreReadAfterWebAuthn` kills the review's R11 (P7 here).
+- **R2-4.** I compared the seven numbered steps of `ParseReceipt`'s doc with `ParseReceipt`,
+  `parseStatement`, `parseAssertion` and `parseProofs`, and every step and every listed reason
+  matches. The ordering claims also match: unknown member before missing member, as `members` does it;
+  `type` reported only as `Wrong type`; `Time out of range` only for a negative time. The four
+  ambiguities are written as the code behaves. The orders between steps are all pinned (P1 to P8, P10).
+  The orders inside a step that the doc also lists are not pinned: see R2F-1.
+- **R2-5.** The new oracle hashes the tag and `jcs.Canonicalize` of the receipt's own statement object.
+  For a statement that `ParseReceipt` accepted, those are the bytes `Statement.challenge()` builds,
+  because every member is canonical once parsed. Reverting the oracle (F1) is killed by the new
+  `back` seed.
+- **R2-6.** `review.go` has two import groups again. The `Expected` literals in `doc.go` are aligned as
+  in `example_test.go`. The only lines over 100 columns in the package sources are the
+  `Config.MaxManifestAge` struct tag (101) and `jcs/canonical.go` and `jcs/doc.go` lines that predate
+  the round and that R2-6 did not name.
+- **R2-7.** The handoff has a "Pilot checklist" with the three items, and the second item now carries
+  the lead formula.
+- **The blind finding.** `bodyRules` refuses a body without `issuedAt` as `Missing member`, and
+  `doc.go` (the manifest section), `Review`'s doc and the design now say so. Mutant M1, which makes
+  `issuedAt` optional so that an absent one becomes `Invalid issue time`, is killed by
+  `TestBlindR2InvalidIssueTime` and `TestManifest_IssuedAtIsRequired`.
+- **Blind tests.** `git diff 8911f68..HEAD -- tests/units/approvals/blind_test.go
+  tests/units/approvals/blind_round2_test.go` shows one edit only, in `TestBlindR2InvalidIssueTime`:
+  the `missing` subtest's `t.Skip` became `reason = "Missing member"`, with the required
+  `// edited:` comment. `blind_test.go` is unchanged. This is the allowed edit.
+- **Fault table.** `internal/codes` defines `91918 ErrManifestStale FailedPrecondition` and
+  `91919 ErrFactor PermissionDenied` with the messages in `doc.go` and in design section 8. Design
+  section 8 matches the code on every row, including `want.Evidence`, `want.Factors`,
+  `Statement.Factors`, the `factors` field and the `MaxManifestAge` setting. Handoff section 4 does not
+  (R2F-2).
+- **Founder items 26 to 35.** These are in design section 10. The handoff's "Left for the coordinator"
+  names all ten correctly. They are not in the handoff's own "Open for the founder" list (R2F-3).
+- **Test counts.** I reran `go test -count=1 -v` and the handoff's figures match.
+  `tests/units/approvals` has 200 functions and 1182 results with subtests: 1168 `PASS` and 14 `SKIP`,
+  so "with subtests" counts skips too. `jcs` has 73 and 538, `webauthn` 12 and 127, `internal/authn`
+  4 and 4, `internal/fixture` 3 and 3.
+
+### New findings
+
+#### R2F-1 (Minor, test gap): the within-step parse order that the doc now promises is not pinned
+
+`receipt.go`, `ParseReceipt`'s doc ("The rules are read in this order, and the first one broken is
+the reason given"). Inside steps 2 to 5, the doc lists orders that a TypeScript reader must reproduce
+to give the same first reason, and that R2-4 cited as the reason for writing them down:
+
+- unknown member before missing member;
+- `Not a string` / `Invalid key ID` for `keyId` before the statement;
+- the text members in the order capability, deployment, host, jobVersion, proposal, suite;
+- argsHash, then evidenceHash, then nonce;
+- issuedAt before expiresAt;
+- authenticatorData, clientDataJSON, signature.
+
+Seven mutants that reorder these survive every test, the blind tests included: P9, P11 to P16 in the
+table below. `TestParseReceipt_FirstReasonWins` pins only the boundaries between steps.
+
+**Fix:** add these rows to `TestParseReceipt_FirstReasonWins`, each breaking two members:
+
+- an unknown and a missing receipt member, giving `Unknown member`;
+- `keyId` with invalid text plus a broken statement `type`, giving `part=receipt reason=Invalid key ID`;
+- `capability` = 1 plus `suite` = "" (`Invalid text`), giving `Not a string`;
+- `argsHash` = "AA" plus `evidenceHash` of 32 zero bytes, giving `Wrong length`;
+- `evidenceHash` = "AA" plus `nonce` = "!", giving `Wrong length`;
+- `nonce` = "AA" (too short) plus `issuedAt` = "x", giving `Wrong length`;
+- `issuedAt` = -1 plus `expiresAt` = "x", giving `Time out of range`;
+- `authenticatorData` = "AA" plus `signature` = "!", giving `part=webauthn reason=Wrong length`.
+
+The alternative is to weaken the doc to the step boundaries only. The rows are better, because the
+vectors for `g3deon/pkgs-ts` will rely on this order.
+
+#### R2F-2 (Minor, docs; blocks `DEVOPS-566`): the handoff's `docs/ERRORS.md` paste is from before the round
+
+`docs/superpowers/handoff/approvals.md`, section 4 ("docs/ERRORS.md"). This is the block a closer
+pastes. It stops at `91917`, so `91918 ErrManifestStale` and `91919 ErrFactor` are missing. Its
+`91916` row lists `want.EvidenceHash`, a field that round 2 removed, and lacks `want.Evidence`,
+`want.Factors` and `Statement.Factors`. Its `91903` row lacks `factors` and the "only for a receipt
+whose signature has verified" clause. Its `91901` row lacks the three factor reasons. Its `91914` row
+names `Version jump too large` as the newest reason. Its `91915` row lacks the `setting` list with
+`MaxManifestAge`. The correct block is design section 8, which the handoff points to only from "Left
+for the coordinator". **Fix:** replace section 4's block with design section 8's, verbatim.
+
+#### R2F-3 (Minor, docs; blocks `DEVOPS-566`): the CLAUDE.md lines and the founder list in the handoff are stale
+
+`docs/superpowers/handoff/approvals.md`, section 6 and "Open for the founder":
+
+- The "State" line says "fuzzed (ten targets, one hour each ...)", "blind-tested (38 tests)" and
+  "fixed after two Opus review rounds". Today there are 13 fuzz targets, of which `FuzzVerifyUnsigned`
+  was never in a one-hour run. There are 64 blind test functions: 38 in `blind_test.go` and 26 in
+  `blind_round2_test.go`. Round 2 has had its own review and this re-check.
+- The line's summary names neither the one-use keys, nor the signed `issuedAt` with `MaxManifestAge`,
+  nor the second-factor extension point.
+- "Open, for the next session" points to "the founder's items below", but the handoff's list stops at
+  item 25. Items 26 to 35 are only in the design. "Founder decisions (2026-12-04)" still marks 5/25,
+  8 and 21 as "Pending", although round 2 built them (561, 575, 562). Items 8 and 21 of the list still
+  describe the old state ("reserved and refused", "the package has no clock rule").
+
+**Fix:** update the CLAUDE.md "State" line (counts, round 2 features, review rounds). Append items 26
+to 35 to the handoff's "Open for the founder", or have section 6 name design section 10. Mark 5/25, 8
+and 21 as built in round 2, keeping their founder rulings.
+
+Everything else that `DEVOPS-566` needs is ready:
+
+- the README row, with the README's two columns;
+- the packages-table row of CLAUDE.md (21);
+- section 5 (nothing for the `justfile`);
+- `just progress` (five boxes, explained) and `just bench-readme` (the same three benchmarks, which
+  still exist), both listed as to-do under "What remains".
+
+### Mutation testing
+
+There were 33 mutants of the changed lines and of the positions R2-4 documents, each applied alone in a
+scratch worktree at `86b7d8e` and run with `go test -count=1 ./...` in `tests/units/approvals`. All
+compiled. **21 were killed and 12 survived.** Five survivors are equivalent today (C1 to C4, C7), and
+seven are the R2F-1 test gap (P9, P11 to P16). The score is 21/33 = 64% raw, and 21/28 = 75% of the
+non-equivalent mutants. Every mutant of the code the fix added (the copy, the accessor, the oracle,
+the blind finding) and every step-boundary mutant is killed or equivalent. The seven gaps are all
+in ordering inside a step, which the new doc text documents but no test pins.
+
+| ID | Mutant | Result | Killed by (first tests) / reason |
+|---|---|---|---|
+| C1 | no copy: `factors := want.Factors` | survived, **equivalent today** | one known type: the only `Check` is looked up before it runs |
+| C2 | step 1 judges `want.Factors`, the copy is used after | survived, **equivalent today** | no caller code runs between the copy and the check |
+| C3 | `factorTypes(want.Factors)` | survived, **equivalent today** | same |
+| C4 | `factorCheck(want.Factors, typ)` | survived, **equivalent today** | same as C1; real with a second type |
+| C5 | the copy is `Clone(want.Factors[:0])` | killed | `TestBlindR2FactorAccepted`, `FuzzVerifyFields`, `FuzzVerify`, … |
+| C6 | `factorCheck(nil, typ)` | killed | `TestBlindR2FactorAccepted`, `TestBlindR2FactorCheckInputsAreCopies`, … |
+| C7 | `want.Factors = nil` right after the copy | survived, **equivalent (control)** | shows nothing after step 1 reads `want.Factors` |
+| A1 | accessor returns the 720 h default | killed | `TestVerifier_MaxManifestAge`, `TestVerifier_MaxManifestAgeGivesTheCheckFreshLead` |
+| A2 | nil verifier returns 720 h | killed | `TestVerifier_MaxManifestAge` |
+| A3 | nil guard removed (panic) | killed | `TestVerifier_MaxManifestAge` |
+| A4 | returns the setting / 4 | killed | both accessor tests |
+| A5 | returns the setting - 1 s | killed | both accessor tests |
+| A6 | returns the setting + `ClockSkew` | killed | both accessor tests |
+| A7 | returns min(setting, 7 days) | killed | both accessor tests |
+| P1 | `keyId` judged after the statement | killed | `TestParseReceipt_FirstReasonWins` |
+| P2 | `webauthn` judged before the statement | killed | `TestParseReceipt_FirstReasonWins` |
+| P3 | statement `factors` after the text members | killed | `TestParseReceipt_FirstReasonWins` |
+| P4 | suite agreement after `type` | killed | `TestParseReceipt_FirstReasonWins` |
+| P5 | `type` before the text members | killed | `TestParseReceipt_FirstReasonWins` |
+| P6 | `type` after the hashes | killed | `TestParseReceipt_FirstReasonWins` |
+| P7 | receipt `factors` before `webauthn` (the review's R11) | killed | `TestParseReceipt_FactorsAreReadAfterWebAuthn`, `TestParseReceipt_FirstReasonWins` |
+| P8 | `Factors disagree` on the raw count before the proofs are read | killed | `TestParseReceipt_FirstReasonWins`, `TestParseReceipt_Factors`, `TestBlindR2ReceiptFactorsRules`, … |
+| P9 | times before `nonce` | **survived, test gap** | R2F-1 |
+| P10 | receipt `factors` before the statement and `webauthn` | killed | `TestParseReceipt_FirstReasonWins`, … |
+| P11 | text members in reverse order (suite first) | **survived, test gap** | R2F-1 |
+| P12 | `evidenceHash` before `argsHash` | **survived, test gap** | R2F-1 |
+| P13 | `expiresAt` before `issuedAt` | **survived, test gap** | R2F-1 |
+| P14 | `signature` before `authenticatorData` | **survived, test gap** | R2F-1 |
+| P15 | `Missing member` before `Unknown member` (`members`) | **survived, test gap** | R2F-1 |
+| P16 | `Invalid key ID` judged after the statement | **survived, test gap** | R2F-1 (`Not a string` stays first, which is what the row tests) |
+| M1 | `issuedAt` optional (absent becomes `Invalid issue time`) | killed | `TestBlindR2InvalidIssueTime`, `TestManifest_IssuedAtIsRequired` |
+| M2 | `issuedAt` judged before `deployment` | killed | `TestManifest_InvalidIssueTime` |
+| F1 | `FuzzVerifyUnsigned`'s oracle back on `Statement.Challenge` | killed | `FuzzVerifyUnsigned` (the new `back` seed) |
+
+### Validation
+
+Go 1.27.4 windows/amd64, `GOTOOLCHAIN=local`, at `86b7d8e`, in a scratch worktree. `-race` was not
+run here, because this machine has no C compiler; the coordinator ran it on a Mac and it passed.
+
+| What | Default | `GOEXPERIMENT=nojsonv2` |
+|---|---|---|
+| `gofmt -l` on `approvals`, `tests/units/approvals`, `tests/bench/approvals` | empty | (gofmt does not depend on it) |
+| `go vet ./...` on the same three | clean | clean |
+| `go test -count=1 ./...` in `approvals` | pass (no test files) | pass (no test files) |
+| `go test -count=1 ./...` in `tests/units/approvals` | pass, 5 packages | pass, 5 packages |
+| `go test -count=1 ./...` in `tests/bench/approvals` | pass | pass |
+| `FuzzParseReceipt`, `-fuzztime 3m` | pass; 7,554,785 executions, 264 corpus entries (1 new) | pass; 7,679,640 executions, 274 corpus entries (10 new) |
+| `FuzzManifestReview`, `-fuzztime 3m` | pass; 92,064 executions, 218 corpus entries (11 new) | pass; 1,012,188 executions, 231 corpus entries (13 new) |
+
+The fuzz runs used `-parallel 4`. The first three shared the machine with the mutation runs, so their
+execution counts are low: `FuzzManifestReview` ran alone the second time and made 1.0 million
+executions against 92,064. It is also slow because it signs every input. No run wrote a file into
+`testdata/fuzz`, and both scratch worktrees were clean before removal.
