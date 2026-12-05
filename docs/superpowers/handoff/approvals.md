@@ -185,16 +185,16 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 | `919` | `approvals` | | | |
 ```
 
-(or fill the next free cell of the two-column table). Then a section:
+(or fill the next free cell of the two-column table). Then a section (after round 2: the same text as the round 2 design's section 8):
 
 ```markdown
 ### 919 approvals
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91901` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`json`, `receipt`, `statement`, `webauthn`), `reason` (a closed list, see `approvals/doc.go` and `jcs/doc.go`: `Noncharacter` among the reader's, and `Zero hash` for an `argsHash` or `evidenceHash` of 32 zero bytes); never a piece of the input |
+| `91901` | `ErrMalformed` | `InvalidArgument` | The approval receipt is malformed | `part` (`json`, `receipt`, `statement`, `webauthn`), `reason` (a closed list, see `approvals/doc.go` and `jcs/doc.go`: `Noncharacter` among the reader's, `Zero hash` for an `argsHash` or `evidenceHash` of 32 zero bytes, and `Invalid factors`, `Factors disagree`, `Suite and factors disagree` for a second factor's members); never a piece of the input |
 | `91902` | `ErrUnsupportedSuite` | `InvalidArgument` | The approval suite is not supported | |
-| `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` (`deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`, `nonce`, `issuedAt`, `expiresAt`; the last three only when the caller set them in `Expected`) |
+| `91903` | `ErrMismatch` | `PermissionDenied` | The approval is for another action | `field` (`deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`, `factors`, `nonce`, `issuedAt`, `expiresAt`; the last three only when the caller set them in `Expected`); only for a receipt whose signature has verified |
 | `91904` | `ErrExpired` | `PermissionDenied` | The approval has expired | |
 | `91905` | `ErrNotYetValid` | `PermissionDenied` | The approval is not valid yet | |
 | `91906` | `ErrTTLTooLong` | `PermissionDenied` | The approval's lifetime is too long | (none: the maximum is a setting, and a setting's value never goes in a fault) |
@@ -205,15 +205,20 @@ In the modules table, a row (918 belongs to `feat/permissions`; take the order i
 | `91911` | `ErrSignature` | `PermissionDenied` | The approval signature is invalid | `keyId` (from `Verify`; `webauthn` alone does not know it) |
 | `91912` | `ErrReplay` | `PermissionDenied` | The approval was already used | none; never returned by this package: the caller's record of consumed nonces returns it |
 | `91913` | `ErrCounter` | `PermissionDenied` | The passkey's signature counter did not increase | |
-| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Version jump too large` is the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
-| `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting`, `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
-| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.EvidenceHash`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Map key decoder`, `Promoted decoder`, `Inexact number target`, `String option target`, `Number target`, `Tag name`, `Tag option`, `Streaming decoder`, `Unexported embed tag`, `Unexported embed pointer`, `Decoder panic`) from `jcs.Decode` for a target it cannot read faithfully |
+| `91914` | `ErrManifest` | `PermissionDenied` | The key manifest is invalid | `reason` (a closed list, see `approvals/doc.go`; `Approve and admin`, `Uses changed` and `Invalid issue time` are the newest), `version` (when read: never for the envelope's reasons, `Genesis digest mismatch` or a refusal of `Next`'s signatures, which come before the body is read) |
+| `91915` | `ErrInvalidConfig` | `InvalidArgument` | Invalid approvals setting | `setting` (`Deployment`, `RPID`, `Origins`, `GenesisDigest`, `MaxTTL`, `ClockSkew`, `MaxManifestAge`), `reason` (`Required`, `Invalid`, `Not a lowercase DNS name`, `Single label`, `Too many`, `Invalid origin`, `Negative`, `Below the minimum`, `Above the maximum`); never the value |
+| `91916` | `ErrInvalidCall` | `Internal` | Invalid call to approvals | `argument` (among them `want.Evidence`, `want.Factors`, `want.Nonce`, `want.IssuedAt` and `want.ExpiresAt` for a binding with some of the three set, `Statement.ArgsHash`, `Statement.EvidenceHash`, `Statement.Factors`, `trust` and `m` for a manifest opened by a verifier of another genesis); `reason` (`Array target`, `Map key not a string`, `Map key decoder`, `Promoted decoder`, `Inexact number target`, `String option target`, `Number target`, `Tag name`, `Tag option`, `Streaming decoder`, `Unexported embed tag`, `Unexported embed pointer`, `Decoder panic`) from `jcs.Decode` for a target it cannot read faithfully |
 | `91917` | `ErrInvalidArgs` | `InvalidArgument` | The action's arguments are not acceptable JSON | `reason` (the strict reader's list, see `jcs/doc.go`; `Null` from `ArgsHash`, `jcs.CanonicalizeArgs` and `jcs.Decode`; `Not decodable` and `Name not exact` from `jcs.Decode`) |
+| `91918` | `ErrManifestStale` | `FailedPrecondition` | The trusted key manifest is too old or dated in the future | `reason` (`Too old`, `Issued in the future`), `version` (the head's); never the setting or the age |
+| `91919` | `ErrFactor` | `PermissionDenied` | A second factor of the approval is not proven | `type` (`otp`); never the caller's error, a proof or a code |
 
-No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence or a setting's value;
-a key ID is named only when the manifest lists it (never for `ErrUnknownKey`). `jcs` returns `91901` (`part=json`) and `91917`;
-`webauthn` returns `91910`, `91911` and `91916`; `fault.Is` matches either package's name for a code.
-`91903` to `91909`, `91911` and `91913` reach a client as `PermissionDenied`; the app decides what to show.
+No pair holds a signature, a public key, a challenge, a nonce, arguments, evidence, a factor's proof
+or a setting's value; a key ID is named only when the manifest lists it (never for `ErrUnknownKey`).
+`jcs` returns `91901` (`part=json`) and `91917`; `webauthn` returns `91910`, `91911` and `91916`;
+`fault.Is` matches either package's name for a code. `91903` to `91909`, `91911`, `91913` and `91919`
+reach a client as `PermissionDenied`; the app decides what to show. `91918` is the deployment's state,
+not the sender's: Host alerts its operators on it (it is also what `Verifier.CheckFresh` returns ahead
+of time) and tells the person that approvals are paused.
 ```
 
 ## 5. justfile
@@ -222,23 +227,27 @@ Nothing: `just check` already runs every module with a `go.mod`, the benchmark m
 
 ## 6. CLAUDE.md
 
+Updated after round 2 (re-check R2F-3). On `main`, row 21 is now `permissions` (tagged
+`permissions/v0.1.0` on 2026-12-04), so `approvals` takes **22**; check the table again when merging.
+
 **"State":** add one line (the founder's tag decision decides "Merged; tagged" or "not tagged yet"):
 
 ```markdown
-`approvals` (21, 2026-12-02; design in `docs/superpowers/specs/2026-12-02-approvals-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by a Sonnet agent, fuzzed (ten targets, one hour each on an idle Linux VM on 2026-12-04, no finding), blind-tested (38 tests) and fixed after two Opus review rounds; **not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
+`approvals` (22, 2026-12-02, round 2 on 2026-12-04; designs in `docs/superpowers/specs/2026-12-02-approvals-design.md` and `docs/superpowers/specs/2026-12-04-approvals-round2-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Round 2 (DEVOPS-561, 562, 564, 575, the founder's decisions of 2026-12-04): a key holds one use for life (`approve` or `admin`); every manifest carries a signed `issuedAt` and `Verify` refuses a head older than `MaxManifestAge` (30 days by default, 1 to 90) with `ErrManifestStale`; `Verify` checks the signature before comparing the statement (no oracle), takes the evidence bytes and returns the canonical arguments; a statement may require a second factor (`otp`, suite `webauthn-es256+factors`), fail-closed, whose proof the caller checks (`ErrFactor`); the package never sends or stores codes. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by Sonnet agents, fuzzed (13 targets; ten of them one hour each on an idle Linux VM on 2026-12-04, the round 2 targets 2 to 5 minutes each on Go 1.27, no finding), blind-tested (64 tests: 38, then 26 in round 2) and fixed after Opus review rounds (three before round 2; for round 2 a design review, a code and security review with mutation testing and a re-check); CI runs it on Go 1.26 and on Go 1.27 default and `GOEXPERIMENT=nojsonv2`. **Not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
 ```
 
-**The packages table:** add a row (the number is the lead's: 21 here, after `currency` 20):
+**The packages table:** add a row (22, after `permissions` 21):
 
 ```markdown
-| 21 | `approvals` | Person-signed approvals: WebAuthn ES256 assertions over a canonical statement, and the signed, versioned manifest of trusted keys. Hand-written protocol code | standard library |
+| 22 | `approvals` | Person-signed approvals: WebAuthn ES256 assertions over a canonical statement, the signed, versioned and dated manifest of trusted keys, and a fail-closed point for a second factor the caller checks. Hand-written protocol code | standard library |
 ```
 
-**"Decisions taken with the founder":** nothing new until the founder rules on the open items.
+**"Decisions taken with the founder":** the founder's decisions of 2026-12-04 (see "Founder decisions"
+below): a dedicated RP ID and origin for approvals; `g3deon/pkgs-ts` for the TypeScript twins; one use
+per key; the second factor as an extension point; 30 days of manifest age.
 
-**"Open, for the next session":** the founder's items below, plus: Enmanuel's review, the picture's five
-boxes, and the TypeScript port of the canonical form
-and the statement (design item 2).
+**"Open, for the next session":** the founder's items below (24 and 26 to 35), plus: Enmanuel's review
+(DEVOPS-504), the picture's boxes, and the TypeScript twin in `g3deon/pkgs-ts` (round 2's vectors).
 
 ## What remains
 
@@ -896,6 +905,31 @@ in this branch until that work lands (listed as pending in the handoff).
 - **Not yet ruled:** 24 (the manifest signing and enrollment procedure, built on the written default).
   17 is the design, not a choice; 19 is superseded.
 
+**Status after round 2 (2026-12-04, re-check R2F-3):** 5 and 25 are built (DEVOPS-561: `Approve and
+admin`, and a key's uses fixed for life, `Uses changed`); 8 is built as the extension point
+(DEVOPS-575); 21 is built (DEVOPS-562: `issuedAt`, `MaxManifestAge`, `ErrManifestStale`,
+`CheckFresh`). The word "Pending" above is historical.
+
+### Open for the founder, items 26 to 35 (round 2)
+
+Each is built on its default; the full text is in the round 2 design, section 10.
+
+26. Administrators re-sign (refresh) at least once per `MaxManifestAge`; default a refresh every 20 days
+    and Host alerts a week ahead (lead from `Verifier.MaxManifestAge()`). Losing the threshold now stops
+    approvals within the window (design review D-5); only a new genesis on every Host recovers.
+27. The range of `MaxManifestAge`: 30 days by default, 1 to 90.
+28. Issue times may go backwards across versions: not refused.
+29. A manifest's future issue time is judged with the existing `ClockSkew`.
+30. A key's uses are fixed for life (default, `Uses changed`); the alternative, "allowed", reopens dual
+    use on Hosts still on an older head (design review D-3).
+31. Who delivers manifests to Host; recommendation: not Atta alone (the channel is a trust boundary).
+32. `Expected.Evidence` bytes instead of the hash (public API change): done.
+33. `Approval.Args`, the canonical arguments: done.
+34. Factor naming: only `otp`, the suite `webauthn-es256+factors`, at most 4 factors, proofs of 1 to 1024
+    bytes.
+35. The proof is opaque and checked by the caller's `FactorCheck`, which must bind it to the challenge,
+    the factor type and the key ID (design review D-1).
+
 ## Round 2 (2026-12-04): DEVOPS-561, 562, 564 and 575
 
 Built on `feat/approvals` from `2a57ce5`, test first, one commit per ticket, to the design in
@@ -1065,3 +1099,18 @@ Test counts (`go test -count=1 -v`, functions and with subtests): `tests/units/a
 was 167 and 979), 14 skips (the validly signed seeds of `FuzzVerifyUnsigned`, now 12, and two of
 `FuzzVerifyFields`; `TestBlindR2InvalidIssueTime/missing` no longer skips); `.../jcs` 73, 538;
 `.../webauthn` 12, 127; `.../internal/authn` 4, 4; `.../internal/fixture` 3, 3.
+
+## Ready for DEVOPS-566 (closing), after the re-check (2026-12-04)
+
+The re-check of the round 2 fixes (`docs/superpowers/reviews/2026-12-04-approvals-round2-code-review.md`,
+"Re-check of the fixes") closed R2-1 to R2-7 and the blind finding; its three Minor items are done:
+R2F-1 (eight rows in `TestParseReceipt_FirstReasonWins` pin the order inside each parse step), R2F-2
+(section 4's paste is the round 2 design's section 8), R2F-3 (section 6 and the founder items 26 to 35).
+
+Gates before the merge, none of them this branch's to close: Enmanuel's security review (DEVOPS-504);
+the founder's item 24 (DEVOPS-574) and items 26 to 35; the CI jobs of DEVOPS-565 (`.github/workflows/ci.yml`,
+Go 1.27 default and `GOEXPERIMENT=nojsonv2`) have never run: they run on the PR.
+
+The closing itself, on `main` after the merge: `docs/ERRORS.md` (section 4), `README.md` (section 1),
+`CLAUDE.md` (section 6, row 22), `just progress` (section 2) and `just bench-readme` (section 3), then the
+tag `approvals/v0.1.0`.

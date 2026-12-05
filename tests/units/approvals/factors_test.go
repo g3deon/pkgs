@@ -596,6 +596,39 @@ func TestParseReceipt_FirstReasonWins(t *testing.T) {
 		{"two proofs against one type", func(d fixture.Doc) {
 			d["factors"] = []any{proofDoc("otp", []byte("p")), proofDoc("otp", []byte("p"))}
 		}, "receipt", "Factors disagree"},
+		// The orders inside a step, which the doc lists for the TypeScript twin (re-check R2F-1).
+		{"an unknown receipt member before a missing one", func(d fixture.Doc) {
+			d["x"] = 1
+			delete(d, "keyId")
+		}, "receipt", "Unknown member"},
+		{"an invalid key ID before the statement", func(d fixture.Doc) {
+			d["keyId"] = ""
+			stmtOf(d)["type"] = "other"
+		}, "receipt", "Invalid key ID"},
+		{"capability before suite among the text members", func(d fixture.Doc) {
+			stmtOf(d)["capability"] = 1
+			stmtOf(d)["suite"] = ""
+		}, "statement", "Not a string"},
+		{"argsHash before evidenceHash", func(d fixture.Doc) {
+			stmtOf(d)["argsHash"] = "AA"
+			stmtOf(d)["evidenceHash"] = b64(make([]byte, 32))
+		}, "statement", "Wrong length"},
+		{"evidenceHash before nonce", func(d fixture.Doc) {
+			stmtOf(d)["evidenceHash"] = "AA"
+			stmtOf(d)["nonce"] = "!"
+		}, "statement", "Wrong length"},
+		{"nonce before issuedAt", func(d fixture.Doc) {
+			stmtOf(d)["nonce"] = "AA"
+			stmtOf(d)["issuedAt"] = "x"
+		}, "statement", "Wrong length"},
+		{"issuedAt before expiresAt", func(d fixture.Doc) {
+			stmtOf(d)["issuedAt"] = -1
+			stmtOf(d)["expiresAt"] = "x"
+		}, "statement", "Time out of range"},
+		{"authenticatorData before signature", func(d fixture.Doc) {
+			assertionOf(d)["authenticatorData"] = "AA"
+			assertionOf(d)["signature"] = "!"
+		}, "webauthn", "Wrong length"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
