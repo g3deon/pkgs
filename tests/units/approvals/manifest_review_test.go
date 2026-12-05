@@ -180,6 +180,21 @@ func TestReview_InvalidCall(t *testing.T) {
 	}
 }
 
+// A Manifest no Verifier opened (the zero value, which only code can make) is not a head: Verify and
+// Next refuse it as ErrInvalidCall, argument "m", and so does Review, which would otherwise describe
+// a successor of nothing (security review S2-4).
+func TestReview_RefusesAManifestNoVerifierOpened(t *testing.T) {
+	t.Parallel()
+	body := fixture.Canonical(fixture.BodyDoc(deployment, 1, b64(make([]byte, 32)), 2, genesisKeys()...))
+	_, err := (&approvals.Manifest{}).Review(body)
+	blindR2Is(t, err, approvals.ErrInvalidCall, "91916", "argument", "m")
+	// An opened one still reviews.
+	w := newWorld(t)
+	if _, err := w.m.Review(nextBody(w.m, 2, 2, genesisKeys()...)); err != nil {
+		t.Fatalf("Review on an opened manifest: %v", err)
+	}
+}
+
 // Review checks no signature: a body no one has signed, and whose envelope does not exist, is reviewed.
 func TestReview_NeedsNoSignature(t *testing.T) {
 	t.Parallel()

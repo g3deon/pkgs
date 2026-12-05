@@ -2,9 +2,11 @@ package approvals_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.g3deon.com/pkgs/approvals"
+	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/authn"
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/fixture"
 )
@@ -88,4 +90,33 @@ func TestReviewGenesis_Refusals(t *testing.T) {
 		_, err := approvals.ReviewGenesis(deployment, nil)
 		wantManifest(t, err, "Invalid body encoding", 0)
 	})
+}
+
+// ReviewGenesis applies the text rule NewVerifier applies to Config.Deployment, so the ceremony never
+// reviews, or returns the pin of, a genesis that no Verifier can open (security review S2-4). The
+// refusal is a call bug, ErrInvalidCall with argument "deployment", and comes before the body is read.
+func TestReviewGenesis_RefusesADeploymentNoVerifierCanHave(t *testing.T) {
+	t.Parallel()
+	for _, dep := range []string{"", "mejia prod", "mejia-prod​", "méjia", strings.Repeat("a", 200), "line\nbreak"} {
+		body := fixture.Canonical(fixture.BodyDoc(dep, 1, "", 2, genesisKeys()...))
+		_, err := approvals.ReviewGenesis(dep, body)
+		blindR2Is(t, err, approvals.ErrInvalidCall, "91916", "argument", "deployment")
+		// The same name is what NewVerifier refuses, so the two never disagree.
+		_, err = approvals.NewVerifier(approvals.Config{
+			Deployment: dep, RPID: fixture.RPID, Origins: []string{fixture.Origin}, GenesisDigest: digestOf(body),
+		})
+		if !fault.Is(err, approvals.ErrInvalidConfig) {
+			t.Errorf("NewVerifier(%q) error = %v, want ErrInvalidConfig", dep, err)
+		}
+		// Not read as a body problem: a bad name with an empty body is still the name.
+		_, err = approvals.ReviewGenesis(dep, nil)
+		blindR2Is(t, err, approvals.ErrInvalidCall, "91916", "argument", "deployment")
+	}
+	// The longest and the shortest valid names are still reviewed.
+	for _, dep := range []string{"a", strings.Repeat("a", 128)} {
+		body := fixture.Canonical(fixture.BodyDoc(dep, 1, "", 2, genesisKeys()...))
+		if _, err := approvals.ReviewGenesis(dep, body); err != nil {
+			t.Errorf("ReviewGenesis(%d-byte name) error = %v", len(dep), err)
+		}
+	}
 }

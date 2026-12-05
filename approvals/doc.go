@@ -346,7 +346,8 @@
 //     arguments, from ArgsHash and jcs.CanonicalizeArgs as well as jcs.Decode) or, from jcs.Decode
 //     alone, "Not decodable" (a member that matches no struct field) or "Name not exact" (a member
 //     that matches a field only without regard to case);
-//   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
+//   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m (also a Manifest no
+//     Verifier opened, for Review), deployment (ReviewGenesis, a name NewVerifier would refuse), want.Host,
 //     want.Proposal, want.Capability, want.JobVersion, want.Evidence, want.Nonce, want.IssuedAt,
 //     want.ExpiresAt (a binding with some of the three set), want.Factors, Statement.<field>
 //     (package approvals), v (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn);

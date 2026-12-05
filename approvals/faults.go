@@ -10,8 +10,8 @@ import "go.g3deon.com/pkgs/approvals/internal/codes"
 // none (the key ID is the sender's text, never one the manifest published); ErrAssertion has
 // "check"; ErrSignature has "keyId" (Verify raises it only for a key the manifest lists);
 // ErrManifest has "reason" and "version" when read; ErrInvalidConfig has "setting" and "reason";
-// ErrInvalidCall has "argument" (and "reason" from jcs.Decode for a target it cannot read
-// faithfully); ErrInvalidArgs has "reason"; ErrManifestStale has "reason" ("Too old", "Issued in
+// ErrInvalidCall has "argument" (among them "deployment" for ReviewGenesis, and "m" for a Manifest
+// that no Verifier opened) and, from jcs.Decode, "reason" for a target it cannot read faithfully; ErrInvalidArgs has "reason"; ErrManifestStale has "reason" ("Too old", "Issued in
 // the future") and "version" (the head's), never the setting or the age; ErrFactor has "type"
 // (otp), never the caller's error, a proof or a code. ErrTTLTooLong has no pair: the design table
 // listed "maxTTL", but a setting's value is never in a fault.

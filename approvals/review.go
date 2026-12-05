@@ -64,8 +64,9 @@ type AddedKey struct {
 // same "reason" and "version" pairs, for any body an envelope can carry (about 384 KiB, as base64
 // inside 512 KiB); beyond that Next says "Too long", and Review says "Invalid body encoding" for an
 // empty body or one over 512 KiB and judges the rules otherwise. No body Review accepts is too long
-// for an envelope. m nil is ErrInvalidCall, argument "m". Review keeps no state, reads no signature
-// and has no effect.
+// for an envelope. m nil, or a Manifest that no Verifier opened (the zero value, which only code
+// can make), is ErrInvalidCall, argument "m", as Verify and Next treat one opened elsewhere. Review
+// keeps no state, reads no signature and has no effect.
 //
 // Review is for the administrators' tool, not for Atta or Host. The tool must run on a device, and
 // from code, that Atta does not serve and does not build: a Change shown by code Atta controls
@@ -77,7 +78,9 @@ type AddedKey struct {
 // nothing of the body. Review cannot tell an honest key from one an attacker substituted at
 // registration (WebAuthn section 13.4.4); the confirmation does.
 func (m *Manifest) Review(body []byte) (Change, error) {
-	if m == nil {
+	// A Verifier never opens a manifest with an empty deployment (NewVerifier refuses it), so an
+	// empty one is a Manifest that no Verifier opened.
+	if m == nil || m.deployment == "" {
 		return Change{}, fault.New(ErrInvalidCall, "argument", "m")
 	}
 	if len(body) < 1 || len(body) > maxManifest {
@@ -110,8 +113,14 @@ func (m *Manifest) Review(body []byte) (Change, error) {
 // and signed. It is for the genesis ceremony, under the same conditions as Review: each
 // administrator runs it on their own device, from code Atta neither serves nor builds, and confirms
 // every fingerprint with its holder and the digest with every other administrator, out of band,
-// before signing.
+// before signing. deployment must follow the text rule of Config.Deployment (1 to 128 bytes of
+// printable ASCII, no space, quote or backslash): a name no Verifier can have is ErrInvalidCall,
+// argument "deployment", before the body is read, so the ceremony never pins a genesis that
+// NewVerifier refuses.
 func ReviewGenesis(deployment string, body []byte) (Change, error) {
+	if !validText(deployment) {
+		return Change{}, fault.New(ErrInvalidCall, "argument", "deployment")
+	}
 	if len(body) < 1 || len(body) > maxManifest {
 		return Change{}, manifestFault(mReasonBodyEncoding, 0)
 	}
