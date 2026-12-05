@@ -1074,7 +1074,7 @@ func TestBlindJSONRefusals(t *testing.T) {
 		name       string
 		giveBody   string
 		wantReason string
-		wantField  string // "" means no field pair
+		wantField  string // json v1; "" means no field pair (json v2 never names one)
 		secret     string
 	}{
 		{"syntax", `{"OrderID": s3cretPayload`, "Malformed JSON", "", "s3cretPayload"},
@@ -1100,7 +1100,8 @@ func TestBlindJSONRefusals(t *testing.T) {
 			if !strings.Contains(err.Error(), "blindPayment") {
 				t.Errorf("error %q does not name the type", err)
 			}
-			if tt.wantField != "" {
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+			if tt.wantField != "" && !jsonV2 {
 				blindWantPair(t, err, "field", tt.wantField)
 			} else if blindHasKey(err, "field") {
 				t.Errorf("error %q has a field pair", err)

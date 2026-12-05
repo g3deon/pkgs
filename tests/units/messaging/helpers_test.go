@@ -23,3 +23,8 @@ func requireRefusal(t *testing.T, err error, code fault.Code, key, value, wantRe
 		t.Errorf("error = %q, want the reason %q", text, wantReason)
 	}
 }
+
+// hasPair reports whether err carries a "field" pair.
+func hasPair(err error) bool {
+	return err != nil && strings.Contains(err.Error(), " field=")
+}

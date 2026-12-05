@@ -860,3 +860,803 @@ These were coverage-guided runs (`go test -fuzz`, `-parallel 2`), four at once o
 - `go mod tidy -diff`: empty in all six modules (JF-2 closed).
 - `go doc -all` against `c8729cc`, on both settings: no exported identifier, signature, type or field changed in `messaging`, `httpserver` or `currency`. Only doc prose differs: messaging's package doc and `JSON`, httpserver's `Ctx.Decode`, and currency's `Amount` and `UnmarshalJSON` text.
 - **Not run here:** `-race` (no gcc on Windows) and Go 1.26 with `GOEXPERIMENT=jsonv2`.
+
+## Last check
+
+- **Checker:** an independent Opus checker who wrote none of the code.
+- **Date:** 2026-12-05.
+- **Scope:** `ad259c1` on `ci/go-1.27` (`9e01e40` messaging, `ad259c1` httpserver), the fixes of JX-1 and JX-2, and the whole `sameFault` guard. `.github/` was not read.
+- **Toolchain:** Go 1.27.4 (`windows/amd64`, `GOTOOLCHAIN=local`), default setting (json v2) and `GOEXPERIMENT=nojsonv2` (json v1). No `-race`, no cgo.
+- **Sources read:** `messaging/json_field_v2.go`, `httpserver/decode_field_v2.go` (identical code apart from comments and a nil check), their callers and docs, and Go 1.27.4's `encoding/json/v2_inject.go` (`transformUnmarshalError`), `v2_decode.go` (`Number.UnmarshalJSONFrom`), `v2_options.go` (`ReportErrorsWithLegacySemantics`), `v2/arshal.go`, `v2/arshal_default.go`, `v2/arshal_methods.go` and `v2/errors.go` (`isFatalError`, `newSemanticErrorWithPosition`, `collapseSemanticErrors`).
+- **How:** every probe goes through the exported API (`messaging.JSON`'s handler, and `Ctx.Decode` on a real `httpserver.Server`), on both settings, in a scratch worktree that is now removed.
+
+### Verdict
+
+**Not closed. The approach still leaks, and I recommend replacing it on json v2** (see "Recommendation").
+
+JX-1's five reproductions and JX-2's tests hold: the suffix and empty-`Field` branches are now guarded. But two of `sameFault`'s other branches still accept a second decode that stopped on **another** member, and both pairs (messaging's `field` and httpserver's client-visible `Fields` key) then name a wrong field of the type on json v2, while json v1 names the right one:
+
+| Finding | Severity | Branch | Who chooses the wrong field |
+|---|---|---|---|
+| **JY-1** | Important | `path == typeErr.Field` | the sender: a dot in a map key (or a tag with a dot) makes two different pointers give the same dotted path |
+| **JY-3** | Important | `path == typeErr.Field` | the sender: a type that decodes itself through json v2 (`UnmarshalJSONFrom`, `UnmarshalText`) returns an error whose pointer is relative to the type, which the walk then reads over the root |
+| **JY-2** | Minor | the method branch | the sender, given a stateful method (a replay or uniqueness check): the same error at another member is accepted |
+| **JY-4** | Minor | tests | the fuzz oracle passes a wrong field when its names are a subsequence of the fault's `Field`, so the fuzzers cannot report JY-1 |
+| **JY-5** | Minor | docs | json v2 reports a nil embedded pointer to an unexported struct as `Wrong type` with a pair, and refuses every body for a struct with a `,format:` tag; json v1 reports `Malformed JSON` and accepts. The docs list neither |
+
+This is the fourth round that finds a new way to name a wrong field. Each fix has closed one shape of "the second decode stopped elsewhere" and left the others: the second decode has different semantics from the first by design, and the only link between the two is a dotted string that json v2 itself calls ambiguous (`v2_inject.go`: "This may be ambiguous, but the prior representation was always ambiguous as well. Users that care about precise positions should use v2 errors"). A guard that compares that string cannot be exact.
+
+The privacy half still holds on both settings: under every probe, every mutant and the four fuzz runs, neither pair ever held a map key, a slice index, a value or the payload's spelling. The walker only emits the type's own names. Every finding below names a wrong **field of the type**, never payload.
+
+### JY-1 — Important — two pointers that differ only by a dot pass `sameFault`'s exact branch, so the pair names a wrong field (messaging and httpserver)
+
+`sameFault` accepts `path == typeErr.Field`, where `path` is the second decode's JSON Pointer with every `/` turned into `.`. The first decode's `Field` is built the same way by `transformUnmarshalError`. Both are lossy: the pointers `/m/k.n.z/b` and `/m/k/n/z.b` both become `m.k.n.z.b`. When the second decode stops early (any of json v2's early-stop causes: a `string` option on a slice, case twins, an opaque struct, an `atomic` type) on a member of the fault's Go type whose pointer joins to the fault's `Field`, the check passes. The pair is then built from the second decode's pointer, so it names the early member.
+
+The sender writes the map key. No tag with a dot is needed, though one works too.
+
+```go
+type p1Inner struct {
+	B []int            `json:"b,string"` // json v1 ignores the option; json v2 refuses it
+	N map[string][]int `json:"n"`
+}
+type p1Root struct {
+	M map[string]p1Inner `json:"m"`
+}
+// {"m":{"k.n.z":{"b":[1]},"k":{"n":{"z.b":"x"}}}}
+//   first decode (legacy): b is fine, the fault is /m/k/n/z.b: []int ← "x", Field "m.k.n.z.b"
+//   second decode: stops at /m/k.n.z/b ([]int with a string option), path "m.k.n.z.b"
+```
+
+| Probe (body abridged) | Shape | json v1 | json v2 (messaging `field`, httpserver key) |
+|---|---|---|---|
+| P1 / H1 | `string` option on a slice, a map key with dots | `m.n` | **`m.b`** |
+| P2 / H2 | case twins in a type that refers to itself through a map | `m.n` | **`m.name`** |
+| P4 / H4 | an opaque struct, a map key with dots | `m.n` | **`m.op`** |
+| P5 / H5 | `atomic.Int64`, a map key with dots | `m.n` | **`m.c`** |
+| P6 / H6 | a tag with a dot (`json:"a.x"`) and a map `a` | `a` | **`a.x.b`** |
+| `fzRoot` (the fuzz target's own type) | `{"kids":{"x.self":{"sl":[1]},"x":{"self":{"sl":"s"}}}}` | `kids.self.sl` | **`kids.sl`** |
+
+In httpserver the wrong key goes back to the client in `Fields`. The doc's own words, "the same Go type, at the same path", are not what is checked: the same *dotted* path is.
+
+**Fix within this approach:** compare pointers, not dotted strings. The first decode only gives a dotted string, so the exact branch would have to be dropped, or allowed only when no token of the second decode's pointer holds a `.` and the dotted `Field` has a single reading over the type. That is the walk the recommendation below already does, without a second decode.
+
+### JY-3 — Important — a type that decodes itself through json v2 returns a relative pointer that equals the fault's `Field`, and the walk reads it over the root (messaging and httpserver)
+
+json v2 positions a method's `*SemanticError` only when its `JSONPointer` is empty (`newSemanticErrorWithPosition`). An `UnmarshalText` that returns a semantic error is not positioned at all (`arshal_methods.go`). Only `UnmarshalJSON`'s error is prefixed (`collapseSemanticErrors`). So a type whose `UnmarshalJSONFrom` or `UnmarshalText` decodes its value with `jsonv2.Unmarshal` (the json v2 idiom) returns an error whose pointer is relative, `/q`, on **both** decodes. The first decode's `Field` is then `q`, the second decode's path is `q`, the exact branch passes, and `w.tokens(typ, ["q"])` walks it over the **root** type. If the root has a member `q` of the same Go type, the pair names it.
+
+```go
+type p20From struct{ Q int }
+func (f *p20From) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	v, err := dec.ReadValue()
+	if err != nil { return err }
+	var x struct{ Q int `json:"q"` }
+	if err := jsonv2.Unmarshal(v, &x); err != nil { return err }
+	f.Q = x.Q
+	return nil
+}
+type p20Root struct {
+	O p20From `json:"o"`
+	Q int     `json:"q"`
+}
+// {"o":{"q":"s"}} → messaging field=q, httpserver Fields {"q":"Wrong type"}; the fault is inside o
+```
+
+The same happens with an `UnmarshalText` that returns `jsonv2.Unmarshal`'s error: `{"t":"{\"q\":\"s\"}"}` gives `q` in both packages. json v1 cannot build these types (no `encoding/json/v2`), so the comparison is with the right answer: `o` (or no pair), never `q`. The committed test `TestJSON_FieldPairOfATypeThatDecodesItselfWithARelativePointer` covers only a root with no member that the relative pointer matches. Its comment ("never names a member that the pointer happens to match") is what this probe disproves.
+
+### JY-2 — Minor — the method branch has no place in it, so a stateful method steers the pair (messaging and httpserver)
+
+When the second decode's error wraps a `*json.UnmarshalTypeError`, `sameFault` compares only `Field`, `Type` and `Value`, not where the error happened. A method that fails on its second call for the same input passes that check at an earlier member:
+
+```go
+type p3Uniq string // a uniqueness (replay) check: the second time it sees a value it refuses it
+func (u *p3Uniq) UnmarshalJSON(b []byte) error {
+	if _, again := seen.LoadOrStore(string(b), true); again {
+		return &json.UnmarshalTypeError{Value: "string", Type: reflect.TypeFor[p3Uniq]()}
+	}
+	*u = p3Uniq(b)
+	return nil
+}
+type p3Root struct{ X, Y p3Uniq } // tags "x", "y"
+// {"x":"id1","y":"id1"}: first decode fails at y; the second decode fails at x (already seen).
+// json v1: field=y. json v2: field=x, Fields {"x":"Wrong type"}.
+```
+
+Both docs say that a stateful `UnmarshalJSON` that answers differently the second time leaves the pair out ("and then the key is \"body\""). Here the method answers *the same way* at another member, and the pair is wrong. The final check named this a residual risk that "needs a method written to do it, not a sender". A replay or uniqueness guard is an ordinary method, and the sender picks which member repeats the value. It is Minor because it needs such a method on the type.
+
+### JY-4 — Minor — the fuzz oracle cannot see JY-1
+
+`fzCheckPath` accepts a pair whose names are, ignoring case, members of the first decode's `Field` **in order**. `kids.sl` is a subsequence of `kids.x.self.sl`, so the oracle passes JY-1's wrong pair for `fzRoot` (checked: the body above, added as a seed in scratch, passes `FuzzJSONFieldPair` on json v2). Both targets hold every ingredient of JY-1 (`Self`, `Kids`, `M`, the `sl,string` slice, the opaque struct, the twins). The fuzzer can generate the input and cannot report it. An exact oracle would compare with the unique reading of the first decode's own `Field` (see the recommendation): absent, or equal to it.
+
+### JY-5 — Minor — two undocumented differences between the settings
+
+**A nil embedded pointer to an unexported struct** (this code passes it on):
+
+```go
+type p16emb struct{ E int `json:"e"` }
+type p16Root struct {
+	*p16emb
+	M map[string]map[string]int `json:"m"`
+}
+// {"e":1}: json v1 → reason=Malformed JSON; json v2 → reason=Wrong type field=e
+```
+
+json v2's legacy transform turns every `SemanticError`, `errNilField` included, into a `*json.UnmarshalTypeError` (here with the root's type). The pair `e` is the member json could not set, so it is not a wrong field.
+
+**A struct with a `,format:` tag option** (encoding/json's own behaviour, outside this diff): ``struct{ T time.Time `json:"t"`; TF time.Time `json:"tf,format:'2006-01-02'"` }`` is refused on json v2 for **every** body, `{}` and a valid RFC 3339 time included, as `Wrong type` with no pair. json v1 ignores the option and accepts them. The cause is `errUnsupportedFormat`, which is not gated on legacy semantics (`arshal_default.go`).
+
+The package docs list the reasons that differ between settings (`,string`, a number for a `time.Time`, a string for a `json.Number`) but neither of these. Only the documented parity is incomplete.
+
+### Probe list
+
+Each probe ran through `messaging.JSON` on both settings. P1 to P6 and the JY-3 pair also ran through `Ctx.Decode` (`H1`–`H8`, `H20`, `H21`). "—" is no pair (`body` in httpserver).
+
+| # | Early-stop cause or feature | Body | json v1 | json v2 | Verdict |
+|---|---|---|---|---|---|
+| P1 | `string` option on a slice + dotted map key | `{"m":{"k.n.z":{"b":[1]},"k":{"n":{"z.b":"x"}}}}` | `m.n` | **`m.b`** | JY-1 |
+| P1b | the same fault alone | `{"m":{"k":{"n":{"z.b":"x"}}}}` | `m.n` | `m.n` | ok |
+| P2 | case twins + self through a map + dotted key | `{"m":{"k.n.z":{"Name":1},"k":{"n":{"z.Name":5}}}}` | `m.n` | **`m.name`** | JY-1 |
+| P3 | stateful `UnmarshalJSON` | `{"x":"idN","y":"idN"}` | `y` | **`x`** | JY-2 |
+| P4 | opaque struct + dotted key | `{"m":{"k.n.z":{"op":{}},"k":{"n":{"z.op":5}}}}` | `m.n` | **`m.op`** | JY-1 |
+| P5 | `atomic.Int64` + dotted key | `{"m":{"k.n.z":{"c":{}},"k":{"n":{"z.c":"s"}}}}` | `m.n` | **`m.c`** | JY-1 |
+| P6 | tag with a dot + `string` option on a slice | `{"a.x":{"b":[1]},"a":{"x.b":"s"}}` | `a` | **`a.x.b`** | JY-1 |
+| P7 | `string` option on `any` + dotted key | `{"m":{"k.n.z":{"sa":1},"k":{"n":{"z.sa":1},"i":"s"}}}` | `m.i` | — | safe (Go types differ) |
+| P8 | two `json.Number`s | `{"a":"1","b":"x"}` / `{"a":1,"b":{}}` | Malformed / `b` | `b` / `b` | ok (documented reason) |
+| P9 | `time.Time` alone: a number, a date without a time | `{"t":5}`, `{"t":"2020-01-01"}` | Malformed, Malformed | `t`, Malformed | ok (documented reason) |
+| P9b | a struct with a `,format:` tag | `{"tf":5}`, `{"t":"2020-01-01T00:00:00Z"}`, `{}` | Malformed, accepted, accepted | refused, `Wrong type` and no pair, all three | JY-5 (encoding/json's own) |
+| P10 | `,inline` map (not honoured under v1 options) | `{"x":"s","y":1}` | `x` | `x` | ok |
+| P10c | `,unknown` `jsontext.Value` + dotted key (v2 only) | `{"z":1,"m":{"a.b":{"c":"s"}}}` | n/a | `m` | ok |
+| P11 | `TextUnmarshaler` given an object / its own type error | `{"t":{"inner":1},"inner":"s"}`, `{"t":"bad"}`, `{"s":["ok","bad"]}` | `t`, `t.inner`, `s.inner` | same | ok |
+| P12 | generic `UnmarshalJSONFrom` that inherits the outer options (`jsonv2.UnmarshalDecode`) + twins | four bodies | n/a | — | safe |
+| P13 | `RawMessage`, `any`, `fmt.Stringer` | `{"r":1,"any":{"a":[1]},"st":5}`, `{"st":{}}` | `st` | `st` | ok |
+| P14 | `UnmarshalJSON` returning `jsonv2.Unmarshal`'s error (prefixed) | `{"l":{"q":"s"}}`, with a map twin | n/a | — | safe |
+| P15 | alias-idiom `UnmarshalJSON` in a field, a map, a self map, a dotted key | four bodies | `l.qty`, `lm.qty`, `kids.l.qty`, `kids.qty` | same | ok |
+| P16 | nil embedded pointer to an unexported struct | `{"e":1,...}`, `{"e":"s"}` | Malformed | `e` | JY-5 |
+| P17 | depth > 10000 in `any` | `{"any":[[[…,"q":"s"}` | Malformed | Malformed | ok |
+| P18 | invalid UTF-8 in a map key | `{"m":{"k\xff":{"n":{"a":"s"}}}}` | `m.n` | `m.n` | ok |
+| P19 | duplicate names | `{"m":{…[1]},"m":{…"s"}}` | `m.n` | `m.n` | ok |
+| P20 | `UnmarshalJSONFrom` returning `jsonv2.Unmarshal`'s error (relative pointer) | `{"o":{"q":"s"}}` | n/a | **`q`** | JY-3 |
+| P21 | `UnmarshalText` returning `jsonv2.Unmarshal`'s error | `{"t":"{\"q\":\"s\"}"}` | n/a | **`q`** | JY-3 |
+| H7, H8 | httpserver: unknown member before / after the fault (first decode rejects unknown members, the second does not) | `{"zz":1,"m":…}`, `{"m":…,"zz":1}` | `body: Unknown field`, `m.n` | same | ok |
+
+Size: P17 hits json's depth limit before any type error on both settings. httpserver's body limit cuts first and is reported as `Too large` (unchanged).
+
+### Mutation table
+
+The fixer's six "equivalent in practice" survivors (M02, M03, M04, M05, M10, M11) are not defined in the repository or in the two commit messages, so I could not mutate them by name. I mutated every operator of the code that `9e01e40` and `ad259c1` added or changed instead (the four-way `switch`, the prefix cut, `decodesItself` and its three interfaces, the `json.Number` exception, and the method and `GoType` checks). Any one-operator mutant of that code is among the 19 below.
+
+Each mutant ran on the default setting (json v2: `sameFault` exists only there) against its module's committed unit suite (`go test -count=1 ./...` in `tests/units/messaging` or `tests/units/httpserver`, fuzz seeds included), in a scratch worktree at `ad259c1`. The same mutant was applied to both packages. "+K" marks a mutant re-run with my scratch kill tests added (not committed). G16 was not defined.
+
+| ID | Mutation | messaging | httpserver | Note |
+|---|---|---|---|---|
+| G01 | `decodesItself` without `json.Unmarshaler` | Killed (`…OwnError`, `…OwnErrorWithNoField`) | Killed (same twins) | |
+| G02 | `decodesItself` without `jsonv2.UnmarshalerFrom` | **Survived**; +K Killed | **Survived** | **real**: an `UnmarshalJSONFrom`-only type whose error has no pointer (`jsonv2.Unmarshal(raw, &n)` on `{}`) must give the holder (`o`); the mutant gives no pair. No committed test has such a type except `json.Number`, which the explicit exception hides |
+| G03 | `decodesItself` without `encoding.TextUnmarshaler` | Survived; +K Survived | Survived | equivalent: json v2 never positions an `UnmarshalText` error (it returns a semantic error as it is, and wraps anything else), so the suffix and empty-`Field` branches never end on a type that only has `UnmarshalText` |
+| G04 | `decodesItself(t)` checks `t`, not `*t` | Killed | Killed | |
+| G05 | empty `Field` (not a `json.Number`) → `return true` | **Survived**; +K Killed | **Survived** | **real**: a method whose error has no pointer and the `GoType` of a struct, after an earlier case-twin member of that struct (`{"tw":{"Name":1},"u":5}`): the mutant names `tw.name`. The input is crafted, but the branch has no test of its refusal |
+| G06 | `return ok` (no `decodesItself`) | build failure, then G06b `|| end != nil`: Killed (`…EarlierMemberOfTheSameTypeIsRefused`, fuzz seeds) | Killed (same) | JX-1's tests |
+| G07 | prefix cut one byte longer | Killed (`…OwnError`) | Killed | |
+| G08 | prefix cut one byte shorter | Killed (`…OwnError`) | Killed | |
+| G09 | no `json.Number` exception | Survived | Survived | equivalent: `*json.Number` has `UnmarshalJSONFrom`, so `decodesItself` accepts it anyway. G09+G02 together: Killed in both (`TestJSON_FieldPairOfAJSONNumber`, `TestDecode_WrongTypeKeyOfAJSONNumber`) |
+| G10 | exact branch with `strings.EqualFold` | **Survived**; +K Killed | **Survived** | **real, not equivalent**: two tags that differ only in case (`json:"b,string"` on a slice, `json:"B"`), `{"m":{"x":{"b":[1],"B":"s"}}}`. json v2 stops on `b`, the fault is `B`, and the mutant names `m.b`. The final check's S11 ("equivalent in practice") missed tags that differ in case |
+| G11 | suffix without its dot | Survived | Survived | equivalent in practice: no input found. The cut must land inside a token and walk to a type that decodes itself, at a place where the second decode stopped without a deeper pointer |
+| G12 | method branch: `return inner != nil` | Killed (`…AnswersDifferentlyTheSecondTime`) | Killed (same) | |
+| G13 | no `GoType` check | Killed | Killed | |
+| G14 | `decodesItself` always true | Killed (`…EarlierMemberOfTheSameTypeIsRefused`, fuzz seeds) | Killed (same) | |
+| G15 | exact branch removed | Killed (12+ tests) | Killed (12+ tests) | |
+| G17 | `decodesItself(reflect.PointerTo(end))` | Killed | Killed | |
+| G18 | empty `Field`: prefix `""` (the root) | Killed (`…OwnErrorWithNoField`) | Killed | |
+| G19 | suffix branch never taken | Killed (`…OwnError`) | Killed | |
+
+| | Mutants (per package) | Killed by the committed suite | Equivalent | Real survivors | Score (killed of non-equivalent) |
+|---|---|---|---|---|---|
+| messaging | 18 | 12 | 3 (G03, G09, G11) | 3 (G02, G05, G10) | 80% |
+| httpserver | 18 | 12 | 3 | 3 | 80% |
+
+All three real survivors make the guard looser or drop a pair, and each is killed by a scratch test of a few lines. None is the size of JY-1 to JY-3, which no mutant needs: they are holes in the unmutated code.
+
+### Fuzz results
+
+The committed targets ran at `ad259c1` with no change, four at once (`go test -fuzz`, `-parallel 2`, `-fuzztime 10m`) on 8 CPUs, the json v1 runs with their own `GOCACHE`. A mutation batch ran at the same time, so the rates are low.
+
+| Target | Setting | Executions | New interesting | Result |
+|---|---|---|---|---|
+| `FuzzJSONFieldPair` | json v2 | 7,537,141 | 84 (corpus 924) | no failure, 10 min |
+| `FuzzJSONFieldPair` | json v1 | 8,877,285 | 355 (corpus 384) | no failure, 10 min |
+| `FuzzDecodeFieldsKey` | json v2 | 1,197,946 | 201 (corpus 725) | no failure, 10 min |
+| `FuzzDecodeFieldsKey` | json v1 | 2,053,297 | 307 (corpus 336) | no failure, 10 min |
+
+No failing input was written under `testdata/fuzz`. That is **not** evidence against JY-1 to JY-3. JY-1's input for `fzRoot` passes the oracle (JY-4). JY-2 and JY-3 need a stateful method or a json v2 method that neither target's types hold.
+
+### Validation (at `ad259c1`, both settings, in a clean checkout)
+
+- `gofmt -l`: empty in `messaging`, `httpserver`, `currency`, `tests/units/messaging`, `tests/units/httpserver` and `tests/units/currency`.
+- `go vet ./...`: clean in the six modules, on both settings.
+- `go test -count=1 -cpu 1,4 ./...`:
+
+  | Module | json v2 | json v1 |
+  |---|---|---|
+  | `tests/units/messaging` | ok, 13.5 s | ok, 13.5 s |
+  | `tests/units/httpserver` | ok, 7.3 s | ok, 7.9 s |
+  | `tests/units/currency` | ok, 0.5 s | ok, 0.5 s |
+  | `messaging`, `httpserver`, `currency` | no test files | no test files |
+
+- `go mod tidy -diff`: empty in all six modules, on both settings.
+- `go doc -all` against `c8729cc`, on both settings: every exported declaration of `messaging` (17), `httpserver` (42) and `currency` (32) is unchanged. Only doc prose differs: messaging's package doc and `JSON`, httpserver's `Ctx.Decode`, and currency's `Amount` text.
+- **Not run here:** `-race` (no gcc on Windows) and Go 1.26 with `GOEXPERIMENT=jsonv2`.
+
+### Recommendation
+
+**Replace the approach on json v2.** Do not try to patch `sameFault` a fifth time. It ties two decodes with different semantics through a string json v2 itself calls ambiguous, and each round has found another branch where the tie is loose: the suffix (JX-1), the exact dotted string (JY-1), relative pointers (JY-3) and the method branch (JY-2). The rest of the machinery is sound: the walker, the exact/fold matching, the cache, and the privacy property.
+
+**The simplest exact rule, by construction:** on json v2, build the pair from the **first** decode's own error only, and keep it only when:
+
+1. **No type that decodes itself is reachable from `T`.** Walk `T`'s type graph (struct fields as `jsonFields` lists them, pointers, slices, arrays, map values) and refuse if any type, or a pointer to it, implements `json.Unmarshaler`, `jsonv2.UnmarshalerFrom` or `encoding.TextUnmarshaler`. This includes `json.Number` and `currency.Amount`. `time.Time` has `UnmarshalJSON` too, but json v2 decodes it with its own arshaler, so it could be exempted once a test pins that its errors carry json's own pointer. The answer depends only on `T`, so it can be cached per type. Then every `*json.UnmarshalTypeError` the first decode returns is json's own, and its `Field` is exactly json's pointer joined with dots. No method can hand over a relative or invented `Field` (J-1, JY-3), and none can answer differently (JY-2).
+2. **That `Field` reads over `T` in exactly one way and the reading ends on the error's `Type`.** This is `w.dotted(T, typeErr.Field, typeErr.Type)` as it stands: every split of the dots, names matched as json matches them (exact, then folded), map keys and indices of any content. The real pointer is always one reading. If it is the only one, its names are the fault's names. If a dot in a key or a tag makes a second reading (JY-1's shape), the pair is left out.
+
+Otherwise there is no pair (`body` in httpserver). This removes the second decode, `sameFault`, `decodesItself`'s role in it, `pointerTokens` and `w.tokens` (about 120 lines per package). `Unmarshal` also stops running twice, and a type's `UnmarshalJSON` stops being called twice. The rule needs no assumption about which early stops json v2 adds, now or in a later Go release.
+
+**What it gives up, on json v2 only:** a pair for a fault inside, or held by, a type that decodes itself. `premium` for a `currency.Amount` becomes no pair (`body`), and so do `lines.id` for a method's own error and `num` for a `json.Number` (and `when` for a `time.Time`, unless it is exempted), in any type that holds such a field. json v1 is unchanged. The tests that pin those pairs on json v2 (`TestJSON_FieldPairInsideATypeWithItsOwnUnmarshalJSON`, the `*OwnError*` and `JSONNumber` tests, currency's outer-path probe, and their httpserver twins) would change to expect no pair, and the docs would say so. If the founder wants those pairs back, the only exact route I see is a pair that stops at the holder, built from a decode the package controls (`jsonv2.Unmarshal` with `DefaultOptionsV1()`, legacy semantics kept, and `WithUnmarshalers` hooks that record the pointer where each self-decoding type starts). That is a design change, not a guard, and should not block this branch.
+
+**For the fuzz targets:** with the rule above, the exact oracle is simple: the pair is absent, or equal to the unique reading of the first decode's `Field` (JY-4).
+
+## Exact-rule check
+
+- **Reviewer:** an independent, adversarial Opus reviewer who wrote none of the code.
+- **Date:** 2026-12-05.
+- **Scope:** `534b673` (messaging) and `815ecfb` (httpserver) on `ci/go-1.27`, on top of `7fb3edd`. These commits implement the "exact rule" recommended at the end of the last check. `.github/` was not read.
+- **Toolchain:** Go 1.27.4 (`windows/amd64`), default setting (json v2) and `GOEXPERIMENT=nojsonv2` (json v1). No `-race` and no cgo on this machine.
+- **Sources read:** `messaging/json_field_v2.go`, `messaging/json.go`, `httpserver/decode_field_v2.go` (the same code apart from comments and `typ == nil`), `httpserver/decode.go`, the v1 and `_old` files, the fuzz oracle, and Go 1.27.4's `encoding/json/v2_inject.go` (`transformUnmarshalError`), `v2/fields.go` (`makeStructFields`, `parseFieldOptions`, `matchFoldedName`), `v2/fold.go` and `v2/arshal_default.go` (struct member lookup).
+- **How:** every probe went through the exported API (`messaging.JSON`'s handler, and `Ctx.Decode` on a real `httpserver.Server`) on both settings. It ran in scratch worktrees and a scratch module, all now removed. For each case I also logged the raw `*json.UnmarshalTypeError` and checked which Go field json actually filled (by decoding a valid value of the same body).
+
+### Verdict
+
+**Fix first.** On json v2 the rule still names a **wrong field** in both packages. The worst case needs no unusual type. A struct holding a `map[int]S`, where `S` has an `int` field, gets the pair `m.a` for `{"m":{"x.a":1}}`, although the fault is the **key** of `m` (JZ-1). The sender chooses the key, so the sender chooses the wrong field. That is the client-visible `Fields` key in httpserver, and the `field` pair in messaging.
+
+The rule rests on two assumptions:
+
+- **(A)** The decoder's `Field` is the path to a value whose Go type is `Type`.
+- **(B)** The walker lists the struct members that json v2 matches, in the way json v2 matches them.
+
+Neither holds:
+
+- (A) is false for a map key that does not decode (JZ-1) and for a nil embedded pointer to an unexported struct (JZ-5).
+- (B) is false for single-quoted and malformed tag names (JZ-2), for names that Go's dominance rule drops (JZ-3), and for exact-before-fold matching across splits (JZ-4).
+- httpserver alone also reads a `Field` that a method of a **dynamic** type wrote (JZ-6). `decodesAny` sees only the static type.
+
+Condition (1) works as designed for static types. The cache is race-free. json v1 is unchanged, the exported API is unchanged, and no probe, mutant or fuzz run put a map key, a slice index, a value or the payload's spelling into a pair. Every wrong pair is a sequence of the type's own names, so privacy holds and exactness does not.
+
+| Finding | Severity | Package | Who triggers it | Needs an unusual type? |
+|---|---|---|---|---|
+| **JZ-1** | **Important** | both | the sender (a dot in a non-string map key) | no: `map[int]S` with an `int` in `S` |
+| **JZ-2** | Important | both | the sender (picks the spelling) | yes: a single-quoted or malformed `json` tag name, plus a case twin |
+| **JZ-3** | Important | both | the sender (picks the spelling) | yes: two fields with the same name at one depth, plus a case twin |
+| **JZ-4** | Important | both | the sender (picks the spelling) | yes: a tag name with a dot, plus a case twin |
+| **JZ-5** | Important | both | the sender | yes: a nil embedded pointer to an unexported struct, plus a case twin of the holder's own type |
+| **JZ-6** | Important | httpserver | the sender, given a pre-set interface field | yes: `Decode` into a value whose `any` field is pre-set to a type with `UnmarshalJSON` |
+| **JZ-7** | Minor | tests | none | the fuzz oracle re-implements the walker's model, so it cannot see JZ-1 to JZ-6 |
+| **JZ-8** | Minor | tests | none | real mutation survivors, among them an unguarded stack overflow in httpserver's tests |
+| **JZ-9** | Minor | both | the sender | cost: the 1024-byte limit is justified, but a 1 KB body still buys about 30–40 ms of CPU |
+| **JZ-10** | Nit | httpserver | none | a stray `/` in a doc comment |
+
+### JZ-1 — Important — a map key that does not decode reads as a member of the value (messaging and httpserver)
+
+```go
+type S struct{ A int `json:"a"` }
+type T struct{ M map[int]S `json:"m"` }
+```
+
+| Body | json v2 raw error | json v1 pair | json v2 pair | Truth |
+|---|---|---|---|---|
+| `{"m":{"x.a":1}}` | `Field=m.x.a Type=int`, "cannot unmarshal number x.a" (the key) | `m` | **`m.a`** | `m` (its key) |
+| `{"m":{"x":{"a":1}}}` | `Field=m.x Type=int` | `m` | none | `m` |
+| `map[int8]S`-style `{"m":{"300.a":{}}}` (`A int8`) | `Field=m.300.a Type=int8` | `m` | **`m.a`** | `m` |
+| `map[int][]S`: `{"m":{"x.0.a":[]}}` | `Field=m.x.0.a Type=int` | `m` | **`m.a`** | `m` |
+| `map[uint]map[string]S` (`A uint`): `{"m":{"-1.z.a":{}}}` | `Field=m.-1.z.a Type=uint` | `m` | **`m.a`** | `m` |
+
+The same bodies give `Fields{"m.a": "Wrong type"}` through `Ctx.Decode`.
+
+**Cause.** When json v2 cannot decode a map key, its pointer ends at the **key**, and `Type` is the key's type. The walker always reads a map step as "a key, then a value of the element type". It splits `x.a` into the key `x` and the member `a`, and that member's type equals the key's type, so the false reading is the only one.
+
+**Expected:** `m`, or no pair. **Actual:** `m.a`, a member that was never refused.
+
+`map[time.Time]S` is not affected, because a bad time key is "Malformed JSON" on both settings.
+
+**Fix direction.** In the map branch, for a key kind other than string:
+
+- accept a key segment only when it parses as the key kind (json could not have gone past it otherwise);
+- add a reading that ends **at the key** when the remaining path is one key that does not parse and the key's type is `want`.
+
+Or simply refuse the pair whenever a map with a non-string key is reachable from `T`.
+
+### JZ-2 — Important — the walker parses `json` tag names differently from json v2 (messaging and httpserver)
+
+json v2 (`v2/fields.go`, `parseFieldOptions`) honours a **single-quoted** name, `json:"'Q'"` → `Q`, even under v1 options. A name holding `\`, `"`, `'` or `` ` `` that is not a valid quoted name falls back to the **Go field name**. `jsonFields` takes the text before the first comma (`'Q'`, `a\b`). The true reading then disappears, and a case twin supplies a unique false reading.
+
+| Type | Body | Go field json v2 fills | json v1 pair | json v2 pair |
+|---|---|---|---|---|
+| ``struct{ X int `json:"'Q'"`; Y int `json:"q"` }`` | `{"Q":"s"}` | `X` (name `Q`) | `q` (correct on v1: v1 reads the name `'Q'` literally) | **`q`** (wrong) |
+| ``struct{ X int `json:"a\\b"`; Y int `json:"x"` }`` | `{"X":"s"}` | `X` | `X` | **`x`** (wrong) |
+| ``struct{ X int `json:"a\"b"`; Y int `json:"x"` }`` | `{"X":"s"}` | `X` | `X` | **`x`** (wrong) |
+
+**Expected:** `Q` / `X`, or no pair. **Actual:** the case twin.
+
+**Fix direction.** Refuse the pair when any reachable tag name starts with `'` or holds one of `` \ " ' ` ``. Re-implementing json v2's parser is the other option, but it is the kind of drift that produced J-1 to JY-3.
+
+### JZ-3 — Important — a name that Go's dominance rule drops is still walked (messaging and httpserver)
+
+```go
+type T struct {
+	A int `json:"x"`
+	B int `json:"x"` // same name, same depth: json drops both A and B
+	C int `json:"X"`
+}
+```
+
+Body `{"x":"s"}`. json v2 has no exact `x`, so it folds to `C` (decoding `{"x":5}` sets `C`). The error is `Field=x Type=int`. The walker still lists `A` and `B` and tries exact names first, so it finds `x` and stops before trying the fold. Pair: **`x`**. json v1 says `X`, which is correct.
+
+Two embedded structs that each carry the same tagged name at the same depth behave the same way. **Expected:** `X`, or no pair. **Actual:** `x`.
+
+**Fix direction.** Refuse the pair when a struct reachable from `T` has two fields with the same name at the same depth (after embedding), or apply Go's dominance rule as `makeStructFields` does.
+
+### JZ-4 — Important — exact-before-fold is decided per struct, not per segment (messaging and httpserver)
+
+json v2 tries the exact name and then a folded one **for the member name it read**. `dottedWalk.walk` runs the exact pass over **every split** of the rest of the path, and skips the fold pass whenever any split matched exactly. A tag with a dot gives a second split, which then hides the true, folded reading:
+
+| Type | Body | Go field json v2 fills | json v1 pair | json v2 pair |
+|---|---|---|---|---|
+| ``struct{ X int `json:"a.b"`; Y struct{ B int `json:"b"` } `json:"A"` }`` | `{"a":{"b":"s"}}` | `Y.B` | `A.b` | **`a.b`** (`X`) |
+| ``struct{ M map[string]int `json:"a"`; Z int `json:"A.B"` }`` | `{"a.b":"s"}` | `Z` | `A.B` | **`a`** (`M`) |
+
+**Fix direction.** Decide exact-or-fold for each candidate segment, `seg := rest[:end]`: fold only when no field matches `seg` exactly. Or refuse the pair when a reachable tag name holds a dot. The last check's P6 already treated dotted tags as in scope.
+
+### JZ-5 — Important — json v2's error for a nil embedded pointer has the holder's type, not the value's (messaging and httpserver)
+
+```go
+type inner struct{ E int `json:"e"` }
+type T struct {
+	*inner                 // nil, unexported: json cannot allocate it
+	Self *T `json:"E"`
+}
+```
+
+Body `{"e":1}`. json v2 reports `Field=e Type=T` ("cannot set embedded pointer to unexported struct type"). The walker reads `e` exactly, which ends on `int`, not `T`, so it falls back to the fold. `E` (`*T`) ends on `T`, so the only reading is `E`. Pair: **`E`**. The fault is the member `e` of the embedded struct. json v1 reports "Malformed JSON". This breaks assumption (A): the `Type` is not the type of the value at `Field`.
+
+**Fix direction.** Refuse the pair when `want` is a struct that embeds a pointer to an unexported struct. That is cheap, and can be cached with `decodesAny`.
+
+### JZ-6 — Important — httpserver: a pre-set interface field hides a type that decodes itself
+
+`Ctx.Decode(v)` decodes into the caller's value, which may already hold dynamic types. A pre-set interface field is the usual way to decode a polymorphic member. `decodesAny` walks only the static type, and an interface ends that walk:
+
+```go
+type custom struct{}
+func (*custom) UnmarshalJSON([]byte) error {
+	return &json.UnmarshalTypeError{Value: "x", Type: reflect.TypeFor[int](), Field: "q"}
+}
+type T struct {
+	P any `json:"p"`
+	Q int `json:"q"`
+}
+// handler: v := &T{P: &custom{}}; c.Decode(v)
+```
+
+Body `{"p":{}}`. json v2 passes the method's `Field` (`q`) on unchanged, and the walker reads it over `T`. Fields: **`{"q": "Wrong type"}`**. The fault is in `p`, and json v1 gives `p.q` (the method's text after the holder, which is documented).
+
+messaging is not affected: `JSON` decodes into a zero `T`, so every interface is nil and json fills it with plain maps and slices.
+
+**Fix direction.** In httpserver, refuse the key when an interface type is reachable from the body's type. Or walk the value (`reflect.ValueOf(v)`) instead of the type when an interface is non-nil.
+
+### JZ-7 — Minor — the fuzz oracle shares the walker's model, so it cannot see JZ-1 to JZ-6
+
+`fzExpectedPair` and `fzRead` in both fuzz files re-implement the same model:
+
+- the same tag parsing (`strings.Cut(tag, ",")`);
+- no dominance rule;
+- exact-first per struct;
+- the assumption that `Field` ends on a value of `Type`.
+
+The fuzz types (`fzRoot`, `fzSelfRoot`) have no map with a non-string key, no quoted, malformed or duplicate tag names, and no case twin next to a dotted tag. Forty minutes of fuzzing found nothing, which says nothing about JZ-1 to JZ-6.
+
+A sound oracle has to know the true path independently. For example, the target can build the payload from a typed tree, put the one bad value at a path it chose, and assert that the pair is absent or equal to that path.
+
+### JZ-8 — Minor — mutation survivors
+
+Details are in the mutation table below. Two survivors are real gaps in the tests:
+
+- **httpserver K27:** `jsonFields` without its `seen` guard overflows the stack on an embedded self-pointer. messaging has a test that kills this mutant; httpserver has none.
+- **httpserver K25:** a tag with options and no name (`json:",omitempty"`) would be named `""`. That only drops a key, but nothing in httpserver pins it.
+
+Two more survivors are untested strictness that can only drop a pair, never name a wrong one:
+
+- **K15, both packages:** a slice index must be all digits.
+- **K03, both packages:** the `want == nil` guard. No committed test reaches a nil `Type`.
+
+### JZ-9 — Minor — the 1024-byte `Field` limit is justified, but it still buys about 30–40 ms per request
+
+The walk is memoised on `(type, offset)`, but every place in the path tries every later dot as the end of a map key or a dotted name. Its cost grows with the square of the `Field`'s length. Measured on an idle machine, through the walker alone or through `Ctx.Decode`, for a self-referential map type whose key is all dots:
+
+| `Field` length | Time |
+|---|---|
+| 1 KB, `Ctx.Decode`, `map[string]*Self` | 32 ms |
+| 1 KB, walker, the same type plus a dotted tag | 42 ms |
+| 2 KB, walker | 148 ms |
+| 16 KB, walker (contended machine) | 39 s |
+| 64 KB, walker (contended machine) | 8 min 24 s |
+
+httpserver's default body limit is 1 MiB, far above 1 KB. Without the limit, one request could pin a core for minutes. **Keep the limit.** A key of about 1015 bytes or more loses its pair, which is safe, and the key of Fields is cut to 64 bytes anyway.
+
+Two smaller points:
+
+- Consider 512 bytes (about 4x cheaper). Or keep 1024 and stop allocating `segmentEnds` per state.
+- `TestJSON_FieldPairOfAPathOfDotsIsQuick` and its httpserver twin allow 5 s, about 100 times the real cost, so they would not catch a large regression. A bound near 1 s, or a benchmark, would.
+
+### JZ-10 — Nit — a stray `/` in httpserver's doc comment
+
+`httpserver/decode_field_v2.go`, `typeFieldPath`'s comment: `// / which leaves the key out (the caller names the whole body)`.
+
+### What holds
+
+- **Condition (1) for static types:** `decodesAny` follows pointers, slices, arrays, map keys and values, and struct fields, embedded ones included. It caches the answer, and it ends on recursive types.
+- **The `time.Time` exemption:** checked in a slice, a map (with a dotted key), `**time.Time`, an array, and with `,string`. Each gives json's own path. A struct embedding `time.Time` gets the promoted `UnmarshalJSON`, is treated as decoding itself, and gives no pair. A bad `time.Time` map key is "Malformed JSON".
+- **Generics, pointers to pointers, recursion:** generic types, `**struct`, recursive maps through pointers, and escaped names (`~`, `/`, both spellings) give the right pair or none.
+- **Unicode folds:** the Kelvin sign and `ſ` match on both sides, because json v2's legacy fold is `strings.EqualFold`.
+- **Other tag options:** `,inline` is not honoured under v1 options, so the walker's view of it is right. `case:strict` only adds readings, which is the safe direction. I first suspected an unexported embedded non-struct, but json v2 folds that member to the exported twin, so the pair is right.
+- **The cache under concurrency:** `selfDecoding` is a `sync.Map`. Two goroutines that miss at once both compute the same boolean and store it, which is benign. `reaches` and `jsonFields` use only local state, `strings.Replacer` is safe for concurrent use, and each call has its own `walker`. `go test -count=20 -cpu 1,4,8` of the cache, goroutine, reach, exact and time tests passed in both modules.
+- **json v1:** besides comments, the only change since `7fb3edd` is that the unused body argument is gone from `typeFieldPath` and `decodeFault`/`decodeFailure`. Behaviour is identical, and every probe above gives json's own `Field` on v1.
+- **Exported API:** `go doc -all` of `messaging` and `httpserver` at `c8729cc` and at `815ecfb`, on both settings, differs only in doc prose (the package doc and `JSON`, and `Ctx.Decode`). No exported declaration changed.
+
+### Probe list
+
+All probes ran through `messaging.JSON` on both settings. Z1, Z5, Z7 and Z12 also ran through `Ctx.Decode`, with the same keys. "—" means no pair.
+
+| # | Probe | Body | json v1 | json v2 | Verdict |
+|---|---|---|---|---|---|
+| Z1 | `map[int]S`, a dotted key | `{"m":{"x.a":1}}` | `m` | **`m.a`** | JZ-1 |
+| Z2 | `map[int8]S`, an overflowing dotted key | `{"m":{"300.a":{}}}` | `m` | **`m.a`** | JZ-1 |
+| Z3 | `map[int][]S` / `map[uint]map[string]S` | `{"m":{"x.0.a":[]}}` / `{"m":{"-1.z.a":{}}}` | `m` / `m` | **`m.a`** / **`m.a`** | JZ-1 |
+| Z4 | `map[time.Time]S`, a dotted key | `{"m":{"x.a":{}}}` | Malformed | Malformed | ok |
+| Z5 | a single-quoted tag `'Q'` plus a twin `q` | `{"Q":"s"}` | `q` | **`q`** | JZ-2 (correct on v1, wrong on v2) |
+| Z6 | a malformed tag `a\b` / `a"b` plus a twin `x` | `{"X":"s"}` | `X` | **`x`** | JZ-2 |
+| Z7 | two `x` tags plus `X` / two embedded `a` plus `A` | `{"x":"s"}` / `{"a":"s"}` | `X` / `A` | **`x`** / **`a`** | JZ-3 |
+| Z8 | a dotted tag `a.b` next to a folded `A` | `{"a":{"b":"s"}}` | `A.b` | **`a.b`** | JZ-4 |
+| Z9 | a map `a` next to a folded dotted tag `A.B` | `{"a.b":"s"}` | `A.B` | **`a`** | JZ-4 |
+| Z10 | a nil embedded `*inner` plus `Self *T json:"E"` | `{"e":1}` | Malformed | **`E`** | JZ-5 |
+| Z11 | an unexported embedded `myInt` plus `MYINT` | `{"myInt":"s"}` | `MYINT` | `MYINT` | ok (json folds to `MYINT`) |
+| Z12 | httpserver: a pre-set `any` holding a type with `UnmarshalJSON` | `{"p":{}}` | `p.q` | **`q`** | JZ-6 |
+| Z13 | `time.Time` in a slice, a map (dotted key), `**`, an array, with `,string` | five bodies | Malformed | `ts`, `m`, `p`, `a`, `t` | ok (documented difference in reason) |
+| Z14 | a struct embedding `time.Time` | `{"n":"s"}` | Malformed | Malformed | ok |
+| Z15 | a recursive map, a dotted key | `{"k":{"a":{"k":{"b.c":{"n":"s"}}}}}` | `k.k.n` | — | ok |
+| Z16 | a generic `gen[gen[int]]` | `{"v":{"v":"s"}}` | `v.v` | `v.v` | ok |
+| Z17 | escapes: tags `a~1b` and `a/b` | `{"a~1b":"s"}`, `{"a/b":"s"}` | `a~1b`, `a/b` | `a~1b`, `a/b` | ok |
+| Z18 | Unicode folds: tags `K` (Kelvin) and `ſ` | `{"k":"s"}`, `{"S":"s"}` | `K`, `ſ` | `K`, `ſ` | ok |
+| Z19 | `**struct` | `{"p":{"q":"s"}}` | `p.q` | `p.q` | ok |
+| Z20 | `,inline` struct next to `B`; `case:strict` | `{"b":"s"}`; `{"A":"s"}`, `{"a":"s"}` | `B`; `A`, `a` | `B`; `A`, `a` | ok |
+| Z21 | a key of 1010 dots in a `map[string]*Self` | `{"k":{"……":{"n":"s"}}}` | — | `k.n` in 32 ms | ok, see JZ-9 |
+
+### Mutation table
+
+Each mutant changed one operator of the json v2 code (`messaging/json_field_v2.go`, and the same edit in `httpserver/decode_field_v2.go`). It ran on the default setting against its module's committed suite (`go test -count=1 ./...`, fuzz seeds included), in a scratch worktree at `815ecfb`. K31 exists only in httpserver.
+
+| ID | Mutation | messaging | httpserver | Note |
+|---|---|---|---|---|
+| K01 | `decodesAny` check skipped (httpserver: `typ == nil` only) | Killed | Killed | |
+| K02 | `len(got) != 1` → `< 1` (keep the first of two readings) | Killed | Killed | |
+| K03 | no `want == nil` check | Survived | Survived | untested guard; no committed test reaches a nil `Type` |
+| K04 | `maxFieldPath` 1024 → 64 | Killed | Killed | |
+| K05 | no `time.Time` exemption | Killed | Killed | |
+| K06 | no `json.Unmarshaler` | Killed | Killed | |
+| K07 | no `jsonv2.UnmarshalerFrom` | Killed | Killed | |
+| K08 | no `encoding.TextUnmarshaler` | Killed | Killed | |
+| K09 | map keys not walked by `reaches` | Killed | Killed | |
+| K10 | arrays not walked by `reaches` | Killed | Killed | |
+| K11 | the cache stores `false` | Killed | Killed | |
+| K12 | fold pass only | Killed | Killed | |
+| K13 | both passes always (no `break`) | Killed | Killed | |
+| K14 | names not escaped as pointer tokens | Killed | Killed | |
+| K15 | a slice index need not be all digits | Survived | Survived | can only drop a pair (JZ-8) |
+| K16 | a map key may not be empty | Killed | Killed | |
+| K17 | the end type is not checked | Killed | Killed | |
+| K18 | `readings` keeps one, not two | Killed | Killed | |
+| K19 | `skipDot` past the end: `end` instead of `end+1` | Killed | Killed | |
+| K20 | `json:"-"` not skipped | Killed | Killed | |
+| K21 | unexported fields not skipped | Killed | Killed | |
+| K22 | `maxDeref` 16 → 0 | Killed | Killed | |
+| K23 | `reaches`: a type already seen answers `true` | Killed | Killed | |
+| K24 | no interface check in `decodesItself` | Survived | Survived | equivalent: `*I` of an interface has no methods |
+| K25 | `!hasTag \|\| name == ""` → `!hasTag` | Killed | **Survived** | real gap in httpserver (JZ-8) |
+| K26 | a struct segment may be empty | Survived | Survived | equivalent: a name is never empty |
+| K27 | `jsonFields` without its `seen` guard | Killed (stack overflow) | **Survived** | real gap in httpserver (JZ-8) |
+| K28 | the fold pass matches any name | Killed | Killed | |
+| K29 | a struct segment ends at the first dot only | Killed | Killed | |
+| K30 | the escaped name is emitted | Killed | Killed | |
+| K31 | httpserver: no `typ == nil` check | — | Survived | equivalent in practice: a nil `typ` only comes with the `RawMessage` read, which returns no type error |
+
+| | Mutants | Killed | Equivalent | Real survivors | Score (killed of non-equivalent) |
+|---|---|---|---|---|---|
+| messaging | 30 | 26 | 2 (K24, K26) | 2 (K03, K15) | 93% |
+| httpserver | 31 | 24 | 3 (K24, K26, K31) | 4 (K03, K15, K25, K27) | 86% |
+
+No mutant is needed for JZ-1 to JZ-6: they are holes in the unmutated code, and the committed suite passes with them.
+
+### Fuzz results
+
+The committed targets ran at `815ecfb` with no change, four at once (`-fuzztime 10m`, `-parallel 2`) on 8 CPUs. The json v1 runs used their own `GOCACHE`.
+
+| Target | Setting | Executions | New interesting | Result |
+|---|---|---|---|---|
+| `FuzzJSONFieldPair` | json v2 | 6,058,138 | 68 (corpus 1000) | no failure, 10 min |
+| `FuzzJSONFieldPair` | json v1 | 8,924,312 | 350 (corpus 387) | no failure, 10 min |
+| `FuzzDecodeFieldsKey` | json v2 | 1,470,218 | 124 (corpus 857) | no failure, 10 min |
+| `FuzzDecodeFieldsKey` | json v1 | 1,871,438 | 319 (corpus 356) | no failure, 10 min |
+
+No file was written under `testdata/fuzz`. As JZ-7 explains, this is not evidence against JZ-1 to JZ-6.
+
+### Validation (at `815ecfb`, both settings, in a clean worktree)
+
+- `gofmt -l`: empty in `messaging`, `httpserver`, `currency`, `tests/units/messaging`, `tests/units/httpserver` and `tests/units/currency`.
+- `go vet ./...`: clean in those six modules, on both settings.
+- `go test -count=1 -cpu 1,4 ./...`:
+
+  | Module | json v2 | json v1 |
+  |---|---|---|
+  | `tests/units/messaging` | ok, 15.2 s | ok, 15.0 s |
+  | `tests/units/httpserver` | ok, 8.4 s | ok, 9.9 s |
+  | `tests/units/currency` | ok, 2.2 s | ok, 2.0 s |
+
+- `go test -count=20 -cpu 1,4,8` of the cache, goroutine, reach, exact and time tests: ok in both modules.
+- **Not run here:** `-race` (no gcc), and Go 1.26 with `GOEXPERIMENT=jsonv2` (the `_old` files).
+
+### Recommendation
+
+Do not tag `messaging` or `httpserver` from this branch until JZ-1 is fixed. JZ-2 to JZ-6 need fixing too: each is a wrong field, although each needs a type the developer is unlikely to write.
+
+This is the fifth round. The rule removed the second decode, and with it every finding of the earlier rounds. What is left comes from re-deriving json v2's private member model (`makeStructFields`, the tag grammar, dominance, the per-name fold) and its error shapes (key errors, `errNilField`) outside json. Each re-derivation can drift again. The simplest exact rule I see is a **whitelist of type shapes**, checked once per type and cached next to `decodesAny`. On json v2 the pair is built only when, for every type reachable from `T`:
+
+1. no type decodes itself (as now, with `time.Time` exempt);
+2. every map has a string key kind (closes JZ-1);
+3. every `json` tag name is empty or made of letters, digits, `_` and `-` only: no dot, no quote, no backslash (closes JZ-2 and JZ-4, and removes the dotted-split machinery for names);
+4. no struct has two members with the same name at the same depth after embedding (closes JZ-3);
+5. no struct embeds a pointer to an unexported struct (closes JZ-5);
+6. in httpserver, no interface type is reachable (closes JZ-6).
+
+Map keys may still hold dots, so `w.dotted`'s unique-reading check stays for them. Everything outside the whitelist gets no pair (`body`), which the rule already accepts. Rewrite the fuzz oracle to know the true path by construction (JZ-7), and add the two missing httpserver tests (JZ-8).
+
+## No-field re-check
+
+- **Reviewer:** an independent, adversarial Opus reviewer who wrote none of the code.
+- **Date:** 2026-12-05.
+- **Scope:** `89c8c8a` (messaging) and `272109c` (httpserver) on `ci/go-1.27`, on top of `ac5d0f1`. The ruling under check: on json v2 a wrong-type decode error names **no** field. `messaging.JSON`'s `ErrDecode` has no `field` pair, and the key of `Ctx.Decode`'s `Fields` is always `body`. json v1 is unchanged. `.github/` was not read.
+- **Toolchain:** Go 1.27.4 (`windows/amd64`, `GOTOOLCHAIN=local`), default setting (json v2) and `GOEXPERIMENT=nojsonv2` (json v1). No `-race` and no cgo on this machine.
+- **Sources read:** the diff `ac5d0f1..272109c`, `messaging/json.go`, `messaging/json_field_v{1,2}.go`, `messaging/doc.go`, `httpserver/decode.go`, `httpserver/decode_field_v{1,2}.go`, the currency comments and the two specs, the new and edited tests, and Go 1.27.4's `encoding/json/v2_inject.go` (`transformUnmarshalError`), `v2_scanner.go` (`transformSyntacticError`), `v2/arshal_default.go` (struct members, `RejectUnknownMembers`), `v2/arshal_methods.go` (method errors under legacy semantics), `v2/errors.go` (`newUnmarshalErrorAfter`) and `jsontext/state.go` (`appendStackPointer`, `Pointer.LastToken`).
+- **How:** every probe went through the exported API (`messaging.JSON`'s handler, and `Ctx.Decode` on a real `httpserver.Server`, reading both the answer and the log line) on both settings, next to the raw error that `encoding/json` returned for the same body. Probes, mutants and fuzz runs used a scratch worktree, now removed.
+
+### Verdict
+
+**Ship.** The ruling holds on json v2 by construction, and no probe, mutant or fuzz run broke it:
+
+- On json v2 `typeFieldPath` is the constant `""` in both packages (`messaging/json_field_v2.go`, `httpserver/decode_field_v2.go`). It is the only place where a type error's pair or key is built.
+- `messaging.decodeFault` then emits `topic`, `type` and `reason` only.
+- `Ctx.decodeFailure` emits `Fields{"body": "Wrong type"}` with no context pair and no Metadata.
+
+json v1's code is the same as at `ac5d0f1` once comments are stripped, and the exported API is unchanged. What is left is in the tests and the docs: the tests pin the `field` key and `Fields`, but not "no other pair", and not the value of the unknown-member name (JN-1, JN-2). Three comments are inaccurate or misplaced (JN-3, JN-4, JN-6), and some test comments still argue with the removed walker (JN-5). None blocks a tag.
+
+| Finding | Severity | Package | What |
+|---|---|---|---|
+| **JN-1** | Minor | tests, both | no test pins "no other pair" on a wrong type: an extra log pair holding json v2's raw `Field` survives in httpserver, and an `offset` pair survives in both |
+| **JN-2** | Minor | tests, httpserver | the logged unknown-member name is pinned by its length only: a wrong name survives on both settings |
+| **JN-3** | Minor | docs, messaging | the summary list in `doc.go` still promises `field` for a wrong type inside the body, with no "json v1 only" |
+| **JN-4** | Minor | docs, currency | "on json v2 they name no field" covers the unknown member too, but httpserver still names it (`field=x`, logs) |
+| **JN-5** | Nit | tests, both | comments and test names still justify json v2's outcome with the removed walker ("two readings", "unprovable", "no reading of e ends on it") |
+| **JN-6** | Nit | docs, httpserver | "The body is decoded once…" sits in `Ctx.Decode`'s json v1 paragraph, though it holds on both settings |
+
+### 1. Does any json v2 path emit a name taken from the decoder's `Field` or `JSONPointer`?
+
+**No field name, in either package.** The only name either package emits on json v2 is the unknown member's, in httpserver's log. It is still the member the client actually sent.
+
+How each error kind reaches the packages on json v2 (Go 1.27.4, legacy semantics):
+
+- **Every semantic error** (wrong kind, overflow, bad map key, `,string`, `time.Time`, `json.Number`, nil embedded pointer, `,format:`) becomes an `*UnmarshalTypeError` whose `Field` is the `JSONPointer` with dots (`v2_inject.go:144-153`). Both packages pass it only to `typeFieldPath`, which ignores it.
+- **Errors from `UnmarshalJSON`, `UnmarshalText` and `UnmarshalJSONFrom`** are returned verbatim under `ReportErrorsWithLegacySemantics` (`v2/arshal_methods.go:321-322`, `349-351`, `388-393`). A method's own `*UnmarshalTypeError`, even wrapped with `%w`, is found by `errors.As` and gets no pair. A method's fault passes through unchanged in httpserver, with no `JSONPointer` around it, and is "Malformed JSON" in messaging. A `SemanticError` from an inner `jsonv2.UnmarshalDecode` call is transformed like any other.
+- **Syntax errors, trailing data, truncation and the size limit** carry no field: the answers are `Malformed JSON`, `Trailing data` and `Too large`.
+- **Duplicate members and invalid UTF-8:** `DefaultOptionsV1` allows both, so they add no new error.
+- **Unknown member (httpserver only):** `transformUnmarshalError` builds `json: unknown field %q` from `err.JSONPointer.LastToken()` (`v2_inject.go:74-76`). That is the one place a name comes from the `JSONPointer`. It goes to the context pair `field` (logs only); `Fields` is `{"body": "Unknown field"}`. The name is the right member:
+  - `newUnmarshalErrorAfter` runs right after the member name is read (`v2/arshal_default.go:1344`).
+  - The names stack is updated for every member, even with the namespace disabled (`jsontext/decode.go:752`).
+  - `LastToken` undoes the `~0`/`~1` escapes.
+  - The first error is kept (`cmp.Or`), as json v1 keeps it.
+  - Invalid UTF-8 in a name becomes U+FFFD on json v2, and json v1's `unquote` does the same, so both settings log the same text.
+- **messaging has no equivalent:** `JSON` accepts unknown members. An unknown-member error that a type's own method returns (`currency.Amount` refuses unknown members) is "Malformed JSON" with no pair, on both settings.
+
+Probes, all through the exported API. Raw `Field` is json v2's `UnmarshalTypeError.Field`. For json v1 the result is shown only where it differs from json v2's reason.
+
+| # | Type / body | Raw `Field` on v2 | messaging v2 | httpserver v2 (answer; log `field`) | json v1 |
+|---|---|---|---|---|---|
+| N1 | wrong value at top level `{"a":"s"}` | `a` | Wrong type, no pair | `body`; none | `a` |
+| N2 | in a slice `{"l":[{"a":"s"}]}` | `l.0.a` | no pair | `body` | `l.a` |
+| N3 | in a map, dotted key `{"m":{"k.z":{"a":"s"}}}` | `m.k.z.a` | no pair | `body` | `m.a` |
+| N4 | bad `map[int]` key `{"mi":{"x":{}}}` | `mi.x` | no pair | `body` | `mi` |
+| N5 | `,string`, a number for `time.Time`, a string for `json.Number` | `s`, `t`, `""` | no pair | `body` | Malformed JSON |
+| N6 | overflow, object for a slice, array for a struct, `[1]` for the root | `i8`, `l`, `sub`, `""` | no pair | `body` | the decoder's names |
+| N7 | client's spelling `{"A":"s"}`; a duplicate `{"a":1,"a":"s"}`; invalid UTF-8 in a value | `A`, `a`, `a` | no pair | `body` | `a` |
+| N8 | a method's `UnmarshalTypeError` (`Field` `secret.path`); wrapped with `%w`; from `UnmarshalText` (also as a map key) | `secret.path`, `q`, `q` | no pair | `body` | `u.secret.path`, `q`, `x.q` / `mk.q` |
+| N9 | `UnmarshalJSONFrom` returning an `UnmarshalTypeError`; one whose inner `jsonv2.UnmarshalDecode` fails | `secret`, `i.a` | no pair | `body` | (json v2 only) |
+| N10 | a method's fault, from `UnmarshalJSON` and from `UnmarshalJSONFrom` | — | Malformed JSON | the fault unchanged (39999, no `Fields`) | the same |
+| N11 | nil embedded pointer to an unexported struct; a `,format:` tag | `e`, `""` | no pair | `body` | Malformed JSON; `d` |
+| N12 | syntax error, `{"a":1} x`, truncated, empty | — | Malformed JSON | Malformed JSON / Trailing data / Required | the same |
+| N13 | over a 64-byte limit, with a wrong value inside | — | — | `Too large`, `maxBytes` | the same |
+| N14 | unknown member: top level, nested, in a map value, in a slice element | — | accepted | `Unknown field`; `nmae`, `zz`, `zz`, `zz` | the same |
+| N15 | unknown member named `a/b~c~1`, `a/b\"cé`, `"z\xffz"` | — | accepted | `a/b~c~1`, `a/b"cé`, `z�z` | the same |
+| N16 | unknown then wrong, wrong then unknown | — | — | `Unknown field` `zz`; `Wrong type` `body` | `zz`; `a` |
+| N17 | an `UnmarshalJSONFrom` whose inner `jsonv2.UnmarshalDecode` meets an unknown member `x.y`, `x.y/z` | — | — | `Unknown field`; `x.y`, `x.y/z` (inherits `DisallowUnknownFields`; the member really sent) | (json v2 only) |
+| N18 | `currency.Amount`: `{"premium":{"amountMinor":5,"currency":"DOP","x":1}}`; `"amountMinor":"5"` | —; `amountMinor` | — | `Unknown field` `x`; `body` | `x`; `premium.amountMinor` |
+
+### 2. Is json v1's production code unchanged?
+
+**Yes, apart from comments.** The two v1 files, `messaging/json_field_v1.go` and `httpserver/decode_field_v1.go`, are byte-identical to `ac5d0f1`. `messaging/json.go`, `messaging/doc.go` and `httpserver/decode.go` differ only in comments: each file was parsed without comments and printed with `go/printer` at both commits, and the outputs are identical. The two deleted `_old` files and the rewritten v2 files carry `goexperiment.jsonv2` tags, so they are not in the v1 build. The v1 build is therefore the same code, which is why the json v1 column above is json's own `Field`. The v1 suites pass, as do the v1 fuzz runs.
+
+The removal of the `_old` files is sound. `json_field_v2.go` and `decode_field_v2.go` now carry `goexperiment.jsonv2` alone and import only `encoding/json` and `reflect`, so Go 1.26 with `GOEXPERIMENT=jsonv2` builds them too (not run here: no Go 1.26).
+
+### 3. Exported API
+
+**Unchanged.** `go doc -all` of `messaging` and `httpserver` was taken at `c8729cc`, `ac5d0f1` and `272109c` on both settings, from `git archive` trees. With the doc prose dropped, the declarations are identical: 76 lines for messaging and 70 for httpserver, at every commit and on both settings. At `272109c` the whole `go doc -all` output is the same on both settings. Only the prose changed: the package doc and `JSON` in messaging, and `Ctx.Decode` in httpserver.
+
+### 4. Do the tests pin the ruling?
+
+Each mutant changed one thing in production code. It ran against its module's committed suite (`go test -count=1 ./...`, fuzz seeds included) on json v2, unless the row says v1.
+
+| ID | Mutation (messaging) | Result |
+|---|---|---|
+| M1 | v2 `typeFieldPath` returns `typeErr.Field` | Killed (171 failures) |
+| M2 | returns `"x"` | Killed |
+| M3 | returns the last dotted segment of `Field` | Killed |
+| M4 | returns the first dotted segment of `Field` | Killed |
+| M5 | returns the first Go field name of `T` (a guess from the type) | Killed |
+| M6 | returns `Field` only when it holds no dot and no digit | Killed |
+| M7 | the no-field fault adds `"path", typeErr.Field` | Killed, but only by `TestBlindJSONFieldNeverHoldsMapKey` (13 failures) |
+| M8 | the no-field fault adds `"field", "body"` | Killed |
+| M9 | `field != ""` → `true` (an empty `field=` pair) | Killed |
+| M10 | build tags swapped so the v1 file builds on json v2 | Killed (171) |
+| M11 | "Malformed JSON" adds `"field", err.Error()` | Killed |
+| M12 | the no-field fault adds `"offset", typeErr.Offset` | **Survived** (v2 and v1), JN-1 |
+| M13 | adds `"member"`, the last segment of `Field` | Killed, only by `TestJSON_WrongTypeInAMapNeverQuotesTheKey` |
+| M14 | adds `"field", typeErr.Field` always | Killed |
+| M15 | adds `"member"`, the first segment of `Field` | Killed, only by one subtest of `TestJSON_FieldPairIsLeftOutWithoutAStructField` |
+
+| ID | Mutation (httpserver) | Result |
+|---|---|---|
+| H1 | v2 `typeFieldPath` returns `typeErr.Field` | Killed (123 failures) |
+| H2 | returns `"x"` | Killed |
+| H3 | the last dotted segment of `Field` | Killed |
+| H4 | the first dotted segment of `Field` | Killed |
+| H5 | the first Go field name of the body's type | Killed |
+| H6 | `Field` only when it holds no dot and no digit | Killed |
+| H7 | the wrong-type fault adds the context pair `"field", typeErr.Field` (log only) | **Survived** (v2 and v1), JN-1 |
+| H8 | adds `fault.Metadata{"field": typeErr.Field}` (client-visible) | Killed |
+| H9 | reason `"Wrong type " + typeErr.Field` | Killed |
+| H10 | build tags swapped so the v1 file builds on json v2 | Killed (123) |
+| H11 | key `typeErr.Field + "body"` | Killed |
+| H12 | adds the context pair `"offset", typeErr.Offset` | **Survived**, JN-1 |
+| H13 | the unknown-member name logged is its second half | **Survived** (v2 and v1), JN-2 |
+| H14 | the unknown-member name logged is lowercased, plus `x` | **Survived**, JN-2 |
+| H15 | no `field` pair for an unknown member | Killed (`TestDecode_LongUnknownField_CutInLog`) |
+
+| | Mutants (v2) | Killed | Survived |
+|---|---|---|---|
+| messaging | 15 | 14 | 1 (M12) |
+| httpserver | 15 | 11 | 4 (H7, H12, H13, H14) |
+
+**The ruling as worded is pinned.** Every mutant that puts a `field` pair into messaging's fault, or changes httpserver's `Fields` key, value or Metadata, dies, and so do the two tag swaps. The survivors are an extra pair under another name (JN-1) and the unknown-member name (JN-2).
+
+### JN-1 — Minor — no test pins "no other pair" on a wrong type (messaging and httpserver)
+
+`requireRefusalNoField` and `requireField` look for `" field="` in the error text, and `requireKey` compares `Fields` and nothing else. No test asserts the whole set of pairs of a wrong type on json v2.
+
+- **H7:** httpserver adds the context pair `field` holding json v2's raw `Field`. That is the client's path with its map keys and indexes, in the log line. It survives the whole suite on both settings.
+- **H12 and M12:** an `offset` pair survives in both packages.
+- **M7, M13, M15:** in messaging an extra pair holding `Field` or one of its segments dies only when the body has a secret-looking map key (one test each).
+
+**Reproduction:** apply H7 to `httpserver/decode.go:125`, `invalidField(cut(fieldOrBody(...), maxFieldBytes), "Wrong type", "field", typeErr.Field)`, then run `go test ./...` in `tests/units/httpserver`. It passes.
+
+**Expected:** a mutant that adds any pair dies. **Actual:** H7, H12 and M12 survive.
+
+**Fix direction:**
+
+- **messaging:** assert the whole error text of a json v2 wrong type, `90812 … topic=… type=… reason=Wrong type` and nothing after it.
+- **httpserver:** assert that the log line's `error` group of a json v2 wrong type has exactly `cause`, `code` and `message`.
+
+### JN-2 — Minor — the logged unknown-member name is pinned by its length only (httpserver)
+
+On json v2 the name comes from `SemanticError.JSONPointer.LastToken()` (`v2_inject.go:75`), not from json v1's decoder. It is correct in every probe (N14 to N17). `TestDecode_LongUnknownField_CutInLog` checks only that it is 64 bytes long. `TestDecode_Refused` and `mask_test.go` check `Fields`, where the key is `body`.
+
+**Reproduction:** H13 (`cut(name[len(name)/2:], …)`) and H14 (`strings.ToLower(name)+"x"`) at `httpserver/decode.go:131`. Both pass on both settings.
+
+**Expected:** a test that fails when the logged name is not the member sent. **Actual:** none.
+
+**Fix direction:** assert `error.field == "nmae"` for `{"nmae":1}`, and add a nested, escaped case: `{"ship":{"a/b~c":1}}` → `a/b~c`.
+
+### JN-3 — Minor — messaging's summary list still promises `field` for a wrong type
+
+`messaging/doc.go:224-225`: "JSON returns Permanent(ErrDecode) with "topic", "type" and "reason" ("Malformed JSON" or "Wrong type"), and "field" for the latter when the wrong value is inside the body."
+
+On json v2 `field` is never present (N1 to N11). The section above it says so, but this list, which claims to give every pair, does not.
+
+**Expected:** "…and, on json v1 only, "field" for the latter…". **Actual:** unqualified.
+
+### JN-4 — Minor — the currency comments say json v2 names no field for an unknown member
+
+- `currency/amount_text.go:179-181`: "A type error, an unknown member and a syntax error are encoding/json's own errors, returned as they are: on json v1 httpserver and messaging name the field from them (on json v2 they name no field, for any type…)".
+- `currency/doc.go:43-45`: "…where messaging and httpserver name no field at all, for any type".
+
+On json v2 httpserver still names an Amount's unknown member: N18 gives `Unknown field` with the log pair `field=x`. `docs/superpowers/specs/2026-12-01-currency-amount-design.md` (the row for `{"amountMinor":5,"x":1}`) and the httpserver design say so too. The json v1 half also overstates, as it already did at `ac5d0f1`: messaging names no field for an unknown member or a syntax error. Those are "Malformed JSON" with no pair, on both settings.
+
+**Expected:** limit "names no field on json v2" to the type error, and say that httpserver logs an unknown member's name on both settings. **Actual:** the unknown member and the syntax error are covered too.
+
+### JN-5 — Nit — test comments and names still argue with the removed walker
+
+The json v2 outcome is now "no field, always". These comments still explain it with the reading model that `89c8c8a` and `272109c` removed:
+
+- `tests/units/messaging/json_exact_test.go:68-71` and `tests/units/httpserver/decode_exact_test.go:69-72`: "more than one reading over the type", and the test names `…WhenTheFieldHasTwoReadings`.
+- `tests/units/messaging/json_nested_test.go:70-71`: "makes the path unprovable".
+- `tests/units/messaging/json_settings_test.go:23-25` and `tests/units/httpserver/decode_settings_test.go:24-26`: "no reading of "e" ends on it".
+- `tests/units/messaging/json_samefault_test.go:118-119` and `tests/units/httpserver/decode_samefault_test.go:114-115`: "an exact match ends the reading (a folded pass after it…)".
+- `tests/units/messaging/json_exact_test.go:136` and `tests/units/httpserver/decode_exact_test.go:137`: "which the walk would read".
+- `tests/units/messaging/json_fuzz_test.go:130`: "the "field" pair of a "Wrong type" is exact".
+- The fuzz seeds' "JY-1 … two readings, no pair" (`json_fuzz_test.go:159`, `decode_fuzz_test.go:199`).
+
+The assertions themselves are right. Only the reasoning is stale.
+
+### JN-6 — Nit — `Ctx.Decode`'s "decoded once" sentence sits in the json v1 paragraph
+
+`httpserver/decode.go:48-49` ends the json v1 paragraph with "The body is decoded once, and a type's UnmarshalJSON, UnmarshalJSONFrom or UnmarshalText runs once." That holds on both settings, and `UnmarshalJSONFrom` exists only with json v2. messaging's doc gives the same sentence a paragraph of its own (`messaging/doc.go:138`). **Expected:** the same in httpserver.
+
+### 5. Docs
+
+- **Accurate on both settings:**
+  - `messaging/doc.go`'s decode section (lines 128-169);
+  - `JSON`'s doc (`messaging/json.go:18-27`);
+  - `Ctx.Decode`'s doc (`httpserver/decode.go:32-65`, apart from JN-6);
+  - the httpserver design's table row (`docs/superpowers/specs/2026-11-29-httpserver-design.md:313-314`);
+  - the currency amount design's row (`docs/superpowers/specs/2026-12-01-currency-amount-design.md:380`).
+
+  Each says json v1 gives the decoder's own `Field`, and json v2 gives no pair or the key `body`.
+- **Inaccurate:** `messaging/doc.go:224-225` (JN-3), and `currency/amount_text.go:179-181` with `currency/doc.go:43-45` (JN-4).
+- **Stale references:** `git grep` over the repository (outside this review, `docs/bench/` and `docs/progress.svg`) for `exact rule`, `reachab`, `1024`, `sameFault`, `second decode`, `re-decode`, `one reading`, `decodes itself`, `walk`, `decodesAny`, `selfDecoding` and `_old`:
+  - No production file and no spec still describes the walker or the exact rule.
+  - `1024` is left only in unrelated limits (`maxMaskBytes`, kvstore, objectstore, snowflake, password).
+  - The specs mention "the exact-rule check JZ-1 to JZ-10" only as the ruling's history.
+  - Stale reasoning is left only in test comments (JN-5).
+
+### Fuzz results
+
+The committed targets ran unchanged at `272109c`, four at once (`-fuzztime 3m`, `-parallel 2`) on 8 CPUs. The json v1 runs had their own `GOCACHE`.
+
+| Target | Setting | Executions | New interesting | Result |
+|---|---|---|---|---|
+| `FuzzJSONFieldPair` | json v2 | 2,508,035 | 11 (corpus 1051) | no failure, 3 min |
+| `FuzzJSONFieldPair` | json v1 | 3,058,155 | 244 (corpus 287) | no failure, 3 min |
+| `FuzzDecodeFieldsKey` | json v2 | 472,549 | 14 (corpus 902) | no failure, 3 min |
+| `FuzzDecodeFieldsKey` | json v1 | 593,177 | 191 (corpus 234) | no failure, 3 min |
+
+No file was written under `testdata/fuzz`. On json v2 the oracle now asserts what the ruling says (no pair, the key `body`), so it no longer shares a model with the code it checks (JZ-7 is moot).
+
+### Validation (at `272109c`, both settings, in a clean worktree)
+
+- `gofmt -l`: empty in `messaging`, `httpserver`, `currency`, `tests/units/messaging`, `tests/units/httpserver` and `tests/units/currency`.
+- `go vet ./...`: clean in those six modules, on both settings.
+- `go test -count=1 -cpu 1,4 ./...`:
+
+  | Module | json v2 | json v1 |
+  |---|---|---|
+  | `tests/units/messaging` | ok, 15.1 s | ok, 15.0 s |
+  | `tests/units/httpserver` | ok, 8.2 s | ok, 10.2 s |
+  | `tests/units/currency` | ok, 2.0 s | ok, 2.1 s |
+
+- **Not run here:** `-race` (no gcc), and Go 1.26 with `GOEXPERIMENT=jsonv2`.
+
+### Recommendation
+
+Tag from this branch when convenient. The ruling holds and needs no code change. Before or with the tag, fix the two Minor test gaps:
+
+- **JN-1:** an exact pair set on a json v2 wrong type, in the error text (messaging) and in the log line (httpserver).
+- **JN-2:** the value of the logged unknown-member name.
+
+Fix the two Minor comments (JN-3, JN-4). The Nits (JN-5, JN-6) can ride along.

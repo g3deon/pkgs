@@ -41,7 +41,8 @@
 // no such text, but still holds an Amount. JSON is {"amountMinor":150025,"currency":"DOP"}, the
 // integer as a number and the code in any case when read; a body of that shape is read without
 // allocating, and anything else goes through encoding/json, so its errors name the field (relative to
-// the Amount under json v2, the default since Go 1.27: see UnmarshalJSON).
+// the Amount under json v2, the default since Go 1.27, where messaging and httpserver name no field for a
+// type error, for any type: see UnmarshalJSON).
 //
 // An Amount spans two columns, so it is neither a Scanner nor a Valuer: the repository scans the
 // minor units and the Currency and joins them with NewAmount, as ExampleNewAmount shows:
