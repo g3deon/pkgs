@@ -1133,15 +1133,21 @@ found 84 differences per 100k inputs). So:
   (`TestBlindAmtUnmarshalJSONFieldPath`, `TestAmount_JSON_Unmarshal`) and `messaging`
   (`TestBlindJSONRefusals`): with json v2 underneath, `encoding/json`'s errors no longer carry the field
   path those tests expect. That move is its own change on a branch from `main` (DEVOPS-565), to land first.
-- **Done on `ci/go-1.27`** (from `main` at `c8729cc`, 2026-12-05; not merged, no PR): `417a37d` makes
-  `currency` and `messaging` pass under json v2 (tests and comments for `currency`; for `messaging`,
-  `json_field_v2.go` rebuilds `field` from the type's own names), `d0dce8f` moves the `check` job to
-  `go-version: "1.27"`, `1fccada` corrects the currency design on the outer field path. `just check` passes
-  on go1.27.4 with `-race` and cgo on every module (80), and `currency`, `messaging` and `httpserver`
-  also with `GOEXPERIMENT=nojsonv2`. An Opus review of the `messaging` change is in
-  `docs/superpowers/reviews/2026-12-05-go127-json-v2-review.md` on that branch.
+- **Done on `ci/go-1.27`** (from `main` at `c8729cc`, 2026-12-05; not merged, no PR; head `c9ebb9d`):
+  `d0dce8f` moves the `check` job to `go-version: "1.27"`; `currency`'s tests and comments follow json v2;
+  `messaging` and `httpserver` decode once and, on json v2, name no field for a wrong type (`messaging`'s
+  `ErrDecode` has no `field` pair, `httpserver`'s `Fields` key is `body`), because json v2's `Field` is not a
+  reliable path: five review rounds each found a case where rebuilding it named a wrong field (J-1 to JZ-6),
+  so the lead engineer ruled that no field is guessed (`89c8c8a`, `272109c`, tests `c9ebb9d`). json v1
+  (`GOEXPERIMENT=nojsonv2`) is unchanged and still names the full path; the exported API is unchanged.
+  `just check` passes on go1.27.4 with `-race` and cgo on every module (80), and `currency`, `messaging`
+  and `httpserver` also with `nojsonv2 -race`. The reviews, ending with the "No-field re-check" (ship), are
+  in `docs/superpowers/reviews/2026-12-05-go127-json-v2-review.md` on that branch.
 - **Merge order:** `ci/go-1.27` into `main` first, then `feat/approvals` (rebased; the `approvals-go127`
   job may then keep only its `nojsonv2` leg, the `check` job covering the default).
-- **Open for the founder:** under json v2, `httpserver` names a wrong-type `currency.Amount` field
-  `amountMinor` (was `premium.amountMinor`) and a non-object one `body` (was `premium`); the full path would
-  need a new exported method.
+- **Open for the founder:** on json v2 a wrong type names no field in `messaging` or `httpserver`, for any
+  type (`currency.Amount`'s `premium.amountMinor` included); json v1 still does. Getting names back means
+  either staying as is, or a closed list of type shapes, built only after a fuzz oracle that plants the
+  fault and so knows the true path. `httpserver`'s client-visible key therefore changes from v0.1.0 on
+  json v2 (a field name becomes `body`). The `m4well` token lacks GitHub's `workflow` scope, so
+  `.github/` changes are pushed from the Mac.
