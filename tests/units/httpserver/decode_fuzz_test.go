@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.g3deon.com/pkgs/currency"
 	"go.g3deon.com/pkgs/httpserver"
@@ -20,9 +21,10 @@ import (
 
 // The types FuzzDecodeFieldsKey decodes into: maps, slices, arrays, pointers, a type that refers to
 // itself, embedded structs, names that differ only in case, `string` options (one on a slice, which
-// json v2 refuses and json v1 ignores), a type with its own UnmarshalJSON (the alias idiom), a struct
-// with no exported field (json v2 refuses an object for it), currency.Amount and the names of its own
-// members, tags with a dot, "~" and "/", and the interfaces and types json treats apart.
+// json v2 refuses and json v1 ignores), a struct with no exported field (json v2 refuses an object for
+// it), a time.Time, tags with a dot, "~" and "/", and the interfaces json treats apart. fzSelfRoot holds
+// the types that decode themselves (the alias idiom, currency.Amount, json.Number): on json v2 nothing
+// of it has a pair.
 type (
 	FzBase struct {
 		BID int `json:"bid"`
@@ -52,14 +54,11 @@ type (
 		*FzPtrBase
 		ID          string                          `json:"id"`
 		Qty         int                             `json:"qty"`
-		Lines       []fzLine                        `json:"lines"`
 		Arr         [2]*fzLeaf                      `json:"arr"`
 		M           map[string]map[string][]*fzLeaf `json:"m"`
 		Ptr         *fzLeaf                         `json:"ptr"`
 		Self        *fzRoot                         `json:"self"`
 		Kids        map[string]*fzRoot              `json:"kids"`
-		Total       currency.Amount                 `json:"total"`
-		Fee         *currency.Amount                `json:"fee"`
 		Currency    string                          `json:"currency"`
 		AmountMinor int64                           `json:"amountMinor"`
 		Tw          fzTwins                         `json:"tw"`
@@ -71,12 +70,23 @@ type (
 		Dot         int                             `json:"a.b"`
 		Esc         int                             `json:"x~y/z"`
 		Any         any                             `json:"any"`
-		Num         json.Number                     `json:"num"`
 		When        time.Time                       `json:"when"`
+		Whens       []*time.Time                    `json:"whens"`
 		Str2        fmt.Stringer                    `json:"stringer"`
 		NoTag       bool
 		Skip        int `json:"-"`
 		hidden      int
+	}
+	// fzSelfRoot holds types that decode themselves, with the members a root of the same names has.
+	fzSelfRoot struct {
+		Lines       []fzLine         `json:"lines"`
+		Total       currency.Amount  `json:"total"`
+		Fee         *currency.Amount `json:"fee"`
+		Num         json.Number      `json:"num"`
+		Currency    string           `json:"currency"`
+		AmountMinor int64            `json:"amountMinor"`
+		ID          int              `json:"id"`
+		Qty         int              `json:"qty"`
 	}
 )
 
@@ -131,13 +141,15 @@ var fzTargets = []fzTarget{
 	fzTargetOf[map[string]fzRoot]("/map"),
 	fzTargetOf[*fzRoot]("/pointer"),
 	fzTargetOf[fzTwins]("/twins"),
+	fzTargetOf[fzSelfRoot]("/self"),
 }
 
 // FuzzDecodeFieldsKey sends any body to Ctx.Decode on a real server, into the types above. It never
-// panics, and the key of a "Wrong type" in Fields is "body" or a path of the type's own names, cut to
-// 64 bytes: never a map key, a slice index or the client's spelling. It also ends on a field that holds
-// the first decode's Type (through pointers, slices, arrays and maps), or on a type that decodes
-// itself, and follows the decoder's own path, so a valid path that names another field fails too.
+// panics, and the key of a "Wrong type" in Fields is exact (see fzExpectedPair), cut to 64 bytes: on
+// json v1 the decoder's own Field, on json v2 the one reading of the decoder's Field over the type's
+// names, and "body" when a type that decodes itself is reachable, the Field is longer than 1024 bytes or
+// it reads two ways. A key that is a subsequence of that path, or a prefix of it, fails: the oracle
+// compares the whole string, computed here and not by the package.
 func FuzzDecodeFieldsKey(f *testing.F) {
 	log, err := logger.New(io.Discard, logger.Config{Level: "error"})
 	if err != nil {
@@ -152,20 +164,23 @@ func FuzzDecodeFieldsKey(f *testing.F) {
 	fzRoute[map[string]fzRoot](srv, "/map")
 	fzRoute[*fzRoot](srv, "/pointer")
 	fzRoute[fzTwins](srv, "/twins")
+	fzRoute[fzSelfRoot](srv, "/self")
 	seeds := []struct {
 		which uint8
 		body  string
 	}{
 		// J-1: an Amount's inner member next to a root member of the same name, and the alias idiom.
-		{0, `{"total":{"amountMinor":5,"currency":214}}`},
-		{0, `{"total":"x"}`},
-		{0, `{"fee":{"amountMinor":"5","currency":"DOP"}}`},
-		{0, `{"id":"o1","lines":[{"id":"x"}]}`},
-		{0, `{"lines":[5]}`},
+		{5, `{"total":{"amountMinor":5,"currency":214}}`},
+		{5, `{"total":"x"}`},
+		{5, `{"fee":{"amountMinor":"5","currency":"DOP"}}`},
+		{5, `{"id":"o1","lines":[{"id":"x"}]}`},
+		{5, `{"lines":[5]}`},
+		{5, `{"num":{}}`},
+		{5, `{"qty":"s"}`},
 		// J-2: a map key with a dot.
 		{0, `{"m":{"x.ptr":{"k.n":[{"n":"s"}]}}}`},
 		{0, `{"m":{"a/b~c":{"":[null,{"s":5}]}}}`},
-		// JF-1: a second decode that stops on another member (case twins, a string option on any).
+		// JF-1: names that fold to two fields, a string option on any.
 		{0, `{"tw":{"Name":1,"qty":"s"}}`},
 		{4, `{"Name":1,"qty":"s"}`},
 		{0, `{"sa":1,"qty":"s"}`},
@@ -175,16 +190,23 @@ func FuzzDecodeFieldsKey(f *testing.F) {
 		{0, `{"self":{"sl":[1]},"sl":"x"}`},
 		{0, `{"self":{"op":{}},"op":5}`},
 		{0, `{"kids":{"k":{"sl":[1]}},"sl":"x"}`},
+		// JY-1: a dot in a map key makes two pointers one Field: two readings, no pair.
+		{0, `{"kids":{"x.self":{"sl":[1]},"x":{"self":{"sl":"s"}}}}`},
+		{0, `{"kids":{"x.self":{"op":{}},"x":{"self":{"op":5}}}}`},
+		{0, `{"kids":{"x.self":{"tw":{"Name":1}},"x":{"self":{"tw":5}}}}`},
+		{0, `{"m":{"a.b":{"c.d":[{"n":"s"}]}}}`},
+		{0, `{"kids":{"a.self.kids.b":{"qty":"s"}}}`},
 		// Escapes, names with a dot, case, embedded structs, interfaces and json's own types.
+		{0, `{"kids":{"":0}}`},
 		{0, `{"x~y/z":"s","a.b":"t"}`},
 		{0, `{"QTY":"s"}`},
 		{0, `{"bid":"x","pb":5}`},
 		{0, `{"str":"abc"}`},
-		{0, `{"num":{}}`},
 		{0, `{"when":5}`},
+		{0, `{"whens":[null,{}]}`},
 		{0, `{"stringer":5}`},
 		{0, `{"arr":[null,{"n":"s"}]}`},
-		{0, `{"self":{"self":{"lines":[{},{"qty":"s"}]}}}`},
+		{0, `{"self":{"self":{"qty":"s"}}}`},
 		{1, `[{"qty":1},{"qty":"s"}]`},
 		{2, `{"k.1":{"ptr":{"n":true}}}`},
 		{3, `{"Ptr":{"S":5}}`},
@@ -229,105 +251,127 @@ func FuzzDecodeFieldsKey(f *testing.F) {
 			return
 		case len(keys) != 1:
 			t.Fatalf("body %q: answer %q, want one Wrong type in Fields (the first decode's error is %v)", body, raw, first)
-		case keys[0] == "body":
-			return
 		}
-		fzCheckPath(t, target.typ, body, keys[0], typeErr, len(keys[0]) == 64)
+		want := "body"
+		if pair := fzExpectedPair(target.typ, typeErr); pair != "" {
+			want = fzCut(pair, 64)
+		}
+		if keys[0] != want {
+			t.Fatalf("body %q: key = %q, want %q (decoder's Field %q, Type %v)", body, keys[0], want, typeErr.Field, typeErr.Type)
+		}
+		for seg := range strings.SplitSeq(keys[0], ".") {
+			if seg != "" && strings.Trim(seg, "0123456789") == "" {
+				t.Fatalf("body %q: key %q holds an index", body, keys[0])
+			}
+		}
 	})
 }
 
-// fzCheckPath fails unless path is a path of t's own names that ends on a field holding the fault's
-// Type and, when no type that decodes itself is on it, follows the first decode's own Field: each name
-// is, ignoring case, one of that Field's members in order (the Field also holds indices and map keys,
-// which the pair drops). That second check is what tells "self.sl" from "sl" in a type that refers to
-// itself. cut says the path was cut short at its last byte, so its last name may be a prefix.
-func fzCheckPath(t *testing.T, root reflect.Type, body, path string, typeErr *json.UnmarshalTypeError, cut bool) {
-	t.Helper()
-	if path == "" {
-		t.Fatalf("body %q: an empty key", body)
+// fzCut cuts s to n bytes, not in the middle of a character, as the server does.
+func fzCut(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	for seg := range strings.SplitSeq(path, ".") {
-		if seg != "" && strings.Trim(seg, "0123456789") == "" {
-			t.Fatalf("body %q: key %q holds an index", body, path)
-		}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
-	ends := fzWalk(root, path, cut, false)
-	if len(ends) == 0 {
-		t.Fatalf("body %q: key %q is not a path of %v's own names", body, path, root)
-	}
-	for _, end := range ends {
-		// json v2's legacy error of a json.Number has no Field at all.
-		noField := typeErr.Field == "" && typeErr.Type == reflect.TypeFor[json.Number]()
-		if fzHolds(end.typ, typeErr.Type) && (end.viaMethod || noField || fzFollows(path, typeErr.Field, cut)) {
-			return
-		}
-	}
-	t.Fatalf("body %q: key %q names another field than the fault's (Type %v, decoder's Field %q)", body, path, typeErr.Type, typeErr.Field)
+	return s[:n]
 }
 
-// fzFollows reports whether every name of path is, ignoring case, a member of the decoder's Field, in
-// order. The Field's members keep their JSON Pointer escapes on json v2.
-func fzFollows(path, field string, cut bool) bool {
-	members := strings.Split(field, ".")
-	for i := range members {
-		members[i] = strings.ReplaceAll(strings.ReplaceAll(members[i], "~1", "/"), "~0", "~")
+// fzExpectedPair is the pair the package must give for a type error of the first decode, computed here
+// from the type and the decoder's own error, never from the package. json v1: the decoder's own Field.
+// json v2: the names of the one reading of the Field that ends on the error's Type, or "" when a type
+// that decodes itself is reachable, the Field is over 1024 bytes, or it has no reading or more than one.
+func fzExpectedPair(root reflect.Type, typeErr *json.UnmarshalTypeError) string {
+	if !jsonV2 {
+		return typeErr.Field
 	}
-	names := strings.Split(path, ".")
-	j := 0
-	for k, name := range names {
-		for j < len(members) && !strings.EqualFold(members[j], name) &&
-			!(cut && k == len(names)-1 && len(members[j]) >= len(name) && strings.EqualFold(members[j][:len(name)], name)) {
-			j++
-		}
-		if j == len(members) {
-			return false
-		}
-		j++
+	if fzReaches(root, map[reflect.Type]bool{}) || len(typeErr.Field) > 1024 || typeErr.Field == "" {
+		return ""
 	}
-	return true
+	var readings []string
+	fzRead(root, strings.Split(typeErr.Field, "."), typeErr.Type, nil, &readings)
+	if len(readings) != 1 {
+		return ""
+	}
+	return readings[0]
 }
 
-// fzAny marks the end of a walk that cannot be checked against the fault's type: inside a type that
-// decodes itself, or at a name cut short.
-var fzAny = reflect.TypeFor[struct{ fzAny bool }]()
+var fzTimeType = reflect.TypeFor[time.Time]()
 
-// fzEnd is where a walk ends: the declared type of the last field, and whether a type that decodes
-// itself was on the way (its own errors carry a Field relative to itself).
-type fzEnd struct {
-	typ       reflect.Type
-	viaMethod bool
+// fzReaches reports whether a type that decodes itself is reachable from t (time.Time is not one: json
+// v2 decodes it with its own code).
+func fzReaches(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if seen[t] || t == fzTimeType {
+		return false
+	}
+	seen[t] = true
+	if t.Kind() != reflect.Interface {
+		p := reflect.PointerTo(t)
+		if p.Implements(reflect.TypeFor[json.Unmarshaler]()) || p.Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
+			return true
+		}
+	}
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return fzReaches(t.Elem(), seen)
+	case reflect.Map:
+		return fzReaches(t.Key(), seen) || fzReaches(t.Elem(), seen)
+	case reflect.Struct:
+		for _, f := range fzFields(t) {
+			if fzReaches(f.typ, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-// fzWalk gives every field path can end on, walking t's own names: slices, arrays, maps and pointers
-// add no name.
-func fzWalk(t reflect.Type, path string, cut, viaMethod bool) []fzEnd {
-	s := fzStrip(t)
-	viaMethod = viaMethod || fzDecodesItself(s)
-	if path == "" {
-		return []fzEnd{{t, viaMethod}}
-	}
-	if s == reflect.TypeFor[currency.Amount]() {
-		// json v1 prefixes Amount's own Field with its holder's path; json v2 stops at the holder.
-		if !jsonV2 && (path == "amountMinor" || path == "currency") {
-			return []fzEnd{{fzAny, true}}
+// fzRead collects, in readings, the names (joined by dots) of every way the tokens of a dotted Field can
+// be read over t and end on want: a struct field takes one or more tokens (its name may hold dots; the
+// name is matched as JSON Pointer spells it, exactly, else ignoring case), a slice or array takes one
+// token of digits, and a map key takes one or more tokens. Distinct readings only.
+func fzRead(t reflect.Type, tokens []string, want reflect.Type, names []string, readings *[]string) {
+	t = fzDeref(t)
+	if len(tokens) == 0 {
+		if t == fzDeref(want) {
+			joined := strings.Join(names, ".")
+			for _, r := range *readings {
+				if r == joined {
+					return
+				}
+			}
+			*readings = append(*readings, joined)
 		}
-		return nil
+		return
 	}
-	if s.Kind() != reflect.Struct {
-		return nil
-	}
-	var ends []fzEnd
-	for _, f := range fzFields(s) {
-		switch {
-		case path == f.name:
-			ends = append(ends, fzWalk(f.typ, "", cut, viaMethod)...)
-		case strings.HasPrefix(path, f.name+"."):
-			ends = append(ends, fzWalk(f.typ, path[len(f.name)+1:], cut, viaMethod)...)
-		case cut && strings.HasPrefix(f.name, path):
-			ends = append(ends, fzEnd{fzAny, viaMethod})
+	switch t.Kind() {
+	case reflect.Struct:
+		for _, exact := range []bool{true, false} {
+			found := false
+			for _, f := range fzFields(t) {
+				spelled := strings.NewReplacer("~", "~0", "/", "~1").Replace(f.name)
+				for n := 1; n <= len(tokens); n++ {
+					seg := strings.Join(tokens[:n], ".")
+					if seg == spelled || (!exact && strings.EqualFold(seg, spelled)) {
+						found = true
+						fzRead(f.typ, tokens[n:], want, append(append([]string(nil), names...), f.name), readings)
+					}
+				}
+			}
+			if found {
+				break
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		if tok := tokens[0]; tok != "" && strings.Trim(tok, "0123456789") == "" {
+			fzRead(t.Elem(), tokens[1:], want, names, readings)
+		}
+	case reflect.Map:
+		for n := 1; n <= len(tokens); n++ {
+			fzRead(t.Elem(), tokens[n:], want, names, readings)
 		}
 	}
-	return ends
 }
 
 type fzField struct {
@@ -336,8 +380,7 @@ type fzField struct {
 }
 
 // fzFields lists the names a pair may use for t's fields: the json name of each exported field, the
-// promoted fields of an embedded struct and, on json v1 only, the embedded struct's Go name in front of
-// them ("FzBase.bid").
+// promoted fields of an embedded struct.
 func fzFields(t reflect.Type) []fzField {
 	var fields []fzField
 	for f := range t.Fields() {
@@ -349,9 +392,6 @@ func fzFields(t reflect.Type) []fzField {
 		if f.Anonymous && name == "" {
 			if et := fzDeref(f.Type); et.Kind() == reflect.Struct {
 				fields = append(fields, fzFields(et)...)
-				if !jsonV2 {
-					fields = append(fields, fzField{et.Name(), f.Type})
-				}
 				continue
 			}
 		}
@@ -371,41 +411,4 @@ func fzDeref(t reflect.Type) reflect.Type {
 		t = t.Elem()
 	}
 	return t
-}
-
-// fzStrip takes away the pointers, slices, arrays and maps around a type.
-func fzStrip(t reflect.Type) reflect.Type {
-	for {
-		switch t.Kind() {
-		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-			t = t.Elem()
-		default:
-			return t
-		}
-	}
-}
-
-// fzHolds reports whether a field of type t can hold a value of type want: t itself, or what its
-// pointers, slices, arrays and maps hold, or a type that decodes itself (its own error's Type is its
-// own business).
-func fzHolds(t, want reflect.Type) bool {
-	if t == fzAny || want == nil {
-		return true
-	}
-	for {
-		if t == want || fzDecodesItself(t) {
-			return true
-		}
-		switch t.Kind() {
-		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-			t = t.Elem()
-		default:
-			return false
-		}
-	}
-}
-
-func fzDecodesItself(t reflect.Type) bool {
-	p := reflect.PointerTo(t)
-	return p.Implements(reflect.TypeFor[json.Unmarshaler]()) || p.Implements(reflect.TypeFor[encoding.TextUnmarshaler]())
 }

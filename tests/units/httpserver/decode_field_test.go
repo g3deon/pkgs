@@ -99,7 +99,10 @@ func TestDecode_WrongTypeKeyIsBuiltFromTheType(t *testing.T) {
 		run      func(*testing.T, string) (map[string]string, string)
 		giveBody string
 		wantKey  string // "" is: not a path, "body"
-		wantKeyV string // when set, what json v2 gives
+		// wantKeyV, when set, is what json v2 gives. "body" there: a type that decodes itself makes the path
+		// unprovable (the alias idiom, an Amount), a Field over 1024 bytes is not read, and a Field that reads
+		// two ways (a key with a dot) names no field.
+		wantKeyV string
 		secret   string
 	}{
 		{"a slice", refuseInto[jfShipment], `{"lines":[{"qty":1},{"qty":"s3cr3t"}]}`, "lines.qty", "", "s3cr3t"},
@@ -113,13 +116,13 @@ func TestDecode_WrongTypeKeyIsBuiltFromTheType(t *testing.T) {
 		{"a map of slices", refuseInto[jfShipment], `{"byList":{"k1":[{"qty":"s3cr3t"}]}}`, "byList.qty", "", "k1"},
 		{"a map value", refuseInto[jfShipment], `{"mv":{"k1":"s3cr3t"}}`, "mv", "", "k1"},
 		{"a pointer", refuseInto[jfShipment], `{"ptr":{"qty":"s3cr3t"}}`, "ptr.qty", "", "s3cr3t"},
-		{"a map key of 1100 bytes", refuseInto[jfShipment], `{"byKey":{"` + longKey + `":{"qty":"s3cr3t"}}}`, "byKey.qty", "", "kkkk"},
-		{"a dotted key does not pick the field", refuseInto[jfAmb], `{"m":{"x.a":{"n":"s3cr3t"}}}`, "m.n", "", "x.a"},
-		{"an alias idiom, a member of the root's name", refuseInto[jfOrder], `{"id":"o1","lines":[{"id":"s3cr3t"}]}`, "lines.id", "", "s3cr3t"},
-		{"an alias idiom, an element that is not an object", refuseInto[jfOrder], `{"lines":[5]}`, "lines", "", "s3cr3t"},
-		{"an Amount, a member of the root's name", refuseInto[jfPayment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency", "total", "s3cr3t"},
-		{"an Amount, the other member", refuseInto[jfPayment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor", "total", "s3cr3t"},
-		{"an Amount that is not an object", refuseInto[jfPayment], `{"total":"x"}`, "total", "", "s3cr3t"},
+		{"a map key of 1100 bytes", refuseInto[jfShipment], `{"byKey":{"` + longKey + `":{"qty":"s3cr3t"}}}`, "byKey.qty", "body", "kkkk"},
+		{"a dotted key does not pick the field", refuseInto[jfAmb], `{"m":{"x.a":{"n":"s3cr3t"}}}`, "m.n", "body", "x.a"},
+		{"an alias idiom, a member of the root's name", refuseInto[jfOrder], `{"id":"o1","lines":[{"id":"s3cr3t"}]}`, "lines.id", "body", "s3cr3t"},
+		{"an alias idiom, an element that is not an object", refuseInto[jfOrder], `{"lines":[5]}`, "lines", "body", "s3cr3t"},
+		{"an Amount, a member of the root's name", refuseInto[jfPayment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency", "body", "s3cr3t"},
+		{"an Amount, the other member", refuseInto[jfPayment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor", "body", "s3cr3t"},
+		{"an Amount that is not an object", refuseInto[jfPayment], `{"total":"x"}`, "total", "body", "s3cr3t"},
 		{"an embedded struct", refuseInto[jfEmbedded], `{"id":"s3cr3t"}`, "jfBase.id", "id", "s3cr3t"},
 		{"an exported embedded struct", refuseInto[jfEmbeddedNamed], `{"id":"s3cr3t"}`, "Base.id", "id", "s3cr3t"},
 		{"the body itself", refuseInto[jfShipment], `[1]`, "body", "", "s3cr3t"},
@@ -129,7 +132,7 @@ func TestDecode_WrongTypeKeyIsBuiltFromTheType(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			want := tt.wantKey
 			if jsonV2 && tt.wantKeyV != "" {
-				want = tt.wantKeyV
+				want = tt.wantKeyV // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
 			}
 
 			fields, answer := tt.run(t, tt.giveBody)

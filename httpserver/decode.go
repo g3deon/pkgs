@@ -41,25 +41,36 @@ const (
 // A value of the wrong type is Fields{"<path>": "Wrong type"}, where the path is the type's own names (the
 // name in the json tag, or the Go field's) from the body to the value, joined by dots ("ship.city") and cut
 // to 64 bytes. It is never the client's spelling (a "SHIP" is "ship"), a map key or a slice index, which are
-// the client's: on json v2 it is built from the type, and on json v1 it is the decoder's own Field, which
-// holds only the type's names (but the Field that a type's own UnmarshalJSON returns is passed on, with the
-// path of the holder in front of it, as the method wrote it). The key is "body" when no struct field is on the
-// path (the wrong value is the body itself, or an element of a slice or a map whose type is not a
-// struct) and when the path cannot be matched to the type exactly, which is never guessed. Where a
-// field's type decodes itself, with its own UnmarshalJSON or UnmarshalText, and fails with a
-// *json.UnmarshalTypeError, json v1 (Go 1.26, or GOEXPERIMENT=nojsonv2) adds the error's own path to the
-// field's ("premium.amountMinor" for a currency.Amount); json v2 (Go 1.27's default) adds it only when
-// it reads over the type's exported fields in exactly one way and ends on the error's Type, up to 1024
-// bytes, so a type that decodes through a shape of its own, such as currency.Amount, is named by the
-// field that holds it ("premium"). An embedded struct's field is named by its own name on json v2
-// ("id") and with the embedded type's name in front of it on json v1 ("Base.id"). On json v2 a body
-// with a wrong type is decoded a second time, so a type's UnmarshalJSON runs twice for it. The key is kept
-// only when that second decode stopped on the fault the first one reported (the same Go type, at the same
-// path, or inside a type that decodes itself, where a method's own Field is relative to the type): json
-// v2 also refuses what json v1's options let pass (a name that folds to two fields, a `string` option on
-// a slice or an interface, a struct with no exported field) and a stateful UnmarshalJSON may answer
-// differently the second time, so it can stop on another member, and then the key is "body". On Go 1.26
-// built with GOEXPERIMENT=jsonv2 the key is always "body".
+// the client's. The key is "body" when no struct field is on the path (the wrong value is the body itself,
+// or an element of a slice or a map whose type is not a struct) and when the path cannot be matched to the
+// type exactly, which is never guessed. The body is decoded once, and a type's UnmarshalJSON,
+// UnmarshalJSONFrom or UnmarshalText runs once.
+//
+// On json v1 (Go 1.26, or GOEXPERIMENT=nojsonv2) the path is the decoder's own Field, which holds only the
+// type's names, except that a type's own UnmarshalJSON can return any text in the Field it returns, which
+// json v1 adds to the path of the field that holds the type ("premium.amountMinor" for a currency.Amount).
+// An embedded struct's field is named with the embedded type's name in front of it on json v1
+// ("Base.id").
+//
+// On json v2 (Go 1.27's default) the decoder's Field is the client's own path (its spelling, every slice
+// index, every map key, joined by dots), so the key is built from the type, and it is the path only when
+// that is exact by construction: no type in the body's type decodes itself and the decoder's Field has one
+// reading over it; otherwise the key is "body". "No type decodes itself" means that no type reachable from
+// the body's type, through pointers, slices, arrays, maps (their keys too) and struct fields (embedded ones
+// included), has UnmarshalJSON, UnmarshalJSONFrom (json v2's) or UnmarshalText, because a method's own
+// error has a Field relative to its type, or whatever the method chose. time.Time is the one exception:
+// json v2 decodes it with its own code, and its errors carry json's own path. "One reading" means that the
+// dotted Field splits into struct fields, slice indexes and map keys (a key or a tag may hold a dot) in
+// exactly one way, and that way ends on the type of the value that failed; a Field that reads two ways, or
+// none, or is longer than 1024 bytes gives "body". So on json v2 a body type with a type that decodes
+// itself anywhere in it (a currency.Amount, a json.Number, a type with its own UnmarshalJSON) answers
+// "body" for every wrong type, the other members' too. An embedded struct's field is named by its own name
+// ("id"). On Go 1.26 built with GOEXPERIMENT=jsonv2 the key is always "body".
+//
+// Two more differences between the settings: json v2 reports a nil embedded pointer to an unexported
+// struct that the body has a member for as a wrong type (key "body": no reading of its member ends on the
+// root's type), where json v1 reports a malformed body; and it refuses every body for a struct with a
+// field whose tag has the option ",format:" ("Wrong type", key "body"), where json v1 ignores the option.
 //
 // A fault that a field's own UnmarshalJSON or UnmarshalText returns is passed on as it is, so a
 // domain type may validate itself. encoding/json matches names without regard to case, so a name
@@ -76,7 +87,7 @@ func (c *Ctx) Decode(v any) error {
 	// is how an empty request would reach the handler.
 	var raw json.RawMessage
 	if err := dec.Decode(&raw); err != nil {
-		return c.decodeFailure(err, nil, nil)
+		return c.decodeFailure(err, nil)
 	}
 	if string(raw) == "null" {
 		return invalidBody("Required")
@@ -84,7 +95,7 @@ func (c *Ctx) Decode(v any) error {
 	into := json.NewDecoder(bytes.NewReader(raw))
 	into.DisallowUnknownFields()
 	if err := into.Decode(v); err != nil {
-		return c.decodeFailure(err, raw, reflect.TypeOf(v).Elem())
+		return c.decodeFailure(err, reflect.TypeOf(v).Elem())
 	}
 	// A second read must find the end: the limit holds for what follows the value too.
 	var extra json.RawMessage
@@ -110,9 +121,9 @@ func mediaType(contentType string) string {
 
 // decodeFailure turns what encoding/json reports into one entry of Fields, never carrying the
 // error's own text: a syntax error quotes a byte of the body and a type error can quote a value. The key
-// of a wrong type is built from typ, the type decoded into, and raw, the body (see typeFieldPath), and
-// is the whole body when no key can be built exactly.
-func (c *Ctx) decodeFailure(err error, raw []byte, typ reflect.Type) error {
+// of a wrong type is built from typ, the type decoded into (see typeFieldPath), and is the whole body
+// when no key can be built exactly.
+func (c *Ctx) decodeFailure(err error, typ reflect.Type) error {
 	var typeErr *json.UnmarshalTypeError
 	switch {
 	// First: a body cut at the limit can fail in any way, and the size is what the client can act on.
@@ -123,7 +134,7 @@ func (c *Ctx) decodeFailure(err error, raw []byte, typ reflect.Type) error {
 	case errors.Is(err, io.EOF):
 		return invalidBody("Required")
 	case errors.As(err, &typeErr):
-		return invalidField(cut(fieldOrBody(typeFieldPath(typ, raw, typeErr)), maxFieldBytes), "Wrong type")
+		return invalidField(cut(fieldOrBody(typeFieldPath(typ, typeErr)), maxFieldBytes), "Wrong type")
 	case strings.HasPrefix(err.Error(), unknownFieldPrefix):
 		name := strings.TrimPrefix(err.Error(), unknownFieldPrefix)
 		if unquoted, uerr := strconv.Unquote(name); uerr == nil {
