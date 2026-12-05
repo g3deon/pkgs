@@ -110,7 +110,7 @@ func newWorldIssued(t testing.TB, issuedAt int64, mods ...func(*approvals.Config
 func (w *world) want() approvals.Expected {
 	return approvals.Expected{
 		Host: hostID, Proposal: "p_123", Capability: "crm.contacts.update",
-		Args: w.args, EvidenceHash: approvals.EvidenceHash(w.evidence), JobVersion: "7",
+		Args: w.args, Evidence: w.evidence, JobVersion: "7",
 	}
 }
 

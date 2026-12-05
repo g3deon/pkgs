@@ -58,7 +58,7 @@ than the one the person approved.
 | A compromised Atta | Build any proposal and statement, replay old receipts, show the person anything | Make Host execute without a person's fresh signature for that Host | Host verifies with its own manifest chain, nonce set, clock and recomputed argument and evidence hashes. **Not covered** by this package: Atta showing the person one action while the challenge commits to another (residual risk 2), and Atta, which issues login challenges for the RP ID, passing a manifest challenge to two administrators as a "login" to obtain a threshold-signed manifest that adds a key of its own with use `approve`, which is permanent control of a Host (residual risk 1, which covers manifests). The defense of residual risk 2 is code in the app, so it holds only while Atta does not serve that code (row G2) |
 | **G1** Whoever builds a manifest body or enrolls a key: the manifest tool, the workstation it runs on, Atta or any channel that relays a registration | Put a key of its own, a changed use or a changed threshold in a body that two honest administrators then sign in a genuine ceremony; replace a public key between the registration ceremony and the body (WebAuthn L3 §13.4.4) | Get a key trusted that its holder did not enroll, or a change into a manifest that no administrator read | Not a defense of the signature: a passkey's prompt shows only the RP ID, and `Next` accepts every body that obeys the rules. The defense is the procedure in "Manifest signing and enrollment": the tool is protocol code, run on a device and from code Atta does not serve; each administrator runs `Manifest.Review` on their own device against their own copy of the head and reads the `Change` before signing; every added key's fingerprint is confirmed out of band with its holder; registration output is never relayed through Atta unverified. The package checks a body and describes it; it cannot make anyone read it (security review I-2) |
 | **G2** Whoever serves the approval ceremony's code (web or native); script running on any configured origin | Show the person one action and have the passkey sign another; do the same to an administrator signing a manifest | Obtain an approval or a manifest signature for what the person did not see | The boundary of residual risk 2: the ceremony's code is built and served independently of Atta, from an origin Atta does not serve, with no third-party script and a strict Content Security Policy, or is a native app with its own release path. Every origin in `Config.Origins` (up to 16) is a place where script could run, so each is held to the same rule. WebAuthn L3 §13.4.8: "Any malicious code executing on an origin within the scope of a Relying Party's public key credentials has the potential to invalidate any and all security guarantees WebAuthn may provide." Founder items 1 and 23 (security review I-3) |
-| **G3** The approver's or administrator's device, and the passkey provider or sync account behind it | Take over a cloud account that syncs the passkey and obtain the key, with user verification on the attacker's own device; run malware where the person approves | Approve, or sign a manifest, as someone else | Not by this package: synced passkeys are accepted and no attestation is checked (residual risks 5 and 6), and counters detect nothing for them (security review M-4; a manifest signature's counter is discarded). What limits the damage: for an approval, only revoking the key in a later manifest (residual risks 4 and 9); for a manifest, the threshold of distinct holders, which holds only if the administrators' keys sit in different accounts or on different hardware keys (row above, M-6) |
+| **G3** The approver's or administrator's device, and the passkey provider or sync account behind it | Take over a cloud account that syncs the passkey and obtain the key, with user verification on the attacker's own device; run malware where the person approves | Approve, or sign a manifest, as someone else | Not by this package: synced passkeys are accepted and no attestation is checked (residual risks 5 and 6), and counters detect nothing for them: synced passkeys count 0, each verifier counts alone, and a manifest signature's counter is discarded (residual risk 6, security review M-4). What limits the damage: for an approval, only revoking the key in a later manifest (residual risks 4 and 9); for a manifest, the threshold of distinct holders, which holds only if the administrators' keys sit in different accounts or on different hardware keys (row above, M-6) |
 
 Residual risks, stated for the review:
 
@@ -109,8 +109,14 @@ Residual risks, stated for the review:
    rolled-back head is accepted.
 5. **The UV flag is the authenticator's word.** A software authenticator, or a key extracted from
    one, can set UV without a person. No attestation is checked (founder: no device-bound keys).
-6. **Synced passkeys** report a signature counter of 0, so the counter detects clones only for
-   authenticators that count.
+6. **Counters see little.** Synced passkeys report a signature counter of 0, so the counter detects
+   clones only for authenticators that count. Each verifier keeps its own count for each key, so a
+   cloned authenticator used against a Host (or an Atta) that the original never talks to is never
+   noticed: the counter defends a verifier only against a clone that shares it with the original.
+   Manifest signatures carry no counter at all (`Next` and `OpenGenesis` discard it), so a cloned or
+   extracted administrator key is never noticed by its counter: what limits it is the threshold of
+   distinct holders and revocation by the other administrators (G3, M-6). Nobody counts the counter as
+   a defense for administrator keys (security review M-4).
 7. **Hand-written canonical form and reader.** A disagreement between issuer and verifier refuses
    valid approvals (fails closed); a reader that accepts two readings of one document could approve a
    different action than the one executed. Hence the strict reader, the exported strict decoder the
@@ -124,7 +130,7 @@ Residual risks, stated for the review:
    serialization in the caller (§6.1.1 names out-of-order processing); the nonce set-if-absent, the
    counter compare-and-set and the decision to act are one transaction; the caller decides what a
    failed execution does to a consumed nonce; Host and deployment IDs are unique per RP ID; the
-   executor decodes exactly `Expected.Args` with `jcs.Decode`; `now` is the verifier's own clock,
+   executor decodes `Approval.Args` with `jcs.Decode`; `now` is the verifier's own clock,
    never a value from the request. The same holds for the manifest head: its age is measured by the
    verifier's own clock, so a clock held back (an unauthenticated NTP an attacker spoofs, a restored VM
    snapshot whose clock is not resynchronized, an operator) keeps a stale head fresh with no limit. Host
@@ -215,8 +221,8 @@ func Canonicalize(doc []byte, maxBytes int) ([]byte, error)
 
 // Decode reads doc into v only if Parse accepts it and every member name is exactly the name of the
 // struct field it would fill, then with encoding/json's Decoder, UseNumber and DisallowUnknownFields. An
-// executor decodes the arguments it runs with this, from the bytes Verify accepted, so the verifier and
-// the executor read the same values.
+// executor decodes the arguments it runs with this, from Approval.Args (the canonical bytes Verify
+// hashed), so the verifier and the executor read the same values.
 func Decode(doc []byte, maxBytes int, v any) error
 ```
 
@@ -350,9 +356,12 @@ type Expected struct {
 	Host         string
 	Proposal     string
 	Capability   string
-	Args         []byte   // the arguments about to be executed, as JSON
-	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds
+	Args         []byte // the arguments about to be executed, as JSON
 	JobVersion   string
+	// Evidence is the evidence the caller holds, as bytes; Verify hashes it with EvidenceHash. nil is
+	// ErrInvalidCall (want.Evidence); an action with no evidence passes []byte{}. It comes from the
+	// caller's own records, never from Atta's message.
+	Evidence []byte
 	// Nonce, IssuedAt and ExpiresAt are Atta's binding, all set or all unset; Host leaves them unset.
 	Nonce     []byte
 	IssuedAt  time.Time
@@ -365,6 +374,7 @@ type Approval struct {
 	SignCount uint32    // the new counter, to store for KeyID after CheckCounter
 	Flags     webauthn.Flags
 	Statement Statement
+	Args      []byte    // the canonical form of want.Args, the bytes ArgsHash hashed, in a slice of its own
 	NonceRetention time.Time // ExpiresAt + ClockSkew
 }
 
@@ -387,30 +397,38 @@ Order of checks (the first failure is returned):
 
 1. `trust` is a `Manifest` that this verifier opened (not nil, the same deployment and the same
    genesis digest: `ErrInvalidCall`); `want` is complete: `Host`, `Proposal`, `Capability`,
-   `JobVersion` non-empty, `EvidenceHash` not the zero value, and `Nonce`, `IssuedAt` and `ExpiresAt` all
+   `JobVersion` non-empty, `Evidence` not nil, and `Nonce`, `IssuedAt` and `ExpiresAt` all
    set (Atta) or all unset (Host), never some: a partial binding is `ErrInvalidCall` with `argument`
    `want.Nonce`, `want.IssuedAt` or `want.ExpiresAt`, the first unset one in that order (pair `argument`).
 2. The head's age (`ErrManifestStale`, pairs `reason` and `version`): `trust`'s `issuedAt <= now +
    ClockSkew` ("Issued in the future") and `now < issuedAt + MaxManifestAge` ("Too old"), before the
    receipt is read.
 3. `ArgsHash(want.Args)` (`ErrInvalidArgs`, pair `reason`: the arguments the caller holds are not
-   acceptable JSON).
+   acceptable JSON); `EvidenceHash(want.Evidence)`, both before the receipt is read.
 4. Parse the receipt (`ErrMalformed`).
 5. `suite` is `webauthn-es256` (`ErrUnsupportedSuite`).
-6. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
-   `Config.Deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`,
-   then `nonce`, `issuedAt` and `expiresAt`, each only when the caller set the binding in `want`
-   (`want.Nonce` non-nil, `want.IssuedAt` and `want.ExpiresAt` not the zero time; all three or none, by
-   step 1; compared in whole seconds). Atta sets all three, so the lifetime it issued is the lifetime
-   enforced (WebAuthn §13.4.3: the challenge must match what was generated); Host leaves them unset.
-7. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `issuedAt <= now + ClockSkew`;
-   `now < expiresAt`; `expiresAt - issuedAt <= MaxTTL` (and `expiresAt > issuedAt`, else
-   `ErrMalformed`).
-8. The key: listed in `trust` (`ErrUnknownKey`), `active` (`ErrKeyRevoked`), use `approve`
+6. The key: listed in `trust` (`ErrUnknownKey`), `active` (`ErrKeyRevoked`), use `approve`
    (`ErrKeyNotAllowed`).
-9. The assertion (`webauthn.VerifyAssertion`) with the statement's challenge, `RequireUV` true
-   (`ErrAssertion` with pair `check`, or `ErrSignature`).
+7. The assertion (`webauthn.VerifyAssertion`) with the statement's challenge, `RequireUV` true
+   (`ErrAssertion` with pair `check`, or `ErrSignature`). The challenge is built without the rule
+   that the lifetime is positive, which step 9 judges.
+8. The statement matches, in this order (`ErrMismatch`, pair `field`): `deployment` =
+   `Config.Deployment`, `host`, `proposal`, `capability`, `jobVersion`, `argsHash`, `evidenceHash`
+   (both recomputed from `want.Args` and `want.Evidence`), then `nonce`, `issuedAt` and `expiresAt`,
+   each only when the caller set the binding in `want` (`want.Nonce` non-nil, `want.IssuedAt` and
+   `want.ExpiresAt` not the zero time; all three or none, by step 1; compared in whole seconds). Atta
+   sets all three, so the lifetime it issued is the lifetime enforced (WebAuthn §13.4.3: the challenge
+   must match what was generated); Host leaves them unset.
+9. Time (`ErrExpired`, `ErrNotYetValid`, `ErrTTLTooLong`): `expiresAt > issuedAt` (else
+   `ErrMalformed`, "Lifetime not positive"), `issuedAt <= now + ClockSkew`; `now < expiresAt`;
+   `expiresAt - issuedAt <= MaxTTL`.
 10. Return the `Approval`.
+
+The signature is checked (7) before the statement is compared with `want` (8) (security review M-1): a
+sender without an approver's passkey learns from a refusal only whether a key ID it names is listed,
+active and an approver, never which field of a guessed action is wrong, so the faults cannot confirm the
+arguments or evidence of a pending action. Someone who holds an approver's passkey can still learn it by
+signing guesses: an approval is that person's word.
 
 ## The assertion (`webauthn`)
 
@@ -794,9 +812,9 @@ at least 2 minutes before the final review, and the durations go in the handoff.
 
 1. The statement binds every field the executor uses, including the Host; nothing the executor runs is
    outside it.
-2. `ArgsHash` and `EvidenceHash` are computed by the verifier from what will be executed, never read
-   from the receipt; the executor decodes the arguments with `jcs.Decode` from the bytes `Verify`
-   accepted.
+2. `ArgsHash` and `EvidenceHash` are computed by the verifier from what will be executed (the
+   arguments and the evidence bytes in `Expected`), never read from the receipt; the executor decodes
+   the arguments with `jcs.Decode` from `Approval.Args`, the canonical bytes `Verify` hashed.
 3. Domain separation: five distinct tags (args, evidence, approval, manifest body, manifest challenge)
    plus `type`.
 4. The strict reader: duplicates, case collisions, UTF-8, surrogates, control characters, depth, size,
@@ -972,8 +990,8 @@ unchanged:
   before it reads the body (so those refusals carry no `version` pair); the envelope's real body limit is
   about 384 KiB; `Next` keeps no state and the caller must not call it twice on one predecessor
   (residual risk 9).
-- **Zero hashes refused:** a zero `Expected.EvidenceHash` is `ErrInvalidCall`; `Statement.Bytes` and
-  the receipt reader refuse a zero `ArgsHash` or `EvidenceHash`.
+- **No evidence is nil:** a nil `Expected.Evidence` is `ErrInvalidCall`; `Statement.Bytes` and the
+  receipt reader refuse a zero `ArgsHash` or `EvidenceHash`.
 - **Config:** `RPID` and an https origin's host need two labels (`Single label`); `MaxTTL` is at least
   10 seconds when set (`Below the minimum`); an origin's port is ASCII digits only and never 443.
 - **Faults:** `ErrTTLTooLong` has no `maxTTL` pair and `ErrUnknownKey` no `keyId` pair (a setting's

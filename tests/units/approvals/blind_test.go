@@ -289,12 +289,12 @@ func blindBind(e *approvals.Expected, nonce []byte) {
 
 func blindExpected() approvals.Expected {
 	return approvals.Expected{
-		Host:         blindHost,
-		Proposal:     blindProposal,
-		Capability:   blindCapability,
-		Args:         []byte(blindArgs),
-		EvidenceHash: approvals.EvidenceHash([]byte(blindEvidence)),
-		JobVersion:   blindJobVersion,
+		Host:       blindHost,
+		Proposal:   blindProposal,
+		Capability: blindCapability,
+		Args:       []byte(blindArgs),
+		Evidence:   []byte(blindEvidence),
+		JobVersion: blindJobVersion,
 	}
 }
 
@@ -547,7 +547,7 @@ func TestBlindVerifyMismatchFields(t *testing.T) {
 		{"capability", nil, func(e *approvals.Expected) { e.Capability = "crm.contacts.delete" }},
 		{"capability", func(s *approvals.Statement) { s.Capability = "CRM.contacts.update" }, nil},
 		{"jobVersion", nil, func(e *approvals.Expected) { e.JobVersion = "8" }},
-		{"evidenceHash", nil, func(e *approvals.Expected) { e.EvidenceHash = approvals.EvidenceHash([]byte("other evidence")) }},
+		{"evidenceHash", nil, func(e *approvals.Expected) { e.Evidence = []byte("other evidence") }},
 		{"nonce", nil, func(e *approvals.Expected) { blindBind(e, []byte("another-nonce-0123456789")) }},
 		{"nonce", nil, func(e *approvals.Expected) { blindBind(e, blindNonce[:len(blindNonce)-1]) }},
 		// field order: host before capability, capability before argsHash
@@ -934,12 +934,13 @@ func TestBlindVerifyCallBugs(t *testing.T) {
 	if !fault.Is(err, approvals.ErrInvalidCall) && !fault.Is(err, approvals.ErrInvalidArgs) {
 		t.Errorf("nil Args: %v", err)
 	}
-	// A zero evidence hash: incomplete want, or a mismatch, never a pass.
+	// No evidence at all (DEVOPS-564: the evidence is bytes, nil is the caller's bug): incomplete want,
+	// or a mismatch, never a pass.
 	noEvidence := blindExpected()
-	noEvidence.EvidenceHash = [32]byte{}
+	noEvidence.Evidence = nil
 	_, err = w.v.Verify(rcpt, noEvidence, w.v2, blindNow())
 	if !fault.Is(err, approvals.ErrInvalidCall) && !fault.Is(err, approvals.ErrMismatch) {
-		t.Errorf("zero EvidenceHash: %v", err)
+		t.Errorf("nil Evidence: %v", err)
 	}
 	// Order: the call is checked before the arguments, the arguments before the receipt.
 	want := blindExpected()
@@ -992,7 +993,9 @@ func TestBlindVerifyCheckOrder(t *testing.T) {
 	}{
 		{"suite before mismatch", blindReceiptRaw(t, blindStmtJSON(expiredSuiteHost), w.p1.id, w.p1.key, blindDefaultAuth()), approvals.ErrUnsupportedSuite},
 		{"mismatch before time", blindReceiptRaw(t, blindStmtJSON(mismatchExpired), w.p1.id, w.p1.key, blindDefaultAuth()), approvals.ErrMismatch},
-		{"time before key", blindReceiptRaw(t, blindStmtJSON(expiredUnknown), "k_none", w.p1.key, blindDefaultAuth()), approvals.ErrExpired},
+		// DEVOPS-564 moved the key and the signature before the comparison and the time (M-1), so an
+		// expired statement under an unknown key is now an unknown key.
+		{"key before time", blindReceiptRaw(t, blindStmtJSON(expiredUnknown), "k_none", w.p1.key, blindDefaultAuth()), approvals.ErrUnknownKey},
 		{"key before assertion", blindReceipt(t, s, w.r1.id, w.r1.key, noUV), approvals.ErrKeyRevoked},
 		{"not-approve before assertion", blindReceipt(t, s, w.a1.id, w.hostKey, noUV), approvals.ErrKeyNotAllowed},
 	}

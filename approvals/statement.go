@@ -58,11 +58,18 @@ type Statement struct {
 // never be executed, and Atta learns it here, before the person signs); anything else is
 // ErrInvalidArgs.
 func ArgsHash(args []byte) ([32]byte, error) {
+	_, h, err := canonicalArgs(args)
+	return h, err
+}
+
+// canonicalArgs is the canonical form of args and its ArgsHash together, so that Verify returns the
+// very bytes it hashed (Approval.Args), never a second canonicalization.
+func canonicalArgs(args []byte) ([]byte, [32]byte, error) {
 	canon, err := jcs.CanonicalizeArgs(args, maxArgs)
 	if err != nil {
-		return [32]byte{}, err
+		return nil, [32]byte{}, err
 	}
-	return sha256.Sum256(append([]byte(tagArgs), canon...)), nil
+	return canon, sha256.Sum256(append([]byte(tagArgs), canon...)), nil
 }
 
 // EvidenceHash is SHA-256("g3deon.approvals.v1.evidence\x00" || evidence): the raw bytes, whatever
@@ -85,6 +92,11 @@ func (s Statement) Bytes() ([]byte, error) {
 	if err := s.validate(); err != nil {
 		return nil, err
 	}
+	return s.appendBytes(), nil
+}
+
+// appendBytes writes the canonical document of a statement that passed validate (or validateFields).
+func (s Statement) appendBytes() []byte {
 	// Every name sorts in ASCII, every value needs no escape (the text rule excludes quote,
 	// backslash and controls), so the document is written directly in canonical order; the tests
 	// check it equals jcs.Canonicalize of itself.
@@ -106,7 +118,7 @@ func (s Statement) Bytes() ([]byte, error) {
 	b = appendText(b, `","proposal":"`, s.Proposal)
 	b = appendText(b, `","suite":"`, s.Suite)
 	b = append(b, `","type":"`+statementType+`"}`...)
-	return b, nil
+	return b
 }
 
 func appendText(b []byte, prefix, text string) []byte {
@@ -126,7 +138,31 @@ func (s Statement) Challenge() ([]byte, error) {
 	return sum[:], nil
 }
 
+// challenge is Challenge for a statement the receipt reader parsed, without the rule that the
+// lifetime is positive: Verify checks the signature over the challenge (step 7) before it judges the time (step 9),
+// and a statement with expiresAt <= issuedAt must still be refused there with its true reason,
+// "Lifetime not positive". That is safe because ParseReceipt already enforces every other rule
+// validateFields applies, and Verify the suite.
+func (s Statement) challenge() ([]byte, error) {
+	if err := s.validateFields(); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(append([]byte(tagApproval), s.appendBytes()...))
+	return sum[:], nil
+}
+
 func (s Statement) validate() error {
+	if err := s.validateFields(); err != nil {
+		return err
+	}
+	if !s.ExpiresAt.After(s.IssuedAt) {
+		return fault.New(ErrInvalidCall, "argument", "Statement.ExpiresAt")
+	}
+	return nil
+}
+
+// validateFields is every rule of validate but the lifetime's positivity.
+func (s Statement) validateFields() error {
 	if s.Suite != SuiteWebAuthnES256 {
 		return fault.New(ErrUnsupportedSuite)
 	}
@@ -155,9 +191,6 @@ func (s Statement) validate() error {
 		if f.t.Nanosecond() != 0 || f.t.Unix() < 0 || f.t.Unix() > maxUnix {
 			return fault.New(ErrInvalidCall, "argument", "Statement."+f.name)
 		}
-	}
-	if !s.ExpiresAt.After(s.IssuedAt) {
-		return fault.New(ErrInvalidCall, "argument", "Statement.ExpiresAt")
 	}
 	return nil
 }

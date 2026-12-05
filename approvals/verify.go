@@ -11,12 +11,18 @@ import (
 // Expected is what the caller is about to execute, built from its own records, never from the
 // receipt: the verifier compares the receipt's statement with it field by field.
 type Expected struct {
-	Host         string
-	Proposal     string
-	Capability   string
-	Args         []byte   // the arguments about to be executed, as JSON; empty is ErrInvalidArgs
-	EvidenceHash [32]byte // EvidenceHash of the evidence the caller holds; the zero value is ErrInvalidCall (want.EvidenceHash)
-	JobVersion   string
+	Host       string
+	Proposal   string
+	Capability string
+	Args       []byte // the arguments about to be executed, as JSON; empty is ErrInvalidArgs
+	JobVersion string
+	// Evidence is the evidence the caller holds for this action, as bytes; Verify hashes it with
+	// EvidenceHash and compares the result with the statement's evidenceHash. nil is ErrInvalidCall
+	// (want.Evidence): the caller forgot it. An action with no evidence passes []byte{}. The evidence
+	// is held in memory whole (Verify cannot hash a stream) and must come from the caller's own
+	// records, never from Atta's message: evidence taken from the sender is the sender's word
+	// compared with itself.
+	Evidence []byte
 	// Nonce, IssuedAt and ExpiresAt are Atta's binding, all set or all unset: Atta sets the nonce and
 	// the times it issued, so a statement with the right action but another nonce or other times (a
 	// lifetime moved or stretched) is refused as ErrMismatch; Host leaves the three unset (a nil
@@ -55,6 +61,9 @@ type Approval struct {
 	SignCount uint32
 	Flags     webauthn.Flags
 	Statement Statement
+	// Args is the canonical form of want.Args, the bytes ArgsHash hashed, in a slice of its own. The
+	// executor decodes these with jcs.Decode and runs what it decoded: what was verified is what runs.
+	Args []byte
 	// NonceRetention is ExpiresAt + ClockSkew: after it no receipt with this nonce can verify, so
 	// the record may be dropped. That holds for the verifier's clock as it was: keep the record past
 	// NonceRetention by a margin, or refuse every receipt while the clock is behind the highest time
@@ -73,28 +82,39 @@ type Approval struct {
 //
 // The checks run in this order and the first failure is returned:
 //
-//  1. trust is a Manifest this verifier opened (its deployment and its genesis digest) and want is
-//     complete: its Host, Proposal, Capability and JobVersion are set, its EvidenceHash is not the
-//     zero value, and its Nonce, IssuedAt and ExpiresAt are all set or all unset, never some
-//     (ErrInvalidCall, argument want.<field>, the first unset of the three in that order);
+//  1. the call: v is not nil; trust is a Manifest this verifier opened (its deployment and its
+//     genesis digest); now is not the zero time; want's Host, Proposal, Capability and JobVersion are
+//     set and its Evidence is not nil; its Nonce, IssuedAt and ExpiresAt are all set or all unset,
+//     never some (ErrInvalidCall, argument want.<field>, the first unset of the three in that order);
 //  2. the trust head's age: its issuedAt no later than now + ClockSkew and now before issuedAt +
 //     MaxManifestAge (ErrManifestStale, pairs "reason" and "version"), before the receipt is read, so a
 //     stale head refuses every receipt;
 //  3. the arguments want.Args are acceptable JSON (ErrInvalidArgs);
 //  4. the receipt parses (ErrMalformed);
 //  5. its suite is "webauthn-es256" (ErrUnsupportedSuite);
-//  6. its statement matches, field by field in this order: deployment, host, proposal, capability,
-//     jobVersion, argsHash (recomputed from want.Args), evidenceHash, then nonce, issuedAt and
-//     expiresAt, each only when the caller set the binding in want (Atta; want.Nonce non-nil,
-//     want.IssuedAt and want.ExpiresAt not the zero time, whole seconds) (ErrMismatch, pair "field");
-//  7. the time: expiresAt after issuedAt (else ErrMalformed), issuedAt no later than now + ClockSkew
-//     (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL (ErrTTLTooLong);
-//  8. the key is listed (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
+//  6. the key is listed in trust (ErrUnknownKey), active (ErrKeyRevoked) and has the use "approve"
 //     (ErrKeyNotAllowed);
-//  9. the WebAuthn assertion over the statement's challenge, user verification required
+//  7. the WebAuthn assertion over the statement's challenge, user verification required
 //     (ErrAssertion with "check", or ErrSignature);
+//  8. the statement matches, field by field in this order: deployment, host, proposal, capability,
+//     jobVersion, argsHash (recomputed from want.Args), evidenceHash (recomputed from want.Evidence),
+//     then nonce, issuedAt and expiresAt, each only when the caller set the binding in want (Atta;
+//     want.Nonce non-nil, want.IssuedAt and want.ExpiresAt not the zero time, whole seconds)
+//     (ErrMismatch, pair "field");
+//  9. the time: expiresAt after issuedAt (else ErrMalformed, "Lifetime not positive": step 7 builds
+//     the challenge without this rule so that it is judged here), issuedAt no later than now +
+//     ClockSkew (ErrNotYetValid), now before expiresAt (ErrExpired), a lifetime within MaxTTL
+//     (ErrTTLTooLong);
 //
 // 10. the Approval.
+//
+// The signature is checked (7) before the statement is compared with want (8): a sender without an
+// approver's passkey learns from a refusal only whether a key ID it names is listed, active and an
+// approver (which the manifest says to whoever holds it), never which field of a guessed action is
+// wrong, so the faults cannot be used to confirm the arguments or evidence of a pending action.
+// Someone who holds an approver's passkey can still learn it by signing guesses: an approval is that
+// person's word. A caller still answers its sender with one refusal and keeps the fault for its own
+// logs.
 func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now time.Time) (Approval, error) {
 	// 1.
 	switch {
@@ -112,9 +132,9 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Capability")
 	case want.JobVersion == "":
 		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.JobVersion")
-	case want.EvidenceHash == [32]byte{}:
-		// Not the hash of any evidence: the caller forgot to hash it, and no honest statement carries it.
-		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.EvidenceHash")
+	case want.Evidence == nil:
+		// The caller forgot it; an action with no evidence passes []byte{}.
+		return Approval{}, fault.New(ErrInvalidCall, "argument", "want.Evidence")
 	}
 	// Atta's binding is all or none: a nonce bound without the times is the call that let a lifetime
 	// moved by 30 days through, so a partial want is a caller bug, like a zero EvidenceHash.
@@ -125,11 +145,13 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	if err := v.checkHeadAge(trust, now); err != nil {
 		return Approval{}, err
 	}
-	// 3.
-	argsHash, err := ArgsHash(want.Args)
+	// 3. The arguments and the evidence are hashed before the receipt is read, so that no work that
+	// depends on want varies with the receipt before the signature is checked.
+	canonArgs, argsHash, err := canonicalArgs(want.Args)
 	if err != nil {
 		return Approval{}, err
 	}
+	evidenceHash := EvidenceHash(want.Evidence)
 	// 4.
 	r, err := ParseReceipt(receipt)
 	if err != nil {
@@ -140,42 +162,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	if s.Suite != SuiteWebAuthnES256 {
 		return Approval{}, fault.New(ErrUnsupportedSuite)
 	}
-	// 6. The pair names the field, never the value.
-	for _, c := range [...]struct {
-		field string
-		ok    bool
-	}{
-		{"deployment", s.Deployment == v.deployment},
-		{"host", s.Host == want.Host},
-		{"proposal", s.Proposal == want.Proposal},
-		{"capability", s.Capability == want.Capability},
-		{"jobVersion", s.JobVersion == want.JobVersion},
-		{"argsHash", s.ArgsHash == argsHash},
-		{"evidenceHash", s.EvidenceHash == want.EvidenceHash},
-		{"nonce", want.Nonce == nil || string(s.Nonce) == string(want.Nonce)},
-		// The statement holds whole seconds, so those are what is compared.
-		{"issuedAt", want.IssuedAt.IsZero() || s.IssuedAt.Unix() == want.IssuedAt.Unix()},
-		{"expiresAt", want.ExpiresAt.IsZero() || s.ExpiresAt.Unix() == want.ExpiresAt.Unix()},
-	} {
-		if !c.ok {
-			return Approval{}, fault.New(ErrMismatch, "field", c.field)
-		}
-	}
-	// 7. The positivity check comes first so that a statement with expiresAt <= issuedAt is
-	// malformed whatever the clock says.
-	if !s.ExpiresAt.After(s.IssuedAt) {
-		return Approval{}, malformed(partStatement, reasonLifetime)
-	}
-	switch {
-	case s.IssuedAt.After(now.Add(v.clockSkew)):
-		return Approval{}, fault.New(ErrNotYetValid)
-	case !now.Before(s.ExpiresAt):
-		return Approval{}, fault.New(ErrExpired)
-	case s.ExpiresAt.Sub(s.IssuedAt) > v.maxTTL:
-		// The maximum is a setting: its value stays out of the fault.
-		return Approval{}, fault.New(ErrTTLTooLong)
-	}
-	// 8.
+	// 6.
 	k, ok := trust.key(r.KeyID)
 	switch {
 	case !ok:
@@ -186,8 +173,10 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 	case !k.approve:
 		return Approval{}, fault.New(ErrKeyNotAllowed, "keyId", r.KeyID, "use", useApprove)
 	}
-	// 9.
-	challenge, err := s.Challenge()
+	// 7. The signature comes before the statement is compared with want (M-1): a refusal of an
+	// unsigned receipt never says which field of a guessed action is wrong. The challenge is built
+	// without the lifetime rule so that step 9 still judges it.
+	challenge, err := s.challenge()
 	if err != nil {
 		// Unreachable for a parsed statement; refuse rather than sign-check a challenge not built.
 		return Approval{}, malformed(partStatement, reasonWrongType)
@@ -204,6 +193,41 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		}
 		return Approval{}, err
 	}
+	// 8. The pair names the field, never the value.
+	for _, c := range [...]struct {
+		field string
+		ok    bool
+	}{
+		{"deployment", s.Deployment == v.deployment},
+		{"host", s.Host == want.Host},
+		{"proposal", s.Proposal == want.Proposal},
+		{"capability", s.Capability == want.Capability},
+		{"jobVersion", s.JobVersion == want.JobVersion},
+		{"argsHash", s.ArgsHash == argsHash},
+		{"evidenceHash", s.EvidenceHash == evidenceHash},
+		{"nonce", want.Nonce == nil || string(s.Nonce) == string(want.Nonce)},
+		// The statement holds whole seconds, so those are what is compared.
+		{"issuedAt", want.IssuedAt.IsZero() || s.IssuedAt.Unix() == want.IssuedAt.Unix()},
+		{"expiresAt", want.ExpiresAt.IsZero() || s.ExpiresAt.Unix() == want.ExpiresAt.Unix()},
+	} {
+		if !c.ok {
+			return Approval{}, fault.New(ErrMismatch, "field", c.field)
+		}
+	}
+	// 9. The positivity check comes first so that a statement with expiresAt <= issuedAt is
+	// malformed whatever the clock says.
+	if !s.ExpiresAt.After(s.IssuedAt) {
+		return Approval{}, malformed(partStatement, reasonLifetime)
+	}
+	switch {
+	case s.IssuedAt.After(now.Add(v.clockSkew)):
+		return Approval{}, fault.New(ErrNotYetValid)
+	case !now.Before(s.ExpiresAt):
+		return Approval{}, fault.New(ErrExpired)
+	case s.ExpiresAt.Sub(s.IssuedAt) > v.maxTTL:
+		// The maximum is a setting: its value stays out of the fault.
+		return Approval{}, fault.New(ErrTTLTooLong)
+	}
 	// 10.
 	return Approval{
 		KeyID:          r.KeyID,
@@ -211,6 +235,7 @@ func (v *Verifier) Verify(receipt []byte, want Expected, trust *Manifest, now ti
 		SignCount:      res.SignCount,
 		Flags:          res.Flags,
 		Statement:      s,
+		Args:           canonArgs,
 		NonceRetention: s.ExpiresAt.Add(v.clockSkew),
 	}, nil
 }

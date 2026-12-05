@@ -34,7 +34,7 @@ const (
 
 // Decode reads doc into v, which must be a non-nil pointer, only if Parse accepts it, and then with
 // encoding/json's Decoder set to UseNumber and DisallowUnknownFields. An executor decodes the
-// arguments it runs with this, from the bytes the verifier accepted: the reader already refused
+// arguments it runs with this, from Approval.Args (the bytes the verifier hashed): the reader already refused
 // duplicate and case-colliding names, and Decode itself refuses a member name that is not exactly the
 // name of the field it would fill, so encoding/json's own habits (last duplicate wins, names matched
 // without regard to case) cannot give the executor another reading than the one hashed. More habits of

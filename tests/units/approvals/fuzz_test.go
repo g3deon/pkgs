@@ -2,6 +2,7 @@ package approvals_test
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"go.g3deon.com/pkgs/approvals"
 	"go.g3deon.com/pkgs/approvals/jcs"
+	"go.g3deon.com/pkgs/approvals/webauthn"
 	"go.g3deon.com/pkgs/fault"
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/authn"
 	"go.g3deon.com/pkgs/tests/units/approvals/internal/fixture"
@@ -280,6 +282,9 @@ func FuzzVerifyFields(f *testing.F) {
 				b = orig.args
 			case 6:
 				b = orig.evidence
+				if onWant {
+					b = w.evidence // the bytes: the hash is what the statement side holds
+				}
 			case 7:
 				b = orig.nonce
 			case 8:
@@ -301,6 +306,9 @@ func FuzzVerifyFields(f *testing.F) {
 			f.Add(sel, onWant, "", int64(0), bytes.Repeat([]byte{0xa5}, 32))
 		}
 	}
+	// The evidence bytes themselves on the want side, so the fuzzer reaches acceptance there (a seed
+	// of the hash, or of nothing, never would).
+	f.Add(uint8(6), true, "", int64(0), slices.Clone(w.evidence))
 	f.Add(uint8(8), false, "", int64(orig.issued)+30*24*3600, []byte(nil)) // the audit's shifted lifetime
 	f.Add(uint8(9), false, "", int64(orig.issued)+5*60, []byte(nil))       // 2 minutes stretched to 5
 	// time.Unix(-62135596800, 0) is the zero time.Time, unset to Verify: want's binding is then partial.
@@ -352,12 +360,11 @@ func FuzzVerifyFields(f *testing.F) {
 			want.Args = b
 			differs = string(canon) != `{"contactId":"c_42","patch":{"name":"Ana"}}`
 		case idx == 6:
-			if len(b) != 32 {
-				t.Skip()
-			}
-			copy(want.EvidenceHash[:], b)
-			differs = !bytes.Equal(b, orig.evidence)
-			invalid = want.EvidenceHash == [32]byte{}
+			// Verify hashes the evidence bytes itself (DEVOPS-564): want carries the bytes, and they
+			// differ when their hash is not the statement's.
+			want.Evidence = b
+			differs = approvals.EvidenceHash(b) != w.stmt.EvidenceHash
+			invalid = b == nil
 		case idx == 7:
 			if len(b) == 0 {
 				t.Skip("an empty nonce in want is unset or ErrMismatch: pinned by TestVerify_Mismatch")
@@ -421,6 +428,82 @@ func FuzzVerifyFields(f *testing.F) {
 		default:
 			if !fault.Is(err, approvals.ErrMismatch) || !strings.HasSuffix(err.Error(), " field="+field) {
 				t.Fatalf("%s: error = %v, want ErrMismatch field=%s", field, err, field)
+			}
+		}
+	})
+}
+
+// FuzzVerifyUnsigned states the M-1 property itself (DEVOPS-564): for a receipt whose assertion is
+// not valid, Verify returns the identical fault, code and pairs, for the fuzzer's want and for the
+// world's, at two values of now, and never a fault that needs the signature to have passed: a
+// comparison (ErrMismatch), a time (ErrExpired, ErrNotYetValid, ErrTTLTooLong, ErrMalformed with
+// "Lifetime not positive") or, from 575, ErrFactor. A fuzzer cannot sign, so nearly every input is
+// unsigned; an independent oracle, webauthn.VerifyAssertion under the key the manifest lists, says
+// which are not, and the seeds that do verify only start the mutator.
+func FuzzVerifyUnsigned(f *testing.F) {
+	w := newWorld(f)
+	keys := map[string]*ecdsa.PublicKey{
+		"k_p1": &appr1.PublicKey, "k_p2": &appr2.PublicKey, "k_a1": &adm1.PublicKey, "k_old": &oldKey.PublicKey,
+	}
+	stmt, err := w.stmt.Bytes()
+	if err != nil {
+		f.Fatal(err)
+	}
+	// A listed approver's assertion is junk, or valid in form and signed by a key the manifest does
+	// not list (ErrAssertion and ErrSignature: neither is "fixed junk" that never gets past the first).
+	flat := w.stmtDoc(f)
+	flat["expiresAt"] = flat["issuedAt"] // a lifetime Verify calls malformed once the signature passed
+	seeds := append(receiptSeeds(f, w),
+		w.junkReceipt(f, "k_p1"), w.junkReceipt(f, "k_a1"), w.junkReceipt(f, "k_old"), w.junkReceipt(f, "k_nobody"),
+		w.forgedReceipt(f),
+		fixture.SignReceipt(fixture.Canonical(flat), "k_p1", hostCred, 1),
+		fixture.ReceiptJSON(stmt, "k_p1", assertWith(hostCred, authn.AuthData(fixture.RPID, authn.UP|authn.UV, 1), authn.ClientData("webauthn.get", []byte("not the challenge"), fixture.Origin, ""))))
+	for _, s := range seeds {
+		f.Add(s, "host_02", []byte(`{"a":1}`), []byte("other evidence"), false, []byte(nil), int64(0))
+		f.Add(s, hostID, slices.Clone(w.args), slices.Clone(w.evidence), true, slices.Clone(w.stmt.Nonce), w.stmt.IssuedAt.Unix())
+	}
+	unsignedFaults := []fault.Code{
+		approvals.ErrMismatch, approvals.ErrExpired, approvals.ErrNotYetValid, approvals.ErrTTLTooLong,
+	}
+	f.Fuzz(func(t *testing.T, receipt []byte, host string, args, evidence []byte, bind bool, nonce []byte, issued int64) {
+		if r, err := approvals.ParseReceipt(receipt); err == nil {
+			if pub, ok := keys[r.KeyID]; ok {
+				if challenge, err := r.Statement.Challenge(); err == nil {
+					_, err := webauthn.VerifyAssertion(r.WebAuthn, pub, webauthn.Options{
+						Challenge: challenge, RPID: fixture.RPID, Origins: []string{fixture.Origin}, RequireUV: true,
+					})
+					if err == nil {
+						t.Skip("the assertion is valid: the property is about the unsigned")
+					}
+				}
+			}
+		}
+		want := w.want()
+		want.Host, want.Args, want.Evidence = host, args, evidence
+		if bind {
+			if issued < 0 || issued > 1<<40 {
+				t.Skip()
+			}
+			want.Nonce = nonce
+			want.IssuedAt = time.Unix(issued, 0)
+			want.ExpiresAt = want.IssuedAt.Add(time.Minute)
+		}
+		for _, now := range []time.Time{w.now, w.stmt.ExpiresAt.Add(time.Hour)} {
+			_, errFuzz := w.v.Verify(receipt, want, w.m, now)
+			if fault.Is(errFuzz, approvals.ErrInvalidCall) || fault.Is(errFuzz, approvals.ErrInvalidArgs) {
+				t.Skip("the call itself is judged before the receipt is read")
+			}
+			_, errWorld := w.v.Verify(receipt, w.want(), w.m, now)
+			if errFuzz == nil || errWorld == nil || errFuzz.Error() != errWorld.Error() {
+				t.Fatalf("now %v: the fuzzer's want gave %v, the world's gave %v, for the unsigned receipt %q", now, errFuzz, errWorld, receipt)
+			}
+			for _, code := range unsignedFaults {
+				if fault.Is(errFuzz, code) {
+					t.Fatalf("an unsigned receipt reached %v: %q", errFuzz, receipt)
+				}
+			}
+			if fault.Is(errFuzz, approvals.ErrMalformed) && strings.HasSuffix(errFuzz.Error(), "Lifetime not positive") {
+				t.Fatalf("an unsigned receipt reached the lifetime check: %q", receipt)
 			}
 		}
 	})

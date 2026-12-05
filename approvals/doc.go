@@ -59,8 +59,8 @@
 // consumed-nonce set until Approval.NonceRetention, refusing as ErrReplay when it is already there,
 // and run CheckCounter with its stored count for Approval.KeyID and store Approval.SignCount. Replay
 // is keyed on the nonce, never on the signature bytes (ECDSA signatures are malleable). Atta and each
-// Host keep their own set. The executor decodes the arguments it runs with jcs.Decode, from the
-// bytes it gave Verify, so verifier and executor read the same values.
+// Host keep their own set. The executor decodes the arguments it runs with jcs.Decode from
+// Approval.Args, the canonical bytes Verify hashed, so verifier and executor read the same values.
 //
 // What each caller must also get right (pre-pilot audit): the nonce record outlives
 // Approval.NonceRetention by a margin, or the caller refuses every receipt while its clock is behind
@@ -69,7 +69,7 @@
 // out-of-order processing); the nonce set-if-absent, the counter compare-and-set and the decision to
 // act are one transaction; the caller decides what a failed execution does to a consumed nonce (the
 // approval is spent, or it is released and the person approves again); Host and deployment IDs are
-// unique per RP ID; the executor decodes exactly Expected.Args with jcs.Decode; and now is the
+// unique per RP ID; the executor decodes Approval.Args with jcs.Decode; and now is the
 // verifier's own clock, never a value from the request.
 //
 // Expected.Nonce, Expected.IssuedAt and Expected.ExpiresAt are Atta's binding, all set or all unset:
@@ -81,9 +81,10 @@
 // moved by days. Times are compared in whole seconds.
 //
 // Expected.Args must be acceptable JSON: empty (or blank) arguments are ErrInvalidArgs, before the
-// receipt is read; an action with no arguments passes "{}". A zero Expected.EvidenceHash is not the
-// hash of any evidence (the caller forgot to hash it): ErrInvalidCall, argument want.EvidenceHash,
-// also before the receipt is read. For the same reason Statement.Bytes refuses a zero ArgsHash or
+// receipt is read; an action with no arguments passes "{}". Expected.Evidence is the evidence itself,
+// never a hash: Verify hashes it, so a hash copied from the receipt can never stand in for it. A nil
+// Evidence is ErrInvalidCall, argument want.Evidence (the caller forgot it); an action with no
+// evidence passes []byte{}. For the same reason Statement.Bytes refuses a zero ArgsHash or
 // EvidenceHash (ErrInvalidCall, argument Statement.ArgsHash or Statement.EvidenceHash) and the
 // receipt reader refuses one (ErrMalformed, part statement, reason "Zero hash"): no honest statement
 // carries one.
@@ -104,7 +105,8 @@
 // signature, and that the threshold is met, before it reads the body, so a refusal for a signature
 // names no "version" (the body's version is not read yet). Every manifest signature, the genesis's and
 // each Next's, is a WebAuthn assertion over the manifest challenge with user verification required,
-// under Config's RPID and origins.
+// under Config's RPID and origins. A manifest signature's signature counter is not checked or
+// returned, so a cloned administrator key is never noticed by its counter.
 //
 // Two risks the design states and the code cannot close. First, a manifest signature is checked with
 // the same RP ID, origins and ceremony ("webauthn.get") as a login, so whoever issues login
@@ -285,7 +287,7 @@
 //     alone, "Not decodable" (a member that matches no struct field) or "Name not exact" (a member
 //     that matches a field only without regard to case);
 //   - ErrInvalidCall "argument" names the argument, among them v, trust, now, m, want.Host,
-//     want.Proposal, want.Capability, want.JobVersion, want.EvidenceHash, want.Nonce, want.IssuedAt,
+//     want.Proposal, want.Capability, want.JobVersion, want.Evidence, want.Nonce, want.IssuedAt,
 //     want.ExpiresAt (a binding with some of the three set), Statement.<field>
 //     (package approvals), v (jcs.Decode) and pub, Challenge, RPID, Origins (package webauthn);
 //     jcs.Decode adds "reason": "Array target", "Map key not a string", "Map key decoder" (a key
@@ -359,7 +361,7 @@
 //		Proposal:     "p_123",
 //		Capability:   "crm.contacts.update",
 //		Args:         args,
-//		EvidenceHash: approvals.EvidenceHash(evidence),
+//		Evidence:     evidence,
 //		JobVersion:   "7",
 //	}, trust, issued.Add(10*time.Second))
 //	if err != nil {
@@ -390,7 +392,7 @@
 //		Proposal:     "p_123",
 //		Capability:   "crm.contacts.update",
 //		Args:         []byte(`{"contactId":"c_42","patch":{"name":"Eve"}}`),
-//		EvidenceHash: approvals.EvidenceHash(evidence),
+//		Evidence:     evidence,
 //		JobVersion:   "7",
 //	}, trust, issued.Add(10*time.Second))
 //	fmt.Println(err)

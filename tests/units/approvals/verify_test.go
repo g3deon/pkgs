@@ -136,7 +136,7 @@ func TestVerify_Mismatch(t *testing.T) {
 		{"proposal", func(e *approvals.Expected) { e.Proposal = "p_124" }, "proposal"},
 		{"capability", func(e *approvals.Expected) { e.Capability = "crm.contacts.delete" }, "capability"},
 		{"job version", func(e *approvals.Expected) { e.JobVersion = "8" }, "jobVersion"},
-		{"evidence", func(e *approvals.Expected) { e.EvidenceHash = approvals.EvidenceHash([]byte("other evidence")) }, "evidenceHash"},
+		{"evidence", func(e *approvals.Expected) { e.Evidence = []byte("other evidence") }, "evidenceHash"},
 		{"nonce Atta issued", func(e *approvals.Expected) { attaBind(w, e, []byte("fedcba9876543210")) }, "nonce"},
 		{"a longer nonce", func(e *approvals.Expected) { attaBind(w, e, append([]byte("0123456789abcdef"), 0)) }, "nonce"},
 		{"an empty non-nil nonce", func(e *approvals.Expected) { attaBind(w, e, []byte{}) }, "nonce"},
@@ -589,7 +589,7 @@ func TestVerify_InvalidCall(t *testing.T) {
 		{"no proposal", w.v, w.m, func(e *approvals.Expected) { e.Proposal = "" }, w.now, "want.Proposal"},
 		{"no capability", w.v, w.m, func(e *approvals.Expected) { e.Capability = "" }, w.now, "want.Capability"},
 		{"no job version", w.v, w.m, func(e *approvals.Expected) { e.JobVersion = "" }, w.now, "want.JobVersion"},
-		{"zero evidence hash", w.v, w.m, func(e *approvals.Expected) { e.EvidenceHash = [32]byte{} }, w.now, "want.EvidenceHash"},
+		{"nil evidence", w.v, w.m, func(e *approvals.Expected) { e.Evidence = nil }, w.now, "want.Evidence"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -706,30 +706,46 @@ func TestVerify_AttaBindingIsAllOrNone(t *testing.T) {
 	})
 }
 
-// The order of the nine checks: each earlier failure hides every later one.
+// The order of the checks after the call, the head's age and the arguments: each earlier failure
+// hides every later one. The key and the signature come before the statement is compared with want
+// (DEVOPS-564, M-1), the comparison before the time.
 func TestVerify_OrderOfChecks(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	stmt, _ := w.stmt.Bytes()
-	ch := fixture.StatementChallenge(stmt)
 	// A receipt signed by an unknown key with a bad assertion, expired, for another host.
 	bad := fixture.ReceiptJSON(stmt, "k_nobody", assertWith(hostCred, authn.AuthData("x", 0, 0), []byte("{}")))
 	want := w.want()
 	want.Host = "host_02"
 	expired := w.stmt.ExpiresAt.Add(time.Hour)
 
-	_, err := w.v.Verify(bad, want, w.m, expired)
-	wantMismatch(t, err, "host") // 5 before 6, 7, 8
-	_, err = w.v.Verify(bad, w.want(), w.m, expired)
-	if !fault.Is(err, approvals.ErrExpired) { // 6 before 7, 8
-		t.Errorf("error = %v, want ErrExpired", err)
+	// The key comes first, whatever want and now say.
+	for name, c := range map[string]struct {
+		want approvals.Expected
+		now  time.Time
+	}{
+		"another host, expired": {want, expired},
+		"right action, expired": {w.want(), expired},
+		"right action, in time": {w.want(), w.now},
+	} {
+		_, err := w.v.Verify(bad, c.want, w.m, c.now)
+		if !fault.Is(err, approvals.ErrUnknownKey) {
+			t.Errorf("unknown key, %s: error = %v, want ErrUnknownKey", name, err)
+		}
 	}
-	_, err = w.v.Verify(bad, w.want(), w.m, w.now)
-	wantUnknownKey(t, err, "k_nobody") // 7 before 8
-	good := fixture.ReceiptJSON(stmt, "k_p1", assertWith(appr1, authn.AuthData("x.example", authn.UP|authn.UV, 1), authn.ClientData("webauthn.get", ch, fixture.Origin, "")))
-	_, err = w.v.Verify(good, w.want(), w.m, w.now)
-	if !fault.Is(err, approvals.ErrAssertion) { // 8
-		t.Errorf("error = %v, want ErrAssertion", err)
+	// Under a listed key the assertion is next, before the comparison and the time.
+	badListed := fixture.ReceiptJSON(stmt, "k_p1", assertWith(hostCred, authn.AuthData("x", 0, 0), []byte("{}")))
+	_, err := w.v.Verify(badListed, want, w.m, expired)
+	if !fault.Is(err, approvals.ErrAssertion) {
+		t.Errorf("listed key, bad assertion, another host, expired: error = %v, want ErrAssertion", err)
+	}
+	// A valid signature for another host, expired: the comparison comes before the time.
+	_, err = w.v.Verify(w.receipt(t), want, w.m, expired)
+	wantMismatch(t, err, "host")
+	// A valid signature, the right action, expired: the time.
+	_, err = w.v.Verify(w.receipt(t), w.want(), w.m, expired)
+	if !fault.Is(err, approvals.ErrExpired) {
+		t.Errorf("error = %v, want ErrExpired", err)
 	}
 }
 
@@ -778,11 +794,10 @@ func TestVerify_ErrorsNeverHoldTheSecrets(t *testing.T) {
 	}
 }
 
-// What an empty want.Args and a zero want.EvidenceHash do is documented in package approvals: empty
-// arguments are not JSON (ErrInvalidArgs, before the receipt is read); a zero EvidenceHash is a call
-// bug (the caller forgot to hash its evidence), refused before the receipt is read, so no honest
-// receipt is ever compared with it.
-func TestVerify_EmptyArgsAndZeroEvidenceHash(t *testing.T) {
+// What an empty want.Args and a nil want.Evidence do is documented in package approvals: empty
+// arguments are not JSON (ErrInvalidArgs, before the receipt is read); nil evidence is a call bug (the
+// caller forgot it), refused before the receipt is read, so no honest receipt is ever compared with it.
+func TestVerify_EmptyArgsAndNilEvidence(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for name, args := range map[string][]byte{"nil": nil, "empty": {}, "blank": []byte("  ")} {
@@ -794,15 +809,15 @@ func TestVerify_EmptyArgsAndZeroEvidenceHash(t *testing.T) {
 		}
 	}
 	want := w.want()
-	want.EvidenceHash = [32]byte{}
+	want.Evidence = nil
 	_, err := w.v.Verify(w.receipt(t), want, w.m, w.now)
-	if !fault.Is(err, approvals.ErrInvalidCall) || !strings.HasSuffix(err.Error(), " argument=want.EvidenceHash") {
-		t.Errorf("zero EvidenceHash: error = %v, want ErrInvalidCall argument=want.EvidenceHash", err)
+	if !fault.Is(err, approvals.ErrInvalidCall) || !strings.HasSuffix(err.Error(), " argument=want.Evidence") {
+		t.Errorf("nil Evidence: error = %v, want ErrInvalidCall argument=want.Evidence", err)
 	}
-	// It is judged before the receipt is read: garbage with a zero hash is still the call bug.
+	// It is judged before the receipt is read: garbage with nil evidence is still the call bug.
 	_, err = w.v.Verify([]byte("garbage"), want, w.m, w.now)
 	if !fault.Is(err, approvals.ErrInvalidCall) {
-		t.Errorf("zero EvidenceHash with a garbage receipt: error = %v, want ErrInvalidCall", err)
+		t.Errorf("nil Evidence with a garbage receipt: error = %v, want ErrInvalidCall", err)
 	}
 }
 

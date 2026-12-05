@@ -80,12 +80,12 @@ func Example() {
 
 	// Host verifies the receipt against what it is about to execute, never against its own claims.
 	approval, err := verifier.Verify(receipt, approvals.Expected{
-		Host:         "host_01",
-		Proposal:     "p_123",
-		Capability:   "crm.contacts.update",
-		Args:         args,
-		EvidenceHash: approvals.EvidenceHash(evidence),
-		JobVersion:   "7",
+		Host:       "host_01",
+		Proposal:   "p_123",
+		Capability: "crm.contacts.update",
+		Args:       args,
+		Evidence:   evidence,
+		JobVersion: "7",
 	}, trust, issued.Add(10*time.Second))
 	if err != nil {
 		fmt.Println(err)
@@ -111,12 +111,12 @@ func Example() {
 
 	// A receipt for other arguments is refused.
 	_, err = verifier.Verify(receipt, approvals.Expected{
-		Host:         "host_01",
-		Proposal:     "p_123",
-		Capability:   "crm.contacts.update",
-		Args:         []byte(`{"contactId":"c_42","patch":{"name":"Eve"}}`),
-		EvidenceHash: approvals.EvidenceHash(evidence),
-		JobVersion:   "7",
+		Host:       "host_01",
+		Proposal:   "p_123",
+		Capability: "crm.contacts.update",
+		Args:       []byte(`{"contactId":"c_42","patch":{"name":"Eve"}}`),
+		Evidence:   evidence,
+		JobVersion: "7",
 	}, trust, issued.Add(10*time.Second))
 	fmt.Println(err)
 	// Output:

@@ -170,7 +170,7 @@ func setup(b testing.TB) (v *approvals.Verifier, m *approvals.Manifest, v2 []byt
 		b.Fatal(err)
 	}
 	want = approvals.Expected{
-		Host: "host_01", Proposal: "p_1", Capability: "crm.contacts.update", Args: args, EvidenceHash: evidence, JobVersion: "7",
+		Host: "host_01", Proposal: "p_1", Capability: "crm.contacts.update", Args: args, Evidence: []byte("evidence"), JobVersion: "7",
 	}
 	return v, m, v2, receipt, want, issued.Add(10 * time.Second)
 }
