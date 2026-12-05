@@ -395,4 +395,10 @@ In the order proposed for building (a package comes after those it imports); the
   19. `s3` retries minio-go's own list (`ExpiredToken` is tried 3 times), documented exactly.
 - `approvals`: Enmanuel's review (DEVOPS-504) before it protects anything; the picture draws five boxes for
   it (the test doubles under `internal` have their own tests); the TypeScript twin in `g3deon/pkgs-ts`
-  (round 2's vectors); `just bench-readme` has not run since it merged.
+  (round 2's vectors).
+- `database/libsql`: libsql-client-go sends every request through `http.DefaultClient`, which keeps 2 idle
+  connections per host, so with more than 2 queries at once the rest open a new TCP connection each (a
+  handshake per query and sockets in TIME_WAIT; `tests/bench/libsql` ran a Mac out of ephemeral ports on
+  2026-12-05 and now raises it to the pool's 10, 18% faster in `PointReadParallel`). The engine cannot pass
+  its own client to the driver; a busy program raises `http.DefaultTransport`'s `MaxIdleConnsPerHost`
+  itself. Whether the engine documents or works around this is open.
