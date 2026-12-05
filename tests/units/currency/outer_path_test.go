@@ -3,6 +3,7 @@ package currency_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ type probeOuter struct {
 type probeInner struct{}
 
 func (*probeInner) UnmarshalJSON([]byte) error {
-	return &json.UnmarshalTypeError{Value: "string", Field: "inner"}
+	return &json.UnmarshalTypeError{Value: "string", Type: reflect.TypeFor[string](), Field: "inner"}
 }
 
 // The constant outerDecoderPrefixes is what the toolchain in use does, so the expectations of Amount's
@@ -39,6 +40,12 @@ func TestOuterDecoderPrefixesAsTheBuildSettingSays(t *testing.T) {
 	var typeErr *json.UnmarshalTypeError
 	if !errors.As(err, &typeErr) {
 		t.Fatalf("Unmarshal error = %v, want a *json.UnmarshalTypeError", err)
+	}
+	if typeErr.Type == nil {
+		t.Fatalf("Type = nil, want the type the probe's method names: Error() would panic on it (%+v)", typeErr)
+	}
+	if text := typeErr.Error(); text == "" {
+		t.Error("Error() = \"\", want a text")
 	}
 	if want := wantTypeErrorField("outer", "inner"); typeErr.Field != want {
 		t.Errorf("Field = %q, want %q (outerDecoderPrefixes = %v)", typeErr.Field, want, outerDecoderPrefixes)
