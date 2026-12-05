@@ -778,7 +778,7 @@ Questions for the lead:
   tests only on those two settings. The module's directive is `go 1.26.0`; the tests pass here on Go
   1.27.4 on both settings. Two jobs (1.27 default and 1.27 with `GOEXPERIMENT=nojsonv2`, besides the
   existing 1.26 one) keep the golden table, the differential test and the refusals honest, and a new Go
-  release needs the same two runs. Not done: the workflow file is shared and not touched on this branch.
+  release needs the same two runs. Done in `92bfbd8` (DEVOPS-565): the job `approvals-go127` runs on a PR or on main only, so it has not run yet.
 - `just progress` and `just bench-readme` (the shared files are not touched on this branch): the pictures'
   counts changed (new tests and fuzz targets) and `tests/bench/approvals` gained a memory test.
 
@@ -1095,7 +1095,7 @@ Default and `GOEXPERIMENT=nojsonv2` gave the same results:
 
 No fuzz run wrote a file into `testdata/fuzz`. `-race` was not run (no C compiler).
 
-Test counts (`go test -count=1 -v`, functions and with subtests): `tests/units/approvals` 200 and 1182 (it
+Test counts (`go test -count=1 -v`, functions and with subtests): `tests/units/approvals` 200 and 1182, 1190 after the eight parse-order rows of `5e328be` (it
 was 167 and 979), 14 skips (the validly signed seeds of `FuzzVerifyUnsigned`, now 12, and two of
 `FuzzVerifyFields`; `TestBlindR2InvalidIssueTime/missing` no longer skips); `.../jcs` 73, 538;
 `.../webauthn` 12, 127; `.../internal/authn` 4, 4; `.../internal/fixture` 3, 3.
