@@ -124,7 +124,7 @@ func blindRaw(t *testing.T) *sql.DB {
 		}
 	}
 	if !found {
-		t.Skip(`database/sql has no driver named "libsql" (the docs do not say how the engine registers its driver)`)
+		t.Fatal(`the package documents that importing it registers the driver "libsql" with database/sql, and it is not registered`)
 	}
 	raw, err := sql.Open("libsql", u)
 	if err != nil {

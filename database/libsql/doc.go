@@ -59,6 +59,12 @@
 // are the same on every engine. Write string literals with single quotes: Turso Cloud, unlike sqld,
 // rejects a double-quoted literal as a column name that does not exist.
 //
+// Migrate works on Turso Cloud as on sqld (checked 2026-12-04 with a rebuild of a table that a child
+// references with ON DELETE CASCADE, which loses its rows if foreign keys are on). Cloud closes a
+// stream when a statement ends outside a transaction, and SQLite ignores PRAGMA foreign_keys inside
+// one, so the engine sends the pragma and the BEGIN in one request, on one stream; Cloud then closes
+// the stream at the COMMIT and the setting goes with it, and on sqld the engine turns it back on.
+//
 // # Transactions
 //
 // A transaction is a stream on the server and holds one pooled connection; a call made with another
@@ -72,6 +78,11 @@
 // After a statement fails the server may already have ended the transaction, and the rollback that
 // follows is answered "no transaction is active": the engine treats that answer as a rollback done, so
 // [database.DB.InTx] does not log a warning for it.
+//
+// A commit ends with the context the transaction began with: if it ends first, the call returns
+// [database.ErrTimeout] or [database.ErrCanceled], and whether the server committed is unknown (the
+// connection is discarded). A rollback runs even when that context is over, and gives up after 5
+// seconds. The driver's own Commit and Rollback wait without a limit; the engine does not use them.
 //
 // # Errors
 //

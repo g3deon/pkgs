@@ -241,8 +241,7 @@ tables, dropped at the end of each test). The address and the token come from `L
    (`statusCode` in `errors.go` maps only 401, 403, 429 and 5xx to `ErrUnavailable`, so a refused token
    may not read as one there: an expired, well-formed token was not tried); its `PRAGMA`, constraint and
    `BEGIN`/`COMMIT`/`ROLLBACK` messages equal sqld's, and the rollback after a failed statement logs no
-   warning there either. `database.Migrate` was not run on Cloud: it creates `schema_migrations`, which is
-   not a `pkgs_test_` table.
+   warning there either. `database.Migrate` was first run on Cloud in the review that followed (below, "Migrate on Cloud").
 4. **Each candidate that reaches Cloud ran the same two checks** (`foreign_keys_on`, `idle_reuse` at 12 s and
    70 s, three ways each): both pass. `go-libsql` was run bare, without a wrapper; why it recovers was not
    examined.
@@ -298,6 +297,8 @@ The driver's text holds the statement, the URL or a proxy's page, and `database.
 
 - the context's errors and `driver.ErrBadConn` come back as themselves (`database/sql` and `Wrap` read them);
 - a net error: `libsql: the server cannot be reached`, `ErrUnavailable`;
+- an answer that is not whole (a body that ends early, a 200 that is not JSON: a proxy's page, a captive
+  portal): `libsql: the server's answer is not whole`, `ErrUnavailable`;
 - the innermost error's text, from its last `SQLite error: ` on, as it is (`SQLite error: UNIQUE
   constraint failed: users.email`: the schema's names and a trigger's own message, never a row's value);
 - `error code NNN:`: `libsql: the server answered HTTP NNN`, `ErrUnavailable` for 401, 403, 429 and 5xx; a
@@ -339,6 +340,21 @@ sentence about the engines names `database/libsql`.
   The tests share one sqld and run one at a time: each starts by dropping everything in it. `just
   integration-libsql` starts the pinned container.
 
+### Migrate on Cloud (review, 2026-12-04)
+
+It failed, as the review expected. `database.Migrate` keeps one `*sql.Conn`, runs `PRAGMA foreign_keys=OFF`,
+then begins; Cloud closes the stream when a statement ends outside a transaction, so the `BEGIN` found a dead
+connection (`driver: bad connection`, which `sql.Conn` does not retry), and the setting would have died with the
+stream anyway. The test that showed it is `TestCloud_Migrate_TwiceAndARebuildOfAReferencedTable` (two runs and a
+rebuild of a parent whose child is `ON DELETE CASCADE`: with foreign keys on, the rebuild deletes the child).
+SQLite ignores `PRAGMA foreign_keys` inside a transaction, so the pragma cannot move into it; what works on both
+servers is to send it with the `BEGIN` in one request (one Hrana batch, one stream): `BeforeMigration` marks
+the connection and `BeginTx` sends `PRAGMA foreign_keys=OFF; BEGIN`. `BeginTx` also replaces a connection whose
+stream is gone, once (as `Ping` does). Cloud closes the stream at the `COMMIT`, taking the setting with it, so
+`AfterMigration` treats a bad connection as nothing to restore; on sqld it turns the setting on again. Checked
+with a mutation: with a plain `BEGIN` the Cloud test fails with the child deleted (`children = 0`). No change to
+`database` was needed. Passing on sqld and on Cloud.
+
 ## Calls
 
 Approved by the founder, by name: the design as a whole (2026-12-03, in the session that produced it);
@@ -362,12 +378,12 @@ may overrule any):
 10. `Classify` reads the driver's bare errors as the connector's (blind round, 2026-12-04).
 11. A bare 400 (empty body) is read as an expired stream, and the Cloud words of an idle transaction as
     `ErrTimeout`, on the evidence above.
+12. Commit and Rollback go through the connection with the context of `BeginTx` (Commit) or one that cannot
+    be canceled and ends after 5 seconds (Rollback), not through the driver's, which wait without a limit
+    (review, 2026-12-04).
+13. The migration guard's pragma travels with the BEGIN in one request (Migrate on Cloud).
 
 ## Left for the lead engineer
 
 - `database.InTx` has no hook for a benign rollback error; the engine does it in the connector. A hook in
   `database` would let any engine say it from its dialect, but that is a change to `database`.
-- `docs/progress.svg` and the README's test counts are not redrawn (`just progress` needs cgo and a
-  Linux or macOS shell); the libSQL integration module needs a server, so it would be left out of the
-  picture like PostgreSQL's.
-- `CLAUDE.md`'s state paragraphs do not mention this module yet.

@@ -102,7 +102,7 @@ To be filled.
 | `90411` | `ErrMigrationChanged` | `FailedPrecondition` | An applied migration was changed or removed |
 | `90412` | `ErrMigrate` | `Internal` | A migration failed |
 
-The engines (`database/sqlite`, `database/postgres`, `database/turso`, `database/libsql`) share module 904 and define no codes of their own. An `ErrOpen` of `database/postgres` and `database/libsql` that follows a refused or failed connection names `host` (and port), never the URL, a password or a token; `database/libsql` names a fixed `reason` for a URL it refuses. On `database/libsql` a trigger's `RAISE(ABORT, ...)` is `ErrQuery` unless its message imitates SQLite's own, which is classified as SQLite's (the server gives no extended result code).
+The engines (`database/sqlite`, `database/postgres`, `database/turso`, `database/libsql`) share module 904 and define no codes of their own. An `ErrOpen` of `database/postgres` (with `database`) and `database/libsql` that follows a refused or failed connection names `host`, with its port for libsql, never the URL, a password or a token; `database/libsql` names a fixed `reason` for a URL it refuses. On `database/libsql` a trigger's `RAISE(ABORT, ...)` is `ErrQuery` unless its message imitates SQLite's own, which is classified as SQLite's (the server gives no extended result code).
 
 ### 905 snowflake
 
