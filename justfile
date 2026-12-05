@@ -17,6 +17,8 @@ check:
     fi
     for mod in $(find . -name go.mod -not -path './.claude/*' -not -path './.agents/*' -exec dirname {} \; | sort); do
         echo "== $mod"
+        # go.mod and go.sum must be what `go mod tidy` writes (needs no cgo, so it runs before the skip).
+        (cd "$mod" && go mod tidy -diff) || { echo "go mod tidy: $mod is not tidy"; exit 1; }
         # They are or import the cgo SQLite engine, which does not build without a C compiler.
         # (No `;;&` here: macOS's /bin/bash is 3.2.)
         case "$mod" in
