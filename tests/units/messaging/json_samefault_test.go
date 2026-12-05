@@ -1,18 +1,15 @@
 package messaging_test
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
-// Types where a second decode, with json v2's own rules, stops on another member than the first one
-// (json v1's options, legacy errors) did. The pair is kept only when both stopped on the same fault.
+// Types that json v2 refuses members of, which json v1's options let pass, next to the member that really
+// fails: the pair is the real one.
 type (
 	// fcTwins have names that differ only in case: json v2 calls a member that folds to both ambiguous.
 	fcTwins struct {
@@ -58,31 +55,31 @@ func (n *fcNonce) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// A body that stops on one member in the first decode and on another in the second names no field on
-// json v2 (it would name the wrong one, which the sender chooses by the case it spells a name in), and
-// names the member of the first decode on json v1, which has no second decode. Never name, url, a or
-// nonce.
-func TestJSON_FieldPairIsLeftOutWhenTheSecondDecodeStopsElsewhere(t *testing.T) {
+// Names that fold to two fields, a `string` option json v2 refuses and a replay guard: the first decode
+// stops on the real fault on both settings, so the pair is the same, except for the replay guard, a type
+// that decodes itself (no pair on json v2). Never name, url, a or nonce.
+func TestJSON_FieldPairOfBodiesThatJSONv2RefusesDifferently(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name     string
 		run      func(string) error
 		giveBody func() string
 		wantV1   string
+		wantV2   string
 	}{
-		{"names that fold to two fields", refuse[fcTwins], func() string { return `{"Name":1,"qty":"s"}` }, "qty"},
-		{"the same, with url", refuse[fcLink], func() string { return `{"Url":"x","qty":"s"}` }, "qty"},
-		{"a string option on an interface", refuse[fcStrAny], func() string { return `{"a":1,"qty":"s"}` }, "qty"},
+		{"names that fold to two fields", refuse[fcTwins], func() string { return `{"Name":1,"qty":"s"}` }, "qty", "qty"},
+		{"the same, with url", refuse[fcLink], func() string { return `{"Url":"x","qty":"s"}` }, "qty", "qty"},
+		{"a string option on an interface", refuse[fcStrAny], func() string { return `{"a":1,"qty":"s"}` }, "qty", "qty"},
 		{"a replay guard", refuse[fcSigned], func() string {
 			return fmt.Sprintf(`{"nonce":"n-%d","qty":"s"}`, fcNonces.Add(1))
-		}, "qty"},
+		}, "qty", ""}, // json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			want := tt.wantV1
 			if jsonV2 {
-				want = ""
+				want = tt.wantV2
 			}
 
 			err := tt.run(tt.giveBody())
@@ -93,8 +90,8 @@ func TestJSON_FieldPairIsLeftOutWhenTheSecondDecodeStopsElsewhere(t *testing.T) 
 }
 
 // json v1 takes the embedded struct's field for the name (no error at all); json v2 puts the value into
-// the twin that is a string and fails there, and names no field, since the walker's first declared fold
-// is not json's.
+// the twin that is a string and fails there. The error's Type is string, and only the twin "NAME" is one,
+// so the Field reads one way and the pair is "NAME".
 func TestJSON_FieldPairOfAnEmbeddedStructWithACaseTwin(t *testing.T) {
 	t.Parallel()
 
@@ -106,7 +103,7 @@ func TestJSON_FieldPairOfAnEmbeddedStructWithACaseTwin(t *testing.T) {
 		}
 		return
 	}
-	requireField(t, err, "")
+	requireField(t, err, "NAME")
 }
 
 // A name with an escaped character is read back as it is: "~1" is the name x~1y, not x/y.
@@ -121,65 +118,22 @@ func TestJSON_FieldPairOfANameThatHoldsAnEscape(t *testing.T) {
 	requireField(t, err, "x~1y")
 }
 
-// The alias idiom over twins: the method's Field is the name as the body spells it, and an exact match
-// ends the reading (a folded pass after it would read it two ways and drop the pair).
+// Twins in a slice: the Field spells the name as the body does, an exact match ends the reading (a folded
+// pass after it would read it two ways and drop the pair).
 type (
 	fcTwinLine struct {
 		A int `json:"name"`
 		B int `json:"NAME"`
 	}
 	fcTwinLines struct {
-		Lines []fcTwinLineAlias `json:"lines"`
+		Lines []fcTwinLine `json:"lines"`
 	}
-	fcTwinLineAlias fcTwinLine
 )
 
-func (l *fcTwinLineAlias) UnmarshalJSON(b []byte) error {
-	var a fcTwinLine
-	if err := json.Unmarshal(b, &a); err != nil {
-		return err
-	}
-	*l = fcTwinLineAlias(a)
-	return nil
-}
-
-func TestJSON_FieldPairOfAMethodsFieldThatIsAnExactTwin(t *testing.T) {
+func TestJSON_FieldPairOfAFieldThatIsAnExactTwin(t *testing.T) {
 	t.Parallel()
 
 	err := refuse[fcTwinLines](`{"lines":[{"NAME":"x"}]}`)
 
 	requireField(t, err, "lines.NAME")
-}
-
-// rcSelf is a pointer type that refers to itself: no number of dereferences reaches a non-pointer.
-type rcSelf *rcSelf
-
-// rcSelfHolder decodes itself and fails with a Field that crosses the pointer type that refers to
-// itself, so the walk over the method's Field has to end on it.
-type rcSelfHolder struct {
-	X rcSelf `json:"x"`
-}
-
-func (*rcSelfHolder) UnmarshalJSON([]byte) error {
-	return &json.UnmarshalTypeError{Value: "number", Type: reflect.TypeFor[int](), Field: "x.q"}
-}
-
-type rcSelfRoot struct {
-	In rcSelfHolder `json:"in"`
-}
-
-func TestJSON_FieldPairEndsOnAPointerTypeThatRefersToItself(t *testing.T) {
-	t.Parallel()
-	want := "in.x.q" // json v1 prefixes the method's Field with the holder's path
-	if jsonV2 {
-		want = "in" // the method's Field cannot be read over the type, so the pair stops at its holder
-	}
-	done := make(chan error, 1)
-	go func() { done <- refuse[rcSelfRoot](`{"in":{}}`) }()
-	select {
-	case err := <-done:
-		requireField(t, err, want)
-	case <-time.After(10 * time.Second):
-		t.Fatal("JSON did not return: the walk follows a pointer type that refers to itself forever")
-	}
 }

@@ -177,7 +177,8 @@ type amountJSON struct {
 // valid, so a failure leaves it as it was.
 //
 // A type error, an unknown member and a syntax error are encoding/json's own errors, returned as they
-// are: httpserver names the field from them, and an error built here would lose the type's Field.
+// are: on json v1 httpserver and messaging name the field from them (on json v2 they name none for a type
+// that decodes itself), and an error built here would lose the type's Field.
 // What the decoder that called this method does with that Field is its own: json v1 prefixes its path
 // ("premium.amountMinor"), while json v2, encoding/json's default since Go 1.27, passes the error on as
 // it is, so Field is relative to the Amount ("amountMinor", "" when the Amount is not an object), and a
