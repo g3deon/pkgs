@@ -77,7 +77,8 @@
 // Approval.Nonce into its consumed-nonce set until Approval.NonceRetention, refusing as ErrReplay
 // when it is already there, and run CheckCounter with its stored count for Approval.KeyID and store
 // Approval.SignCount. Replay is keyed on the nonce, never on the signature bytes (ECDSA signatures
-// are malleable). Atta and each Host keep their own set. The executor decodes the arguments it runs
+// are malleable). Atta and each Host keep their own set: the consumed-nonce set belongs to a Host
+// ID, so every replica that answers to that Host ID shares it. The executor decodes the arguments it runs
 // with jcs.Decode from Approval.Args, the canonical bytes Verify hashed, so verifier and executor
 // read the same values.
 //
@@ -178,7 +179,10 @@
 // because a passkey's prompt shows only the RP ID and Next accepts every body that obeys the rules.
 // Keep one administrator key per person, on separate accounts or hardware keys (the threshold
 // counts keys, not people), at least threshold + 1 of them, and see the design's "Manifest signing
-// and enrollment" for the genesis ceremony, where each administrator runs ReviewGenesis.
+// and enrollment" for the genesis ceremony, where each administrator runs ReviewGenesis. "One key,
+// one use" is a rule of one manifest chain: a credential is enrolled in one deployment's manifest,
+// or deployments do not share an RP ID, because two deployments under one RP ID could otherwise
+// list one credential as an approver in one and an administrator in the other.
 //
 // A manifest is an envelope, at most 512 KiB, whose body is base64url inside it, so the body is at
 // most about 384 KiB (512 KiB x 3/4, less the signatures):
@@ -249,7 +253,11 @@
 // is checked, which for a 512 KiB document of one value per two bytes allocates 103 MiB in all
 // (about 200 times its size) and peaks at 62 to 70 MiB of heap (measured by tests/bench/approvals,
 // TestEnvelopeMemory), so a caller that receives manifests from the network bounds their size and
-// how many it handles at once. Arguments given to ArgsHash: at most 256 KiB (262144 bytes). JSON
+// how many it handles at once. Arguments given to ArgsHash: at most 256 KiB (262144 bytes). Verify
+// canonicalizes and hashes Expected.Args before it reads the receipt, so a receipt of two bytes
+// costs about 52 MiB of allocation and about 26 ms per call for 256 KiB of arguments (measured on
+// one machine, dense arguments of integers): a caller that answers senders it does not know bounds
+// the concurrent Verify calls and, where it can, the size of its own arguments. JSON
 // nests at most 32 containers deep. Statement factors: 1 to 4 types; a receipt's factor proof 1 to
 // 1024 bytes.
 //

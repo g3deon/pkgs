@@ -652,7 +652,8 @@ default is what is written here.
    output on that device. Each reads their own key's fingerprint (SHA-256 of the 65-byte point, lowercase
    hex) aloud, in person or by voice, to all the others.
 3. Each approver key to be listed is enrolled the same way, its holder's fingerprint confirmed to the
-   administrators.
+   administrators. A credential is enrolled in one deployment's manifest, or deployments do not share an
+   RP ID: "one key, one use" is checked within one manifest chain only (security review S2-7).
 4. The tool builds the version 1 body from the public keys it was given (deployment, threshold,
    each key's ID, `alg`, public key, status and uses, no `previous`) in canonical form.
 5. Each administrator, independently, on their own device, runs `ReviewGenesis` on the body's bytes:
