@@ -77,7 +77,7 @@ replaced):
 | `FuzzManifest` | `approvals` | 2m1s | 20,648,294 | none |
 | `FuzzParse` | `jcs` | 2m0s | 48,739,112 | none |
 | `FuzzCanonicalize` | `jcs` | 2m0s | 35,699,436 | none |
-| `FuzzClientData` | `webauthn` | 2m1s | 15,900,437 | none |
+| `FuzzClientData` | `webauthn` | 2m1s | 15,900,437 | none with coverage guidance; unguided it failed in seconds (security review S2-2, fixed in `c6e8f08`) |
 | `FuzzAuthenticatorData` | `webauthn` | 2m0s | 15,390,387 | none |
 
 The seeds and invariants of the targets needed no change for round 2: `FuzzParseReceipt` checks that an
@@ -92,7 +92,7 @@ Fuzzing of the first build, each target `-fuzztime=2m`, one at a time, 10 worker
 |---|---|---|---|---|
 | `FuzzParse` | `jcs` | 2m0s | 46,613,854 | none |
 | `FuzzCanonicalize` | `jcs` | 2m1s | 17,110,681 | none |
-| `FuzzClientData` | `webauthn` | 2m1s | 6,008,308 | none |
+| `FuzzClientData` | `webauthn` | 2m1s | 6,008,308 | none with coverage guidance (see S2-2 in "Security review (Fable, 2026-12-05)") |
 | `FuzzAuthenticatorData` | `webauthn` | 2m0s | 9,683,318 | none |
 | `FuzzParseReceipt` | `approvals` | 2m0s | not recorded | **one run FAILED with no reproducer** (see below); three reruns of 2m each passed (34.3 M execs in one) |
 | `FuzzVerify` | `approvals` | 2m1s | 25,016,063 | none |
@@ -233,7 +233,7 @@ Updated after round 2 (re-check R2F-3). On `main`, row 21 is now `permissions` (
 **"State":** add one line (the founder's tag decision decides "Merged; tagged" or "not tagged yet"):
 
 ```markdown
-`approvals` (22, 2026-12-02, round 2 on 2026-12-04; designs in `docs/superpowers/specs/2026-12-02-approvals-design.md` and `docs/superpowers/specs/2026-12-04-approvals-round2-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Round 2 (DEVOPS-561, 562, 564, 575, the founder's decisions of 2026-12-04): a key holds one use for life (`approve` or `admin`); every manifest carries a signed `issuedAt` and `Verify` refuses a head older than `MaxManifestAge` (30 days by default, 1 to 90) with `ErrManifestStale`; `Verify` checks the signature before comparing the statement (no oracle), takes the evidence bytes and returns the canonical arguments; a statement may require a second factor (`otp`, suite `webauthn-es256+factors`), fail-closed, whose proof the caller checks (`ErrFactor`); the package never sends or stores codes. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by Sonnet agents, fuzzed (13 targets; ten of them one hour each on an idle Linux VM on 2026-12-04, the round 2 targets 2 to 5 minutes each on Go 1.27, no finding), blind-tested (64 tests: 38, then 26 in round 2) and fixed after Opus review rounds (three before round 2; for round 2 a design review, a code and security review with mutation testing and a re-check); CI runs it on Go 1.26 and on Go 1.27 default and `GOEXPERIMENT=nojsonv2`. **Not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
+`approvals` (22, 2026-12-02, round 2 on 2026-12-04; designs in `docs/superpowers/specs/2026-12-02-approvals-design.md` and `docs/superpowers/specs/2026-12-04-approvals-round2-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Round 2 (DEVOPS-561, 562, 564, 575, the founder's decisions of 2026-12-04): a key holds one use for life (`approve` or `admin`); every manifest carries a signed `issuedAt` and `Verify` refuses a head older than `MaxManifestAge` (30 days by default, 1 to 90) with `ErrManifestStale`; `Verify` checks the signature before comparing the statement (no oracle), takes the evidence bytes and returns the canonical arguments; a statement may require a second factor (`otp`, suite `webauthn-es256+factors`), fail-closed, whose proof the caller checks (`ErrFactor`); the package never sends or stores codes. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by Sonnet agents, fuzzed (13 targets; ten of them one hour each on an idle Linux VM on 2026-12-04, the round 2 targets 2 to 5 minutes each on Go 1.27, no finding), blind-tested (64 tests: 38, then 26 in round 2) and fixed after Opus review rounds (three before round 2; for round 2 a design review, a code and security review with mutation testing and a re-check); security-reviewed by Fable on 2026-12-05 (8 findings, none Critical or High, all fixed); CI runs every module on Go 1.27 default (json v2) and on `GOEXPERIMENT=nojsonv2`. **Not reviewed by Enmanuel yet, not tagged**: it must not protect anything before both.
 ```
 
 **The packages table:** add a row (22, after `permissions` 21):
@@ -617,7 +617,7 @@ Linux), then each target alone, `go test -run '^$' -fuzz '^<Target>$' -fuzztime 
 | `FuzzCanonicalize` | `jcs` | 154,378,808 | 499 | 0 | none |
 | `FuzzDecodeAgreement` | `jcs` | 161,398,474 | 459 | 0 | none |
 | `FuzzCompareUTF16` | `jcs` | 128,755,241 | 288 | 0 | none |
-| `FuzzClientData` | `webauthn` | 40,497,092 | 298 | 0 | none |
+| `FuzzClientData` | `webauthn` | 40,497,092 | 298 | 0 | none with coverage guidance; a run without guidance failed in seconds (security review S2-2, fixed in `c6e8f08`) |
 | `FuzzAuthenticatorData` | `webauthn` | 36,917,337 | 9 | 0 | none |
 
 Every log ends `PASS` / `ok`; no log has a `FAIL` line; no file was written under any `testdata/fuzz/`
@@ -778,7 +778,7 @@ Questions for the lead:
   tests only on those two settings. The module's directive is `go 1.26.0`; the tests pass here on Go
   1.27.4 on both settings. Two jobs (1.27 default and 1.27 with `GOEXPERIMENT=nojsonv2`, besides the
   existing 1.26 one) keep the golden table, the differential test and the refusals honest, and a new Go
-  release needs the same two runs. Done in `92bfbd8` (DEVOPS-565): the job `approvals-go127` runs on a PR or on main only, so it has not run yet.
+  release needs the same two runs. Done (DEVOPS-565), and superseded: the modules now require `go 1.27.0`, the `check` job runs Go 1.27 (json v2) and the `approvals-go127` job became `check-nojsonv2`, `just check` on every module with json v1; both passed on PRs #10 and #11 (2026-12-05).
 - `just progress` and `just bench-readme` (the shared files are not touched on this branch): the pictures'
   counts changed (new tests and fuzz targets) and `tests/bench/approvals` gained a memory test.
 
@@ -1140,9 +1140,10 @@ The re-check of the round 2 fixes (`docs/superpowers/reviews/2026-12-04-approval
 R2F-1 (eight rows in `TestParseReceipt_FirstReasonWins` pin the order inside each parse step), R2F-2
 (section 4's paste is the round 2 design's section 8), R2F-3 (section 6 and the founder items 26 to 35).
 
-Gates before the merge, none of them this branch's to close: Enmanuel's security review (DEVOPS-504);
-(the founder's item 24, DEVOPS-574, and items 26 to 35 were ruled on 2026-12-05, above); the CI jobs of DEVOPS-565 (`.github/workflows/ci.yml`,
-Go 1.27 default and `GOEXPERIMENT=nojsonv2`) have never run: they run on the PR.
+Gates before the merge: the security review (DEVOPS-504) was done by Fable on 2026-12-05 and its findings are
+fixed ("Security review (Fable, 2026-12-05)" below); Enmanuel's own review is still to come. The founder's item 24
+(DEVOPS-574) and items 26 to 35 were ruled on 2026-12-05 (above). The CI jobs of DEVOPS-565 (Go 1.27 default and
+`GOEXPERIMENT=nojsonv2`) pass on PRs #10 and #11. What remains is the merge itself (PR #10 first, then #11).
 
 The closing itself, on `main` after the merge: `docs/ERRORS.md` (section 4), `README.md` (section 1),
 `CLAUDE.md` (section 6, row 22), `just progress` (section 2) and `just bench-readme` (section 3), then the
@@ -1191,3 +1192,34 @@ found 84 differences per 100k inputs). So:
   only tests and comments. The `m4well` token keeps its scopes (least privilege): `.github/` changes are
   pushed from the Mac. `417a37d`'s message is left as it is (no rewrite of a pushed branch). `just check`
   now refuses a module that is not tidy (`go mod tidy -diff`, `716f73a`).
+
+## Security review (Fable, 2026-12-05) and its fixes
+
+The review is `docs/superpowers/reviews/2026-12-05-approvals-security-review.md` (`e38b80f`, reviewed at
+`638ae4d`): no way to forge an approval, replay one past the caller's nonce record, read one statement two
+ways, pass a manifest below its threshold, roll a key set back, or skip a required factor; 8 findings (1
+Medium, 4 Low, 3 Info); 76 valid mutants of the round 2 code, 72 killed, the 4 survivors equivalent or weak.
+Every finding is closed, the review file is left as written:
+
+| # | Severity | Fix | Commit | Tests |
+|---|---|---|---|---|
+| S2-1 | Medium | `FactorCheck`, `doc.go` (twice) and the round 2 design say the proofs are not signed and `Verify` keeps no state, so one assertion may carry any number of proofs; a proof is a MAC or signature of at least 128 bits by the system that checked the code under its own attempt limit, compared in constant time; a `Check` that judges a guessable value counts attempts. Ruling 34 (proofs of 1 to 1024 bytes) is kept: no minimum length | `56068d9` | `TestVerify_OneAssertionCanCarryManyProofs` (pins the hazard) |
+| S2-2 | Low | `checkClientData` refuses a member whose name folds (`strings.EqualFold`, Unicode simple folding, what `encoding/json` matches on both settings; no `_`/`-` folding, checked) to `type`, `challenge`, `origin`, `crossOrigin` or `topOrigin` without being it | `c6e8f08` | `TestVerifyAssertion_ClientDataRefusesFoldedMemberNames`; `CrossOrigIn` and `TopOrigin` seeds in `FuzzClientData` |
+| S2-3 | Low | `doc.go` states the cost of a junk receipt against 256 KiB of arguments (about 52 MiB and 26 ms, before the receipt is read) and asks callers to bound concurrent `Verify` calls; `Verify`'s order is unchanged (pinned by `TestBlindVerifyCheckOrder`) | `7d99602` | none |
+| S2-4 | Low | `ReviewGenesis` applies `Config.Deployment`'s rule (`ErrInvalidCall`, argument `deployment`); `Review` on a `Manifest` no `Verifier` opened is `ErrInvalidCall`, argument `m` | `924d29a` | `TestReviewGenesis_RefusesADeploymentNoVerifierCanHave`, `TestReview_RefusesAManifestNoVerifierOpened` |
+| S2-5 | Low | `Format` and `LogValue` (value receivers) on `Approval`, `Expected`, `Receipt`, `FactorProof`, `FactorInput` and `Statement`: IDs, factor types and lengths, never arguments, evidence, nonce, proofs, challenge or hashes; the limits (`%p`, a value nested in another struct given to slog, `webauthn.Assertion`) are documented | `5f065dc` | `tests/units/approvals/print_test.go` (five tests) |
+| S2-6 | Info | The usage example (`doc.go`, `example_test.go`) keeps the stored count, checks against it and stores the new one | `54461a7` | `TestExample_TheCounterCheckUsesAStoredCount` |
+| S2-7 | Info | `doc.go` and the enrollment step: a credential is enrolled in one deployment's manifest, or deployments do not share an RP ID | `7d99602` | none |
+| S2-8 | Info | `ci.yml` pins its three actions by commit (tag in a comment) and sets `permissions: contents: read` (on `fix/go127-json-v2-no-field`, merged here) | `7afefd7` | CI on PRs #10 and #11 |
+
+Also from the review (section 5.3): the consumed-nonce set belongs to a Host ID, shared by every replica that
+answers to it (`7d99602`).
+
+Fuzz runs after the fix (Go 1.27.4 windows/amd64, 8 workers): `FuzzClientData` 10 minutes **without** coverage
+guidance on json v2 (19,714,796 executions) and `nojsonv2` (20,230,259), and 10 minutes guided on each (20,713,806
+and 24,505,580), all passing; `FuzzManifestReview` 5 minutes guided (1,194,524), passing. A guided run alone did
+not find S2-2 (the rows above of 2 minutes and one hour): a flipped letter in a member name reaches no new code.
+Run a target that compares two readers without guidance as well (`go test -c`, then `-test.fuzz`).
+
+`docs/progress.svg` is not redrawn on this branch (a shared file): the new tests change its counts, so `just
+progress` runs on `main` after the merge (section 2).
