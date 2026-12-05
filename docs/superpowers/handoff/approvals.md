@@ -1001,3 +1001,67 @@ key" becoming "key before time" and the `Evidence` API (564), and the `{"factors
   where Host takes its time from, `Evidence` bytes, `Approval.Args`, the factor list, the opaque proof),
   each built on its default.
 - `README.md`, `docs/progress.svg`, `docs/bench/`, `.github/` and `docs/ERRORS.md` were not touched.
+
+### Pilot checklist: what round 2 still leaves to the caller (code review R2-7)
+
+Not defects; each is documented. Check them before the pilot starts.
+
+- [ ] The second factor protects only as well as the caller's `Check` binds the proof to the challenge,
+  the type and the signer (D-1). The package cannot tell a `Check` that returns nil without checking.
+- [ ] A head older than `MaxManifestAge` stops every approval (residual risk 11), and Host's clock is
+  the only judge of age (residual risk 8). Host alerts with `CheckFresh(trust, now.Add(lead))`, where
+  `lead := min(7*24*time.Hour, verifier.MaxManifestAge()/4)`.
+- [ ] `ErrKeyRevoked`, `ErrKeyNotAllowed` and `ErrSignature` still echo the receipt's `keyId`, which is
+  the sender's own text for a key the manifest lists. This existed before the round and the design
+  accepts it.
+
+## Round 2 fixes (after the round 2 code review and the blind round)
+
+Commit `644bd38`, on `feat/approvals`, test first, from the coordinator's rulings. Nothing was pushed to
+`main`, merged, tagged or opened as a pull request.
+
+| Ruling | Change | Tests |
+|---|---|---|
+| R2-1 | `Verify` judges `want.Factors` once at step 1 and keeps one private copy (`slices.Clone`); steps 8 and 10 use only it. `Expected.Factors`'s doc says so. | `TestVerify_UsesTheFactorDeclarationAsItWasWhenCalled`: a `Check` edits the caller's slice and a second alias of its array, accepting and refusing; the result and `Approval` do not change. With one known type the `Check` was already looked up before it ran, so this test passed before the fix: it pins the rule for the second type (the change itself is not testable red today). |
+| R2-2 | `func (v *Verifier) MaxManifestAge() time.Duration`: the effective setting (720 h for a Config that left 0; 0 for a nil verifier). `CheckFresh`'s doc and the design name it as the base for the lead. | `TestVerifier_MaxManifestAge` (0, 24 h, 20 days, 90 days, nil) and `TestVerifier_MaxManifestAgeGivesTheCheckFreshLead`: red first (did not compile). |
+| R2-3 | none | `TestParseReceipt_FactorsAreReadAfterWebAuthn`: a short `webauthn.signature` with `factors: []` is `part=webauthn reason=Wrong length`. |
+| R2-4 | `ParseReceipt`'s doc and design section 4 give the parse order as the code has it (the order is unchanged). | `TestParseReceipt_FirstReasonWins`: 17 rows, one per position, each breaking two members. |
+| R2-5 | `FuzzVerifyUnsigned`'s oracle hashes the tag and the canonical bytes of the receipt's own statement object (no lifetime rule), as step 7 does. Two signed seeds: `expiresAt == issuedAt` and `expiresAt` before `issuedAt`. | Red first: the old oracle with the new seeds failed `seed#32` to `seed#35`. |
+| R2-6 | `review.go` imports regrouped; `doc.go`'s usage block aligned with `example_test.go`; lines over 100 columns wrapped in the package's sources. | gofmt, vet. |
+| R2-7 | The residual risks are the "Pilot checklist" above. | text only |
+| Blind finding | The code was right and the doc wrong: a missing `issuedAt` is `Missing member`, like every member of a body. Fixed in `doc.go` (manifest section) and `Review`'s doc (and the design's sample text). The subtest `TestBlindR2InvalidIssueTime/missing` lost its `t.Skip` and expects `Missing member`, with the comment `// edited: ...`. This is the only edit to a blind test. | the subtest passes |
+| The four ambiguities | Written into `ParseReceipt`'s doc and design section 4 as the code does them (below). | `TestParseReceipt_ProofRulesTakePrecedence`, `TestParseReceipt_TimeAbove2To53IsTheReaders` |
+
+The four ambiguities, as the code settles them: a proof that is not canonical base64url is `Invalid
+factors` (the factor rule comes before the general base64url rule); so is a proof over 1024 bytes (or
+empty); a proof of an **unknown** type is `Invalid factors`; and an `issuedAt` or `expiresAt` above 2^53-1
+never reaches the statement rules (the reader says `Number out of range`, `part=json`). **Ambiguity 3,
+checked:** the code does give `Invalid factors` for an unknown proof type. `Factors disagree` for a
+**known** type that differs from the statement's cannot happen today: there is one known type (`otp`), so
+the only reachable `Factors disagree` is a difference in number (mutant R03 of the review is equivalent
+for this reason). The type branch becomes reachable with a second type. The docs say so.
+
+**Not wrapped** (left over 100 columns): `internal/codes/codes.go`'s aligned `fault.Define` table, the
+struct tag of `Config.MaxManifestAge`, and code lines in test files (only the comments of the test files
+touched were rewrapped). `blind_round2_test.go`'s mandated one-line comment is also long.
+
+### Validation, Go 1.27.4 windows/amd64, `GOTOOLCHAIN=local`
+
+Default and `GOEXPERIMENT=nojsonv2` gave the same results:
+
+| What | Default | `nojsonv2` |
+|---|---|---|
+| `gofmt -l` on `approvals`, `tests/units/approvals`, `tests/bench/approvals` | empty | empty |
+| `go vet ./...` on the same three | clean | clean |
+| `go test -count=1 ./...` in `approvals` | pass (no test files) | pass |
+| `go test -count=1 ./...` in `tests/units/approvals` | pass, 5 packages | pass, 5 packages |
+| `go test -run XXX -bench . -benchtime 1x ./...` in the bench module | pass | pass |
+| `FuzzVerifyUnsigned`, `-fuzztime 3m` | pass, 3,355,241 execs, 493 corpus entries (35 new) | pass, 4,765,112 execs, 523 corpus entries (30 new) |
+| `FuzzVerify`, `-fuzztime 3m` | pass, 7,781,626 execs, 310 corpus entries (7 new) | pass, 10,045,636 execs, 315 corpus entries (5 new) |
+
+No fuzz run wrote a file into `testdata/fuzz`. `-race` was not run (no C compiler).
+
+Test counts (`go test -count=1 -v`, functions and with subtests): `tests/units/approvals` 200 and 1182 (it
+was 167 and 979), 14 skips (the validly signed seeds of `FuzzVerifyUnsigned`, now 12, and two of
+`FuzzVerifyFields`; `TestBlindR2InvalidIssueTime/missing` no longer skips); `.../jcs` 73, 538;
+`.../webauthn` 12, 127; `.../internal/authn` 4, 4; `.../internal/fixture` 3, 3.
