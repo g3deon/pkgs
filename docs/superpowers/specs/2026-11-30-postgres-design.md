@@ -61,7 +61,7 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
   sets `SetMaxOpenConns(pool)` and `SetMaxIdleConns(pool)`, pings, and logs `database.opened` (info,
   `host`, `database`). A ping failure is `ErrOpen` with `host`, `database` and pgx's error as cause
   (its text names user, database and address, never the password; checked). The database is closed
-  on every failure. `New` is called before logging, as in `sqlite`, so a nil logger panics naming it.
+  on every failure. A nil logger panics naming it (`New`'s text) before anything is opened, so no connection leaks.
 - The URL is a PostgreSQL URL or `key=value` string; pgx's own parameters in it reach pgx
   (`sslmode`, `search_path`, `default_query_exec_mode`, `statement_cache_capacity`). The engine fixes
   nothing else: no statement timeout (contexts are the timeout), no lifetime.

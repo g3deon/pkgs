@@ -870,4 +870,9 @@ id := snowflake.ID(gen.Next())
 | `just bench <package>` | One package's benchmarks, with its gates |
 | `just bench-readme` | Every benchmark, into the tables above |
 
+The recipes need [just](https://just.systems) 1.40 or newer and run in bash on Windows, macOS and Linux, from PowerShell too. On Windows that is
+[Git for Windows](https://gitforwindows.org) in its default folder (`C:/Program Files/Git`), not WSL's `bash`; Git installed elsewhere needs
+`just --shell 'D:/Tools/Git/bin/bash.exe' --shell-arg -euc <recipe>`. The longer recipes are scripts in [scripts/](scripts). `-race` needs
+cgo, so a C compiler (on Windows, for instance MinGW-w64's gcc) must be on the `PATH`.
+
 The banner's photograph is by David Hablützel, from Pexels.

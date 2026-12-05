@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -178,5 +180,25 @@ func TestOpen_LibraryCannotLoad_ErrOpenNoPanic(t *testing.T) {
 
 	if code != 0 {
 		t.Errorf("child exit code = %d, want 0 (every Open is ErrOpen, none panics); output:\n%s", code, output)
+	}
+}
+
+// A nil logger is a wiring bug: it must stop with database.New's message, not a nil dereference, and
+// before the file is opened: a handle left behind keeps the file locked on Windows and the file would
+// exist for a program that never started.
+func TestOpen_NilLogger_PanicsNamingItAndOpensNothing(t *testing.T) {
+	const want = "database: New needs a *slog.Logger"
+	path := filepath.Join(t.TempDir(), "x.db")
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		_, _ = turso.Open(context.Background(), turso.Config{Path: path}, nil)
+	}()
+
+	if got != want {
+		t.Errorf("Open(nil logger) panic = %v, want %q", got, want)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Stat(%q) error = %v, want the file never created", path, err)
 	}
 }
