@@ -1,9 +1,16 @@
+
+`Classify` also reads an error the driver gave bare (a program's own `*sql.DB` of the same driver, whose errors it gives to `Wrap`) as the connector would have, so both get one code.
+
+**A trigger whose `RAISE(ABORT, ...)` message imitates SQLite's own is classified as SQLite's.** Checked on sqld on 2026-12-04: the Hrana answer for a real unique violation and for a trigger raising `UNIQUE constraint failed: users.email` are byte for byte the same (`{"message":"SQLite error: ...","code":"SQLITE_CONSTRAINT"}`), and so for a foreign key. Hrana carries the primary code only, `SQLITE_CONSTRAINT`, never the extended `SQLITE_CONSTRAINT_TRIGGER` that the SQLite engine reads. A trigger imitating `database is locked` does differ on the wire (`SQLITE_CONSTRAINT` where a real one is `SQLITE_BUSY`), but `libsql-client-go` drops the code of a statement's error (`errors.New(r.Error.Message)` in `hranaV2.go`), so it cannot be used without replacing the driver, and replacing it would not separate the unique and foreign key cases. The documentation states the limitation; a trigger that raises a message of its own is `ErrQuery`. Open item.
 # database/libsql: design
 
-Status: built 2026-12-03 from the lead engineer's brief and a spike run the same day; the calls below
-are the backend engineer's where the brief was silent, for the lead engineer and the founder to
-overrule. The driver was evaluated again on 2026-12-04 for the review of PR #6 (section Driver); the
-decision is pending the founder's decision.
+Status: built 2026-12-03 from the lead engineer's brief and a spike run the same day. The founder
+approved the design on 2026-12-03, in the session that produced it, and decided the same day to pin
+`libsql-client-go` at the pseudo-version. The driver was evaluated again on 2026-12-04 for the review of
+PR #6 (section Driver), and after that evaluation the founder chose to keep `libsql-client-go`
+(2026-12-04). Which calls were approved by name and which stand as defaults is listed at the end
+(Calls). A blind round on 2026-12-04 changed the error handling described under Classification and
+the error filter, and the documentation.
 
 ## Intent
 
@@ -44,8 +51,8 @@ safety net. Server for tests: `ghcr.io/tursodatabase/libsql-server` pinned by di
 
 ## Driver
 
-Status: evaluated 2026-12-04 for the review of PR #6. **The decision is pending the founder's decision**;
-the engine stays on (a), `libsql-client-go`, until he rules. Everything below was run, read in the
+Status: evaluated 2026-12-04 for the review of PR #6. **After this evaluation the founder chose to keep
+(a), `libsql-client-go`, on 2026-12-04.** Everything below was run, read in the
 source, or fetched from the upstream repositories on that date; what could not be checked is said so.
 The raw output is `docs/bench/libsql-raw.txt`; the module is `tests/bench/libsql`.
 
@@ -223,11 +230,11 @@ tables, dropped at the end of each test). The address and the token come from `L
      before: the `Ping()` after 70 s idle). Cost: on Cloud every pooled connection is spent after one
      statement and `database/sql` dials the next (no new TCP connection: the driver's HTTP client keeps its
      own); nothing to fix, to know.
-   - *Not fixed, reported.* A transaction idle for more than 10 s between two statements is rolled back by
-     the server, and the next statement fails with a text the dialect does not know (sqld: HTTP 400 with no
-     body; Cloud: the message above, then HTTP 404), so today it is `ErrQuery` and no code. The caller should
-     retry the transaction; mapping both to `ErrTimeout`, as `Transaction timed out` is, is one line each in
-     `errors.go` and `dialect.go` once the lead engineer wants it.
+   - *Fixed after the blind round (2026-12-04).* A transaction idle for more than 10 s between two
+     statements is rolled back by the server, and the next statement failed with a text the dialect did not
+     know (sqld: HTTP 400 with no body; Cloud: the message above, then HTTP 404), so it was `ErrQuery`. Both
+     are `ErrTimeout` now, as `Transaction timed out` is; see Classification for how they are told from
+     other 400 and 404 answers.
 3. **Other differences Cloud showed**, none an engine change today: it **rejects double-quoted string
    literals** (`no such column: "a"`), which sqld accepts, so a migration with `"text"` passes the integration
    suite and fails on Cloud: migrations must use single quotes; a malformed token is **HTTP 400**, not 401
@@ -240,7 +247,7 @@ tables, dropped at the end of each test). The address and the token come from `L
    70 s, three ways each): both pass. `go-libsql` was run bare, without a wrapper; why it recovers was not
    examined.
 
-### Recommendation (pending the founder's decision)
+### Recommendation (accepted by the founder, 2026-12-04)
 
 Keep (a), `libsql-client-go`, behind the engine's connector, for v0.1. It is the only candidate that passes
 every gate on both servers, it is pure Go on every platform the team uses, and its defects are known and
@@ -274,7 +281,10 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
 `Open` fails with `database.ErrOpen` and a `reason` that is always a fixed text, never the value:
 `empty URL`, `invalid URL`, `URL scheme is not http or https`, `URL has no host`, `URL has credentials`,
 `URL has a query`, `negative pool` (with `pool`), `foreign keys are off` (with `host`); a server that
-cannot be reached or refuses the token is `ErrOpen` with `host` and the sanitized cause. The success
+cannot be reached or refuses the token is `ErrOpen` with `host` and the sanitized cause. **The host (and
+port) is named on purpose**: the other engines do the same (`host` of PostgreSQL's `ErrOpen`, of the
+object store's and of the broker's in `docs/ERRORS.md`), it is not a secret, and an operator needs to see
+which server failed. What never appears is the URL, a path, a user name or the token. The package documentation said "an error names a fixed reason"; it now says a URL's refusal does and a server's failure names the host. The success
 line is `database.opened` with `host`.
 
 Files: `libsql.go` (`Config`, `Open`, URL rules), `connector.go` (the wrapper), `errors.go` (the
@@ -290,8 +300,14 @@ The driver's text holds the statement, the URL or a proxy's page, and `database.
 - a net error: `libsql: the server cannot be reached`, `ErrUnavailable`;
 - the innermost error's text, from its last `SQLite error: ` on, as it is (`SQLite error: UNIQUE
   constraint failed: users.email`: the schema's names and a trigger's own message, never a row's value);
-- `error code NNN:`: `libsql: the server answered HTTP NNN`, `ErrUnavailable` for 401, 403, 429 and 5xx;
+- `error code NNN:`: `libsql: the server answered HTTP NNN`, `ErrUnavailable` for 401, 403, 429 and 5xx; a
+  400 whose body is empty is `ErrTimeout` (sqld's answer to a request on a stream it forgot after about 10
+  seconds; every other 400 it sends carries a text, checked on 2026-12-04: bad JSON, an invalid baton, an
+  unknown request type);
 - `Transaction timed out`: `ErrTimeout`;
+- Cloud's `interactive transaction was rolled back because the stream was idle for too long` and any
+  answer saying `stream not found`: `ErrTimeout` (**from the 2026-12-04 measurement on Cloud; the exact
+  form of the 404 answer, its JSON, was not captured**, so the match is on the words alone);
 - a parser error: its position, not its quote;
 - anything else: `libsql: the request failed`.
 
@@ -323,7 +339,15 @@ sentence about the engines names `database/libsql`.
   The tests share one sqld and run one at a time: each starts by dropping everything in it. `just
   integration-libsql` starts the pinned container.
 
-## Calls made by the backend engineer
+## Calls
+
+Approved by the founder, by name: the design as a whole (2026-12-03, in the session that produced it);
+pinning `libsql-client-go` at its pseudo-version (2026-12-03); keeping it after the evaluation
+(2026-12-04); and, as the default, `ErrTimeout` for a transaction the server ended by idleness
+(2026-12-04).
+
+Standing as defaults, because the brief was silent and the founder has not ruled on them one by one (he
+may overrule any):
 
 1. No `go.work` and no `replace` in the module; the test modules `replace` the siblings, as the others do.
 2. `Pool` (default 10) as PostgreSQL's: one connection is one stream on the server.
@@ -332,6 +356,12 @@ sentence about the engines names `database/libsql`.
 5. `libsql://` is refused with `ws` and `file`, since it is not http(s).
 6. No `BEGIN IMMEDIATE`, no retry; the busy code is `ErrUnavailable`, as SQLite's and Turso's engines.
 7. `Transaction timed out` is `ErrTimeout`.
+8. The host is named in `ErrOpen` (blind round, 2026-12-04).
+9. A trigger's message that imitates SQLite's is classified as SQLite's, documented as a limitation
+   (blind round, 2026-12-04).
+10. `Classify` reads the driver's bare errors as the connector's (blind round, 2026-12-04).
+11. A bare 400 (empty body) is read as an expired stream, and the Cloud words of an idle transaction as
+    `ErrTimeout`, on the evidence above.
 
 ## Left for the lead engineer
 
