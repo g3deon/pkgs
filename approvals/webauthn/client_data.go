@@ -15,6 +15,9 @@ const maxClientData = 4096
 // knownMembers are the client data members this package reads.
 var knownMembers = [...]string{"type", "challenge", "origin", "crossOrigin", "topOrigin"}
 
+// dropDelimiters removes what encoding/json/v2's case-insensitive name matching ignores.
+var dropDelimiters = strings.NewReplacer("_", "", "-", "")
+
 // checkClientData runs WebAuthn Level 3 §7.2's steps on the client data (the "Let JSONtext ...",
 // "C.type", "C.challenge", "C.origin", "C.crossOrigin" and "C.topOrigin" steps) and returns the
 // name of the first check that fails, "" when all pass.
@@ -38,12 +41,15 @@ func checkClientData(cData []byte, o Options) string {
 	// A member that is one of the names below under Unicode simple folding, but not byte for byte,
 	// is refused: a reader that matches names without case (encoding/json into a struct) would
 	// read it as that member, and this package, which looks names up exactly, as an unknown one.
-	// Two readings of one signed document (security review S2-2). strings.EqualFold is exactly
-	// simple folding, as jcs's foldName is, and the reader has already refused invalid UTF-8, so it
-	// is the smaller choice than exporting foldName from jcs.
+	// Two readings of one signed document (security review S2-2). encoding/json/v2's own
+	// case-insensitive matching (MatchCaseInsensitiveNames, the case:ignore tag) also skips '_' and
+	// '-', so those are dropped before the comparison; no browser writes such a name. strings.EqualFold
+	// is exactly simple folding, as jcs's foldName is, and the reader has already refused invalid
+	// UTF-8, so it is the smaller choice than exporting foldName from jcs.
 	for _, m := range c.Members() {
+		bare := dropDelimiters.Replace(m.Name)
 		for _, known := range knownMembers {
-			if m.Name != known && strings.EqualFold(m.Name, known) {
+			if m.Name != known && strings.EqualFold(bare, known) {
 				return checkClientDataFailed
 			}
 		}

@@ -1204,7 +1204,7 @@ Every finding is closed, the review file is left as written:
 | # | Severity | Fix | Commit | Tests |
 |---|---|---|---|---|
 | S2-1 | Medium | `FactorCheck`, `doc.go` (twice) and the round 2 design say the proofs are not signed and `Verify` keeps no state, so one assertion may carry any number of proofs; a proof is a MAC or signature of at least 128 bits by the system that checked the code under its own attempt limit, compared in constant time; a `Check` that judges a guessable value counts attempts. Ruling 34 (proofs of 1 to 1024 bytes) is kept: no minimum length | `56068d9` | `TestVerify_OneAssertionCanCarryManyProofs` (pins the hazard) |
-| S2-2 | Low | `checkClientData` refuses a member whose name folds (`strings.EqualFold`, Unicode simple folding, what `encoding/json` matches on both settings; no `_`/`-` folding, checked) to `type`, `challenge`, `origin`, `crossOrigin` or `topOrigin` without being it | `c6e8f08` | `TestVerifyAssertion_ClientDataRefusesFoldedMemberNames`; `CrossOrigIn` and `TopOrigin` seeds in `FuzzClientData` |
+| S2-2 | Low | `checkClientData` refuses a member whose name folds (`strings.EqualFold`, Unicode simple folding, what `encoding/json` matches on both settings; no `_`/`-` folding, checked) to `type`, `challenge`, `origin`, `crossOrigin` or `topOrigin` without being it; after the Opus re-check, also with `_` and `-` dropped first (json/v2's `MatchCaseInsensitiveNames` and `case:ignore` skip them) | `c6e8f08`, re-check below | `TestVerifyAssertion_ClientDataRefusesFoldedMemberNames`; `CrossOrigIn` and `TopOrigin` seeds in `FuzzClientData` |
 | S2-3 | Low | `doc.go` states the cost of a junk receipt against 256 KiB of arguments (about 52 MiB and 26 ms, before the receipt is read) and asks callers to bound concurrent `Verify` calls; `Verify`'s order is unchanged (pinned by `TestBlindVerifyCheckOrder`) | `7d99602` | none |
 | S2-4 | Low | `ReviewGenesis` applies `Config.Deployment`'s rule (`ErrInvalidCall`, argument `deployment`); `Review` on a `Manifest` no `Verifier` opened is `ErrInvalidCall`, argument `m` | `924d29a` | `TestReviewGenesis_RefusesADeploymentNoVerifierCanHave`, `TestReview_RefusesAManifestNoVerifierOpened` |
 | S2-5 | Low | `Format` and `LogValue` (value receivers) on `Approval`, `Expected`, `Receipt`, `FactorProof`, `FactorInput` and `Statement`: IDs, factor types and lengths, never arguments, evidence, nonce, proofs, challenge or hashes; the limits (`%p`, a value nested in another struct given to slog, `webauthn.Assertion`) are documented | `5f065dc` | `tests/units/approvals/print_test.go` (five tests) |
@@ -1220,6 +1220,17 @@ guidance on json v2 (19,714,796 executions) and `nojsonv2` (20,230,259), and 10 
 and 24,505,580), all passing; `FuzzManifestReview` 5 minutes guided (1,194,524), passing. A guided run alone did
 not find S2-2 (the rows above of 2 minutes and one hour): a flipped letter in a member name reaches no new code.
 Run a target that compares two readers without guidance as well (`go test -c`, then `-test.fuzz`).
+
+**Re-check (Opus, 2026-12-05) of S2-2 and S2-5: ship.** It found no way past either fix: every case spelling of the
+five names (22,828 documents, built from each letter's `unicode.SimpleFold` set), 300k random documents against
+`encoding/json` on both settings, every `fmt` verb and flag (value, pointer, slices, nested, `%#v`) and `slog` (JSON,
+text, groups, `With`, `ReplaceAttr`) with canaries. Its three small items, done by the lead in the commit after this
+handoff's: a json/v2 reader with `MatchCaseInsensitiveNames` or `case:ignore` reads `cross_origin` as `crossOrigin`, so
+`_` and `-` are dropped before the fold comparison (four new rows; 90 s unguided `FuzzClientData` per setting,
+passing); `print.go` claimed "no value of this package prints one" while `webauthn.Assertion` and `webauthn.Options`
+do (narrowed, and the two named); a nil pointer given to `slog` writes "LogValue panicked" with a stack, no byte of
+the value (documented). Its test gaps (no test of `slog.Group`, `With`, the documented limits or a nil pointer under
+`slog`) are left as they are.
 
 `docs/progress.svg` is not redrawn on this branch (a shared file): the new tests change its counts, so `just
 progress` runs on `main` after the merge (section 2).

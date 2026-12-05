@@ -50,7 +50,9 @@
 // with a noncharacter, fails closed as a "clientData" refusal rather than being skipped. Members
 // the reader accepts and this package does not know are ignored, unless their name folds to one of
 // the five it reads (see 1): names are looked up exactly, so no second spelling of them may exist.
-// Underscores, dashes and spaces are not folding: "cross_origin" is an unknown member.
+// Underscores and dashes are dropped before that comparison, as encoding/json/v2's case-insensitive
+// matching drops them, so "cross_origin" is refused too; a space or a dot is not dropped, so
+// "crossOrigin " is an unknown member.
 //
 // # Usage
 //

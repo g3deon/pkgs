@@ -366,8 +366,14 @@ func TestVerifyAssertion_ClientDataRefusesFoldedMemberNames(t *testing.T) {
 		{"Type beside type", `"Type":"x"}`, "clientData"},
 		{"Challenge beside challenge", `"Challenge":"x"}`, "clientData"},
 		{"ORIGIN beside origin", `"ORIGIN":"x"}`, "clientData"},
-		// encoding/json does not match these to crossOrigin, so they stay unknown members.
-		{"names that only look alike are unknown members", `"cross_origin":true,"cross-origin":true,"crossOrigin ":true}`, ""},
+		// encoding/json/v2 with MatchCaseInsensitiveNames, or a field tagged case:ignore, also skips
+		// underscores and dashes, so these are refused too (S2-2 re-check).
+		{"cross_origin", `"cross_origin":true}`, "clientData"},
+		{"cross-origin", `"cross-origin":true}`, "clientData"},
+		{"Top-Origin", `"Top-Origin":"https://evil.example"}`, "clientData"},
+		{"_type_ beside type", `"_type_":"x"}`, "clientData"},
+		// No reader folds a space or a dot, and a known name is not a prefix match.
+		{"names that only look alike are unknown members", `"crossOrigin ":true,"cross.origin":true,"crossOrigins":true}`, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

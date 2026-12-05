@@ -11,7 +11,7 @@ import (
 
 // An approval's arguments and evidence are the action's data (an IBAN, personal data), a nonce is the
 // record that stops a replay and a factor proof is a credential for the approval's lifetime; none of
-// them belongs in a log. No fault carries one, and no value of this package prints one: Approval,
+// them belongs in a log. No fault carries one, and none of the six types that hold one prints it: Approval,
 // Expected, Receipt, FactorProof, FactorInput and Statement print the names of the action (key ID,
 // deployment, host, proposal, capability, job version), the factor types and the lengths of the byte
 // fields, never their bytes, through every fmt verb (Format) and through log/slog (LogValue). Format
@@ -23,7 +23,10 @@ import (
 // before it looks for a Formatter, and slog's JSON handler writes a value nested in another value
 // through its fields. The hashes of the arguments and of the evidence, the signature, the client
 // data and the authenticator data are not printed either: a hash of a guessable value is a way to
-// guess it.
+// guess it. webauthn.Assertion and webauthn.Options have no Format: they print the client data, the
+// signature and the challenge, so log neither. A nil pointer to one of the six prints <nil> through
+// fmt, but slog calls its LogValue anyway and writes "LogValue panicked" with a stack (no byte of
+// the value, which does not exist): log a pointer only when it is not nil.
 
 // text quotes a string, so a line break in a hand-built value cannot split a log line.
 func quoted(s string) string { return strconv.Quote(s) }
