@@ -281,3 +281,25 @@ func TestPing_ServerClosesStreams_AnswersEveryTime(t *testing.T) {
 		}
 	}
 }
+
+// A pooled connection that sat idle holds a baton the server has forgotten. database/sql resets a
+// connection before it hands it out again, and the driver's reset drops the baton, so the next call opens
+// a new stream instead of failing with HTTP 400. The wrapper must forward that reset.
+func TestIdleConnection_ServerForgotItsStream_NextCallOpensANewOne(t *testing.T) {
+	f := newFake(t)
+	db, err := libsql.Open(context.Background(), libsql.Config{URL: f.srv.URL}, discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	f.expireStreams()
+
+	var n int
+	if err := db.QueryRow(context.Background(), qb.Raw("SELECT 1"), nil).Scan(&n); err != nil {
+		t.Errorf("a call on an idle connection error = %v, want nil", err)
+	}
+}

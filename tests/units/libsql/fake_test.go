@@ -37,6 +37,7 @@ type fake struct {
 	// cloudStreams, with inTx, is closesStreams's behavior.
 	cloudStreams bool
 	inTx         bool
+	expired      bool // expireStreams: a request that still carries a baton is refused
 }
 
 func newFake(t *testing.T) *fake {
@@ -89,6 +90,7 @@ func (f *fake) lookup(sql string) reply {
 }
 
 type pipelineRequest struct {
+	Baton    string `json:"baton"`
 	Requests []struct {
 		Type string `json:"type"`
 		Stmt *struct {
@@ -101,6 +103,14 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	var req pipelineRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	expired := f.expired
+	f.mu.Unlock()
+	if expired && req.Baton != "" {
+		// sqld answers an expired stream with a bare 400.
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	f.mu.Lock()
@@ -182,4 +192,12 @@ func (f *fake) closesStreams() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cloudStreams = true
+}
+
+// expireStreams makes the server forget every stream opened so far, as sqld does after 10 seconds
+// without a request: from now on a request that still names its baton is refused.
+func (f *fake) expireStreams() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.expired = true
 }
