@@ -18,20 +18,15 @@ jobs:
       # gofmt, vet and every module's tests with the race detector (SQLite needs cgo: gcc is there).
       - run: just check
 
-  # approvals' jcs.Decode relies on encoding/json, which Go 1.27 runs on json v2 by default; its
-  # guarantees are asserted on both 1.27 settings (security review I-1), besides the 1.26 job above.
-  # A new Go release needs the same two runs. The approvals modules require go 1.27.0: jcs's case folding
-  # follows the toolchain's Unicode tables (17.0.0 in Go 1.27, pinned by TestUnicodeVersion), which the
-  # TypeScript twin reproduces (founder, 2026-12-05: both repositories build with the latest Go).
-  approvals-go127:
+  # Go 1.27 runs encoding/json on json v2 by default (the check job above); GOEXPERIMENT=nojsonv2 is
+  # json v1, which a program may still build with. Decoding asserts both settings (messaging's and
+  # httpserver's decode errors, currency's tests, approvals' jcs.Decode), so every module runs on both
+  # (DEVOPS-565).
+  check-nojsonv2:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        goexperiment: ["", "nojsonv2"]
-    name: approvals (Go 1.27, GOEXPERIMENT=${{ matrix.goexperiment || 'default' }})
+    name: check (Go 1.27, GOEXPERIMENT=nojsonv2)
     env:
-      GOEXPERIMENT: ${{ matrix.goexperiment }}
+      GOEXPERIMENT: nojsonv2
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
@@ -39,10 +34,6 @@ jobs:
         with:
           go-version: "1.27"
           cache-dependency-path: "**/go.sum"
+      - uses: extractions/setup-just@v2
       - run: go version && go env GOEXPERIMENT
-      - working-directory: approvals
-        run: go vet ./... && go test -race -count=1 ./...
-      - working-directory: tests/units/approvals
-        run: go vet ./... && go test -race -count=1 ./...
-      - working-directory: tests/bench/approvals
-        run: go vet ./...
+      - run: just check

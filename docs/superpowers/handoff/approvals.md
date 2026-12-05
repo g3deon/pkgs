@@ -1176,8 +1176,12 @@ found 84 differences per 100k inputs). So:
   `just check` passes on go1.27.4 with `-race` and cgo on every module (80), and `currency`, `messaging`
   and `httpserver` also with `nojsonv2 -race`. The reviews, ending with the "No-field re-check" (ship), are
   in `docs/superpowers/reviews/2026-12-05-go127-json-v2-review.md` on that branch.
-- **Merge order:** `ci/go-1.27` into `main` first, then `feat/approvals` (rebased; the `approvals-go127`
-  job may then keep only its `nojsonv2` leg, the `check` job covering the default).
+- **Merge order:** `main` already has an earlier state of `ci/go-1.27` (`ad259c1`, squashed as PR #9,
+  `ec46717`, whose json v2 walker the later rounds found naming wrong fields). The rest is
+  `fix/go127-json-v2-no-field` (from `main`, the nine later commits cherry-picked, plus the
+  `check-nojsonv2` job): it lands first, then `feat/approvals` (`main` merged in, 2026-12-05). The
+  `approvals-go127` job became `check-nojsonv2`, `just check` on every module with json v1; the `check`
+  job covers json v2.
 - **Decided (lead engineer, on the founder's delegation, 2026-12-05):** on json v2 a wrong type names no field in `messaging` or `httpserver`, for any
   type (`currency.Amount`'s `premium.amountMinor` included); json v1 still does. Getting names back means
   either staying as is, or a closed list of type shapes, built only after a fuzz oracle that plants the
