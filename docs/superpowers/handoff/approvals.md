@@ -930,6 +930,39 @@ Each is built on its default; the full text is in the round 2 design, section 10
 35. The proof is opaque and checked by the caller's `FactorCheck`, which must bind it to the challenge,
     the factor type and the key ID (design review D-1).
 
+### Rulings on every open item (2026-12-05, the lead engineer on the founder's delegation)
+
+The founder asked the lead engineer to rule on what was still open and close it. Every ruling below keeps
+what the code already does, so no code changes; the deployment duties are the pilot's checklist.
+
+- **24 (DEVOPS-574), the manifest signing and enrollment procedure:** accepted as written in the design's
+  "Manifest signing and enrollment": the tool runs where Atta does not serve; each administrator runs
+  `Manifest.Review` on their own device and reads the `Change`; every added key's fingerprint is confirmed
+  out of band; one administrator key per person, on separate accounts or hardware keys; threshold + 1
+  administrators; the genesis ceremony step by step. It gates the first genesis, not the merge.
+- **26:** a refresh every 20 days for the 30-day default, Host alerting a week ahead (`CheckFresh` with
+  `now` plus 7 days); at least threshold + 1 active administrators, so a lost key never stops approvals.
+- **27:** `MaxManifestAge` 30 days by default, 1 to 90 days.
+- **28:** issue times going back across versions are not refused (both directions fail closed; refusing
+  would make a mis-dated body permanent).
+- **29:** a future issue time is judged with `ClockSkew`; no setting of its own.
+- **30:** a key's uses are fixed for life (`Uses changed`); a promotion or a demotion is a new key.
+- **31:** Host pulls manifests from a store Atta does not write (written only by the administrators'
+  tool), with Atta as a second source, and keeps the highest valid version; it takes its time from an
+  authenticated source and refuses to run while its clock is behind the highest issue time it has seen;
+  the administrators confirm each new head's digest with every Host's operator. A deployment requirement.
+- **32:** `Expected.Evidence` bytes (the public API change stays; the package is `v0.x`).
+- **33:** `Approval.Args` stays.
+- **34:** one factor type, `otp`, the suite `webauthn-es256+factors`, at most 4 factors, proofs of 1 to
+  1024 bytes.
+- **35:** the proof is opaque and checked by the caller's `FactorCheck` inside `Verify` (fail-closed).
+- **The lead's own calls, confirmed:** 561 applies to revoked keys; `ErrManifestStale` is
+  `FailedPrecondition`; M-1 is solved by the order of `Verify`.
+
+Nothing in the package is left "Open for the founder". What stays before DEVOPS-566 is not a decision:
+Enmanuel's security review (DEVOPS-504), the CI of DEVOPS-565 running on the PR, and the merge of
+`ci/go-1.27` first.
+
 ## Round 2 (2026-12-04): DEVOPS-561, 562, 564 and 575
 
 Built on `feat/approvals` from `2a57ce5`, test first, one commit per ticket, to the design in
@@ -1108,7 +1141,7 @@ R2F-1 (eight rows in `TestParseReceipt_FirstReasonWins` pin the order inside eac
 (section 4's paste is the round 2 design's section 8), R2F-3 (section 6 and the founder items 26 to 35).
 
 Gates before the merge, none of them this branch's to close: Enmanuel's security review (DEVOPS-504);
-the founder's item 24 (DEVOPS-574) and items 26 to 35; the CI jobs of DEVOPS-565 (`.github/workflows/ci.yml`,
+(the founder's item 24, DEVOPS-574, and items 26 to 35 were ruled on 2026-12-05, above); the CI jobs of DEVOPS-565 (`.github/workflows/ci.yml`,
 Go 1.27 default and `GOEXPERIMENT=nojsonv2`) have never run: they run on the PR.
 
 The closing itself, on `main` after the merge: `docs/ERRORS.md` (section 4), `README.md` (section 1),
@@ -1145,9 +1178,12 @@ found 84 differences per 100k inputs). So:
   in `docs/superpowers/reviews/2026-12-05-go127-json-v2-review.md` on that branch.
 - **Merge order:** `ci/go-1.27` into `main` first, then `feat/approvals` (rebased; the `approvals-go127`
   job may then keep only its `nojsonv2` leg, the `check` job covering the default).
-- **Open for the founder:** on json v2 a wrong type names no field in `messaging` or `httpserver`, for any
+- **Decided (lead engineer, on the founder's delegation, 2026-12-05):** on json v2 a wrong type names no field in `messaging` or `httpserver`, for any
   type (`currency.Amount`'s `premium.amountMinor` included); json v1 still does. Getting names back means
   either staying as is, or a closed list of type shapes, built only after a fuzz oracle that plants the
-  fault and so knows the true path. `httpserver`'s client-visible key therefore changes from v0.1.0 on
-  json v2 (a field name becomes `body`). The `m4well` token lacks GitHub's `workflow` scope, so
-  `.github/` changes are pushed from the Mac.
+  fault and so knows the true path; ruled: stay as is until a client needs a name. `httpserver`'s
+  client-visible key changes from v0.1.0 on json v2 (a field name becomes `body`), so `httpserver` and
+  `messaging` are tagged `v0.2.0` from `ci/go-1.27` (a behaviour change in `v0.x`); `currency` changed
+  only tests and comments. The `m4well` token keeps its scopes (least privilege): `.github/` changes are
+  pushed from the Mac. `417a37d`'s message is left as it is (no rewrite of a pushed branch). `just check`
+  now refuses a module that is not tidy (`go mod tidy -diff`, `716f73a`).

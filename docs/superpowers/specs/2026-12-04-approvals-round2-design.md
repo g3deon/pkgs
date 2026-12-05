@@ -1211,6 +1211,9 @@ of time) and tells the person that approvals are paused.
 
 Each is built on its default until the founder rules. Numbered after the base design's 25.
 
+**Ruled 2026-12-05** (the lead engineer, on the founder's delegation): every item below on its default,
+item 31 on its recommendation; see the handoff, "Rulings on every open item".
+
 26. **Administrators re-sign at least once per window** (562). Default: a refresh (no change but
     version, `previous` and `issuedAt`) every 20 days for the 30-day default, by the successor
     procedure, never signed in advance and never dated in the future; Host alerts before staleness
