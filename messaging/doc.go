@@ -145,10 +145,11 @@
 // On json v2 a body that fails with a wrong type is decoded a second time, into a new T, to read the
 // path of the failure from the decoder's own error, so a type's UnmarshalJSON runs twice for it, and a
 // handler is never called either time. The pair is kept only when that second decode stopped on the
-// fault the first one reported (the same Go type, at the same path): json v2 also refuses what json v1's
-// options let pass (a name that folds to two fields, a `string` option on an interface) and a stateful
-// UnmarshalJSON may answer differently the second time, so it can stop on another member, and then the
-// pair is left out.
+// fault the first one reported (the same Go type, at the same path, or inside a type that decodes
+// itself, where a method's own Field is relative to the type): json v2 also refuses what json v1's
+// options let pass (a name that folds to two fields, a `string` option on a slice or an interface, a
+// struct with no exported field) and a stateful UnmarshalJSON may answer differently the second time, so
+// it can stop on another member, and then the pair is left out.
 //
 // The pair "field" is left out, and a "Wrong type" has no field, when no struct field is on the path to
 // the value: the wrong value is the body itself ([1] for a struct) or an element of a slice or a map
