@@ -2,13 +2,11 @@ package httpserver_test
 
 import (
 	"bytes"
-	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -104,14 +102,12 @@ func (l *fzLine) UnmarshalJSON(b []byte) error {
 // first JSON value, with unknown fields refused).
 type fzTarget struct {
 	route  string
-	typ    reflect.Type
 	decode func([]byte) error
 }
 
 func fzTargetOf[T any](route string) fzTarget {
 	return fzTarget{
 		route: route,
-		typ:   reflect.TypeFor[T](),
 		decode: func(b []byte) error {
 			var raw json.RawMessage
 			if err := json.NewDecoder(bytes.NewReader(b)).Decode(&raw); err != nil {
@@ -142,14 +138,18 @@ var fzTargets = []fzTarget{
 	fzTargetOf[*fzRoot]("/pointer"),
 	fzTargetOf[fzTwins]("/twins"),
 	fzTargetOf[fzSelfRoot]("/self"),
+	fzTargetOf[jzMapInt]("/jzmap"),
+	fzTargetOf[jzQuoted]("/jzquoted"),
+	fzTargetOf[jzDupEmbedded]("/jzdup"),
+	fzTargetOf[jzDotTag]("/jzdottag"),
+	fzTargetOf[jzDotTagMap]("/jzdotmap"),
+	fzTargetOf[jzNilEmb]("/jznil"),
 }
 
 // FuzzDecodeFieldsKey sends any body to Ctx.Decode on a real server, into the types above. It never
-// panics, and the key of a "Wrong type" in Fields is exact (see fzExpectedPair), cut to 64 bytes: on
-// json v1 the decoder's own Field, on json v2 the one reading of the decoder's Field over the type's
-// names, and "body" when a type that decodes itself is reachable, the Field is longer than 1024 bytes or
-// it reads two ways. A key that is a subsequence of that path, or a prefix of it, fails: the oracle
-// compares the whole string, computed here and not by the package.
+// panics, and the key of a "Wrong type" in Fields is exact: on json v1 the decoder's own Field cut to 64
+// bytes, and on json v2 always "body", whatever the type and the body (lead engineer, 2026-12-05). The
+// oracle compares the whole string, computed here and not by the package.
 func FuzzDecodeFieldsKey(f *testing.F) {
 	log, err := logger.New(io.Discard, logger.Config{Level: "error"})
 	if err != nil {
@@ -165,6 +165,12 @@ func FuzzDecodeFieldsKey(f *testing.F) {
 	fzRoute[*fzRoot](srv, "/pointer")
 	fzRoute[fzTwins](srv, "/twins")
 	fzRoute[fzSelfRoot](srv, "/self")
+	fzRoute[jzMapInt](srv, "/jzmap")
+	fzRoute[jzQuoted](srv, "/jzquoted")
+	fzRoute[jzDupEmbedded](srv, "/jzdup")
+	fzRoute[jzDotTag](srv, "/jzdottag")
+	fzRoute[jzDotTagMap](srv, "/jzdotmap")
+	fzRoute[jzNilEmb](srv, "/jznil")
 	seeds := []struct {
 		which uint8
 		body  string
@@ -212,6 +218,13 @@ func FuzzDecodeFieldsKey(f *testing.F) {
 		{3, `{"Ptr":{"S":5}}`},
 		{0, `5`},
 		{0, `{"qty":`},
+		// JZ-1 to JZ-5: the bodies of the exact-rule check; json v2 names no field for any of them.
+		{6, `{"m":{"x.a":1}}`},
+		{7, `{"Q":"s"}`},
+		{8, `{"V":"s"}`},
+		{9, `{"a":{"b":"s"}}`},
+		{10, `{"a.b":"s"}`},
+		{11, `{"e":1}`},
 	}
 	for _, s := range seeds {
 		f.Add(s.which, s.body)
@@ -253,7 +266,7 @@ func FuzzDecodeFieldsKey(f *testing.F) {
 			t.Fatalf("body %q: answer %q, want one Wrong type in Fields (the first decode's error is %v)", body, raw, first)
 		}
 		want := "body"
-		if pair := fzExpectedPair(target.typ, typeErr); pair != "" {
+		if pair := fzExpectedPair(typeErr); pair != "" {
 			want = fzCut(pair, 64)
 		}
 		if keys[0] != want {
@@ -278,137 +291,13 @@ func fzCut(s string, n int) string {
 	return s[:n]
 }
 
-// fzExpectedPair is the pair the package must give for a type error of the first decode, computed here
-// from the type and the decoder's own error, never from the package. json v1: the decoder's own Field.
-// json v2: the names of the one reading of the Field that ends on the error's Type, or "" when a type
-// that decodes itself is reachable, the Field is over 1024 bytes, or it has no reading or more than one.
-func fzExpectedPair(root reflect.Type, typeErr *json.UnmarshalTypeError) string {
-	if !jsonV2 {
-		return typeErr.Field
-	}
-	if fzReaches(root, map[reflect.Type]bool{}) || len(typeErr.Field) > 1024 || typeErr.Field == "" {
+// fzExpectedPair is the pair the package must give for a type error of the first decode, computed here and
+// never by the package. json v1: the decoder's own Field. json v2: none, whatever the type and the body:
+// the Field of json v2's error is not a reliable path, so no field is named and the key is "body" (lead
+// engineer, 2026-12-05).
+func fzExpectedPair(typeErr *json.UnmarshalTypeError) string {
+	if jsonV2 {
 		return ""
 	}
-	var readings []string
-	fzRead(root, strings.Split(typeErr.Field, "."), typeErr.Type, nil, &readings)
-	if len(readings) != 1 {
-		return ""
-	}
-	return readings[0]
-}
-
-var fzTimeType = reflect.TypeFor[time.Time]()
-
-// fzReaches reports whether a type that decodes itself is reachable from t (time.Time is not one: json
-// v2 decodes it with its own code).
-func fzReaches(t reflect.Type, seen map[reflect.Type]bool) bool {
-	if seen[t] || t == fzTimeType {
-		return false
-	}
-	seen[t] = true
-	if t.Kind() != reflect.Interface {
-		p := reflect.PointerTo(t)
-		if p.Implements(reflect.TypeFor[json.Unmarshaler]()) || p.Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
-			return true
-		}
-	}
-	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Array:
-		return fzReaches(t.Elem(), seen)
-	case reflect.Map:
-		return fzReaches(t.Key(), seen) || fzReaches(t.Elem(), seen)
-	case reflect.Struct:
-		for _, f := range fzFields(t) {
-			if fzReaches(f.typ, seen) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// fzRead collects, in readings, the names (joined by dots) of every way the tokens of a dotted Field can
-// be read over t and end on want: a struct field takes one or more tokens (its name may hold dots; the
-// name is matched as JSON Pointer spells it, exactly, else ignoring case), a slice or array takes one
-// token of digits, and a map key takes one or more tokens. Distinct readings only.
-func fzRead(t reflect.Type, tokens []string, want reflect.Type, names []string, readings *[]string) {
-	t = fzDeref(t)
-	if len(tokens) == 0 {
-		if t == fzDeref(want) {
-			joined := strings.Join(names, ".")
-			for _, r := range *readings {
-				if r == joined {
-					return
-				}
-			}
-			*readings = append(*readings, joined)
-		}
-		return
-	}
-	switch t.Kind() {
-	case reflect.Struct:
-		for _, exact := range []bool{true, false} {
-			found := false
-			for _, f := range fzFields(t) {
-				spelled := strings.NewReplacer("~", "~0", "/", "~1").Replace(f.name)
-				for n := 1; n <= len(tokens); n++ {
-					seg := strings.Join(tokens[:n], ".")
-					if seg == spelled || (!exact && strings.EqualFold(seg, spelled)) {
-						found = true
-						fzRead(f.typ, tokens[n:], want, append(append([]string(nil), names...), f.name), readings)
-					}
-				}
-			}
-			if found {
-				break
-			}
-		}
-	case reflect.Slice, reflect.Array:
-		if tok := tokens[0]; tok != "" && strings.Trim(tok, "0123456789") == "" {
-			fzRead(t.Elem(), tokens[1:], want, names, readings)
-		}
-	case reflect.Map:
-		for n := 1; n <= len(tokens); n++ {
-			fzRead(t.Elem(), tokens[n:], want, names, readings)
-		}
-	}
-}
-
-type fzField struct {
-	name string
-	typ  reflect.Type
-}
-
-// fzFields lists the names a pair may use for t's fields: the json name of each exported field, the
-// promoted fields of an embedded struct.
-func fzFields(t reflect.Type) []fzField {
-	var fields []fzField
-	for f := range t.Fields() {
-		tag := f.Tag.Get("json")
-		if tag == "-" {
-			continue
-		}
-		name, _, _ := strings.Cut(tag, ",")
-		if f.Anonymous && name == "" {
-			if et := fzDeref(f.Type); et.Kind() == reflect.Struct {
-				fields = append(fields, fzFields(et)...)
-				continue
-			}
-		}
-		if !f.IsExported() {
-			continue
-		}
-		if name == "" {
-			name = f.Name
-		}
-		fields = append(fields, fzField{name, f.Type})
-	}
-	return fields
-}
-
-func fzDeref(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return t
+	return typeErr.Field
 }

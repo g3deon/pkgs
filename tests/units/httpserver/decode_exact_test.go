@@ -11,9 +11,8 @@ import (
 	"testing"
 )
 
-// The reproductions of the last check (JY-1 to JY-3): on json v2 the key is present only when the path
-// is exact by construction (no type in T decodes itself, and the decoder's Field has one reading over
-// T). Each type below gave a wrong key on json v2 when the key came from a second decode; json v1
+// The reproductions of an earlier check (JY-1 to JY-3): each type below gave a wrong key on json v2 when
+// the key came from a second decode. json v2 now names no field, ever (the key is "body"), and json v1
 // takes its Field from the type and is unchanged.
 
 type (
@@ -89,9 +88,7 @@ func TestDecode_WrongTypeKeyIsLeftOutWhenTheFieldHasTwoReadings(t *testing.T) { 
 		t.Run(tt.name, func(t *testing.T) {
 
 			want := tt.wantV1
-			if jsonV2 {
-				want = ""
-			}
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 
 			fields, _ := tt.run(t, tt.body)
 
@@ -133,9 +130,7 @@ func TestDecode_WrongTypeKeyOfAStatefulMethodIsLeftOut(t *testing.T) { // JY-2
 	fields, _ := refuseInto[jyPair](t, fmt.Sprintf(`{"x":"id%d","y":"id%d"}`, id, id))
 
 	want := "y"
-	if jsonV2 {
-		want = ""
-	}
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 	requireKey(t, fields, keyOf(want))
 }
 
@@ -161,9 +156,7 @@ func TestDecode_WrongTypeKeyOfATypeWithARelativeFieldIsLeftOut(t *testing.T) { /
 	fields, _ := refuseInto[jyRoot](t, `{"o":"x"}`)
 
 	want := "o.q"
-	if jsonV2 {
-		want = ""
-	}
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 	requireKey(t, fields, keyOf(want))
 }
 
@@ -175,9 +168,15 @@ func keyOf(want string) string {
 	return want
 }
 
-// requireKey checks that the refusal's Fields is the one entry want: "Wrong type".
+// requireKey checks that the refusal's Fields is the one entry "Wrong type" with the key want, the key on
+// json v1, where it is the decoder's own path of names. On json v2 no field is ever named, so the key must
+// be "body" whatever want is.
 func requireKey(t *testing.T, fields map[string]string, want string) {
 	t.Helper()
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+	if jsonV2 {
+		want = "body"
+	}
 	if wantFields := map[string]string{want: "Wrong type"}; !maps.Equal(fields, wantFields) {
 		t.Errorf("fields = %v, want %v", fields, wantFields)
 	}

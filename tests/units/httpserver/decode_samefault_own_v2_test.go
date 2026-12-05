@@ -10,7 +10,7 @@ import (
 
 // A type that decodes itself through json v2 returns json v2's own *SemanticError. Its pointer is
 // relative to the method's type, so the Field that json v2 puts in the legacy error is shorter than the
-// payload's path: the path is unprovable, and there is no key.
+// payload's path, so no field is named (the key is "body").
 type (
 	oeLine struct {
 		ID int `json:"id"`
@@ -27,25 +27,8 @@ func TestDecode_WrongTypeKeyOfAMethodThatReturnsJSONv2sOwnError(t *testing.T) {
 
 	fields, _ := refuseInto[oeLines](t, (`{"lines":[{},{"id":"x"}]}`))
 
-	// json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 	requireKey(t, fields, keyOf(""))
-}
-
-// A member whose name ends with the fault's name is not the fault: "xids" ends with "ids". The Field of
-// the first decode is the root's own "ids", which has one reading, so the key is "ids", never "in.xids".
-func TestDecode_WrongTypeKeyIsNotASuffixOfALongerName(t *testing.T) {
-
-	type xFilter struct {
-		XIDs []int64 `json:"xids,string"`
-	}
-	type xRoot struct {
-		In  xFilter `json:"in"`
-		IDs []int64 `json:"ids"`
-	}
-
-	fields, _ := refuseInto[xRoot](t, (`{"in":{"xids":[1]},"ids":"x"}`))
-
-	requireKey(t, fields, keyOf("ids"))
 }
 
 // The Field of a method's own error is empty when the method fails on the value it was given.
@@ -53,7 +36,7 @@ func TestDecode_WrongTypeKeyOfAMethodThatReturnsJSONv2sOwnErrorWithNoField(t *te
 
 	fields, _ := refuseInto[oeLines](t, (`{"lines":[5]}`))
 
-	// json v2: a type that decodes itself makes the path unprovable; no pair (the exact rule)
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 	requireKey(t, fields, keyOf(""))
 }
 

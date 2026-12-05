@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -162,8 +163,13 @@ func TestDecode_Refused(t *testing.T) {
 			res := do(t, srv, "POST", "/x", tt.giveBody, headers...)
 
 			wantCode(t, res, 400, 90102)
-			if !maps.Equal(res.Env.Error.Fields, tt.wantFields) {
-				t.Errorf("fields = %v, want %v", res.Env.Error.Fields, tt.wantFields)
+			want := tt.wantFields
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+			if jsonV2 && slices.Contains(slices.Collect(maps.Values(tt.wantFields)), "Wrong type") {
+				want = map[string]string{"body": "Wrong type"}
+			}
+			if !maps.Equal(res.Env.Error.Fields, want) {
+				t.Errorf("fields = %v, want %v", res.Env.Error.Fields, want)
 			}
 			if res.Env.Error.Metadata != nil {
 				t.Errorf("metadata = %v, want none", res.Env.Error.Metadata)
@@ -248,8 +254,13 @@ func TestDecode_LongWrongTypePath_Cut(t *testing.T) {
 		t.Fatalf("fields = %v, want one entry", res.Env.Error.Fields)
 	}
 	for key, reason := range res.Env.Error.Fields {
-		if len(key) != 64 || reason != "Wrong type" {
-			t.Errorf("fields = {%d bytes: %q}, want a 64-byte key and Wrong type", len(key), reason)
+		// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+		wantLen := 64
+		if jsonV2 {
+			wantLen = len("body")
+		}
+		if len(key) != wantLen || reason != "Wrong type" {
+			t.Errorf("fields = {%d bytes: %q}, want a %d-byte key and Wrong type", len(key), reason, wantLen)
 		}
 	}
 }
