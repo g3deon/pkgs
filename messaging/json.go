@@ -19,9 +19,10 @@ const (
 // Permanent(ErrDecode), since the same bytes will never decode later. Unknown fields are accepted,
 // because events grow by adding fields. The decode fault names the topic, the type and the reason, and
 // never quotes the payload. The reason "Wrong type" is a value of a type the Go type cannot hold, with
-// the pair "field", the path of the type's own names built from the type (never a map key, a slice
-// index or the payload's spelling); it is left out when no struct field is on the path, when the path
-// cannot be matched exactly, and for a type that decodes itself it stops at the field that holds the
+// the pair "field", the path of the type's own names built from the type (on json v2 never a map key, a
+// slice index or the payload's spelling: see the package doc); it is left out when no struct
+// field is on the path, when the path cannot be matched exactly, when json v2's second decode stopped on
+// another fault than the first, and for a type that decodes itself it stops at the field that holds the
 // type on json v2. "Malformed JSON" is every other decode error, such as a syntax error, truncated
 // input or an empty body. json v1 and json v2 differ in the name of an embedded struct's field and in
 // the reason of a bad ",string" value, a number for a time.Time and a string for a json.Number: see the

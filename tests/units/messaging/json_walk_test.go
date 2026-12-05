@@ -88,6 +88,11 @@ type (
 // Pointer escapes is the name itself.
 func TestJSON_FieldPairIsBuiltFromTheTypesNames(t *testing.T) {
 	t.Parallel()
+	// json v2 calls a name that folds to two fields ambiguous, so it names no field there.
+	foldedTwin := "name"
+	if jsonV2 {
+		foldedTwin = ""
+	}
 	tests := []struct {
 		name      string
 		run       func(string) error
@@ -96,7 +101,7 @@ func TestJSON_FieldPairIsBuiltFromTheTypesNames(t *testing.T) {
 	}{
 		{"an exact name wins over a folded one", refuse[wTwins], `{"NAME":5}`, "NAME"},
 		{"the other twin", refuse[wTwins], `{"name":"x"}`, "name"},
-		{"a folded name takes the first declared", refuse[wTwins], `{"Name":"x"}`, "name"},
+		{"a folded name takes the first declared", refuse[wTwins], `{"Name":"x"}`, foldedTwin},
 		{"an empty map key", refuse[wByKey], `{"byKey":{"":{"qty":"s"}}}`, "byKey.qty"},
 		{"a map key is never the end of the pair", refuse[wValues], `{"mv":{"secret":"s"}}`, "mv"},
 		{"a name that is a prefix of another", refuse[wPrefix], `{"ab":"x"}`, "ab"},

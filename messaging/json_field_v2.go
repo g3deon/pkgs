@@ -42,11 +42,14 @@ const maxDeref = 16
 // over the type the pointer reached in exactly one way and the walk ends on the error's Type (a type
 // that decodes through a shape of its own, such as currency.Amount, names no member the walk can check,
 // so the pair stops at the type's own field).
-func typeFieldPath(typ reflect.Type, body []byte, _ *json.UnmarshalTypeError) string {
+//
+// The second decode is trusted only when it stopped on the fault the first one reported (sameFault):
+// otherwise the pair is left out.
+func typeFieldPath(typ reflect.Type, body []byte, typeErr *json.UnmarshalTypeError) string {
 	v := reflect.New(typ)
 	err := jsonv2.Unmarshal(body, v.Interface(), json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
 	se, ok := err.(*jsonv2.SemanticError)
-	if !ok {
+	if !ok || !sameFault(se, typeErr) {
 		return ""
 	}
 	w := &walker{fieldsOf: map[reflect.Type][]jsonField{}}
@@ -60,6 +63,26 @@ func typeFieldPath(typ reflect.Type, body []byte, _ *json.UnmarshalTypeError) st
 		}
 	}
 	return strings.Join(names, ".")
+}
+
+// sameFault reports whether the re-decode stopped on the fault the first decode reported. Without legacy
+// semantics json v2 also stops on what json v1's options let pass (a member name that folds to two
+// fields, a `string` option on a type that cannot take it), and a type's UnmarshalJSON may answer
+// differently the second time, so the re-decode can stop earlier, on another member, and its path would
+// name a wrong field, which the sender can choose.
+func sameFault(se *jsonv2.SemanticError, typeErr *json.UnmarshalTypeError) bool {
+	if inner, ok := errors.AsType[*json.UnmarshalTypeError](se.Err); ok {
+		// json v1's options pass a method's error on as it is: it is typeErr itself.
+		return inner.Field == typeErr.Field && inner.Type == typeErr.Type && inner.Value == typeErr.Value
+	}
+	if se.GoType != typeErr.Type {
+		return false
+	}
+	// The legacy Field is this pointer with "/" turned into "."; a method that returns json v2's own
+	// SemanticError has a pointer relative to itself there and an absolute one here, so the legacy Field
+	// is a suffix. A json.Number reports no Field under legacy semantics.
+	path := strings.ReplaceAll(strings.TrimPrefix(string(se.JSONPointer), "/"), "/", ".")
+	return typeErr.Field == "" || path == typeErr.Field || strings.HasSuffix(path, "."+typeErr.Field)
 }
 
 // pointerTokens are the tokens of a JSON Pointer (RFC 6901), unescaped: "~1" is "/" and "~0" is "~".

@@ -133,16 +133,22 @@
 // the Go type cannot hold) with "field", the path from the body to the value in the type's own names,
 // joined by dots ("line.unitPrice"): each name is the one in the json tag, or the Go field's name when
 // there is none, never the spelling the payload used (JSON matches keys without regard to case, so a
-// payload's "ORDERID" is reported as "orderID"). The pair is built from the type, never copied from the
-// decoder's own text, so it never holds a map key or a slice index, which are payload. The other
-// reason is "Malformed JSON", which covers every other decode error: a syntax error, truncated input or
-// an empty body. The decoder's own error is not wrapped, because it can quote a byte of the payload. A
-// Permanent inside another fault, such as fault.Wrap(messaging.Permanent(err), code), still
+// payload's "ORDERID" is reported as "orderID"). On json v2 the pair is built from the type, never
+// copied from the decoder's own text, so it never holds a map key or a slice index, which are payload. On
+// json v1 it is the decoder's Field as it is: the type's own names, which hold no map key or slice index
+// either, but a type's own UnmarshalJSON can put any text in the Field it returns, which json v1 only
+// prefixes. The other reason is "Malformed JSON", which covers every other decode error: a syntax error,
+// truncated input or an empty body. The decoder's own error is not wrapped, because it can quote a byte of
+// the payload. A Permanent inside another fault, such as fault.Wrap(messaging.Permanent(err), code), still
 // dead-letters as permanent, and the dead letter's HeaderError is the outer fault's number.
 //
 // On json v2 a body that fails with a wrong type is decoded a second time, into a new T, to read the
 // path of the failure from the decoder's own error, so a type's UnmarshalJSON runs twice for it, and a
-// handler is never called either time.
+// handler is never called either time. The pair is kept only when that second decode stopped on the
+// fault the first one reported (the same Go type, at the same path): json v2 also refuses what json v1's
+// options let pass (a name that folds to two fields, a `string` option on an interface) and a stateful
+// UnmarshalJSON may answer differently the second time, so it can stop on another member, and then the
+// pair is left out.
 //
 // The pair "field" is left out, and a "Wrong type" has no field, when no struct field is on the path to
 // the value: the wrong value is the body itself ([1] for a struct) or an element of a slice or a map
