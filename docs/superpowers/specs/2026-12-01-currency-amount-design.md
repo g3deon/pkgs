@@ -377,8 +377,8 @@ currency as `Currency` writes it.
   |---|---|
   | `{"amountMinor":150025,"currency":"DOP"}` (or `"dop"`) | DOP 1500.25 |
   | `null` | `encoding/json` does call `UnmarshalJSON` for `null` (unlike `UnmarshalText`). By convention it is a no-op: `*a` is unchanged, a new struct's field stays zero, and the domain refuses it as missing |
-  | `{"amountMinor":1.0,…}`, `1e3`, `"150025"`, `9223372036854775808` | the inner `*json.UnmarshalTypeError`, returned as it is. `encoding/json` prefixes the outer path, so its `Field` is `premium.amountMinor`, and `httpserver` answers `400 90102` with `Fields{"premium.amountMinor": "Wrong type"}` |
-  | `[1]`, `"x"`, `1` (not an object) | the same type error, with `Field` `premium` |
+  | `{"amountMinor":1.0,…}`, `1e3`, `"150025"`, `9223372036854775808` | the inner `*json.UnmarshalTypeError`, returned as it is. Under json v1 (Go 1.26, or Go 1.27 with `GOEXPERIMENT=nojsonv2`) `encoding/json` prefixes the outer path, so its `Field` is `premium.amountMinor` and `httpserver` answers `400 90102` with `Fields{"premium.amountMinor": "Wrong type"}`; under json v2 (Go 1.27 by default, the repository's Go since 2026-12-05) it does not, so `Field` is `amountMinor` and the answer `Fields{"amountMinor": "Wrong type"}`. Open for the founder: keeping the full path would need a new exported method |
+  | `[1]`, `"x"`, `1` (not an object) | the same type error, with `Field` `premium` under json v1 and empty under json v2 (`httpserver` answers `body`) |
   | `{"amountMinor":5,"x":1}` | the inner `json: unknown field "x"` error, as it is. `httpserver` answers `Unknown field`, `field=x`, without the outer path |
   | `{"currency":"DOP"}`, `{"amountMinor":null,"currency":"DOP"}` | `ErrInvalidAmount`, `reason=Missing amountMinor` |
   | `{"amountMinor":5}` | `ErrInvalidAmount`, `reason=Missing currency` |
