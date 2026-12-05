@@ -153,7 +153,7 @@ No pair or text holds a setting's value: a header, or the endpoint.
 | `90809` | `ErrTopology` | `Internal` | Cannot declare the broker topology | `exchange` or `queue`; wraps a fixed reason (`topology conflict`, `access refused`, `not found`, `refused by the broker`) |
 | `90810` | `ErrPanic` | `Internal` | A message handler panicked | `panic`, `stack` |
 | `90811` | `ErrHandlerTimeout` | `DeadlineExceeded` | A message handler ran out of time | `timeout`; wraps the handler's error |
-| `90812` | `ErrDecode` | `InvalidArgument` | The message body cannot be decoded | `topic`, `type`, `reason` (`Malformed JSON`, `Wrong type`), `field` (wrong type only) |
+| `90812` | `ErrDecode` | `InvalidArgument` | The message body cannot be decoded | `topic`, `type`, `reason` (`Malformed JSON`, `Wrong type`), `field` (wrong type on json v1 only; none on json v2, Go 1.27's default) |
 | `90813` | `ErrShutdownTimeout` | `DeadlineExceeded` | Handlers did not finish before the shutdown deadline | `inFlight`; wraps the context's error |
 
 None of them reaches a client: a use case wraps a failed `Publish` in its own error (events.md). `90810`

@@ -97,8 +97,9 @@ func TestJSON_WrongType(t *testing.T) {
 	err := handler(context.Background(), jsonMessage(`{"orderID":7}`))
 
 	requireRefusal(t, err, messaging.ErrDecode, "reason", "Wrong type", "")
-	if !strings.Contains(err.Error(), " field=orderID") {
-		t.Errorf("error = %q, want the pair field=orderID", err)
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+	if strings.Contains(err.Error(), " field=orderID") == jsonV2 {
+		t.Errorf("error = %q, want the pair field=orderID on json v1 and no pair on json v2", err)
 	}
 	if calls != 0 {
 		t.Errorf("handler ran %d times, want 0", calls)
@@ -153,8 +154,9 @@ func TestJSON_WrongTypeInASliceNeverHoldsTheIndex(t *testing.T) {
 	err := handler(context.Background(), jsonMessage(`{"items":[1,2,"x"]}`))
 
 	requireRefusal(t, err, messaging.ErrDecode, "reason", "Wrong type", "")
-	if !strings.Contains(err.Error(), " field=items") || strings.Contains(err.Error(), "items.") || strings.Contains(err.Error(), "[") {
-		t.Errorf("error = %q, want the pair field=items and no index", err)
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+	if strings.Contains(err.Error(), " field=items") == jsonV2 || strings.Contains(err.Error(), "items.") || strings.Contains(err.Error(), "[") {
+		t.Errorf("error = %q, want the pair field=items (json v1 only) and no index", err)
 	}
 }
 
@@ -191,7 +193,8 @@ func TestJSON_FieldPairIsTheTypesJSONName(t *testing.T) {
 
 			err := handler(context.Background(), jsonMessage(tt.giveBody))
 
-			requireRefusal(t, err, messaging.ErrDecode, "field", tt.wantField, "Wrong type")
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+			requireField(t, err, tt.wantField)
 		})
 	}
 }

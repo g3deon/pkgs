@@ -2,7 +2,6 @@ package httpserver_test
 
 import (
 	"encoding/json"
-	"maps"
 	"strings"
 	"testing"
 
@@ -98,45 +97,38 @@ func TestDecode_WrongTypeKeyIsBuiltFromTheType(t *testing.T) {
 		name     string
 		run      func(*testing.T, string) (map[string]string, string)
 		giveBody string
-		wantKey  string // "" is: not a path, "body"
-		wantKeyV string // when set, what json v2 gives
+		wantKey  string // json v1; json v2 always gives "body"
 		secret   string
 	}{
-		{"a slice", refuseInto[jfShipment], `{"lines":[{"qty":1},{"qty":"s3cr3t"}]}`, "lines.qty", "", "s3cr3t"},
-		{"a slice, other case", refuseInto[jfShipment], `{"LINES":[{"QTY":"s3cr3t"}]}`, "lines.qty", "", "LINES"},
-		{"a name in another case", refuseInto[jfShipment], `{"ORDERID":"s3cr3t"}`, "orderID", "", "ORDERID"},
-		{"an exact name wins over a folded one", refuseInto[jfTwins], `{"NAME":5}`, "NAME", "", "s3cr3t"},
-		{"the other twin", refuseInto[jfTwins], `{"name":"x"}`, "name", "", "s3cr3t"},
-		{"a map", refuseInto[jfShipment], `{"byKey":{"k1":{"qty":"s3cr3t"}}}`, "byKey.qty", "", "k1"},
-		{"a map key with a dot", refuseInto[jfShipment], `{"byKey":{"a.lines.b":{"qty":"s3cr3t"}}}`, "byKey.qty", "", "a.lines"},
-		{"a map key that looks like a member", refuseInto[jfShipment], `{"byKey":{"qty":{"qty":"s3cr3t"}}}`, "byKey.qty", "", "s3cr3t"},
-		{"a map of slices", refuseInto[jfShipment], `{"byList":{"k1":[{"qty":"s3cr3t"}]}}`, "byList.qty", "", "k1"},
-		{"a map value", refuseInto[jfShipment], `{"mv":{"k1":"s3cr3t"}}`, "mv", "", "k1"},
-		{"a pointer", refuseInto[jfShipment], `{"ptr":{"qty":"s3cr3t"}}`, "ptr.qty", "", "s3cr3t"},
-		{"a map key of 1100 bytes", refuseInto[jfShipment], `{"byKey":{"` + longKey + `":{"qty":"s3cr3t"}}}`, "byKey.qty", "", "kkkk"},
-		{"a dotted key does not pick the field", refuseInto[jfAmb], `{"m":{"x.a":{"n":"s3cr3t"}}}`, "m.n", "", "x.a"},
-		{"an alias idiom, a member of the root's name", refuseInto[jfOrder], `{"id":"o1","lines":[{"id":"s3cr3t"}]}`, "lines.id", "", "s3cr3t"},
-		{"an alias idiom, an element that is not an object", refuseInto[jfOrder], `{"lines":[5]}`, "lines", "", "s3cr3t"},
-		{"an Amount, a member of the root's name", refuseInto[jfPayment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency", "total", "s3cr3t"},
-		{"an Amount, the other member", refuseInto[jfPayment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor", "total", "s3cr3t"},
-		{"an Amount that is not an object", refuseInto[jfPayment], `{"total":"x"}`, "total", "", "s3cr3t"},
-		{"an embedded struct", refuseInto[jfEmbedded], `{"id":"s3cr3t"}`, "jfBase.id", "id", "s3cr3t"},
-		{"an exported embedded struct", refuseInto[jfEmbeddedNamed], `{"id":"s3cr3t"}`, "Base.id", "id", "s3cr3t"},
-		{"the body itself", refuseInto[jfShipment], `[1]`, "body", "", "s3cr3t"},
-		{"a slice at the root", refuseInto[[]int], `[1,"s3cr3t"]`, "body", "", "s3cr3t"},
+		{"a slice", refuseInto[jfShipment], `{"lines":[{"qty":1},{"qty":"s3cr3t"}]}`, "lines.qty", "s3cr3t"},
+		{"a slice, other case", refuseInto[jfShipment], `{"LINES":[{"QTY":"s3cr3t"}]}`, "lines.qty", "LINES"},
+		{"a name in another case", refuseInto[jfShipment], `{"ORDERID":"s3cr3t"}`, "orderID", "ORDERID"},
+		{"an exact name wins over a folded one", refuseInto[jfTwins], `{"NAME":5}`, "NAME", "s3cr3t"},
+		{"the other twin", refuseInto[jfTwins], `{"name":"x"}`, "name", "s3cr3t"},
+		{"a map", refuseInto[jfShipment], `{"byKey":{"k1":{"qty":"s3cr3t"}}}`, "byKey.qty", "k1"},
+		{"a map key with a dot", refuseInto[jfShipment], `{"byKey":{"a.lines.b":{"qty":"s3cr3t"}}}`, "byKey.qty", "a.lines"},
+		{"a map key that looks like a member", refuseInto[jfShipment], `{"byKey":{"qty":{"qty":"s3cr3t"}}}`, "byKey.qty", "s3cr3t"},
+		{"a map of slices", refuseInto[jfShipment], `{"byList":{"k1":[{"qty":"s3cr3t"}]}}`, "byList.qty", "k1"},
+		{"a map value", refuseInto[jfShipment], `{"mv":{"k1":"s3cr3t"}}`, "mv", "k1"},
+		{"a pointer", refuseInto[jfShipment], `{"ptr":{"qty":"s3cr3t"}}`, "ptr.qty", "s3cr3t"},
+		{"a map key of 1100 bytes", refuseInto[jfShipment], `{"byKey":{"` + longKey + `":{"qty":"s3cr3t"}}}`, "byKey.qty", "kkkk"},
+		{"a dotted key does not pick the field", refuseInto[jfAmb], `{"m":{"x.a":{"n":"s3cr3t"}}}`, "m.n", "x.a"},
+		{"an alias idiom, a member of the root's name", refuseInto[jfOrder], `{"id":"o1","lines":[{"id":"s3cr3t"}]}`, "lines.id", "s3cr3t"},
+		{"an alias idiom, an element that is not an object", refuseInto[jfOrder], `{"lines":[5]}`, "lines", "s3cr3t"},
+		{"an Amount, a member of the root's name", refuseInto[jfPayment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency", "s3cr3t"},
+		{"an Amount, the other member", refuseInto[jfPayment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor", "s3cr3t"},
+		{"an Amount that is not an object", refuseInto[jfPayment], `{"total":"x"}`, "total", "s3cr3t"},
+		{"an embedded struct", refuseInto[jfEmbedded], `{"id":"s3cr3t"}`, "jfBase.id", "s3cr3t"},
+		{"an exported embedded struct", refuseInto[jfEmbeddedNamed], `{"id":"s3cr3t"}`, "Base.id", "s3cr3t"},
+		{"the body itself", refuseInto[jfShipment], `[1]`, "body", "s3cr3t"},
+		{"a slice at the root", refuseInto[[]int], `[1,"s3cr3t"]`, "body", "s3cr3t"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			want := tt.wantKey
-			if jsonV2 && tt.wantKeyV != "" {
-				want = tt.wantKeyV
-			}
-
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 			fields, answer := tt.run(t, tt.giveBody)
 
-			if wantFields := map[string]string{want: "Wrong type"}; !maps.Equal(fields, wantFields) {
-				t.Errorf("fields = %v, want %v", fields, wantFields)
-			}
+			requireKey(t, fields, tt.wantKey)
 			if tt.secret != "" && strings.Contains(answer, tt.secret) && tt.secret != "s3cr3t" {
 				t.Errorf("answer = %q, want nothing of the payload (%q)", answer, tt.secret)
 			}

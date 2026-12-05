@@ -17,14 +17,17 @@ func refuse[T any](body string) error {
 	return handler(context.Background(), jsonMessage(body))
 }
 
-// requireField checks that err is an ErrDecode "Wrong type" with the pair field=want; an empty want is
-// no pair at all.
+// requireField checks that err is an ErrDecode "Wrong type". want is the pair on json v1, where the pair is
+// the decoder's own path of names; an empty want is no pair at all. On json v2 no field is ever named, so
+// the pair must be absent whatever want is.
 func requireField(t *testing.T, err error, want string) {
 	t.Helper()
+	// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
+	if jsonV2 {
+		want = ""
+	}
 	if want == "" {
-		if !fault.Is(err, messaging.ErrDecode) || strings.Contains(err.Error(), " field=") {
-			t.Errorf("error = %v, want ErrDecode with no field pair", err)
-		}
+		requireRefusalNoField(t, err, "Wrong type")
 		return
 	}
 	requireRefusal(t, err, messaging.ErrDecode, "field", want, "Wrong type")
@@ -60,40 +63,31 @@ type order struct {
 }
 
 // The path of a type error inside a type with its own UnmarshalJSON starts at the body, not at the
-// method's type: json v2 passes on the method's own error, whose Field is relative to the type, and a
-// walk of that Field from the root can name another member, like Payment.Currency here.
-//
-// currency.Amount decodes through a shape of its own (amountMinor and currency are not members of the
-// Go type, which has no exported field), so on json v2 nothing proves that the method's Field is a name
-// of the type and not the payload's spelling or a key: the pair stops at the Amount's own field
-// ("total"), which is right, where json v1 adds the method's Field ("total.currency"). The alias idiom
-// decodes through the same fields, so its inner Field is checked and kept.
+// method's type: json v1 prefixes the method's Field with the holder's path ("total.currency", where a
+// walk of the Field from the root would name Payment.Currency instead). json v2 passes on the method's
+// own error, whose Field is relative to the type or invented; json v2 names no field at all, so there is
+// no pair there (lead engineer, 2026-12-05).
 func TestJSON_FieldPairInsideATypeWithItsOwnUnmarshalJSON(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
 		run       func(string) error
 		giveBody  string
-		wantField string
-		// wantFieldV2, when set, is what json v2 gives instead: see the Amount cases.
-		wantFieldV2 string
+		wantField string // json v1
 	}{
-		{"alias idiom, a member that is a root member too", refuse[order], `{"id":"o1","lines":[{"id":"x"}]}`, "lines.id", ""},
-		{"alias idiom, the other member", refuse[order], `{"lines":[{"id":1},{"qty":"x"}]}`, "lines.qty", ""},
-		{"alias idiom, an element that is not an object", refuse[order], `{"lines":[5]}`, "lines", ""},
-		{"alias idiom, another case", refuse[order], `{"id":"o1","lines":[{"ID":"x"}]}`, "lines.id", ""},
-		{"Amount, the member of the root's name", refuse[payment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency", "total"},
-		{"Amount, the other member", refuse[payment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor", "total"},
-		{"Amount, not an object", refuse[payment], `{"total":"x"}`, "total", ""},
+		{"alias idiom, a member that is a root member too", refuse[order], `{"id":"o1","lines":[{"id":"x"}]}`, "lines.id"},
+		{"alias idiom, the other member", refuse[order], `{"lines":[{"id":1},{"qty":"x"}]}`, "lines.qty"},
+		{"alias idiom, an element that is not an object", refuse[order], `{"lines":[5]}`, "lines"},
+		{"alias idiom, another case", refuse[order], `{"id":"o1","lines":[{"ID":"x"}]}`, "lines.id"},
+		{"Amount, the member of the root's name", refuse[payment], `{"total":{"amountMinor":5,"currency":214}}`, "total.currency"},
+		{"Amount, the other member", refuse[payment], `{"total":{"amountMinor":"5","currency":"USD"}}`, "total.amountMinor"},
+		{"Amount, not an object", refuse[payment], `{"total":"x"}`, "total"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
 			want := tt.wantField
-			if jsonV2 && tt.wantFieldV2 != "" {
-				want = tt.wantFieldV2
-			}
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 
 			err := tt.run(tt.giveBody)
 
@@ -116,7 +110,9 @@ type amb struct {
 }
 
 // A map key that has a dot in it must not steer the pair to another field: the wrong value is
-// Inner.N, whatever the sender made of the key.
+// Inner.N, whatever the sender made of the key. When the dotted Field reads two ways (the key
+// "x.a" is also the member "a" of a key "x"), json v1 still names the member from the type, and json v2
+// names no field.
 func TestJSON_FieldPairIsNotSteeredByADottedKey(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -136,15 +132,23 @@ func TestJSON_FieldPairIsNotSteeredByADottedKey(t *testing.T) {
 
 			err := refuse[amb](tt.giveBody)
 
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 			requireField(t, err, "m.n")
 		})
 	}
 }
 
 // requireRefusalNoField checks that err is an ErrDecode with the reason and no field pair.
+// requireRefusalNoField wants ErrDecode with exactly the pairs topic, type and reason, in that order: no
+// "field" and no other pair that could carry the decoder's Field (no-field re-check JN-1).
 func requireRefusalNoField(t *testing.T, err error, reason string) {
 	t.Helper()
-	if !fault.Is(err, messaging.ErrDecode) || !strings.Contains(err.Error(), " reason="+reason) || strings.Contains(err.Error(), " field=") {
-		t.Errorf("error = %v, want ErrDecode, reason %q and no field pair", err, reason)
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	if !fault.Is(err, messaging.ErrDecode) || !strings.HasSuffix(text, " reason="+reason) ||
+		strings.Count(text, "=") != 3 || !strings.Contains(text, " topic=") || !strings.Contains(text, " type=") {
+		t.Errorf("error = %v, want ErrDecode with only the pairs topic, type and reason %q", err, reason)
 	}
 }

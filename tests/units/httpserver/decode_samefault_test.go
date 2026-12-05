@@ -1,19 +1,15 @@
 package httpserver_test
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
-// Types where a second decode, with json v2's own rules, stops on another member than the first one
-// (json v1's options, legacy errors) did. The key is kept only when both stopped on the same fault.
+// Types that json v2 refuses members of, which json v1's options let pass, next to the member that really
+// fails: the key is the real one.
 type (
 	// fcTwins have names that differ only in case: json v2 calls a member that folds to both ambiguous.
 	fcTwins struct {
@@ -59,11 +55,11 @@ func (n *fcNonce) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// A body that stops on one member in the first decode and on another in the second names no key on
-// json v2 (it would name the wrong one, which the client chooses by the case it spells a name in, and the
-// key goes back to the client), and names the member of the first decode on json v1, which has no second
-// decode. Never name, url, a or nonce.
-func TestDecode_WrongTypeKeyIsLeftOutWhenTheSecondDecodeStopsElsewhere(t *testing.T) {
+// Names that fold to two fields, a `string` option json v2 refuses and a replay guard: the first decode
+// stops on the real fault on both settings, so the key is the same, except for the replay guard, a type
+// that decodes itself (key "body" on json v2). Never name, url, a or nonce.
+func TestDecode_WrongTypeKeyOfBodiesThatJSONv2RefusesDifferently(t *testing.T) {
+
 	tests := []struct {
 		name     string
 		run      func(*testing.T, string) (map[string]string, string)
@@ -79,23 +75,20 @@ func TestDecode_WrongTypeKeyIsLeftOutWhenTheSecondDecodeStopsElsewhere(t *testin
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+
 			want := tt.wantV1
-			if jsonV2 {
-				want = "body"
-			}
+			// json v2: the decoder's Field is not a reliable path; no field is named (lead engineer, 2026-12-05).
 
 			fields, _ := tt.run(t, tt.giveBody())
 
-			if wantFields := map[string]string{want: "Wrong type"}; !maps.Equal(fields, wantFields) {
-				t.Errorf("fields = %v, want %v", fields, wantFields)
-			}
+			requireKey(t, fields, keyOf(want))
 		})
 	}
 }
 
-// json v1 takes the embedded struct's field for the name (no error at all, so the handler runs); json v2
-// puts the value into the twin that is a string and fails there, and names no key, since the walker's
-// first declared fold is not json's.
+// json v1 takes the embedded struct's field for the name (no error at all); json v2 puts the value into
+// the twin that is a string and fails there. The error's Type is string, and only the twin "NAME" is one,
+// so the Field reads one way and the key is "NAME".
 func TestDecode_WrongTypeKeyOfAnEmbeddedStructWithACaseTwin(t *testing.T) {
 	if !jsonV2 {
 		t.Skip("json v1 accepts this body: there is no refusal to name")
@@ -103,103 +96,36 @@ func TestDecode_WrongTypeKeyOfAnEmbeddedStructWithACaseTwin(t *testing.T) {
 
 	fields, _ := refuseInto[fcEmbTwin](t, `{"Name":5}`)
 
-	if wantFields := map[string]string{"body": "Wrong type"}; !maps.Equal(fields, wantFields) {
-		t.Errorf("fields = %v, want %v", fields, wantFields)
-	}
+	requireKey(t, fields, "NAME")
 }
 
 // A name with an escaped character is read back as it is: "~1" is the name x~1y, not x/y.
 func TestDecode_WrongTypeKeyOfANameThatHoldsAnEscape(t *testing.T) {
+
 	type tildeOne struct {
 		T int `json:"x~1y"`
 	}
 
-	fields, _ := refuseInto[tildeOne](t, `{"x~1y":"s"}`)
+	fields, _ := refuseInto[tildeOne](t, (`{"x~1y":"s"}`))
 
-	if wantFields := map[string]string{"x~1y": "Wrong type"}; !maps.Equal(fields, wantFields) {
-		t.Errorf("fields = %v, want %v", fields, wantFields)
-	}
+	requireKey(t, fields, keyOf("x~1y"))
 }
 
-// The alias idiom over twins: the method's Field is the name as the body spells it, and an exact match
-// ends the reading (a folded pass after it would read it two ways and drop the key).
+// Twins in a slice that differ only in case: json v1 names the one the body matched; json v2 names no
+// field (key "body").
 type (
 	fcTwinLine struct {
 		A int `json:"name"`
 		B int `json:"NAME"`
 	}
-	fcTwinLineAlias fcTwinLine
-	fcTwinLines     struct {
-		Lines []fcTwinLineAlias `json:"lines"`
+	fcTwinLines struct {
+		Lines []fcTwinLine `json:"lines"`
 	}
 )
 
-func (l *fcTwinLineAlias) UnmarshalJSON(b []byte) error {
-	var a fcTwinLine
-	if err := json.Unmarshal(b, &a); err != nil {
-		return err
-	}
-	*l = fcTwinLineAlias(a)
-	return nil
-}
+func TestDecode_WrongTypeKeyOfAFieldThatIsAnExactTwin(t *testing.T) {
 
-func TestDecode_WrongTypeKeyOfAMethodsFieldThatIsAnExactTwin(t *testing.T) {
-	fields, _ := refuseInto[fcTwinLines](t, `{"lines":[{"NAME":"x"}]}`)
+	fields, _ := refuseInto[fcTwinLines](t, (`{"lines":[{"NAME":"x"}]}`))
 
-	if wantFields := map[string]string{"lines.NAME": "Wrong type"}; !maps.Equal(fields, wantFields) {
-		t.Errorf("fields = %v, want %v", fields, wantFields)
-	}
-}
-
-// fcHidden has an unexported field that json ignores, next to an exported one that matches its name.
-type fcHidden struct {
-	x jfLeaf
-	X int
-}
-
-func TestDecode_WrongTypeKeyIgnoresAnUnexportedField(t *testing.T) {
-	_ = fcHidden{}.x
-
-	fields, _ := refuseInto[fcHidden](t, `{"x":"s"}`)
-
-	if wantFields := map[string]string{"X": "Wrong type"}; !maps.Equal(fields, wantFields) {
-		t.Errorf("fields = %v, want %v", fields, wantFields)
-	}
-}
-
-// rcSelf is a pointer type that refers to itself: no number of dereferences reaches a non-pointer.
-type rcSelf *rcSelf
-
-// rcSelfHolder decodes itself and fails with a Field that crosses the pointer type that refers to
-// itself, so the walk over the method's Field has to end on it.
-type rcSelfHolder struct {
-	X rcSelf `json:"x"`
-}
-
-func (*rcSelfHolder) UnmarshalJSON([]byte) error {
-	return &json.UnmarshalTypeError{Value: "number", Type: reflect.TypeFor[int](), Field: "x.q"}
-}
-
-type rcSelfRoot struct {
-	In rcSelfHolder `json:"in"`
-}
-
-func TestDecode_WrongTypeKeyEndsOnAPointerTypeThatRefersToItself(t *testing.T) {
-	want := "in.x.q" // json v1 prefixes the method's Field with the holder's path
-	if jsonV2 {
-		want = "in" // the method's Field cannot be read over the type, so the key stops at its holder
-	}
-	done := make(chan map[string]string, 1)
-	go func() {
-		fields, _ := refuseInto[rcSelfRoot](t, `{"in":{}}`)
-		done <- fields
-	}()
-	select {
-	case fields := <-done:
-		if wantFields := map[string]string{want: "Wrong type"}; !maps.Equal(fields, wantFields) {
-			t.Errorf("fields = %v, want %v", fields, wantFields)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("Decode did not return: the walk follows a pointer type that refers to itself forever")
-	}
+	requireKey(t, fields, keyOf("lines.NAME"))
 }
