@@ -51,6 +51,8 @@ type Ctx struct {
 	route *route
 	// bodyLimit is Config.BodyLimit, after defaults: the most Decode reads.
 	bodyLimit int64
+	// debugErrors is Config.DebugErrors: answerError adds the message and the debug text.
+	debugErrors bool
 	// trusted is Config.TrustedProxies, parsed once.
 	trusted []netip.Prefix
 	// status is 0 until an answer is written; a second answer is refused and an error returned after
