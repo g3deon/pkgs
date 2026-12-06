@@ -209,7 +209,7 @@ returned as they are, not wrapped in a `911` code.
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91101` | `ErrInvalidCall` | `Internal` | Invalid call to config | `service`, `section`, or `option` (`WithKeysVariable`, given an empty name) |
+| `91101` | `ErrInvalidCall` | `Internal` | Invalid call to config | `service`, `section`, or `option` (`WithKeysVariable`, given an empty name), or `field` and `reason` for a `config.Stage` field `Load` would not set or one with a tag |
 | `91102` | `ErrStage` | `InvalidArgument` | APP_ENV does not name a stage | `variable` (`APP_ENV`), `options` (`development,test,production`) |
 | `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory: the one the search started from, or the one `WithWorkingDir` gave when it cannot be made absolute; absent when the process's own cannot be read). The working directory is resolved only when `CONFIG_DIR` is relative or empty; when it cannot be, the fault wraps the `os` error |
 | `91104` | `ErrMissingFile` | `FailedPrecondition` | The stage's settings file is missing | `path` |

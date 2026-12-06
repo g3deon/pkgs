@@ -193,3 +193,20 @@ func TestDebugErrors_On_RouteNotFound(t *testing.T) {
 
 	wantBody(t, res, 404, `{"data":null,"error":{"code":90101,"message":"Route not found"}}`)
 }
+
+// A server that answers with debug text says so once, at New, so a setting turned on by accident
+// (a copied file, a derived variable) shows in the first lines of the log.
+func TestDebugErrors_WarnsAtNew(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		_, logs := newServer(t, httpserver.Config{DebugErrors: on})
+		var warned bool
+		for _, line := range logs.Lines() {
+			if line["msg"] == "http.server.debug_errors" {
+				warned = line["level"] == "WARN"
+			}
+		}
+		if warned != on {
+			t.Errorf("DebugErrors %v: warned = %v, want %v", on, warned, on)
+		}
+	}
+}

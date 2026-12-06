@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.g3deon.com/pkgs/config"
@@ -190,9 +191,6 @@ func TestLoad_Stage_FieldShapes(t *testing.T) {
 		StageBase   // embedded: filled, as autoenv fills its fields
 		stageHidden // unexported embedded type: its exported field is filled too
 		Direct      config.Stage
-		env         config.Stage // unexported: left alone, and no panic
-		Pointer     *config.Stage
-		Section     struct{ Stage config.Stage }
 	}
 
 	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
@@ -208,47 +206,78 @@ func TestLoad_Stage_FieldShapes(t *testing.T) {
 	if target.Direct != config.Production {
 		t.Errorf("Direct = %q, want %q", target.Direct, config.Production)
 	}
-	if target.env != "" || target.Pointer != nil || target.Section.Stage != "" {
-		t.Errorf("unexported, pointer, section = %q, %v, %q, want all unset", target.env, target.Pointer, target.Section.Stage)
+}
+
+// A Stage field Load would not set, or one a tag could feed, is refused: left empty it reads as
+// "not production", and a gate written as !IsProduction() would open (fail closed).
+func TestLoad_Stage_Refused(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		target    any
+		wantField string
+	}{
+		{"env tag", &struct {
+			Env config.Stage `env:"STAGE_OVERRIDE"`
+		}{}, "Env"},
+		{"yaml tag", &struct {
+			Env config.Stage `yaml:"stage"`
+		}{}, "Env"},
+		{"default tag", &struct {
+			Env config.Stage `default:"development"`
+		}{}, "Env"},
+		{"unexported", &struct {
+			Name string
+			env  config.Stage
+		}{}, "env"},
+		{"pointer", &struct{ Env *config.Stage }{}, "Env"},
+		{"slice", &struct{ Envs []config.Stage }{}, "Envs"},
+		{"map", &struct{ Envs map[string]config.Stage }{}, "Envs"},
+		{"nested section", &struct {
+			App struct {
+				Stage config.Stage
+			} `yaml:"app"`
+		}{}, "App.Stage"},
+		{"nested pointer section", &struct {
+			App *struct{ Stage config.Stage }
+		}{}, "App.Stage"},
+		{"tag inside embedded", &struct {
+			Base struct {
+				Stage config.Stage `env:"X"`
+			}
+		}{}, "Base.Stage"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := tree(t, map[string]string{"configs/api/prod.yml": ""})
+
+			err := config.Load("api", tt.target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
+				"APP_ENV": "production", "STAGE_OVERRIDE": "development", "X": "development",
+			}))
+
+			if !fault.Is(err, config.ErrInvalidCall) {
+				t.Fatalf("Load() = %v, want ErrInvalidCall", err)
+			}
+			if !strings.Contains(err.Error(), "field="+tt.wantField+" ") {
+				t.Errorf("Load() = %v, want field=%s", err, tt.wantField)
+			}
+		})
 	}
 }
 
-func TestLoad_Stage_TagCannotOverride(t *testing.T) {
+func TestLoadPart_Stage_Refused(t *testing.T) {
 	t.Parallel()
-	root := tree(t, map[string]string{"configs/api/test.yml": ""})
-	var target struct {
-		Env config.Stage `env:"STAGE_OVERRIDE"`
-	}
-
-	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
-		"APP_ENV": "test", "STAGE_OVERRIDE": "production",
-	}))
-
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	// A program that branches on the stage must not be fooled by a variable that is not APP_ENV.
-	if target.Env != config.Test {
-		t.Errorf("Env = %q, want %q", target.Env, config.Test)
-	}
-}
-
-func TestLoad_Stage_FileKeyCannotOverride(t *testing.T) {
-	t.Parallel()
-	root := tree(t, map[string]string{"configs/api/test.yml": "stage: production\n"})
+	root := tree(t, map[string]string{"configs/api/prod.yml": "database:\n  pool: 5\n"})
 	var target struct {
 		Env config.Stage `yaml:"stage"`
 	}
 
-	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
-		"APP_ENV": "test",
-	}))
+	err := config.LoadPart("api", "database", &target, config.WithWorkingDir(root),
+		config.WithEnvironment(map[string]string{"APP_ENV": "production"}))
 
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if target.Env != config.Test {
-		t.Errorf("Env = %q, want %q", target.Env, config.Test)
+	if !fault.Is(err, config.ErrInvalidCall) {
+		t.Fatalf("LoadPart() = %v, want ErrInvalidCall", err)
 	}
 }
 
@@ -288,27 +317,5 @@ func TestLoadPart_Stage(t *testing.T) {
 	}
 	if target.Pool != 5 {
 		t.Errorf("Pool = %d, want 5", target.Pool)
-	}
-}
-
-func TestLoad_Stage_NestedNotFilled(t *testing.T) {
-	t.Parallel()
-	root := tree(t, map[string]string{"configs/api/dev.yml": ""})
-	var target struct {
-		Inner struct {
-			Env config.Stage
-		}
-	}
-
-	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
-		"APP_ENV": "development",
-	}))
-
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	// Only the top level is searched: a nested field is documented as left alone.
-	if target.Inner.Env != "" {
-		t.Errorf("Inner.Env = %q, want empty", target.Inner.Env)
 	}
 }

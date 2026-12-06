@@ -55,7 +55,9 @@ environment on its own.
   `"production"`, the values `APP_ENV` already accepts) and `IsDevelopment`, `IsTest`, `IsProduction`.
 - `Load` and `LoadPart` fill every top-level field of the target whose type is `config.Stage` with the
   stage they resolved, and those of an embedded struct (as autoenv treats them), after autoenv, so no
-  variable, tag or file key can change it. Named nested structs and `*config.Stage` are not set.
+  variable, tag or file key can change it. Any other `config.Stage` (a section, unexported, a pointer,
+  slice or map of them) and a tagged one are refused with `ErrInvalidCall` (Fable's review, 2026-12-06:
+  an unset stage reads as "not production").
 - Nothing else changes: still no default stage.
 
 ### `httpserver` (`v0.3.0`)
@@ -81,7 +83,8 @@ environment on its own.
 ```
 
 A program wires it from `dev.yml` (`http: {debugErrors: true}`) or from the stage
-(`cfg.HTTP.DebugErrors = cfg.Stage.IsDevelopment()`); `httpserver` never imports `config`.
+(`cfg.HTTP.DebugErrors = cfg.HTTP.DebugErrors && cfg.Stage.IsDevelopment()`, which needs both); `httpserver`
+never imports `config`. `New` logs a warning when it is on.
 
 ### Docs
 
@@ -90,8 +93,9 @@ messages are for developers; `httpserver`'s doc and design updated.
 
 ## Constraints
 
-- `debug` may carry a query, a host or a value from a cause: development only, which the default
-  guarantees.
+- `debug` may carry a credential in a URL or DSN, a query, personal data or a stack, for anyone who
+  reaches the server: the default keeps it off, the docs say to bind 127.0.0.1, and `New` warns when it
+  is on. Sending it only to loopback peers is left to the founder.
 - A client that reads `error.message` today (Atta's frontend) loses it in production: check before
   tagging.
 - Tests first, under `tests/units/config` and `tests/units/httpserver`; redraw the picture.

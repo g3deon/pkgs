@@ -93,14 +93,18 @@
 //
 // Config.DebugErrors (yaml "debugErrors", off by default) is for development. With it on, an expected
 // fault's answer also carries "message", and an unexpected one carries its own code and message (not
-// its kind's) and "debug", the whole err.Error(): pairs and causes, which may hold a query, a host or a
-// value, and for a panic its value and the goroutine's stack. Turn it on from the development file,
-// never in production. It has no env tag, so config (which names variables by env tags only) reads no
-// variable for it; a program that fills Config with autoenv.Load directly gets one derived from the
-// field's name (HTTP_DEBUG_ERRORS under an HTTP section), which outranks the file. Setting it from the
-// stage after config.Load (cfg.HTTP.DebugErrors = cfg.Stage.IsDevelopment()) keeps a production file
-// copied from the development one from turning it on. The status and Retry-After do not depend on it,
-// and logs always have the full error.
+// its kind's) and "debug", the whole err.Error(): pairs and causes, and for a panic its value and the
+// goroutine's stack. Anyone who reaches the server reads it, without credentials: a URL or DSN in a
+// cause with its password or key, a query, personal data in a pair, source paths in a stack. Turn it
+// on from the development file only, bind such a server to 127.0.0.1, and treat staging, preview and
+// tunnelled servers as production. New logs a warning (http.server.debug_errors) when it is on.
+//
+// It has no env tag, so config (which names variables by env tags only) reads no variable for it; a
+// program that fills Config with autoenv.Load directly gets one derived from the field's name
+// (HTTP_DEBUG_ERRORS under an HTTP section), which outranks the file. Requiring the stage too after
+// config.Load keeps a production file copied from the development one from turning it on:
+// cfg.HTTP.DebugErrors = cfg.HTTP.DebugErrors && cfg.Stage.IsDevelopment(). The status and
+// Retry-After do not depend on it, and logs always have the full error.
 //
 // # Update masks
 //

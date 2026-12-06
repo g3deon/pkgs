@@ -112,6 +112,9 @@ func (in stageInput) open(sealed []sealedValue) error {
 }
 
 func (in stageInput) fill(target any, values map[string]any) error {
+	if err := checkStageFields(target); err != nil {
+		return err
+	}
 	// autoenv's faults are returned as they are, so fault.CodeOf names the setting's real failure.
 	err := autoenv.Load(target,
 		autoenv.WithEnvTagsOnly(),

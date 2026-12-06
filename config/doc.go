@@ -22,8 +22,10 @@
 // directory is the process's, or the one WithWorkingDir gives.
 //
 // The stage is APP_ENV, from the environment or else from .env: development reads dev.yml, test
-// reads test.yml and production reads prod.yml. There is no default stage, so a production
-// process that lost its APP_ENV never loads dev.yml. The stage file must exist, and it may be
+// reads test.yml and production reads prod.yml. There is no default stage. An APP_ENV that is
+// empty or only spaces counts as unset, so the .env's is used: a production process that lost its
+// APP_ENV loads dev.yml if a .env saying development sits beside configs/<service>. Deploy with
+// CONFIG_DIR set (no .env is read) or without a .env. The stage file must exist, and it may be
 // empty. CONFIG_DIR and the keyring's variable are read from the environment only.
 //
 // # The stage
@@ -31,15 +33,20 @@
 // Stage, with Development, Test and Production, is the stage Load resolved: the trimmed APP_ENV
 // that chose the stage file, from the environment or else from .env, so a program never asks the
 // environment on its own and misses an APP_ENV written in .env. Load and LoadPart set every
-// exported top-level field of the target whose type is exactly config.Stage, and those of an
-// embedded struct or exported embedded *struct (made when nil), after autoenv has filled the target, so no variable, env or yaml tag or key in
-// the file can change it. A named nested struct and a *config.Stage are not set. A Stage field
-// needs no tag: one it has is still checked by autoenv before the stage replaces the value
-// (options, required, a wrong type in the file), so a tag can make Load fail but never change the
-// stage. The stage is only ever one of the three: there is still no default.
+// exported field of type config.Stage of the target, and of a struct it embeds (an exported
+// embedded *struct is made when nil), after autoenv has filled the target, so no variable or key in
+// the file can change it. A config.Stage anywhere else (a section, an unexported field, a pointer,
+// slice, array or map of them) and a Stage field with an env, yaml, default, required or options
+// tag are refused with ErrInvalidCall before anything is loaded: a Stage Load did not set would
+// read as empty, which is not production, and the program would not know. After a Load that
+// returned an error, the stage may be unset.
 //
-// A program may tie development-only settings to it after Load, so a production file copied from
-// the development one cannot turn them on: cfg.HTTP.DebugErrors = cfg.Stage.IsDevelopment().
+// The stage is operator input, not a security control: it says which file was read. Gate a
+// development-only behaviour on IsDevelopment(), never on !IsProduction() (an empty stage is not
+// production), and prefer a setting of its own in dev.yml (twoFactor.simulate: true) that the
+// program refuses at start outside development: if cfg.TwoFactor.Simulate && !cfg.Stage.IsDevelopment()
+// { stop }. The same line keeps a production file copied from the development one from turning on
+// development settings: cfg.HTTP.DebugErrors = cfg.HTTP.DebugErrors && cfg.Stage.IsDevelopment().
 //
 // # Sealed settings
 //
