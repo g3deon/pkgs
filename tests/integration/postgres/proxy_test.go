@@ -16,9 +16,10 @@ type proxy struct {
 	ln net.Listener
 	wg sync.WaitGroup
 
-	mu     sync.Mutex
-	closed bool // no new connection is accepted or kept
-	conns  map[net.Conn]struct{}
+	mu       sync.Mutex
+	closed   bool // no new connection is accepted or kept
+	conns    map[net.Conn]struct{}
+	accepted int // connections ever forwarded, closed or not
 }
 
 // newProxy listens on a free local port and forwards to target ("host:port"). The cleanup stops it and
@@ -37,6 +38,13 @@ func newProxy(t *testing.T, target string) *proxy {
 		p.wg.Wait()
 	})
 	return p
+}
+
+// Accepted is how many connections the proxy has forwarded, closed or not.
+func (p *proxy) Accepted() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.accepted
 }
 
 // Addr is the "host:port" a client connects to.
@@ -91,6 +99,7 @@ func (p *proxy) track(a, b net.Conn) bool {
 		b.Close()
 		return false
 	}
+	p.accepted++
 	p.conns[a] = struct{}{}
 	p.conns[b] = struct{}{}
 	return true

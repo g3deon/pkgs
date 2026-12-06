@@ -43,3 +43,46 @@ jobs:
       - uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2
       - run: go version && go env GOEXPERIMENT
       - run: just check
+
+  # `just` runs its recipes through Git for Windows' bash on Windows and through bash elsewhere, and
+  # people call it from PowerShell there: this job does the same, on each OS, with the recipes that go
+  # through scripts/ and need no Docker (the runners for macOS and Windows have none). `check` already
+  # ran above; `integration` walks the integration modules the same way, and the servers it has no URL
+  # for are skipped, which leaves the SQLite, Turso and HTTP ones.
+  recipes:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'pwsh' || 'bash' }}
+    steps:
+      # A clone with core.autocrlf=true (Git for Windows' default) must still get LF scripts: bash
+      # stops on CRLF (`pipefail\r: invalid option name`). .gitattributes decides, whatever this says.
+      - run: git config --global core.autocrlf true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2
+      # The marker check of bench-readme: `$README` and `$TABLE` reach the script as environment.
+      - run: just _bench-splice README.md
+      # The write itself, into a copy under the runner's temp directory (on Windows a path with `\`).
+      - name: just _bench-splice writes a table into a copy of the README
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'splice'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $readme = Join-Path $dir 'README.md'
+          $table = Join-Path $dir 'table.md'
+          Copy-Item README.md $readme
+          Set-Content -NoNewline -Path $table -Value "| splice | ok |`n"
+          just _bench-splice $readme $table
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -SimpleMatch -Quiet -Pattern '| splice | ok |' -Path $readme)) { throw "the table did not reach $readme" }
+          just _bench-splice $readme
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: just integration

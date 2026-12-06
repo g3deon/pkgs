@@ -23,6 +23,12 @@ type Config struct {
 // Open connects to the server cfg.URL names and checks it answers. Any failure is ErrOpen, and
 // nothing stays open.
 func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, error) {
+	// Before anything is opened: database.New refuses a nil logger by panicking, and by then the
+	// pool would be open and never closed. The text is New's, which names a nil logger where logging
+	// would meet it as a bare nil dereference.
+	if logger == nil {
+		panic("database: New needs a *slog.Logger")
+	}
 	if cfg.URL == "" {
 		return nil, fault.New(database.ErrOpen, "reason", "empty URL")
 	}
@@ -48,7 +54,6 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
 		_ = sqlDB.Close()
 		return nil, fault.Wrap(err, database.ErrOpen, "host", connConfig.Host, "database", connConfig.Database)
 	}
-	// New first: it names a nil logger, which logging would meet as a bare nil dereference.
 	db := database.New(sqlDB, dialect{}, logger)
 	logger.InfoContext(ctx, "database.opened", "host", connConfig.Host, "database", connConfig.Database)
 	return db, nil

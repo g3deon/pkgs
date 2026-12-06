@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -74,9 +76,17 @@ func TestOpen_MissingDirectory_ErrOpen(t *testing.T) {
 	}
 }
 
+func uriFileName() string {
+	// Windows refuses '?' in a file name; the rest still reach SQLite as characters of a URI.
+	if runtime.GOOS == "windows" {
+		return "a#b%c&d=e.db"
+	}
+	return "a?b#c%d.db"
+}
+
 // A path with characters a URI gives meaning to must still open that very file.
 func TestOpen_PathWithURICharacters_OpensThatFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "a?b#c%d.db")
+	path := filepath.Join(t.TempDir(), uriFileName())
 
 	db, err := sqlite.Open(context.Background(), sqlite.Config{Path: path}, discard())
 	if err != nil {
@@ -129,14 +139,22 @@ func TestOpen_EveryConnection_PragmasSet(t *testing.T) {
 	}
 }
 
-// A nil logger is a wiring bug: it must stop with database.New's message, not a nil dereference.
-func TestOpen_NilLogger_PanicsNamingIt(t *testing.T) {
-	defer func() {
-		got := fmt.Sprint(recover())
-		if !strings.Contains(got, "slog.Logger") {
-			t.Errorf("panic = %q, want a message naming the *slog.Logger", got)
-		}
+// A nil logger is a wiring bug: it must stop with database.New's message, not a nil dereference, and
+// before the file is opened: a handle left behind keeps the file locked on Windows and the file would
+// exist for a program that never started.
+func TestOpen_NilLogger_PanicsNamingItAndOpensNothing(t *testing.T) {
+	const want = "database: New needs a *slog.Logger"
+	path := filepath.Join(t.TempDir(), "x.db")
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		_, _ = sqlite.Open(context.Background(), sqlite.Config{Path: path}, nil)
 	}()
 
-	_, _ = sqlite.Open(context.Background(), sqlite.Config{Path: filepath.Join(t.TempDir(), "x.db")}, nil)
+	if got != want {
+		t.Errorf("Open(nil logger) panic = %v, want %q", got, want)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Stat(%q) error = %v, want the file never created", path, err)
+	}
 }

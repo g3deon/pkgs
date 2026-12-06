@@ -22,6 +22,12 @@ type Config struct {
 // failure is ErrOpen with the path, and nothing stays open: a file another process holds, and a driver
 // library that cannot load, included.
 func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, error) {
+	// Before anything is opened: database.New refuses a nil logger by panicking, and by then the file or
+	// the pool would be open and never closed (on Windows the file stays locked). The text is New's, which
+	// names a nil logger where logging would meet it as a bare nil dereference.
+	if logger == nil {
+		panic("database: New needs a *slog.Logger")
+	}
 	if cfg.Path == "" {
 		return nil, fault.New(database.ErrOpen, "path", cfg.Path)
 	}
@@ -48,7 +54,6 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*database.DB, e
 		_ = sqlDB.Close()
 		return nil, fault.Wrap(err, database.ErrOpen, "path", cfg.Path)
 	}
-	// New first: it names a nil logger, which logging would meet as a bare nil dereference.
 	db := database.New(sqlDB, dialect{}, logger)
 	logger.InfoContext(ctx, "database.opened", "path", cfg.Path)
 	return db, nil

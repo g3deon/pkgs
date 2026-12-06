@@ -59,7 +59,9 @@ func TestOpen_Refused_NoSecret(t *testing.T) {
 	}
 }
 
-func TestOpen_NilLogger_PanicsNamingIt(t *testing.T) {
+// A nil logger is refused before the server is asked anything: the pool the call would open is never
+// closed once New panics.
+func TestOpen_NilLogger_PanicsNamingItAndAsksNothing(t *testing.T) {
 	f := newFake(t)
 	const want = "database: New needs a *slog.Logger"
 
@@ -71,6 +73,9 @@ func TestOpen_NilLogger_PanicsNamingIt(t *testing.T) {
 
 	if got != want {
 		t.Errorf("Open(nil logger) panic = %v, want %q", got, want)
+	}
+	if got := f.statementsRun(); len(got) != 0 {
+		t.Errorf("Open(nil logger) ran %q on the server, want nothing", got)
 	}
 }
 

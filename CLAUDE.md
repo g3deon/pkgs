@@ -22,7 +22,7 @@ integration-postgres`, `just integration-s3`, `just integration-libsql`). Redraw
 change.
 
 `.github/workflows/ci.yml` (badge "CI" in the README) runs `just check` on Linux for every push to
-`main` and every pull request; it passed on PRs #2 and #3. Since 2026-12-05 it runs Go 1.27 (json v2 by default) and a second job, `check-nojsonv2`, runs `just check` again with `GOEXPERIMENT=nojsonv2` (json v1); its actions are pinned by commit and its token reads only. The README is short on purpose (founder,
+`main` and every pull request; it passed on PRs #2 and #3. Since 2026-12-05 it runs Go 1.27 (json v2 by default) and a second job, `check-nojsonv2`, runs `just check` again with `GOEXPERIMENT=nojsonv2` (json v1); its actions are pinned by commit and its token reads only. A third job, `recipes`, calls `just` on Ubuntu, macOS and Windows (from PowerShell there, through Git for Windows' bash), checked out with `core.autocrlf=true`: `_bench-splice` on the README and on a copy, and `just integration`. Recipes longer than a command live in `scripts/*.sh`. The README is short on purpose (founder,
 2026-11-30): the badges, one table of packages, the picture, install and usage; the rest is in
 `docs/`.
 
