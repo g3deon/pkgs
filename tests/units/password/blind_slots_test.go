@@ -82,10 +82,12 @@ func blindSlotsCost(t *testing.T, m, iters uint32) time.Duration {
 	return time.Duration(ns * float64(m) * float64(iters))
 }
 
-// blindSlotsLimit is a probe's deadline: generous next to its own cost, so a probe that got its
-// slots finishes long before it.
+// blindSlotsLimit is a probe's deadline. It bounds only the wait for slots (a started hash runs to
+// its end whatever the context), so twice the probe's cost is enough. It was 4 times: then a holder
+// for a probe of three slots needed about 72 iterations, over the 64 a hash may have, and on CI's
+// two-CPU runners the holder ended before the probes could see it (fixed by the lead, 2026-12-06).
 func blindSlotsLimit(t *testing.T, m, iters uint32) time.Duration {
-	return max(30*time.Millisecond, 4*blindSlotsCost(t, m, iters))
+	return max(30*time.Millisecond, 2*blindSlotsCost(t, m, iters))
 }
 
 // blindSlotsIters picks the iterations that make a hash of m KiB last about d, within 1 to 64.
