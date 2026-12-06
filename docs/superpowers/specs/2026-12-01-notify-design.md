@@ -1,6 +1,6 @@
 # notify: design
 
-Status: Draft, 2026-12-01: built on the recommended defaults; open points below wait for the founder.
+Status: built 2026-12-01 on the recommended defaults; the six points below were ruled by the lead engineer on the founder's delegation, 2026-12-06: each stands on its default.
 
 ## Open for the founder
 
@@ -35,8 +35,9 @@ limited to what that point names.
 
    **Default: (a).** v1 needs PLAIN and LOGIN over TLS, and the code the driver adds is small, owned
    and tested at the boundaries above. Choose (b) the day a provider requires OAuth (XOAUTH2).
-2. **Which provider failures may reach a client.** `httpserver` sends an expected fault's code and
-   message to the client. A recipient refused (`550` to `RCPT`, Meta's `131026`), or the limit on
+2. **Which provider failures may reach a client.** `httpserver` sends an expected fault's code to the
+   client (only the code since `httpserver` v0.3.0, 2026-12-06; the message was sent too when this was
+   written), and a code alone still tells the two cases apart. A recipient refused (`550` to `RCPT`, Meta's `131026`), or the limit on
    messages to one recipient, would tell an anonymous caller of a sign-up or password-reset
    endpoint whether that mailbox or number exists.
    - (a) Every provider failure has an unexpected kind (`Internal`, `Unavailable`,

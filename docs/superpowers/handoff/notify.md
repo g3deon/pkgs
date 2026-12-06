@@ -38,7 +38,8 @@ lines, as every other one does. Nothing is left to tag.
 ## What was added to the shared files, and what is left
 
 Done 2026-12-02 at the founder's request: the README rows, `docs/progress.svg` and the benchmark
-tables. Left for the founder: `docs/ERRORS.md` (912) and the `CLAUDE.md` lines below.
+tables. `docs/ERRORS.md` (912) and the `CLAUDE.md` lines were added later; nothing is left. The design's six
+open points were ruled by the lead engineer on the founder's delegation, 2026-12-06: each stands on its default.
 
 ### `README.md`: three rows in the package table (done)
 
