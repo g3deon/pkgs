@@ -26,7 +26,8 @@
 // # Status by kind
 //
 // The body's code is the fault's own number when its kind is the caller's doing (an expected
-// fault), and the kind's number otherwise, so nothing from the inside leaves the server:
+// fault), and the kind's number otherwise, so nothing from the inside leaves the server (with
+// Config.DebugErrors off, its default; see Debug errors):
 //
 //	NotFound                      404
 //	InvalidArgument               400
@@ -90,10 +91,13 @@
 //
 // # Debug errors
 //
-// Config.DebugErrors (yaml "debugErrors", no environment variable, off by default) is for development.
-// With it on, an expected fault's answer also carries "message", and an unexpected one carries its own
-// code and message (not its kind's) and "debug", the whole err.Error(): pairs and causes, which may
-// hold a query, a host or a value. Turn it on from the development file, never in production. The
+// Config.DebugErrors (yaml "debugErrors", off by default) is for development. With it on, an expected
+// fault's answer also carries "message", and an unexpected one carries its own code and message (not
+// its kind's) and "debug", the whole err.Error(): pairs and causes, which may hold a query, a host or a
+// value, and for a panic its value and the goroutine's stack. Turn it on from the development file,
+// never in production. It has no env tag, so config (which names variables by env tags only) reads no
+// variable for it; a program that fills Config with autoenv.Load directly gets one derived from the
+// field's name (HTTP_DEBUG_ERRORS under an HTTP section), which outranks the file. The
 // status and Retry-After do not depend on it, and logs always have the full error.
 //
 // # Update masks

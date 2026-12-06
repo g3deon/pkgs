@@ -22,8 +22,9 @@ type Config struct {
 	IdleTimeout     time.Duration `env:"HTTP_IDLE_TIMEOUT" yaml:"idleTimeout" default:"60s"`
 	ShutdownTimeout time.Duration `env:"HTTP_SHUTDOWN_TIMEOUT" yaml:"shutdownTimeout" default:"10s"`
 	// DebugErrors adds the message to every error answer and, for an unexpected fault, its own code
-	// and a debug text with the whole chain, which may hold a query, a host or a value. For
-	// development only, and yaml only (dev.yml): no environment variable can turn it on by accident.
+	// and a debug text with the whole chain, which may hold a query, a host, a value or a panic's
+	// stack. For development only, and yaml only (dev.yml): it has no env tag, so when config fills it
+	// no environment variable can turn it on by accident (autoenv.Load called directly would derive one).
 	DebugErrors bool `yaml:"debugErrors"`
 }
 
