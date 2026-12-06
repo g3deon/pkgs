@@ -54,8 +54,8 @@ environment on its own.
 - `type Stage string` with `Development`, `Test` and `Production` (`"development"`, `"test"`,
   `"production"`, the values `APP_ENV` already accepts) and `IsDevelopment`, `IsTest`, `IsProduction`.
 - `Load` and `LoadPart` fill every top-level field of the target whose type is `config.Stage` with the
-  stage they resolved. Such a field takes no value from the environment or a stage file (a key for it
-  is refused like any unknown key).
+  stage they resolved, after autoenv, so no variable, tag or file key can change it. Nested structs
+  are not searched.
 - Nothing else changes: still no default stage.
 
 ### `httpserver` (`v0.3.0`)
