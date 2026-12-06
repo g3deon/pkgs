@@ -26,7 +26,10 @@
 // of the stored hash, rounded up: a hash made with older, higher settings still verifies, waiting for
 // as many slots as it needs, and one costlier than every slot together takes them all and runs alone,
 // the only case in which the process spends more (that hash's memory). Iterations make a hash slower,
-// not heavier, so they do not count.
+// not heavier, so they do not count. Lowering Memory therefore lowers how many logins on older hashes
+// run at once (NeedsRehash never lowers a hash, so they keep their weight): from 19 MiB to 16 MiB, a
+// hash made with the defaults weighs two slots and only half as many verify at once. Raise
+// MaxConcurrent with it to keep the old pace.
 //
 // A password over 1024 bytes is refused (ErrPasswordTooLong) before it waits for a slot, and the
 // empty one is hashed like any other. Verify accepts only the canonical PHC spelling of an Argon2id

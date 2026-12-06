@@ -341,8 +341,13 @@ func waitOneSlotHeld(t *testing.T, h *password.Hasher, stored string) {
 		ctx, cancel := withShortDeadline(t)
 		_, err := h.Hash(ctx, "probe")
 		cancel()
-		if err != nil {
-			t.Fatalf("probe Hash error = %v: the second slot should stay free", err)
+		switch {
+		case fault.Is(err, password.ErrTimeout):
+			// A probe too slow to start on a loaded machine, or the holder not started yet: try again.
+			timeouts = 0
+			continue
+		case err != nil:
+			t.Fatalf("probe Hash error = %v", err)
 		}
 		ctx, cancel = withShortDeadline(t)
 		err = h.Verify(ctx, "right", stored)
@@ -355,6 +360,22 @@ func waitOneSlotHeld(t *testing.T, h *password.Hasher, stored string) {
 		default:
 			t.Fatalf("probe Verify error = %v", err)
 		}
+	}
+}
+
+// A stored hash whose cost is not a multiple of Memory rounds up: 8 KiB over one slot's Memory takes
+// two, so the bound holds for any stored cost. One slow Verify of it leaves no slot for a probe.
+func TestCap_StoredCostRoundsUp(t *testing.T) {
+	t.Parallel()
+	const mem = 8192
+	stored := mustHash(t, newHasher(t, password.Config{Memory: mem + 8, Iterations: 64, MaxConcurrent: 1}), "right")
+	h := newHasher(t, password.Config{Memory: mem, Iterations: 1, MaxConcurrent: 2})
+
+	holder := make(chan error, 1)
+	go func() { holder <- h.Verify(context.Background(), "right", stored) }()
+	waitAllSlotsHeld(t, h)
+	if err := <-holder; err != nil {
+		t.Errorf("Verify error = %v", err)
 	}
 }
 

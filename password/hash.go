@@ -107,6 +107,8 @@ func (h *Hasher) weight(memory uint32) int {
 // acquire takes n slots, waiting for them while the context lasts, and returns the function that gives
 // them back. Taking more than one is done under gather, one caller at a time; a caller that needs one
 // slot does not wait for gather, since it can never hold part of what another one needs and wait.
+// A gatherer is not starved by single-slot callers: blocked senders on a channel are served in arrival
+// order (the runtime's behavior, not a promise of the spec), so it waits about one queue per slot.
 func (h *Hasher) acquire(ctx context.Context, n int) (release func(), err error) {
 	if h.slots == nil {
 		// A Hasher declared as a value has no semaphore, and sending to a nil channel blocks forever.
@@ -137,7 +139,7 @@ func (h *Hasher) acquire(ctx context.Context, n int) (release func(), err error)
 	// between the caller's first check and the select: the caller gave up either way, so nothing is
 	// hashed. A context that ends after this point is too late: a started hash runs to its end.
 	if err := checkContext(ctx); err != nil {
-		free(n)
+		free(n) // every slot taken, not one: a hasher that lost some would shrink until it hangs
 		return nil, err
 	}
 	return func() { free(n) }, nil

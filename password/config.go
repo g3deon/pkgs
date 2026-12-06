@@ -2,8 +2,8 @@ package password
 
 import "go.g3deon.com/pkgs/fault"
 
-// The defaults are OWASP's minimum Argon2id profile and four hashes at once, so a burst of logins on
-// hashes costs at most 76 MiB (a stored hash costlier than all of it runs alone).
+// The defaults are OWASP's minimum Argon2id profile and four hashes at once, so a burst of logins
+// costs at most 76 MiB (a stored hash costlier than all of it runs alone).
 // They repeat the default tags of Config: a struct built by hand and passed to New never goes through
 // config, so New fills a zero field itself.
 const (
