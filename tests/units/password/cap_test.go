@@ -243,15 +243,17 @@ func TestCap_ContextAlreadyEnded_NothingHashed(t *testing.T) {
 // slots, and both must get a slot at once (each gives up after half a hash, so with one slot the
 // second would time out behind the first); once both slots are held, a third call times out (with
 // more slots, the probes and the third call would hash). The stored hash costs the hasher's Memory,
-// so each holder takes one slot; its extra iterations make it slow, not heavier.
+// so each holder takes one slot; its 64 iterations make it slow, not heavier, and keep a probe (one
+// iteration) cheap, so a probe that wins a slot before a holder starts is out of the way at once.
 func TestCap_NoMoreThanMaxConcurrent(t *testing.T) {
 	t.Parallel()
+	const mem = 2048
 	// The costly hash also measures how long one takes here, -race and load included.
 	start := time.Now()
-	costly := mustHash(t, newHasher(t, slowConfig), "right")
+	costly := mustHash(t, newHasher(t, password.Config{Memory: mem, Iterations: 64, MaxConcurrent: 1}), "right")
 	oneHash := time.Since(start)
 
-	h := newHasher(t, password.Config{Memory: slowConfig.Memory, Iterations: 1, MaxConcurrent: 2})
+	h := newHasher(t, password.Config{Memory: mem, Iterations: 1, MaxConcurrent: 2})
 	holders := make(chan error, 2)
 	for range 2 {
 		go func() {
