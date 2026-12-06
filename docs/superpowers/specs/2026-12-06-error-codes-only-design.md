@@ -95,9 +95,9 @@ messages are for developers; `httpserver`'s doc and design updated.
 
 - `debug` may carry a credential in a URL or DSN, a query, personal data or a stack, for anyone who
   reaches the server: the default keeps it off, the docs say to bind 127.0.0.1, and `New` warns when it
-  is on. Sending it only to loopback peers is left to the founder.
-- A client that reads `error.message` today (Atta's frontend) loses it in production: check before
-  tagging.
+  is on. Not limited to loopback peers: the founder needs it through Docker's port mapping (2026-12-06).
+- A client that reads `error.message` today loses it in production; Atta's frontend does not (founder,
+  2026-12-06).
 - Tests first, under `tests/units/config` and `tests/units/httpserver`; redraw the picture.
 
 ## Left to the builder
