@@ -42,6 +42,17 @@
 // negative value is refused with [database.ErrOpen] (reason "negative pool"). A nil logger panics, as in
 // every engine ([database.New]): it is a wiring mistake, found at start.
 //
+// The driver sends every request through [net/http.DefaultClient] and takes no client of its own, so
+// the HTTP connections under the pool are [net/http.DefaultTransport]'s, which keeps 2 idle connections
+// per host. With more than 2 queries at once the rest open a new TCP connection each: a TLS handshake
+// per query and sockets left in TIME_WAIT (a benchmark ran a Mac out of ephemeral ports). The engine
+// does not change a value the whole process shares; a program that runs queries in parallel raises it
+// to its Pool once, at start, before any request:
+//
+//	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+//		t.MaxIdleConnsPerHost = 10 // the Pool
+//	}
+//
 // # What the engine guarantees
 //
 // Open asks the server for PRAGMA foreign_keys and refuses a server that answers anything but 1, because

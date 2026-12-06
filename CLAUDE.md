@@ -72,7 +72,7 @@ package: `go doc -all` into `.superpowers/blind/`, a tester, then a fixer. The p
 tests like any other.
 
 `objectstore` (2026-12-01) went through it in four files, 125 tests: core and `memory` 28, `local` 38,
-`s3` offline 31 and `s3` on MinIO 28 (the last skip without `OBJECTSTORE_S3_TEST_URL`). They found:
+`s3` offline 31 and `s3` on MinIO 28 (the last fail without `OBJECTSTORE_S3_TEST_URL` since 2026-12-06). They found:
 `Open` accepted a `Secret` built with `NewSecret` that held a sealed `enc:` text; the answers to HEAD
 requests (`Stat`, `Open`'s check of the bucket) carried codes minio-go invents; a prefix ending in `.`
 that MinIO refuses; `List`'s `Modified` kept milliseconds where `Get` and `Stat` give seconds; and docs
@@ -158,12 +158,11 @@ only by `Subscribe`: the driver declares its topology there (quorum queues: the 
 anything, and a step whose delay changed is refused as `ErrTopology`) and needs RabbitMQ
 4.3 or later, tested on `rabbitmq:4.3.4-alpine`: from 4.3 a requeueing nack does not count toward the
 delivery limit, which `Close` relies on. Integration tests: `just integration-rabbitmq` (a throwaway broker
-in Docker; without `RABBITMQ_TEST_URL` the module skips). Built by Sonnet agents, reviewed by Opus (task
+in Docker; without `RABBITMQ_TEST_URL` the module fails since 2026-12-06, and `just integration` leaves it out). Built by Sonnet agents, reviewed by Opus (task
 reviews and three final rounds) and blind-tested (67 tests, all passing). Merged to `main` and tagged
 `messaging/v0.1.0` and `messaging/rabbitmq/v0.1.0` 2026-12-01, and `messaging/rabbitmq/v0.1.1` 2026-12-02
 after the founder asked for delay queues named by step (`orders.retry.1`, no unit in the name; v0.1.0 named
-them `orders.retry.10s`); the design's open points 2 to 18 stand on the
-lead engineer's defaults until the founder rules on them.
+them `orders.retry.10s`); the design's open points 2 to 18 stand on their defaults (ruled 2026-12-06).
 
 `objectstore` (18, 2026-12-01; design in `docs/superpowers/specs/2026-12-01-objectstore-design.md`, handoff
 in `docs/superpowers/handoff/objectstore.md`) is `Store` (`Put`, `Get`, `Stat`, `Delete`, `List`), one key
@@ -181,7 +180,7 @@ the tests is Chainguard's image pinned by digest (the official images are no lon
 `just integration-s3`, and `bench-readme` starts one. Built by Sonnet agents with TDD, reviewed by Opus
 (task reviews and five final rounds) and blind-tested. Merged to `main` and tagged `objectstore/v0.1.0`,
 `objectstore/local/v0.1.0` and `objectstore/s3/v0.1.0` 2026-12-02; the design's 19 open items stand on
-their defaults until the founder rules on them.
+their defaults (ruled 2026-12-06).
 
 `currency` (20, 2026-12-01; designs in `docs/superpowers/specs/2026-12-01-currency-design.md` and
 `2026-12-01-currency-amount-design.md`, handoff in `docs/superpowers/handoff/currency.md`) is a `uint16`
@@ -247,7 +246,10 @@ answer cut short or not JSON is `ErrUnavailable`, and the docs of `ErrOpen`'s fi
 bench sentence. Nothing of the review is left pending. Merged to `main` (PR #6) and tagged
 `database/libsql/v0.1.0` 2026-12-05.
 
-`approvals` (23, 2026-12-02, round 2 on 2026-12-04; designs in `docs/superpowers/specs/2026-12-02-approvals-design.md` and `docs/superpowers/specs/2026-12-04-approvals-round2-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Round 2 (DEVOPS-561, 562, 564, 575, the founder's decisions of 2026-12-04): a key holds one use for life (`approve` or `admin`); every manifest carries a signed `issuedAt` and `Verify` refuses a head older than `MaxManifestAge` (30 days by default, 1 to 90) with `ErrManifestStale`; `Verify` checks the signature before comparing the statement (no oracle), takes the evidence bytes and returns the canonical arguments; a statement may require a second factor (`otp`, suite `webauthn-es256+factors`), fail-closed, whose proof the caller checks (`ErrFactor`); the package never sends or stores codes. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by Sonnet agents, fuzzed (13 targets; ten of them one hour each on an idle Linux VM on 2026-12-04, the round 2 targets 2 to 5 minutes each on Go 1.27, no finding), blind-tested (64 tests: 38, then 26 in round 2) and fixed after Opus review rounds (three before round 2; for round 2 a design review, a code and security review with mutation testing and a re-check); security-reviewed by Fable on 2026-12-05 (8 findings, none Critical or High, all fixed); CI runs every module on Go 1.27 default (json v2) and on `GOEXPERIMENT=nojsonv2`. Merged to `main` and tagged `approvals/v0.1.0` 2026-12-05 (PRs #10 and #11; `httpserver` and `messaging` tagged `v0.2.0` the same day, json v2 naming no field). **Not reviewed by Enmanuel yet**: it must not protect anything before that review.
+`approvals` (23, 2026-12-02, round 2 on 2026-12-04; designs in `docs/superpowers/specs/2026-12-02-approvals-design.md` and `docs/superpowers/specs/2026-12-04-approvals-round2-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Round 2 (DEVOPS-561, 562, 564, 575, the founder's decisions of 2026-12-04): a key holds one use for life (`approve` or `admin`); every manifest carries a signed `issuedAt` and `Verify` refuses a head older than `MaxManifestAge` (30 days by default, 1 to 90) with `ErrManifestStale`; `Verify` checks the signature before comparing the statement (no oracle), takes the evidence bytes and returns the canonical arguments; a statement may require a second factor (`otp`, suite `webauthn-es256+factors`), fail-closed, whose proof the caller checks (`ErrFactor`); the package never sends or stores codes. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by Sonnet agents, fuzzed (13 targets; ten of them one hour each on an idle Linux VM on 2026-12-04, the round 2 targets 2 to 5 minutes each on Go 1.27, no finding), blind-tested (64 tests: 38, then 26 in round 2) and fixed after Opus review rounds (three before round 2; for round 2 a design review, a code and security review with mutation testing and a re-check); security-reviewed by Fable on 2026-12-05 (8 findings, none Critical or High, all fixed); CI runs every module on Go 1.27 default (json v2) and on `GOEXPERIMENT=nojsonv2`. Merged to `main` and tagged `approvals/v0.1.0` 2026-12-05 (PRs #10 and #11; `httpserver` and `messaging` tagged `v0.2.0` the same day, json v2 naming no field). Enmanuel's review (DEVOPS-504) was replaced by a Fable gate review on 2026-12-06 (founder): no Critical or
+High; fit to protect production once five conditions hold (callers' nonce/counter/head records in Host and Atta,
+a head checkpoint, the TypeScript twin reviewed, the manifest tool and enrollment reviewed, each `FactorCheck`
+reviewed); one Medium (M-1, no head-checkpoint API) and three Low left for `approvals/v0.2.0` (handoff, last section).
 
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
 package has a module in `tests/bench/<package>` (most of the new ones measure the package's own API; the
@@ -262,7 +264,7 @@ it needs cgo, and when `POSTGRES_TEST_URL`, `REDIS_TEST_URL`, `VALKEY_TEST_URL`,
 (Kiri on the founder's Mac: 2 CPUs, 4 GiB, so PostgreSQL's times are not comparable with the local
 files'). It stops without touching the README rather than drop a table. Redraw it when a package or
 a benchmark changes. The 2026-11-30 run put snowflake's `Next` at 1.18–1.20 × bwmarrin, over the
-founder's 1.10; left for the founder to rule on.
+founder's 1.10; the 2026-12-05 run puts it at 0.99 (closed, see the end).
 
 **How packages are built** (founder, 2026-11-29): each package gets a design and a plan (an Opus
 designer), approved by the founder, then is run by subagents with TDD: implementers on Sonnet, task
@@ -378,42 +380,24 @@ In the order proposed for building (a package comes after those it imports); the
 ## Open, for the next session
 
 - How `agrotrack` and `prima-integrations` move to `pkgs`, and when.
-- Whether `password`'s `Verify` needs a tighter ceiling: it follows the parameters stored in a hash
-  (up to 4 GiB and 64 iterations), so the cap of `MaxConcurrent` × `Memory` holds only for hashes
-  made with the current settings.
-- `messaging`: the open points 2 to 18 of its design, each built on the lead engineer's default
-  (`docs/superpowers/handoff/messaging.md`, section 8); two need the founder's hand: whether the
-  integration module without a broker should fail like PostgreSQL's (13) and whether `bench-readme`
-  starts a RabbitMQ (14, done in the `justfile`).
-- `objectstore`, items for the founder (design "Open for the founder"; the build follows each default):
-  1. keys `a` and `a/b`: refused by `memory` and `local`, not checked by `s3`;
-  2. a valid key appears in error pairs, so keys never hold personal data;
-  3. `local`'s files: one per object with a 512-byte header, so a static server cannot serve them;
-  4. left out of v1: copy, byte ranges, presigned URLs, conditional create, user metadata, folder
-     listing, `StartAfter`, a size cap per `Put`;
-  5. `s3` takes static keys only, no IAM roles;
-  6. plain `http://` endpoints are accepted;
-  7. an interrupted multipart upload may stay on the server (the doc asks for a lifecycle rule);
-  8. `PartSizeMiB` 8 and `Concurrency` 2, a large `Put` holds up to 24 MiB, their product is at most
-     256 MiB;
-  9. `memory` has no size limit;
-  10. MinIO for tests is Chainguard's image by digest;
-  11. `s3` is tested only on MinIO (AWS S3 and R2 named as untested);
-  12. settings are `OBJECTSTORE_S3_*` and `OBJECTSTORE_LOCAL_ROOT`, so one program cannot load two
-      buckets from the environment;
-  13. one units module with three packages, so the picture draws three boxes;
-  14. the S3 library: minio-go by the memory gate, the AWS SDK faster (0.757) but 8 MiB over the gate;
-  15. `local` depends on `golang.org/x/sys/unix`, so Linux and macOS only;
-  16. `s3`'s `List` skips objects whose keys the rules refuse (the console's `dir/` markers);
-  17. `Secret` is a struct around a pointer, not a string type, so a `Config` literal uses `NewSecret`;
-  18. `s3.Open` takes a context and `local.Open` does not; `Close` differs by driver;
-  19. `s3` retries minio-go's own list (`ExpiredToken` is tried 3 times), documented exactly.
-- `approvals`: Enmanuel's review (DEVOPS-504) before it protects anything; the picture draws five boxes for
+- `approvals`: the Fable gate review's five conditions and its findings M-1, L-1 to L-3 (`v0.2.0`; handoff, last
+  section); the picture draws five boxes for
   it (the test doubles under `internal` have their own tests); the TypeScript twin in `g3deon/pkgs-ts`
   (round 2's vectors).
-- `database/libsql`: libsql-client-go sends every request through `http.DefaultClient`, which keeps 2 idle
-  connections per host, so with more than 2 queries at once the rest open a new TCP connection each (a
-  handshake per query and sockets in TIME_WAIT; `tests/bench/libsql` ran a Mac out of ephemeral ports on
-  2026-12-05 and now raises it to the pool's 10, 18% faster in `PointReadParallel`). The engine cannot pass
-  its own client to the driver; a busy program raises `http.DefaultTransport`'s `MaxIdleConnsPerHost`
-  itself. Whether the engine documents or works around this is open.
+
+Ruled by the lead engineer on the founder's delegation (2026-12-06, "decide everything pending, the best
+option"), on branch `chore/open-items`:
+
+- `password`'s `Verify` ceiling: a stored hash now holds one slot per `Memory` KiB of its own cost, rounded
+  up (all of them when costlier than every slot, so it runs alone), so `MaxConcurrent` × `Memory` bounds
+  `Verify` too and no old hash is refused. Needs `password/v0.2.0`.
+- `messaging`'s open points 2 to 18, `objectstore`'s 1 to 19 and `notify`'s 1 to 6 stand on their defaults
+  (each design says so). An integration module run without its server now fails, as PostgreSQL's always
+  did (RabbitMQ, Redis, S3, libSQL); `just integration` leaves them out when their variable is unset.
+- `database/libsql`: a trigger's `RAISE` imitating SQLite's message stays a documented limitation, and the
+  2 idle connections of `http.DefaultTransport` are documented in `doc.go` with the line a program adds; the
+  engine does not change a value the whole process shares.
+- `snowflake`: the 2026-12-05 run of `bench-readme` puts the scored benchmarks at 0.99 × bwmarrin (`Next`
+  20.42 ns against 20.62, `NextContended` 88.3 against 89.0), under the 1.10 rule; `Parse` (1.18) is
+  recorded, not scored, and is slower by its canonical checks. Closed.
+- The `SNOWFLAKE_NODE` exception is already written in `tools`' `config-and-logging.md`.

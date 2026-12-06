@@ -20,8 +20,8 @@ recipe, never a line-number patch).
   (213 top-level tests); `just integration-s3` (the recipe of part 6, run from a copy of the justfile)
   passes against MinIO in 8.5 s and leaves no container; `just integration` skips `tests/integration/s3`
   without the variable and runs the others; `just check` is green for the whole repository.
-- Open decisions for the founder: items 1 to 19 of the design's "Open for the founder" (list in part
-  5). The build follows each item's default until the founder rules.
+- Items 1 to 19 of the design's "Open for the founder" (list in part 5) were ruled by the lead engineer on the founder's delegation, 2026-12-06:
+  each stands on its default.
 
 ## 2. Tag order
 

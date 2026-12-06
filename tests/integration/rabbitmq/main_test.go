@@ -36,9 +36,10 @@ func TestMain(m *testing.M) { os.Exit(run(m)) }
 func run(m *testing.M) int {
 	baseURL = os.Getenv("RABBITMQ_TEST_URL")
 	if baseURL == "" {
-		// Exit 0, unlike PostgreSQL's module: `just integration` stays green without a broker.
+		// Not a skip, as PostgreSQL's module: a silent skip would make a green run mean nothing.
+		// `just integration` leaves this module out when the variable is unset.
 		fmt.Fprintln(os.Stderr, "RABBITMQ_TEST_URL is not set: run just integration-rabbitmq")
-		return 0
+		return 1
 	}
 	var err error
 	admin, err = amqp.Dial(baseURL)

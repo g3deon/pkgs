@@ -9,7 +9,7 @@ the end. Not approved yet.
 > library's primitives (`crypto/ecdsa`, `crypto/sha256`), but the protocol around them (what is
 > signed, how it is encoded, what is checked and in what order) is ours, and that is where such code
 > fails. It must be reviewed by Enmanuel (security) against the checklist in "Security review" before
-> the pilot, and any change to it after that review needs the same review again.
+> the pilot (replaced by a Fable review on 2026-12-06, the founder's decision; see the handoff), and any change to it after that review needs the same review again.
 
 ## Intent
 

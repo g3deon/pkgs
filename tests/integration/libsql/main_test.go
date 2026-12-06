@@ -170,6 +170,12 @@ func logLine(err error) string {
 // blind tests keep what they find (they snapshot the tables and drop only their own), so a database a
 // previous run left behind (a schema_migrations with a version of another test) would fail them.
 func TestMain(m *testing.M) {
+	if os.Getenv(envURL) == "" {
+		// Not a skip, as PostgreSQL's module: a silent skip would make a green run mean nothing.
+		// `just integration` leaves this module out when the variable is unset.
+		fmt.Fprintln(os.Stderr, envURL+" is not set: run just integration-libsql")
+		os.Exit(1)
+	}
 	emptyServer()
 	code := m.Run()
 	emptyServer()

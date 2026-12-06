@@ -2,8 +2,8 @@ package password
 
 import "go.g3deon.com/pkgs/fault"
 
-// The defaults are OWASP's minimum Argon2id profile and four hashes at once, so a burst of logins on
-// hashes made with them costs at most 76 MiB (a stored hash of larger cost uses what it asks for).
+// The defaults are OWASP's minimum Argon2id profile and four hashes at once, so a burst of logins
+// costs at most 76 MiB (a stored hash costlier than all of it runs alone).
 // They repeat the default tags of Config: a struct built by hand and passed to New never goes through
 // config, so New fills a zero field itself.
 const (
@@ -35,9 +35,12 @@ type Hasher struct {
 	memory     uint32
 	iterations uint32
 	threads    uint8
-	// slots is the semaphore: a hash holds a slot while it runs, and the capacity is the ceiling on
-	// how many run at once.
+	// slots is the semaphore: a slot stands for Memory KiB, a hash holds the slots its memory needs
+	// while it runs, and the capacity is the ceiling on what runs at once.
 	slots chan struct{}
+	// gather lets one call at a time take more than one slot, so two costly Verify calls never hold
+	// half the slots each and wait for each other forever.
+	gather chan struct{}
 }
 
 // New fills the zero fields of cfg with the defaults, then refuses a setting out of range
@@ -63,6 +66,7 @@ func New(cfg Config) (*Hasher, error) {
 		iterations: cfg.Iterations,
 		threads:    cfg.Threads,
 		slots:      make(chan struct{}, cfg.MaxConcurrent),
+		gather:     make(chan struct{}, 1),
 	}, nil
 }
 

@@ -216,6 +216,11 @@ To repeat it after an API change, regenerate the four headers with `go doc -all`
 
 ## 8. Open for the founder (design numbering; each built on its default)
 
+**Ruled by the lead engineer on the founder's delegation, 2026-12-06.** Every point stands on its default, with two changes: 13, the integration module run
+without `RABBITMQ_TEST_URL` now exits 1 like PostgreSQL's (`just integration` already leaves it out when the
+variable is unset, so nothing else goes red; Redis's, S3's and libSQL's follow the same rule), and 14,
+`bench-readme` starts a RabbitMQ (already in the `justfile`). Nothing in this section is open any more.
+
 1. **Retry wait:** a delay queue per backoff step (`<queue>.retry.<step>`, per-queue TTL, back to the work
    queue through the default exchange), attempt in header `x-messaging-attempt`.
 2. **Publisher confirms:** always on, not configurable.

@@ -1,8 +1,8 @@
 # objectstore: design
 
-Status: proposed by the designer, 2026-12-01, for the founder's approval. Every point below is decided
-with the default shown, so the build can start; the founder's rulings go in "Founder decisions" at the
-end.
+Status: proposed by the designer, 2026-12-01; built on the defaults. Every point below was ruled by
+the lead engineer on the founder's delegation, 2026-12-06: each stands on the default shown (item 1, `s3` not checking `a` against
+`a/b`, stays documented: an S3 bucket allows both and checking would cost a `List` per `Put`).
 
 ## Open for the founder
 

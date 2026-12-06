@@ -239,20 +239,21 @@ func TestCap_ContextAlreadyEnded_NothingHashed(t *testing.T) {
 	}
 }
 
-// The cap is MaxConcurrent, neither less nor more: two holders verify a costly hash on a hasher of two
+// The cap is MaxConcurrent, neither less nor more: two holders verify a slow hash on a hasher of two
 // slots, and both must get a slot at once (each gives up after half a hash, so with one slot the
 // second would time out behind the first); once both slots are held, a third call times out (with
-// more slots, the probes and the third call would hash).
+// more slots, the probes and the third call would hash). The stored hash costs the hasher's Memory,
+// so each holder takes one slot; its 64 iterations make it slow, not heavier, and keep a probe (one
+// iteration) cheap, so a probe that wins a slot before a holder starts is out of the way at once.
 func TestCap_NoMoreThanMaxConcurrent(t *testing.T) {
 	t.Parallel()
+	const mem = 2048
 	// The costly hash also measures how long one takes here, -race and load included.
 	start := time.Now()
-	costly := mustHash(t, newHasher(t, slowConfig), "right")
+	costly := mustHash(t, newHasher(t, password.Config{Memory: mem, Iterations: 64, MaxConcurrent: 1}), "right")
 	oneHash := time.Since(start)
 
-	// Cheap settings, so a probe that finds a slot free costs microseconds; the holders' cost comes
-	// from the stored hash, whose parameters Verify follows.
-	h := newHasher(t, password.Config{Memory: 8, Iterations: 1, MaxConcurrent: 2})
+	h := newHasher(t, password.Config{Memory: mem, Iterations: 1, MaxConcurrent: 2})
 	holders := make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -274,6 +275,135 @@ func TestCap_NoMoreThanMaxConcurrent(t *testing.T) {
 			t.Errorf("holder Verify error = %v, want nil: two slots let both run at once", err)
 		}
 	}
+}
+
+// A stored hash costlier than the hasher's Memory holds one slot per Memory, rounded up, and at most
+// every slot, so MaxConcurrent × Memory bounds a Verify that follows older, higher settings too. Here
+// a 128 MiB hash on a hasher of 8 KiB and three slots takes all three: a single Verify leaves no slot
+// for a probe, and it still verifies.
+func TestCap_CostlyStoredHashHoldsEverySlotItNeeds(t *testing.T) {
+	t.Parallel()
+	costly := mustHash(t, newHasher(t, slowConfig), "right")
+	h := newHasher(t, password.Config{Memory: 8, Iterations: 1, MaxConcurrent: 3})
+
+	holder := make(chan error, 1)
+	go func() { holder <- h.Verify(context.Background(), "right", costly) }()
+
+	waitAllSlotsHeld(t, h)
+	ctx, cancel := withShortDeadline(t)
+	defer cancel()
+	if got, err := h.Hash(ctx, "probe"); !fault.Is(err, password.ErrTimeout) || got != "" {
+		t.Errorf("Hash = %q, %v; want ErrTimeout while one costly Verify holds every slot", got, err)
+	}
+	if err := <-holder; err != nil {
+		t.Errorf("costly Verify error = %v, want nil: a hash costlier than every slot runs alone", err)
+	}
+}
+
+// A Verify that needs several slots and gives up while it has taken only some gives them all back.
+// One slot is held by a slow Verify of the hasher's own cost; a Verify of a hash twice that cost takes
+// the free slot, waits for the other and times out; then the free slot must be free again.
+func TestCap_PartialTakeIsGivenBack(t *testing.T) {
+	t.Parallel()
+	const mem = 16384
+	slow := mustHash(t, newHasher(t, password.Config{Memory: mem, Iterations: 64, MaxConcurrent: 1}), "right")
+	double := mustHash(t, newHasher(t, password.Config{Memory: 2 * mem, Iterations: 1, MaxConcurrent: 1}), "right")
+	h := newHasher(t, password.Config{Memory: mem, Iterations: 1, MaxConcurrent: 2})
+
+	holder := make(chan error, 1)
+	go func() { holder <- h.Verify(context.Background(), "right", slow) }()
+	defer func() {
+		if err := <-holder; err != nil {
+			t.Errorf("holder Verify error = %v", err)
+		}
+	}()
+	waitOneSlotHeld(t, h, double)
+
+	ctx, cancel := withShortDeadline(t)
+	defer cancel()
+	if err := h.Verify(ctx, "right", double); !fault.Is(err, password.ErrTimeout) {
+		t.Fatalf("Verify of the double hash error = %v, want ErrTimeout while a slot is held", err)
+	}
+	finishes(t, "a Hash on the slot the timed-out Verify gave back", func() {
+		if _, err := h.Hash(context.Background(), "after"); err != nil {
+			t.Errorf("Hash error = %v", err)
+		}
+	})
+}
+
+// waitOneSlotHeld returns once a Verify of stored, which needs both of h's two slots, times out twice
+// in a row: one slot is held. A Verify that finds both free hashes, and the loop tries again.
+func waitOneSlotHeld(t *testing.T, h *password.Hasher, stored string) {
+	t.Helper()
+	giveUp := time.Now().Add(30 * time.Second)
+	for timeouts := 0; timeouts < 2; {
+		if time.Now().After(giveUp) {
+			t.Fatal("the slot was not held within 30 s")
+		}
+		ctx, cancel := withShortDeadline(t)
+		_, err := h.Hash(ctx, "probe")
+		cancel()
+		switch {
+		case fault.Is(err, password.ErrTimeout):
+			// A probe too slow to start on a loaded machine, or the holder not started yet: try again.
+			timeouts = 0
+			continue
+		case err != nil:
+			t.Fatalf("probe Hash error = %v", err)
+		}
+		ctx, cancel = withShortDeadline(t)
+		err = h.Verify(ctx, "right", stored)
+		cancel()
+		switch {
+		case fault.Is(err, password.ErrTimeout):
+			timeouts++
+		case err == nil:
+			timeouts = 0
+		default:
+			t.Fatalf("probe Verify error = %v", err)
+		}
+	}
+}
+
+// A stored hash whose cost is not a multiple of Memory rounds up: 8 KiB over one slot's Memory takes
+// two, so the bound holds for any stored cost. One slow Verify of it leaves no slot for a probe.
+func TestCap_StoredCostRoundsUp(t *testing.T) {
+	t.Parallel()
+	const mem = 8192
+	stored := mustHash(t, newHasher(t, password.Config{Memory: mem + 8, Iterations: 64, MaxConcurrent: 1}), "right")
+	h := newHasher(t, password.Config{Memory: mem, Iterations: 1, MaxConcurrent: 2})
+
+	holder := make(chan error, 1)
+	go func() { holder <- h.Verify(context.Background(), "right", stored) }()
+	waitAllSlotsHeld(t, h)
+	if err := <-holder; err != nil {
+		t.Errorf("Verify error = %v", err)
+	}
+}
+
+// Costly Verify calls that each need several slots, mixed with Hash calls that need one, all finish:
+// two of them never hold part of the slots each and wait for each other.
+func TestCap_SeveralCostlyVerifiesDoNotDeadlock(t *testing.T) {
+	t.Parallel()
+	const mem = 8192
+	double := mustHash(t, newHasher(t, password.Config{Memory: 2 * mem, Iterations: 1, MaxConcurrent: 1}), "right")
+	h := newHasher(t, password.Config{Memory: mem, Iterations: 1, MaxConcurrent: 3})
+
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Go(func() {
+			if i%2 == 0 {
+				if err := h.Verify(context.Background(), "right", double); err != nil {
+					t.Errorf("Verify error = %v", err)
+				}
+				return
+			}
+			if _, err := h.Hash(context.Background(), "right"); err != nil {
+				t.Errorf("Hash error = %v", err)
+			}
+		})
+	}
+	finishes(t, "6 costly Verify and 6 Hash calls on 3 slots", wg.Wait)
 }
 
 // The slots come back after every outcome of a call (a hash, a match, a mismatch), with more callers

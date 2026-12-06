@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -72,20 +71,17 @@ func TestOpen_BucketCheck(t *testing.T) {
 
 	t.Run("refused port", func(t *testing.T) {
 		t.Parallel()
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr := l.Addr().String()
-		_ = l.Close() // nothing listens there any more
+		// Port 1 (tcpmux) is privileged and never handed out as an ephemeral port: a port freed by
+		// closing a listener could be taken at once by a parallel test's fake server, which answers.
+		const addr = "127.0.0.1:1"
 		cfg := valid()
 		cfg.Endpoint = "http://" + addr
 		cfg.PathStyle = true
 
-		_, err = s3.Open(context.Background(), cfg, discardLogger())
+		_, err := s3.Open(context.Background(), cfg, discardLogger())
 
 		if !fault.Is(err, objectstore.ErrOpen) || !fault.Is(err, objectstore.ErrUnavailable) {
-			t.Errorf("Open() error = %v, want ErrOpen wrapping ErrUnavailable", err)
+			t.Fatalf("Open() error = %v, want ErrOpen wrapping ErrUnavailable", err)
 		}
 		if head, _, _ := strings.Cut(err.Error(), ": "); !strings.Contains(head, " host="+addr) {
 			t.Errorf("Open() error = %q, want the pair host=%s", head, addr)

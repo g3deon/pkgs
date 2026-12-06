@@ -1,6 +1,6 @@
 # messaging: design
 
-Status: Proposed by the lead engineer, 2026-12-01; awaiting the founder's ruling on the questions below (the build proceeds on the defaults).
+Status: Proposed by the lead engineer, 2026-12-01; built on the defaults. Every question below was ruled by the lead engineer on the founder's delegation, 2026-12-06: each stands on its default, except 13 (an integration module run without its server fails) and 14 (`bench-readme` starts a RabbitMQ, done in the `justfile`).
 
 ## Open for the founder
 

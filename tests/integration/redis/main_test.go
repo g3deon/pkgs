@@ -23,8 +23,10 @@ type server struct{ name, url string }
 
 func TestMain(m *testing.M) {
 	if os.Getenv("REDIS_TEST_URL") == "" && os.Getenv("VALKEY_TEST_URL") == "" {
-		fmt.Fprintln(os.Stderr, "skipped: needs REDIS_TEST_URL or VALKEY_TEST_URL")
-		os.Exit(0)
+		// Not a skip: a silent skip would make a green run mean nothing. `just integration` leaves
+		// this module out when neither is set; `just integration-redis` starts both servers.
+		fmt.Fprintln(os.Stderr, "REDIS_TEST_URL and VALKEY_TEST_URL are not set: run just integration-redis")
+		os.Exit(1)
 	}
 	os.Exit(m.Run())
 }
