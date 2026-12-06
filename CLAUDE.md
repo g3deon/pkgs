@@ -73,6 +73,11 @@ rule). All fixed; one blind test (`ExpiredToken`) was edited to the documented r
 
 ## State (2026-11-30)
 
+2026-12-06: error answers became codes only (`{"code":10801}`, plus `fields` and `metadata`); `httpserver`'s
+`Config.DebugErrors` adds `message` and `debug` in development, and `config` gained `Stage`. Built on branch
+`feat/error-codes-only`, not tagged yet (`httpserver` v0.3.0 and `config` v0.2.0 to come); design in
+`docs/superpowers/specs/2026-12-06-error-codes-only-design.md`.
+
 Fourteen modules are built, reviewed, merged and tagged `<module>/v0.1.0`: `fault`, `logger`,
 `encryption`, `autoenv`, `config`, `fieldmask`, `httpserver`, `database` (with `qb`),
 `database/sqlite`, `database/turso`, `database/postgres`, `telemetry`, `snowflake` and `password`;

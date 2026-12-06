@@ -817,7 +817,7 @@ srv, _ := httpserver.New(httpserver.Config{}, log)
 srv.Group("").Get("/orders/{id}", func(c *httpserver.Ctx) error {
 	return fault.New(errOrderNotFound, "id", c.Param("id"))
 })
-// GET /orders/7 -> 404 {"data":null,"error":{"code":30101,"message":"Order not found"}}
+// GET /orders/7 -> 404 {"data":null,"error":{"code":30101}}
 ```
 
 **Configuration** from the environment, `.env` and the stage's YAML (`config`):

@@ -2,6 +2,11 @@
 
 Every error of `pkgs` is a `fault` code. A published code is never renumbered or reused.
 
+Clients get codes, not texts: an error answer carries the code (and `fields` and `metadata` when there
+are any). The frontend owns every text a person reads and maps each code to it, which is what makes it
+i18n. A `Message` is for developers: logs, `err.Error()` and, in development only,
+`httpserver.Config.DebugErrors`, which adds `message` (and `debug`, for an unexpected fault) to the answer.
+
 ## The `MMMEE` rule
 
 A code has five digits: a three-digit module and a two-digit error, so `10801` is error `01` of
