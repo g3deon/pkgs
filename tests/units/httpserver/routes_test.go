@@ -82,9 +82,8 @@ func TestRoutes_Unmatched_404(t *testing.T) {
 			res := do(t, srv, tt.giveMethod, tt.giveTarget, "")
 
 			wantCode(t, res, 404, 90101)
-			if res.Env.Error.Message != "Route not found" {
-				t.Errorf("message = %q, want %q", res.Env.Error.Message, "Route not found")
-			}
+			// The text is for developers (DebugErrors); the client maps the code.
+			wantNoText(t, res)
 		})
 	}
 

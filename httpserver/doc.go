@@ -6,9 +6,14 @@
 //
 // # Every answer is an envelope
 //
-// A body is {"data": ..., "error": null} or {"data": null, "error": {"code", "message", ...}}, and
+// A body is {"data": ..., "error": null} or {"data": null, "error": {"code", "fields", ...}}, and
 // a page adds "meta": {"nextPageToken"}. A handler never picks a failure's status: it returns an
 // error, and the kind of its fault picks it.
+//
+// An error carries the code (the fault's own number when it is expected, its kind's otherwise), plus
+// "fields" and "metadata" when there are any, and no text: the frontend owns what a person reads and
+// maps each code to it, so a message here would be a second source of truth. "message" and "debug"
+// appear only with Config.DebugErrors, see "Debug errors".
 //
 // # The chain
 //
@@ -82,6 +87,14 @@
 // An expected fault sends the Fields of the error it wraps too, because fault.FieldsOf walks the whole
 // chain: wrapping an error that holds Fields in an expected fault of your own sends those fields to
 // the client, so wrap only what may be seen.
+//
+// # Debug errors
+//
+// Config.DebugErrors (yaml "debugErrors", no environment variable, off by default) is for development.
+// With it on, an expected fault's answer also carries "message", and an unexpected one carries its own
+// code and message (not its kind's) and "debug", the whole err.Error(): pairs and causes, which may
+// hold a query, a host or a value. Turn it on from the development file, never in production. The
+// status and Retry-After do not depend on it, and logs always have the full error.
 //
 // # Update masks
 //

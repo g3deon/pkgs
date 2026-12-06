@@ -46,7 +46,7 @@ func (s *Server) serve(x exchange) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(x.context(), s.handlerBudget())
 	defer cancel()
-	c := &Ctx{x: x, ctx: ctx, id: newID(), bodyLimit: s.cfg.BodyLimit, trusted: s.trusted}
+	c := &Ctx{x: x, ctx: ctx, id: newID(), bodyLimit: s.cfg.BodyLimit, debugErrors: s.cfg.DebugErrors, trusted: s.trusted}
 	// Always generated: a client's own X-Request-ID would let it write into every log line.
 	x.setHeader("X-Request-ID", c.id)
 	for _, h := range securityHeaders {
