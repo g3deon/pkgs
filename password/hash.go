@@ -31,7 +31,7 @@ func (h *Hasher) Hash(ctx context.Context, password string) (string, error) {
 	if err := checkLength(password); err != nil {
 		return "", err
 	}
-	release, err := h.acquire(ctx)
+	release, err := h.acquire(ctx, 1)
 	if err != nil {
 		return "", err
 	}
@@ -60,12 +60,13 @@ func (h *Hasher) Verify(ctx context.Context, password, encoded string) error {
 	}
 	// Decoded before a slot is taken: a corrupt hash is refused without waiting, and every parameter
 	// is known to be within the ranges New accepts before argon2 allocates for it. Within those ranges
-	// the stored hash decides the cost, up to 4 GiB and 64 iterations, not the Hasher's settings.
+	// the stored hash decides the cost, up to 4 GiB and 64 iterations, not the Hasher's settings; its
+	// memory decides how many slots it holds, so the cap of MaxConcurrent × Memory holds for it too.
 	p, err := decode(encoded)
 	if err != nil {
 		return err
 	}
-	release, err := h.acquire(ctx)
+	release, err := h.acquire(ctx, h.weight(p.memory))
 	if err != nil {
 		return err
 	}
@@ -92,26 +93,54 @@ func (h *Hasher) NeedsRehash(encoded string) bool {
 	return p.memory < h.memory || p.iterations < h.iterations || p.threads < h.threads
 }
 
-// acquire takes a slot, waiting for one while the context lasts, and returns the function that gives
-// it back.
-func (h *Hasher) acquire(ctx context.Context) (release func(), err error) {
+// weight is how many slots a hash of memory KiB holds: one slot per Memory KiB of the Hasher, rounded
+// up, and never more than every slot. A hash costlier than all the slots together takes them all and
+// runs alone, so a stored hash made with higher settings than today's still verifies.
+func (h *Hasher) weight(memory uint32) int {
+	if h.memory == 0 {
+		return 1 // a Hasher not made by New: acquire panics with the reason
+	}
+	n := int((uint64(memory) + uint64(h.memory) - 1) / uint64(h.memory))
+	return max(1, min(n, cap(h.slots)))
+}
+
+// acquire takes n slots, waiting for them while the context lasts, and returns the function that gives
+// them back. Taking more than one is done under gather, one caller at a time; a caller that needs one
+// slot does not wait for gather, since it can never hold part of what another one needs and wait.
+func (h *Hasher) acquire(ctx context.Context, n int) (release func(), err error) {
 	if h.slots == nil {
 		// A Hasher declared as a value has no semaphore, and sending to a nil channel blocks forever.
 		panic("password: a Hasher must be made by New")
 	}
-	select {
-	case h.slots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, checkContext(ctx)
+	if n > 1 {
+		select {
+		case h.gather <- struct{}{}:
+		case <-ctx.Done():
+			return nil, checkContext(ctx)
+		}
+		defer func() { <-h.gather }()
+	}
+	free := func(taken int) {
+		for range taken {
+			<-h.slots
+		}
+	}
+	for taken := 0; taken < n; taken++ {
+		select {
+		case h.slots <- struct{}{}:
+		case <-ctx.Done():
+			free(taken)
+			return nil, checkContext(ctx)
+		}
 	}
 	// select picks at random when a slot is free and the context is over, and the context can also end
 	// between the caller's first check and the select: the caller gave up either way, so nothing is
 	// hashed. A context that ends after this point is too late: a started hash runs to its end.
 	if err := checkContext(ctx); err != nil {
-		<-h.slots
+		free(n)
 		return nil, err
 	}
-	return func() { <-h.slots }, nil
+	return func() { free(n) }, nil
 }
 
 // checkContext is nil while the context lasts. It is also asked before the slot, so a call whose

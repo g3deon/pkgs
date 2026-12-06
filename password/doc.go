@@ -20,10 +20,13 @@
 // "reason" pair is one of: "above the maximum", "below the minimum" or "below the minimum for the
 // threads".
 //
-// At most MaxConcurrent hashes run at once, Hash and Verify together, so a burst of logins on hashes
-// made with the current settings spends at most MaxConcurrent × Memory (76 MiB with the defaults).
-// Verify follows the parameters stored in the hash, so a stored hash of larger cost uses what it asks
-// for, up to the ranges New accepts (4 GiB and 64 iterations per hash).
+// Hash and Verify share MaxConcurrent slots of Memory KiB each, so a burst of logins spends at most
+// MaxConcurrent × Memory (76 MiB with the defaults). Verify follows the parameters stored in the hash,
+// up to the ranges New accepts (4 GiB and 64 iterations per hash), and holds one slot per Memory KiB
+// of the stored hash, rounded up: a hash made with older, higher settings still verifies, waiting for
+// as many slots as it needs, and one costlier than every slot together takes them all and runs alone,
+// the only case in which the process spends more (that hash's memory). Iterations make a hash slower,
+// not heavier, so they do not count.
 //
 // A password over 1024 bytes is refused (ErrPasswordTooLong) before it waits for a slot, and the
 // empty one is hashed like any other. Verify accepts only the canonical PHC spelling of an Argon2id
