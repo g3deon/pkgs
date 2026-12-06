@@ -8,6 +8,15 @@ if [ -n "$files" ]; then
 fi
 for mod in $(find . -name go.mod -not -path './.claude/*' -not -path './.agents/*' -exec dirname {} \; | sort); do
     echo "== $mod"
+    # go.mod and go.sum must be what `go mod tidy` writes (needs no cgo, so it runs before the skip).
+    (cd "$mod" && go mod tidy -diff) || { echo "go mod tidy: $mod is not tidy"; exit 1; }
+    # ncruces/go-sqlite3, a candidate of the SQLite benchmark, imports encoding/json/v2, which
+    # GOEXPERIMENT=nojsonv2 (json v1, CI's second check) leaves out of the standard library.
+    if [ "$mod" = ./tests/bench/sqlite ]; then
+        case ",$(go env GOEXPERIMENT)," in
+            *,nojsonv2,*) echo "   skipped: imports encoding/json/v2 (GOEXPERIMENT=nojsonv2)"; continue ;;
+        esac
+    fi
     # They are or import the cgo SQLite engine, which does not build without a C compiler.
     # (No `;;&` here: macOS's /bin/bash is 3.2.)
     case "$mod" in

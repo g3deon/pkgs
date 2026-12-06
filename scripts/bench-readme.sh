@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Run from the repository root by `just bench-readme`, which explains it; $JUST is the just that ran it.
+# Run from the repository root by `just bench-readme`, which explains it. The splice runs as bash
+# scripts/bench-splice.sh, not through just again: a second just would drop the --shell of the first
+# (a Git for Windows installed outside its default path).
 set -euo pipefail
 # Minutes of benchmarks are not worth running into a README that cannot take the table.
-"$JUST" _bench-splice README.md
+README=README.md TABLE= bash scripts/bench-splice.sh
 # A run that skipped a module would rewrite the README without its table: every module runs.
 if [ "$(go env CGO_ENABLED)" = 0 ]; then
     echo "bench-readme: needs cgo for SQLite (CGO_ENABLED=0); README.md is untouched" >&2
@@ -107,4 +109,4 @@ fi
 # The EXIT trap above removes the containers it started and the table.
 table=$(mktemp)
 (cd tools && go run ./cmd/benchtable -go "$(go env GOVERSION)" -date "$(date +%F)") < "$raw" > "$table"
-"$JUST" _bench-splice README.md "$table"
+README=README.md TABLE="$table" bash scripts/bench-splice.sh

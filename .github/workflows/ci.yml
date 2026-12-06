@@ -5,17 +5,43 @@ on:
     branches: [main]
   pull_request:
 
+# The token only reads the repository: no job writes to it (security review S2-8).
+permissions:
+  contents: read
+
+# Actions are pinned by commit, the tag in a comment, so moving a tag runs no new code in the job
+# that gates every merge (security review S2-8). Bump them by commit, on purpose.
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache-dependency-path: "**/go.sum"
-      - uses: extractions/setup-just@v2
+      - uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2
       # gofmt, vet and every module's tests with the race detector (SQLite needs cgo: gcc is there).
+      - run: just check
+
+  # Go 1.27 runs encoding/json on json v2 by default (the check job above); GOEXPERIMENT=nojsonv2 is
+  # json v1, which a program may still build with. Decoding asserts both settings (messaging's and
+  # httpserver's decode errors, currency's tests, approvals' jcs.Decode), so every module runs on both
+  # (DEVOPS-565).
+  check-nojsonv2:
+    runs-on: ubuntu-latest
+    name: check (Go 1.27, GOEXPERIMENT=nojsonv2)
+    env:
+      GOEXPERIMENT: nojsonv2
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2
+      - run: go version && go env GOEXPERIMENT
       - run: just check
 
   # `just` runs its recipes through Git for Windows' bash on Windows and through bash elsewhere, and
@@ -33,12 +59,30 @@ jobs:
       run:
         shell: ${{ matrix.os == 'windows-latest' && 'pwsh' || 'bash' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      # A clone with core.autocrlf=true (Git for Windows' default) must still get LF scripts: bash
+      # stops on CRLF (`pipefail\r: invalid option name`). .gitattributes decides, whatever this says.
+      - run: git config --global core.autocrlf true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.26"
+          go-version: "1.27"
           cache-dependency-path: "**/go.sum"
-      - uses: extractions/setup-just@v2
+      - uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2
       # The marker check of bench-readme: `$README` and `$TABLE` reach the script as environment.
       - run: just _bench-splice README.md
+      # The write itself, into a copy under the runner's temp directory (on Windows a path with `\`).
+      - name: just _bench-splice writes a table into a copy of the README
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'splice'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $readme = Join-Path $dir 'README.md'
+          $table = Join-Path $dir 'table.md'
+          Copy-Item README.md $readme
+          Set-Content -NoNewline -Path $table -Value "| splice | ok |`n"
+          just _bench-splice $readme $table
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -SimpleMatch -Quiet -Pattern '| splice | ok |' -Path $readme)) { throw "the table did not reach $readme" }
+          just _bench-splice $readme
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: just integration

@@ -130,15 +130,43 @@
 // the same bytes will never decode later. The ErrDecode fault has the pairs "topic", "type" (what
 // reflect.Type.String gives for T: the package's name, not its path, and the type's name, such as
 // "messaging_test.blindPayment", "[]order.Line" or "map[string]int") and "reason": "Wrong type" (a value
-// the Go type cannot hold) with "field", the path from the body to the value in the type's own JSON
-// names, joined by dots ("line.unitPrice"): each name is the one in the json tag, or the Go field's
-// name when there is none, never the spelling the payload used (JSON matches keys without regard to
-// case, so a payload's "ORDERID" is reported as "orderID"). It is left out when the wrong type is the
-// body itself, and it never holds a map key or a slice index, which are payload. The other reason is
-// "Malformed JSON", which covers every other decode error: a syntax error, truncated input or an empty
-// body. The decoder's own error is not wrapped, because it can quote a byte of the payload. A Permanent
-// inside another fault, such as fault.Wrap(messaging.Permanent(err), code), still dead-letters as
-// permanent, and the dead letter's HeaderError is the outer fault's number.
+// the Go type cannot hold) or "Malformed JSON", which covers every other decode error: a syntax error,
+// truncated input or an empty body. The decoder's own error is not wrapped, because it can quote a byte of
+// the payload. A Permanent inside another fault, such as fault.Wrap(messaging.Permanent(err), code), still
+// dead-letters as permanent, and the dead letter's HeaderError is the outer fault's number.
+//
+// The body is decoded once, and a type's UnmarshalJSON, UnmarshalJSONFrom or UnmarshalText runs once.
+//
+// A "Wrong type" has the pair "field" on json v1 only. On json v1 (GOEXPERIMENT=nojsonv2, or Go 1.26)
+// "field" is the decoder's own Field: the full path from the body to the value in the type's own names,
+// joined by dots ("line.unitPrice"), each name the one in the json tag or the Go field's name when there is
+// none, never the spelling the payload used (JSON matches keys without regard to case, so a payload's
+// "ORDERID" is reported as "orderID"), and never a map key, a slice index or a byte of the payload. The
+// pair is left out when no struct field is on the path to the value: the wrong value is the body itself
+// ([1] for a struct) or an element of a slice or a map whose type is not a struct ("[1,\"x\"]" for []int,
+// {"k":"x"} for map[string]int). A type's own UnmarshalJSON can return any text in the Field it returns,
+// which json v1 puts after the path of the field that holds the type ("total.amountMinor" for a
+// currency.Amount).
+//
+// On json v2 (Go 1.27's default, or Go 1.26 built with GOEXPERIMENT=jsonv2) no field is ever named: the
+// "Wrong type" fault has its code and reason and no "field" pair. The Field of json v2's error is the
+// payload's own path (its spelling, its slice indexes, its map keys), and it is not a reliable path to the
+// field of the type: what it points at is not always a value of the error's Type, and a type's own method
+// chooses its own Field. A missing pair is safe; a guessed one could name a wrong field, so none is
+// guessed (lead engineer, 2026-12-05).
+//
+// Go 1.27's json v2 (the default) and json v1 (GOEXPERIMENT=nojsonv2, or Go 1.26) differ in these ways
+// that the reason shows (the pair is as above):
+//
+//   - A bad value of a field with the tag option ",string" (the text is no number, or the value is not
+//     quoted), a number for a time.Time and a string that is no number for a json.Number are
+//     "Wrong type" on json v2 and "Malformed JSON" on json v1.
+//   - A nil embedded pointer to an unexported struct that the body has a member for ({"e":1} for a type
+//     with an embedded *emb that has the field "e") is "Wrong type" on json v2 and "Malformed JSON" on
+//     json v1.
+//   - A struct with a field whose tag has the option ",format:" is refused on json v2 for every body, the
+//     empty object included, as "Wrong type" (json v2 reports an unsupported format, and its legacy mode
+//     does not hide it); json v1 ignores the option and decodes the body.
 //
 // # Names and limits
 //
@@ -194,7 +222,7 @@
 //     topic or the topic list; "too many", "below the minimum", "above the maximum" or "not whole
 //     milliseconds" for RetryDelays. A wildcard in a queue or a topic is "malformed" here.
 //   - JSON returns Permanent(ErrDecode) with "topic", "type" and "reason" ("Malformed JSON" or "Wrong
-//     type"), and "field" for the latter when the wrong value is inside the body.
+//     type"), and, on json v1 only, "field" for the latter when the wrong value is inside the body.
 //   - Config.Resolve returns ErrInvalidConfig with "setting" ("Concurrency", "HandlerTimeout" or
 //     "RetryDelays") and "reason": "below the minimum", "above the maximum", "too many" (RetryDelays
 //     only) or "not whole milliseconds" (RetryDelays only).

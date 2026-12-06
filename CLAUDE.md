@@ -22,7 +22,7 @@ integration-postgres`, `just integration-s3`, `just integration-libsql`). Redraw
 change.
 
 `.github/workflows/ci.yml` (badge "CI" in the README) runs `just check` on Linux for every push to
-`main` and every pull request; it passed on PRs #2 and #3. The README is short on purpose (founder,
+`main` and every pull request; it passed on PRs #2 and #3. Since 2026-12-05 it runs Go 1.27 (json v2 by default) and a second job, `check-nojsonv2`, runs `just check` again with `GOEXPERIMENT=nojsonv2` (json v1); its actions are pinned by commit and its token reads only. The README is short on purpose (founder,
 2026-11-30): the badges, one table of packages, the picture, install and usage; the rest is in
 `docs/`.
 
@@ -78,8 +78,9 @@ Fourteen modules are built, reviewed, merged and tagged `<module>/v0.1.0`: `faul
 `database/sqlite`, `database/turso`, `database/postgres`, `telemetry`, `snowflake` and `password`;
 `messaging`, `messaging/rabbitmq`, `kvstore`, `kvstore/redis`, `notify`, `notify/email` and
 `notify/whatsapp` were tagged `v0.1.0` on 2026-12-01, `objectstore`,
-`objectstore/local` and `objectstore/s3` on 2026-12-02, and `ids`, `currency` and `permissions` on 2026-12-04
-(see below): every module on `main` is tagged.
+`objectstore/local` and `objectstore/s3` on 2026-12-02, `ids`, `currency` and `permissions` on 2026-12-04, and
+`database/libsql` and `approvals` (`v0.1.0`), `httpserver` and `messaging` (`v0.2.0`) on 2026-12-05 (see below):
+every module on `main` is tagged.
 Every package module requires its siblings at `v0.1.0` with no `replace`; the test modules keep
 theirs. The repository is `github.com/g3deon/pkgs`, public (founder, 2026-11-29), so `go get` needs
 no `GOPRIVATE`; `go.g3deon.com` serves every path under `/pkgs`, and `go get
@@ -228,7 +229,10 @@ Cloud with a rebuild of a table a child references with `ON DELETE CASCADE`, and
 `Rollback` had no time limit (the driver's use a context that never ends; now they go through the
 connection, the commit with the transaction's context and the rollback within 5 seconds). Smaller fixes: an
 answer cut short or not JSON is `ErrUnavailable`, and the docs of `ErrOpen`'s fields and this paragraph's
-bench sentence. Nothing of the review is left pending. Not merged or tagged yet.
+bench sentence. Nothing of the review is left pending. Merged to `main` (PR #6) and tagged
+`database/libsql/v0.1.0` 2026-12-05.
+
+`approvals` (23, 2026-12-02, round 2 on 2026-12-04; designs in `docs/superpowers/specs/2026-12-02-approvals-design.md` and `docs/superpowers/specs/2026-12-04-approvals-round2-design.md`, plan in `docs/superpowers/plans/2026-12-02-approvals.md`, handoff in `docs/superpowers/handoff/approvals.md`) verifies that a person approved an action: a WebAuthn assertion (ES256, a passkey) over the SHA-256 of a canonical statement that names the deployment, the Host, the proposal, the capability, the arguments' hash, the evidence's hash and the job version, and the signed, versioned manifest of trusted keys. Round 2 (DEVOPS-561, 562, 564, 575, the founder's decisions of 2026-12-04): a key holds one use for life (`approve` or `admin`); every manifest carries a signed `issuedAt` and `Verify` refuses a head older than `MaxManifestAge` (30 days by default, 1 to 90) with `ErrManifestStale`; `Verify` checks the signature before comparing the statement (no oracle), takes the evidence bytes and returns the canonical arguments; a statement may require a second factor (`otp`, suite `webauthn-es256+factors`), fail-closed, whose proof the caller checks (`ErrFactor`); the package never sends or stores codes. Hand-written protocol code on the standard library only (`crypto/ecdsa`, `crypto/sha256`, `crypto/subtle`; `encoding/json` only inside `jcs.Decode`): one module, three packages (`jcs`, `webauthn`, `approvals`), faults of module `919`. Built by Sonnet agents, fuzzed (13 targets; ten of them one hour each on an idle Linux VM on 2026-12-04, the round 2 targets 2 to 5 minutes each on Go 1.27, no finding), blind-tested (64 tests: 38, then 26 in round 2) and fixed after Opus review rounds (three before round 2; for round 2 a design review, a code and security review with mutation testing and a re-check); security-reviewed by Fable on 2026-12-05 (8 findings, none Critical or High, all fixed); CI runs every module on Go 1.27 default (json v2) and on `GOEXPERIMENT=nojsonv2`. Merged to `main` and tagged `approvals/v0.1.0` 2026-12-05 (PRs #10 and #11; `httpserver` and `messaging` tagged `v0.2.0` the same day, json v2 naming no field). **Not reviewed by Enmanuel yet**: it must not protect anything before that review.
 
 **Benchmarks** (founder, 2026-11-30: "benchmarks of everything, results in the README"): every
 package has a module in `tests/bench/<package>` (most of the new ones measure the package's own API; the
@@ -301,6 +305,9 @@ v1); httpserver statuses come only from fault kinds, uploads are JSON.
 - **The first release is what Atta needs:** `fault`, `logger`, `encryption`, `autoenv`, `config`,
   `fieldmask`, `httpserver`, `database` + `qb` and `database/sqlite`, each designed, tested and tagged
   `v1` before the rest is started.
+- **`approvals`** (founder, 2026-12-04): a dedicated RP ID and origin for approvals; `g3deon/pkgs-ts` for the
+  TypeScript twins; one use per key; the second factor as an extension point; 30 days of manifest age. The
+  rest of its open items were ruled by the lead engineer on the founder's delegation, 2026-12-05 (its handoff).
 
 ## Lead engineer's proposals, approved with the architecture's design
 
@@ -349,6 +356,7 @@ In the order proposed for building (a package comes after those it imports); the
 | 20 | `currency` | ISO 4217 currencies as a database stores them (numeric code) | standard library, `Rhymond/go-money` |
 | 21 | `permissions` | Service permissions `service:domain.action[.scope]`: catalogs per service, grant sets, `Allows` (deny by default, no wildcards; scopes `all`, `own` and resource lists; explicit denials that always win), vectors for GodEye's Rust | standard library |
 | 22 | `database/libsql` | The libSQL engine, on a remote database: Turso Cloud or `sqld` over http(s) | `libsql-client-go`, `go-libsql`, `tursogo` |
+| 23 | `approvals` | Person-signed approvals: WebAuthn ES256 assertions over a canonical statement, the signed, versioned and dated manifest of trusted keys, and a fail-closed point for a second factor the caller checks. Hand-written protocol code | standard library |
 
 `telemetry` moved after the first release (proposal): with OpenTelemetry opt-in, nothing there needs it.
 
@@ -385,3 +393,12 @@ In the order proposed for building (a package comes after those it imports); the
   17. `Secret` is a struct around a pointer, not a string type, so a `Config` literal uses `NewSecret`;
   18. `s3.Open` takes a context and `local.Open` does not; `Close` differs by driver;
   19. `s3` retries minio-go's own list (`ExpiredToken` is tried 3 times), documented exactly.
+- `approvals`: Enmanuel's review (DEVOPS-504) before it protects anything; the picture draws five boxes for
+  it (the test doubles under `internal` have their own tests); the TypeScript twin in `g3deon/pkgs-ts`
+  (round 2's vectors).
+- `database/libsql`: libsql-client-go sends every request through `http.DefaultClient`, which keeps 2 idle
+  connections per host, so with more than 2 queries at once the rest open a new TCP connection each (a
+  handshake per query and sockets in TIME_WAIT; `tests/bench/libsql` ran a Mac out of ephemeral ports on
+  2026-12-05 and now raises it to the pool's 10, 18% faster in `PointReadParallel`). The engine cannot pass
+  its own client to the driver; a busy program raises `http.DefaultTransport`'s `MaxIdleConnsPerHost`
+  itself. Whether the engine documents or works around this is open.

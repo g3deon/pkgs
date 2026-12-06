@@ -1,0 +1,5 @@
+module go.g3deon.com/pkgs/approvals
+
+go 1.27.0
+
+require go.g3deon.com/pkgs/fault v0.1.0

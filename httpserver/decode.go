@@ -38,6 +38,30 @@ const (
 //
 // A key that repeats is not refused: encoding/json keeps the last one.
 //
+// A value of the wrong type is Fields{"<key>": "Wrong type"}. On json v1 (Go 1.26, or GOEXPERIMENT=nojsonv2)
+// the key is the decoder's own Field, the full path of the type's own names from the body to the value,
+// joined by dots ("ship.city") and cut to 64 bytes: it is never the client's spelling (a "SHIP" is "ship"),
+// a map key or a slice index, which are the client's. The key is "body" when no struct field is on the path
+// (the wrong value is the body itself, or an element of a slice or a map whose type is not a struct). A
+// type's own UnmarshalJSON can return any text in the Field it returns, which json v1 adds to the path of
+// the field that holds the type ("premium.amountMinor" for a currency.Amount), and an embedded struct's
+// field is named with the embedded type's name in front of it ("Base.id").
+//
+// On json v2 (Go 1.27's default, or Go 1.26 built with GOEXPERIMENT=jsonv2) no field is ever named: the key
+// is always "body", with the reason "Wrong type". The Field of json v2's error is the client's own path (its
+// spelling, every slice index, every map key), and it is not a reliable path to the field of the type: what
+// it points at is not always a value of the error's Type, and a type's own method chooses its own Field. A
+// missing key is safe; a guessed one goes back to the client and could name a wrong field, so none is
+// guessed (lead engineer, 2026-12-05).
+//
+// On both settings the body is decoded once, and a type's UnmarshalJSON, UnmarshalJSONFrom or UnmarshalText
+// runs once.
+//
+// Two more differences between the settings: json v2 reports a nil embedded pointer to an unexported
+// struct that the body has a member for as a wrong type (key "body"), where json v1 reports a malformed
+// body; and it refuses every body for a struct with a field whose tag has the option ",format:" ("Wrong
+// type", key "body"), where json v1 ignores the option.
+//
 // A fault that a field's own UnmarshalJSON or UnmarshalText returns is passed on as it is, so a
 // domain type may validate itself. encoding/json matches names without regard to case, so a name
 // that differs from a field's only in case is not unknown.
@@ -53,7 +77,7 @@ func (c *Ctx) Decode(v any) error {
 	// is how an empty request would reach the handler.
 	var raw json.RawMessage
 	if err := dec.Decode(&raw); err != nil {
-		return c.decodeFailure(err)
+		return c.decodeFailure(err, nil)
 	}
 	if string(raw) == "null" {
 		return invalidBody("Required")
@@ -61,7 +85,7 @@ func (c *Ctx) Decode(v any) error {
 	into := json.NewDecoder(bytes.NewReader(raw))
 	into.DisallowUnknownFields()
 	if err := into.Decode(v); err != nil {
-		return c.decodeFailure(err)
+		return c.decodeFailure(err, reflect.TypeOf(v).Elem())
 	}
 	// A second read must find the end: the limit holds for what follows the value too.
 	var extra json.RawMessage
@@ -86,8 +110,10 @@ func mediaType(contentType string) string {
 }
 
 // decodeFailure turns what encoding/json reports into one entry of Fields, never carrying the
-// error's own text: a syntax error quotes a byte of the body and a type error can quote a value.
-func (c *Ctx) decodeFailure(err error) error {
+// error's own text: a syntax error quotes a byte of the body and a type error can quote a value. The key
+// of a wrong type is typeFieldPath's (the decoder's own Field on json v1, none on json v2), and is the
+// whole body when there is none.
+func (c *Ctx) decodeFailure(err error, typ reflect.Type) error {
 	var typeErr *json.UnmarshalTypeError
 	switch {
 	// First: a body cut at the limit can fail in any way, and the size is what the client can act on.
@@ -98,7 +124,7 @@ func (c *Ctx) decodeFailure(err error) error {
 	case errors.Is(err, io.EOF):
 		return invalidBody("Required")
 	case errors.As(err, &typeErr):
-		return invalidField(cut(fieldOrBody(typeErr.Field), maxFieldBytes), "Wrong type")
+		return invalidField(cut(fieldOrBody(typeFieldPath(typ, typeErr)), maxFieldBytes), "Wrong type")
 	case strings.HasPrefix(err.Error(), unknownFieldPrefix):
 		name := strings.TrimPrefix(err.Error(), unknownFieldPrefix)
 		if unquoted, uerr := strconv.Unquote(name); uerr == nil {
@@ -115,7 +141,8 @@ func (c *Ctx) tooLarge() error {
 	return invalidBody("Too large", fault.Metadata{"maxBytes": strconv.FormatInt(c.bodyLimit, 10)})
 }
 
-// fieldOrBody names the whole body when the wrong value is the body itself.
+// fieldOrBody names the whole body when the wrong value is the body itself, or when no field is named
+// (json v2).
 func fieldOrBody(field string) string {
 	if field == "" {
 		return bodyKey

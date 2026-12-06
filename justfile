@@ -39,7 +39,7 @@ bench pkg:
 # machine idle meanwhile.
 # Redraw the benchmark tables in README.md, between its bench markers (five runs of every module under tests/bench, minutes).
 bench-readme:
-    JUST={{ quote(just_executable()) }} bash scripts/bench-readme.sh
+    bash scripts/bench-readme.sh
 
 # Put the file TABLE between the bench markers of README, keeping the markers; with no TABLE, only
 # check that README has exactly one start marker before exactly one end marker. Changes nothing

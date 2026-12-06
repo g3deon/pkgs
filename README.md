@@ -38,6 +38,7 @@ more, written once in one style. Each package is its own Go module, so you insta
 | `objectstore/local` | A directory as an object store, which cannot be made to touch anything outside its root |
 | `objectstore/s3` | Any S3-compatible store (tested on MinIO), on minio-go |
 | `permissions` | Service permissions as text (`atta:agents.edit.selected`): grammar, catalogs, grant sets from JSON with the scopes `all`, `own` and resource lists and explicit denials, and a pure `Allows` that denies by default; vectors shared with Rust |
+| `approvals` | Verification of person-signed approvals (WebAuthn passkey assertions over a canonical statement) and of the signed, versioned manifest of trusted keys; standard library only |
 
 ## Tests
 
@@ -56,18 +57,28 @@ library or sub-package. PostgreSQL's,
 RabbitMQ's, libSQL's and S3's run against a local server in Docker (S3's against MinIO, libSQL's against `sqld`).
 
 <!-- bench:start -->
-Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
+Measured on Apple M5, darwin/arm64, go1.27.4, 2026-12-05, median of 5 runs.
+
+<details><summary><b>approvals</b> (3 benchmarks)</summary>
+
+| Benchmark | Time/op | Bytes/op | Allocs/op |
+|---|---:|---:|---:|
+| `Verify` | 41.0 µs | 16.2 KiB | 149 |
+| `Canonicalize4KiB` | 30.6 µs | 80.2 KiB | 721 |
+| `Next` | 193 µs | 316 KiB | 1952 |
+
+</details>
 
 <details><summary><b>autoenv</b> (6 benchmarks)</summary>
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Load_Environment` | 5.05 µs | 11.4 KiB | 49 |
-| `Load_Map` | 4.09 µs | 5.23 KiB | 44 |
-| `Load_Defaults` | 3.74 µs | 5.07 KiB | 37 |
-| `Load_Layers` | 6.97 µs | 8.35 KiB | 112 |
-| `ReadFile` | 10.2 µs | 2.11 KiB | 11 |
-| `Load_DotEnv` | 14.7 µs | 7.34 KiB | 56 |
+| `Load_Environment` | 5.18 µs | 11.4 KiB | 49 |
+| `Load_Map` | 4.13 µs | 5.23 KiB | 44 |
+| `Load_Defaults` | 3.78 µs | 5.07 KiB | 37 |
+| `Load_Layers` | 6.83 µs | 8.35 KiB | 112 |
+| `ReadFile` | 10.3 µs | 2.11 KiB | 11 |
+| `Load_DotEnv` | 15.0 µs | 7.34 KiB | 56 |
 
 </details>
 
@@ -75,11 +86,11 @@ Measured on Apple M5, darwin/arm64, go1.26.0, 2026-12-04, median of 5 runs.
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Load_ConfigDir` | 22.3 µs | 19.6 KiB | 271 |
-| `Load_ProcessEnv` | 23.4 µs | 23.0 KiB | 276 |
-| `Load_Search` | 37.9 µs | 22.8 KiB | 294 |
-| `Load_Sealed` | 24.9 µs | 22.7 KiB | 308 |
-| `LoadPart` | 20.5 µs | 18.4 KiB | 212 |
+| `Load_ConfigDir` | 22.1 µs | 19.6 KiB | 271 |
+| `Load_ProcessEnv` | 23.2 µs | 23.0 KiB | 276 |
+| `Load_Search` | 38.5 µs | 22.8 KiB | 294 |
+| `Load_Sealed` | 24.6 µs | 22.7 KiB | 308 |
+| `LoadPart` | 20.4 µs | 18.4 KiB | 212 |
 
 </details>
 
@@ -91,74 +102,74 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | `cgo` | `gomoney` | `pkgs` | `xtext` |
 |---|---:|---:|---:|---:|
-| `NumericHit` | 15.0 ns | 566 ns | 3.05 ns | **1.84 ns** |
-| `AlphaHit` | 15.8 ns | 11.3 ns | **2.47 ns** | 20.6 ns |
-| `NumericMiss` | 14.6 ns | 977 ns | 79.3 ns | **1.63 ns** |
-| `AlphaMiss` | 15.0 ns | **6.81 ns** | 40.0 ns | 14.5 ns |
-| `AmountNew` | — | 15.2 ns | **1.63 ns** | — |
-| `AmountAdd` | — | 26.0 ns | **1.91 ns** | — |
-| `AmountSub` | — | 26.6 ns | **1.91 ns** | — |
-| `AmountCompare` | — | **1.67 ns** | 1.90 ns | — |
-| `AmountSplit3` | — | 39.0 ns | **10.7 ns** | — |
-| `AmountFormat` | — | 91.5 ns | **8.68 ns** | — |
-| `AmountParse` | — | 22.5 ns | **6.10 ns** | — |
-| `AmountJSONRoundTrip` | — | 960 ns | **472 ns** | — |
+| `NumericHit` | 15.3 ns | 546 ns | 2.94 ns | **1.81 ns** |
+| `AlphaHit` | 15.5 ns | 11.2 ns | **2.46 ns** | 20.4 ns |
+| `NumericMiss` | 14.3 ns | 910 ns | 61.6 ns | **1.63 ns** |
+| `AlphaMiss` | 15.4 ns | **6.74 ns** | 31.7 ns | 14.5 ns |
+| `AmountNew` | — | 10.9 ns | **1.63 ns** | — |
+| `AmountAdd` | — | 17.7 ns | **1.87 ns** | — |
+| `AmountSub` | — | 17.7 ns | **2.05 ns** | — |
+| `AmountCompare` | — | **1.65 ns** | 1.86 ns | — |
+| `AmountSplit3` | — | 25.8 ns | **8.58 ns** | — |
+| `AmountFormat` | — | 85.5 ns | **8.77 ns** | — |
+| `AmountParse` | — | 18.9 ns | **5.96 ns** | — |
+| `AmountJSONRoundTrip` | — | 734 ns | **302 ns** | — |
 
 #### currency/cgo
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `NumericHit` | 15.0 ns | 0 B | 0 |
-| `AlphaHit` | 15.8 ns | 0 B | 0 |
-| `NumericMiss` | 14.6 ns | 0 B | 0 |
-| `AlphaMiss` | 15.0 ns | 0 B | 0 |
+| `NumericHit` | 15.3 ns | 0 B | 0 |
+| `AlphaHit` | 15.5 ns | 0 B | 0 |
+| `NumericMiss` | 14.3 ns | 0 B | 0 |
+| `AlphaMiss` | 15.4 ns | 0 B | 0 |
 
 #### currency/gomoney
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `NumericHit` | 566 ns | 0 B | 0 |
-| `AlphaHit` | 11.3 ns | 0 B | 0 |
-| `NumericMiss` | 977 ns | 0 B | 0 |
-| `AlphaMiss` | 6.81 ns | 0 B | 0 |
-| `NumericHitSprintf` | 592 ns | 13 B | 1 |
-| `AmountNew` | 15.2 ns | 16 B | 1 |
-| `AmountAdd` | 26.0 ns | 32 B | 2 |
-| `AmountSub` | 26.6 ns | 32 B | 2 |
-| `AmountCompare` | 1.67 ns | 0 B | 0 |
-| `AmountSplit3` | 39.0 ns | 72 B | 4 |
-| `AmountFormat` | 91.5 ns | 56 B | 5 |
-| `AmountParse` | 22.5 ns | 16 B | 1 |
-| `AmountJSONRoundTrip` | 960 ns | 1017 B | 25 |
+| `NumericHit` | 546 ns | 0 B | 0 |
+| `AlphaHit` | 11.2 ns | 0 B | 0 |
+| `NumericMiss` | 910 ns | 0 B | 0 |
+| `AlphaMiss` | 6.74 ns | 0 B | 0 |
+| `NumericHitSprintf` | 578 ns | 13 B | 1 |
+| `AmountNew` | 10.9 ns | 16 B | 1 |
+| `AmountAdd` | 17.7 ns | 32 B | 2 |
+| `AmountSub` | 17.7 ns | 32 B | 2 |
+| `AmountCompare` | 1.65 ns | 0 B | 0 |
+| `AmountSplit3` | 25.8 ns | 72 B | 4 |
+| `AmountFormat` | 85.5 ns | 56 B | 5 |
+| `AmountParse` | 18.9 ns | 16 B | 1 |
+| `AmountJSONRoundTrip` | 734 ns | 617 B | 16 |
 
 #### currency/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `NumericHit` | 3.05 ns | 0 B | 0 |
-| `AlphaHit` | 2.47 ns | 0 B | 0 |
-| `NumericMiss` | 79.3 ns | 240 B | 4 |
-| `AlphaMiss` | 40.0 ns | 112 B | 2 |
-| `Scan` | 2.12 ns | 0 B | 0 |
-| `Value` | 6.54 ns | 8 B | 1 |
-| `MarshalText` | 9.53 ns | 8 B | 1 |
-| `UnmarshalText` | 2.32 ns | 0 B | 0 |
-| `JSONRoundTrip` | 231 ns | 248 B | 6 |
+| `NumericHit` | 2.94 ns | 0 B | 0 |
+| `AlphaHit` | 2.46 ns | 0 B | 0 |
+| `NumericMiss` | 61.6 ns | 240 B | 4 |
+| `AlphaMiss` | 31.7 ns | 112 B | 2 |
+| `Scan` | 1.99 ns | 0 B | 0 |
+| `Value` | 5.78 ns | 8 B | 1 |
+| `MarshalText` | 9.15 ns | 8 B | 1 |
+| `UnmarshalText` | 2.31 ns | 0 B | 0 |
+| `JSONRoundTrip` | 193 ns | 26 B | 2 |
 | `AmountNew` | 1.63 ns | 0 B | 0 |
-| `AmountAdd` | 1.91 ns | 0 B | 0 |
-| `AmountSub` | 1.91 ns | 0 B | 0 |
-| `AmountCompare` | 1.90 ns | 0 B | 0 |
-| `AmountSplit3` | 10.7 ns | 48 B | 1 |
-| `AmountFormat` | 8.68 ns | 0 B | 0 |
-| `AmountParse` | 6.10 ns | 0 B | 0 |
-| `AmountJSONRoundTrip` | 472 ns | 376 B | 8 |
+| `AmountAdd` | 1.87 ns | 0 B | 0 |
+| `AmountSub` | 2.05 ns | 0 B | 0 |
+| `AmountCompare` | 1.86 ns | 0 B | 0 |
+| `AmountSplit3` | 8.58 ns | 48 B | 1 |
+| `AmountFormat` | 8.77 ns | 0 B | 0 |
+| `AmountParse` | 5.96 ns | 0 B | 0 |
+| `AmountJSONRoundTrip` | 302 ns | 160 B | 4 |
 
 #### currency/xtext
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `NumericHit` | 1.84 ns | 0 B | 0 |
-| `AlphaHit` | 20.6 ns | 0 B | 0 |
+| `NumericHit` | 1.81 ns | 0 B | 0 |
+| `AlphaHit` | 20.4 ns | 0 B | 0 |
 | `NumericMiss` | 1.63 ns | 0 B | 0 |
 | `AlphaMiss` | 14.5 ns | 0 B | 0 |
 
@@ -168,37 +179,37 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Migrate_applied` | 20.1 µs | 15.8 KiB | 242 |
-| `MigrationStatus` | 20.3 µs | 16.4 KiB | 243 |
-| `NewTable` | 114 ns | 272 B | 5 |
-| `Table_Insert` | 419 ns | 1000 B | 25 |
-| `Table_Get` | 290 ns | 656 B | 15 |
-| `Table_UpdateVersioned` | 444 ns | 768 B | 20 |
-| `Table_Delete` | 114 ns | 224 B | 6 |
-| `Table_SelectByIndexAll` | 332 ns | 696 B | 17 |
-| `Raw_Select` | 266 ns | 584 B | 12 |
-| `Raw_Literals` | 133 ns | 224 B | 5 |
-| `Statement_SQL_question` | 41.4 ns | 144 B | 1 |
+| `Migrate_applied` | 20.3 µs | 15.8 KiB | 242 |
+| `MigrationStatus` | 20.4 µs | 16.4 KiB | 243 |
+| `NewTable` | 106 ns | 272 B | 5 |
+| `Table_Insert` | 379 ns | 1000 B | 25 |
+| `Table_Get` | 266 ns | 656 B | 15 |
+| `Table_UpdateVersioned` | 415 ns | 768 B | 20 |
+| `Table_Delete` | 96.3 ns | 224 B | 6 |
+| `Table_SelectByIndexAll` | 312 ns | 696 B | 17 |
+| `Raw_Select` | 242 ns | 584 B | 12 |
+| `Raw_Literals` | 114 ns | 224 B | 5 |
+| `Statement_SQL_question` | 40.9 ns | 144 B | 1 |
 | `Statement_SQL_dollar` | 111 ns | 156 B | 7 |
-| `Statement_Names` | 1.63 ns | 0 B | 0 |
-| `SQLite_Insert` | 16.3 µs | 904 B | 14 |
-| `SQLite_PointRead` | 4.73 µs | 1.66 KiB | 50 |
-| `SQLite_Select100` | 53.2 µs | 18.5 KiB | 815 |
-| `SQLite_UpdateVersioned` | 15.6 µs | 935 B | 13 |
-| `SQLite_InTx10Inserts` | 92.7 µs | 9.86 KiB | 171 |
-| `Wrap_nil` | 1.70 ns | 0 B | 0 |
-| `Wrap_fault` | 115 ns | 248 B | 5 |
-| `Wrap_noRows` | 113 ns | 248 B | 5 |
-| `Wrap_canceled` | 120 ns | 248 B | 5 |
-| `Wrap_deadline` | 116 ns | 248 B | 5 |
-| `Wrap_badConn` | 124 ns | 248 B | 5 |
-| `Wrap_uniqueViolation` | 198 ns | 328 B | 7 |
-| `Wrap_foreignKeyViolation` | 168 ns | 296 B | 6 |
-| `Wrap_other` | 171 ns | 296 B | 6 |
-| `IsUniqueViolation_match` | 40.9 ns | 8 B | 1 |
-| `IsUniqueViolation_otherKey` | 38.8 ns | 8 B | 1 |
-| `IsUniqueViolation_notUnique` | 6.38 ns | 0 B | 0 |
-| `Exec_missingArgument` | 79.0 ns | 224 B | 4 |
+| `Statement_Names` | 1.62 ns | 0 B | 0 |
+| `SQLite_Insert` | 15.3 µs | 904 B | 14 |
+| `SQLite_PointRead` | 4.80 µs | 1.67 KiB | 50 |
+| `SQLite_Select100` | 53.2 µs | 18.6 KiB | 815 |
+| `SQLite_UpdateVersioned` | 15.4 µs | 935 B | 13 |
+| `SQLite_InTx10Inserts` | 91.4 µs | 9.87 KiB | 171 |
+| `Wrap_nil` | 1.72 ns | 0 B | 0 |
+| `Wrap_fault` | 98.5 ns | 248 B | 5 |
+| `Wrap_noRows` | 95.9 ns | 248 B | 5 |
+| `Wrap_canceled` | 103 ns | 248 B | 5 |
+| `Wrap_deadline` | 97.7 ns | 248 B | 5 |
+| `Wrap_badConn` | 106 ns | 248 B | 5 |
+| `Wrap_uniqueViolation` | 166 ns | 328 B | 7 |
+| `Wrap_foreignKeyViolation` | 148 ns | 296 B | 6 |
+| `Wrap_other` | 143 ns | 296 B | 6 |
+| `IsUniqueViolation_match` | 37.7 ns | 8 B | 1 |
+| `IsUniqueViolation_otherKey` | 37.3 ns | 8 B | 1 |
+| `IsUniqueViolation_notUnique` | 6.41 ns | 0 B | 0 |
+| `Exec_missingArgument` | 66.0 ns | 224 B | 4 |
 
 </details>
 
@@ -206,17 +217,17 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `NewKeyring_oneKey` | 342 ns | 1.72 KiB | 9 |
-| `NewKeyring_threeKeys` | 865 ns | 4.38 KiB | 15 |
-| `NewIndex` | 59.6 ns | 88 B | 3 |
-| `Seal_short` | 318 ns | 288 B | 6 |
-| `Seal_1KiB` | 1.10 µs | 6.41 KiB | 6 |
-| `Open_short` | 134 ns | 112 B | 4 |
-| `Open_1KiB` | 1.07 µs | 3.16 KiB | 4 |
-| `Open_afterRotation` | 133 ns | 112 B | 4 |
-| `Open_wrongPurpose` | 214 ns | 360 B | 9 |
-| `IndexOf` | 262 ns | 656 B | 11 |
-| `IndexMatches` | 272 ns | 656 B | 11 |
+| `NewKeyring_oneKey` | 326 ns | 1.72 KiB | 9 |
+| `NewKeyring_threeKeys` | 837 ns | 4.38 KiB | 15 |
+| `NewIndex` | 51.0 ns | 88 B | 3 |
+| `Seal_short` | 297 ns | 288 B | 6 |
+| `Seal_1KiB` | 1.06 µs | 6.41 KiB | 6 |
+| `Open_short` | 124 ns | 112 B | 4 |
+| `Open_1KiB` | 995 ns | 3.16 KiB | 4 |
+| `Open_afterRotation` | 124 ns | 112 B | 4 |
+| `Open_wrongPurpose` | 199 ns | 360 B | 9 |
+| `IndexOf` | 256 ns | 656 B | 11 |
+| `IndexMatches` | 266 ns | 656 B | 11 |
 
 </details>
 
@@ -224,14 +235,14 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `New_NoPairs` | 15.9 ns | 80 B | 1 |
-| `New_FourPairs` | 120 ns | 432 B | 5 |
-| `Wrap_StdError` | 38.6 ns | 112 B | 2 |
-| `Is_Code` | 8.14 ns | 0 B | 0 |
-| `Is_Kind` | 8.45 ns | 0 B | 0 |
-| `Is_Miss` | 11.5 ns | 0 B | 0 |
-| `Error_FourPairs` | 242 ns | 269 B | 9 |
-| `Error_Chain` | 107 ns | 269 B | 6 |
+| `New_NoPairs` | 13.0 ns | 80 B | 1 |
+| `New_FourPairs` | 106 ns | 432 B | 5 |
+| `Wrap_StdError` | 31.6 ns | 112 B | 2 |
+| `Is_Code` | 8.57 ns | 0 B | 0 |
+| `Is_Kind` | 8.47 ns | 0 B | 0 |
+| `Is_Miss` | 11.9 ns | 0 B | 0 |
+| `Error_FourPairs` | 223 ns | 269 B | 9 |
+| `Error_Chain` | 94.3 ns | 269 B | 6 |
 
 </details>
 
@@ -239,13 +250,13 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Keep_Flat/v1` | 214 ns | 400 B | 6 |
-| `Keep_Flat/pkgs` | 74.0 ns | 0 B | 0 |
-| `Keep_Nested/v1` | 588 ns | 1.42 KiB | 17 |
-| `Keep_Nested/pkgs` | 164 ns | 0 B | 0 |
-| `Keep_Parallel` | 30.0 ns | 0 B | 0 |
-| `Parse` | 582 ns | 1.33 KiB | 21 |
-| `Check` | 83.4 ns | 0 B | 0 |
+| `Keep_Flat/v1` | 195 ns | 400 B | 6 |
+| `Keep_Flat/pkgs` | 75.2 ns | 0 B | 0 |
+| `Keep_Nested/v1` | 533 ns | 1.42 KiB | 17 |
+| `Keep_Nested/pkgs` | 175 ns | 0 B | 0 |
+| `Keep_Parallel` | 27.7 ns | 0 B | 0 |
+| `Parse` | 503 ns | 1.33 KiB | 21 |
+| `Check` | 84.2 ns | 0 B | 0 |
 
 </details>
 
@@ -257,45 +268,45 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | `fiber` | `nethttp` | `pkgs` |
 |---|---:|---:|---:|
-| `Engine/GetJSON/Serial` | **22.7 µs** | 28.4 µs | 23.8 µs |
-| `Engine/GetJSON/Parallel` | **9.91 µs** | 11.0 µs | 10.1 µs |
-| `Engine/PostJSON/Serial` | **27.6 µs** | 31.9 µs | 30.4 µs |
-| `Engine/PostJSON/Parallel` | **10.9 µs** | 11.8 µs | 11.4 µs |
-| `Engine/ErrorPath/Serial` | **22.7 µs** | 28.0 µs | 25.2 µs |
-| `Engine/ErrorPath/Parallel` | **9.97 µs** | 11.0 µs | 10.3 µs |
+| `Engine/GetJSON/Serial` | **22.5 µs** | 27.9 µs | 23.7 µs |
+| `Engine/GetJSON/Parallel` | **10.3 µs** | 11.2 µs | 10.4 µs |
+| `Engine/PostJSON/Serial` | **26.3 µs** | 32.0 µs | 30.4 µs |
+| `Engine/PostJSON/Parallel` | **10.6 µs** | 12.1 µs | 12.3 µs |
+| `Engine/ErrorPath/Serial` | **21.9 µs** | 28.0 µs | 24.9 µs |
+| `Engine/ErrorPath/Parallel` | **10.3 µs** | 11.1 µs | 11.6 µs |
 
 #### httpserver/fiber
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Engine/GetJSON/Serial` | 22.7 µs | 344 B | 9 |
-| `Engine/GetJSON/Parallel` | 9.91 µs | 347 B | 9 |
-| `Engine/PostJSON/Serial` | 27.6 µs | 2.70 KiB | 34 |
-| `Engine/PostJSON/Parallel` | 10.9 µs | 2.71 KiB | 34 |
-| `Engine/ErrorPath/Serial` | 22.7 µs | 297 B | 11 |
-| `Engine/ErrorPath/Parallel` | 9.97 µs | 298 B | 11 |
+| `Engine/GetJSON/Serial` | 22.5 µs | 529 B | 12 |
+| `Engine/GetJSON/Parallel` | 10.3 µs | 532 B | 12 |
+| `Engine/PostJSON/Serial` | 26.3 µs | 3.13 KiB | 28 |
+| `Engine/PostJSON/Parallel` | 10.6 µs | 3.15 KiB | 28 |
+| `Engine/ErrorPath/Serial` | 21.9 µs | 321 B | 12 |
+| `Engine/ErrorPath/Parallel` | 10.3 µs | 323 B | 12 |
 
 #### httpserver/nethttp
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Engine/GetJSON/Serial` | 28.4 µs | 2.76 KiB | 35 |
-| `Engine/GetJSON/Parallel` | 11.0 µs | 2.77 KiB | 35 |
-| `Engine/PostJSON/Serial` | 31.9 µs | 4.96 KiB | 64 |
-| `Engine/PostJSON/Parallel` | 11.8 µs | 4.95 KiB | 64 |
-| `Engine/ErrorPath/Serial` | 28.0 µs | 2.71 KiB | 36 |
-| `Engine/ErrorPath/Parallel` | 11.0 µs | 2.72 KiB | 36 |
+| `Engine/GetJSON/Serial` | 27.9 µs | 2.94 KiB | 38 |
+| `Engine/GetJSON/Parallel` | 11.2 µs | 2.95 KiB | 38 |
+| `Engine/PostJSON/Serial` | 32.0 µs | 5.38 KiB | 57 |
+| `Engine/PostJSON/Parallel` | 12.1 µs | 5.41 KiB | 57 |
+| `Engine/ErrorPath/Serial` | 28.0 µs | 2.73 KiB | 37 |
+| `Engine/ErrorPath/Parallel` | 11.1 µs | 2.74 KiB | 37 |
 
 #### httpserver/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Engine/GetJSON/Serial` | 23.8 µs | 769 B | 18 |
-| `Engine/GetJSON/Parallel` | 10.1 µs | 774 B | 18 |
-| `Engine/PostJSON/Serial` | 30.4 µs | 4.21 KiB | 56 |
-| `Engine/PostJSON/Parallel` | 11.4 µs | 4.23 KiB | 56 |
-| `Engine/ErrorPath/Serial` | 25.2 µs | 1.47 KiB | 26 |
-| `Engine/ErrorPath/Parallel` | 10.3 µs | 1.48 KiB | 26 |
+| `Engine/GetJSON/Serial` | 23.7 µs | 961 B | 21 |
+| `Engine/GetJSON/Parallel` | 10.4 µs | 968 B | 21 |
+| `Engine/PostJSON/Serial` | 30.4 µs | 5.04 KiB | 49 |
+| `Engine/PostJSON/Parallel` | 12.3 µs | 5.13 KiB | 49 |
+| `Engine/ErrorPath/Serial` | 24.9 µs | 1.50 KiB | 27 |
+| `Engine/ErrorPath/Parallel` | 11.6 µs | 1.51 KiB | 27 |
 
 </details>
 
@@ -303,14 +314,14 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `ParseList_1` | 29.2 ns | 8 B | 1 |
-| `ParseList_10` | 336 ns | 408 B | 4 |
-| `ParseList_100` | 3.02 µs | 3.16 KiB | 4 |
-| `ParseList_1000` | 29.3 µs | 44.1 KiB | 6 |
-| `ParseList_repeats` | 2.44 µs | 3.16 KiB | 4 |
-| `ParseList_overCap` | 15.6 µs | 248 B | 5 |
-| `ParseList_badItem` | 3.17 µs | 3.41 KiB | 9 |
-| `Baseline_SplitParseInt_100` | 3.67 µs | 4.91 KiB | 5 |
+| `ParseList_1` | 31.8 ns | 8 B | 1 |
+| `ParseList_10` | 353 ns | 408 B | 4 |
+| `ParseList_100` | 3.24 µs | 3.16 KiB | 4 |
+| `ParseList_1000` | 30.2 µs | 44.1 KiB | 6 |
+| `ParseList_repeats` | 2.54 µs | 3.16 KiB | 4 |
+| `ParseList_overCap` | 15.7 µs | 248 B | 5 |
+| `ParseList_badItem` | 3.14 µs | 3.41 KiB | 9 |
+| `Baseline_SplitParseInt_100` | 3.60 µs | 4.91 KiB | 5 |
 
 </details>
 
@@ -322,133 +333,131 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | `goredis` | `redis` | `rueidis` | `valkeygo` |
 |---|---:|---:|---:|---:|
-| `Get/redis` | 71.4 µs | **61.6 µs** | 62.1 µs | 61.9 µs |
-| `Get/valkey` | **61.3 µs** | 62.0 µs | 68.3 µs | 61.9 µs |
-| `Set/redis` | 62.2 µs | **61.7 µs** | 68.0 µs | 64.9 µs |
-| `Set/valkey` | 61.8 µs | **60.6 µs** | 64.0 µs | 68.0 µs |
-| `SetIfAbsent/redis` | **63.1 µs** | 66.1 µs | 73.0 µs | 70.3 µs |
-| `SetIfAbsent/valkey` | 67.4 µs | 63.0 µs | 62.7 µs | **62.0 µs** |
-| `Increment/redis` | 68.0 µs | 65.1 µs | 63.4 µs | **62.8 µs** |
-| `Increment/valkey` | 64.6 µs | 66.0 µs | 63.9 µs | **62.8 µs** |
-| `GetParallel/redis` | 20.0 µs | 15.2 µs | **14.1 µs** | 14.2 µs |
-| `GetParallel/valkey` | 20.0 µs | 16.3 µs | 16.5 µs | **13.9 µs** |
-| `SetParallel/redis` | 20.7 µs | 16.4 µs | 15.5 µs | **14.2 µs** |
-| `SetParallel/valkey` | 20.1 µs | 16.5 µs | **14.3 µs** | 14.3 µs |
-| `SetIfAbsentParallel/redis` | 20.6 µs | 15.7 µs | **14.8 µs** | 15.5 µs |
-| `SetIfAbsentParallel/valkey` | 21.2 µs | 14.9 µs | **14.7 µs** | 17.2 µs |
-| `IncrementParallel/redis` | 20.7 µs | **15.0 µs** | 15.9 µs | 22.5 µs |
-| `IncrementParallel/valkey` | 20.8 µs | 16.2 µs | 15.9 µs | **15.6 µs** |
+| `Get/redis` | 75.1 µs | 95.5 µs | 61.2 µs | **61.2 µs** |
+| `Get/valkey` | 70.8 µs | 99.2 µs | **60.8 µs** | 68.5 µs |
+| `Set/redis` | 75.7 µs | 102 µs | **61.3 µs** | 64.6 µs |
+| `Set/valkey` | 80.1 µs | 98.5 µs | 62.0 µs | **61.6 µs** |
+| `SetIfAbsent/redis` | 78.4 µs | 111 µs | **63.8 µs** | 66.2 µs |
+| `SetIfAbsent/valkey` | 98.7 µs | 99.4 µs | **61.6 µs** | 61.9 µs |
+| `Increment/redis` | 113 µs | 99.2 µs | **62.6 µs** | 64.7 µs |
+| `Increment/valkey` | 105 µs | 98.4 µs | **62.9 µs** | 65.1 µs |
+| `GetParallel/redis` | 36.4 µs | 28.9 µs | 14.6 µs | **14.5 µs** |
+| `GetParallel/valkey` | 37.7 µs | **14.0 µs** | 14.4 µs | 14.6 µs |
+| `SetParallel/redis` | 38.2 µs | **14.0 µs** | 14.8 µs | 14.6 µs |
+| `SetParallel/valkey` | 38.7 µs | 15.3 µs | 14.7 µs | **14.7 µs** |
+| `SetIfAbsentParallel/redis` | 40.7 µs | 15.2 µs | 15.2 µs | **15.0 µs** |
+| `SetIfAbsentParallel/valkey` | 39.6 µs | 15.1 µs | 15.2 µs | **14.9 µs** |
+| `IncrementParallel/redis` | 44.2 µs | 15.5 µs | 15.6 µs | **15.5 µs** |
+| `IncrementParallel/valkey` | 40.3 µs | 15.8 µs | 15.8 µs | **15.8 µs** |
 
 #### kvstore/goredis
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Get/redis` | 71.4 µs | 364 B | 9 |
-| `Get/valkey` | 61.3 µs | 364 B | 9 |
-| `Set/redis` | 62.2 µs | 384 B | 12 |
-| `Set/valkey` | 61.8 µs | 384 B | 12 |
-| `SetIfAbsent/redis` | 63.1 µs | 455 B | 13 |
-| `SetIfAbsent/valkey` | 67.4 µs | 455 B | 13 |
-| `Increment/redis` | 68.0 µs | 415 B | 13 |
-| `Increment/valkey` | 64.6 µs | 415 B | 13 |
-| `GetParallel/redis` | 20.0 µs | 375 B | 9 |
-| `GetParallel/valkey` | 20.0 µs | 374 B | 9 |
-| `SetParallel/redis` | 20.7 µs | 395 B | 12 |
-| `SetParallel/valkey` | 20.1 µs | 394 B | 12 |
-| `SetIfAbsentParallel/redis` | 20.6 µs | 467 B | 14 |
-| `SetIfAbsentParallel/valkey` | 21.2 µs | 467 B | 14 |
-| `IncrementParallel/redis` | 20.7 µs | 427 B | 14 |
-| `IncrementParallel/valkey` | 20.8 µs | 427 B | 14 |
+| `Get/redis` | 75.1 µs | 364 B | 9 |
+| `Get/valkey` | 70.8 µs | 364 B | 9 |
+| `Set/redis` | 75.7 µs | 384 B | 12 |
+| `Set/valkey` | 80.1 µs | 384 B | 12 |
+| `SetIfAbsent/redis` | 78.4 µs | 455 B | 13 |
+| `SetIfAbsent/valkey` | 98.7 µs | 455 B | 13 |
+| `Increment/redis` | 113 µs | 415 B | 13 |
+| `Increment/valkey` | 105 µs | 415 B | 13 |
+| `GetParallel/redis` | 36.4 µs | 382 B | 9 |
+| `GetParallel/valkey` | 37.7 µs | 384 B | 9 |
+| `SetParallel/redis` | 38.2 µs | 405 B | 12 |
+| `SetParallel/valkey` | 38.7 µs | 404 B | 12 |
+| `SetIfAbsentParallel/redis` | 40.7 µs | 477 B | 14 |
+| `SetIfAbsentParallel/valkey` | 39.6 µs | 477 B | 14 |
+| `IncrementParallel/redis` | 44.2 µs | 440 B | 14 |
+| `IncrementParallel/valkey` | 40.3 µs | 437 B | 14 |
 
 #### kvstore/memory
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Get` | 51.4 ns | 64 B | 1 |
-| `Set` | 57.5 ns | 64 B | 1 |
-| `SetIfAbsent` | 108 ns | 95 B | 2 |
-| `Increment` | 85.2 ns | 8 B | 1 |
-| `GetParallel` | 156 ns | 64 B | 1 |
-| `SetParallel` | 182 ns | 64 B | 1 |
-| `SetIfAbsentParallel` | 288 ns | 94 B | 2 |
-| `IncrementParallel` | 222 ns | 8 B | 1 |
+| `Get` | 66.3 ns | 64 B | 1 |
+| `Set` | 82.3 ns | 64 B | 1 |
+| `SetIfAbsent` | 134 ns | 95 B | 2 |
+| `Increment` | 102 ns | 8 B | 1 |
+| `GetParallel` | 256 ns | 64 B | 1 |
+| `SetParallel` | 353 ns | 64 B | 1 |
+| `SetIfAbsentParallel` | 582 ns | 92 B | 2 |
+| `IncrementParallel` | 452 ns | 8 B | 1 |
 
 #### kvstore/redis
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Get/redis` | 61.6 µs | 208 B | 1 |
-| `Get/valkey` | 62.0 µs | 212 B | 1 |
-| `Set/redis` | 61.7 µs | 228 B | 2 |
-| `Set/valkey` | 60.6 µs | 212 B | 2 |
-| `SetIfAbsent/redis` | 66.1 µs | 291 B | 4 |
-| `SetIfAbsent/valkey` | 63.0 µs | 275 B | 4 |
-| `Increment/redis` | 65.1 µs | 158 B | 1 |
-| `Increment/valkey` | 66.0 µs | 156 B | 1 |
-| `GetParallel/redis` | 15.2 µs | 99 B | 1 |
-| `GetParallel/valkey` | 16.3 µs | 101 B | 1 |
-| `SetParallel/redis` | 16.4 µs | 111 B | 2 |
-| `SetParallel/valkey` | 16.5 µs | 112 B | 2 |
-| `SetIfAbsentParallel/redis` | 15.7 µs | 163 B | 4 |
-| `SetIfAbsentParallel/valkey` | 14.9 µs | 157 B | 4 |
-| `IncrementParallel/redis` | 15.0 µs | 40 B | 1 |
-| `IncrementParallel/valkey` | 16.2 µs | 57 B | 1 |
+| `Get/redis` | 95.5 µs | 281 B | 1 |
+| `Get/valkey` | 99.2 µs | 278 B | 1 |
+| `Set/redis` | 102 µs | 351 B | 2 |
+| `Set/valkey` | 98.5 µs | 286 B | 2 |
+| `SetIfAbsent/redis` | 111 µs | 417 B | 4 |
+| `SetIfAbsent/valkey` | 99.4 µs | 364 B | 4 |
+| `Increment/redis` | 99.2 µs | 287 B | 1 |
+| `Increment/valkey` | 98.4 µs | 286 B | 1 |
+| `GetParallel/redis` | 28.9 µs | 116 B | 1 |
+| `GetParallel/valkey` | 14.0 µs | 97 B | 1 |
+| `SetParallel/redis` | 14.0 µs | 102 B | 2 |
+| `SetParallel/valkey` | 15.3 µs | 105 B | 2 |
+| `SetIfAbsentParallel/redis` | 15.2 µs | 159 B | 4 |
+| `SetIfAbsentParallel/valkey` | 15.1 µs | 158 B | 4 |
+| `IncrementParallel/redis` | 15.5 µs | 41 B | 1 |
+| `IncrementParallel/valkey` | 15.8 µs | 42 B | 1 |
 
 #### kvstore/rueidis
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Get/redis` | 62.1 µs | 146 B | 1 |
-| `Get/valkey` | 68.3 µs | 218 B | 1 |
-| `Set/redis` | 68.0 µs | 229 B | 2 |
-| `Set/valkey` | 64.0 µs | 218 B | 2 |
-| `SetIfAbsent/redis` | 73.0 µs | 295 B | 4 |
-| `SetIfAbsent/valkey` | 62.7 µs | 274 B | 4 |
-| `Increment/redis` | 63.4 µs | 229 B | 1 |
-| `Increment/valkey` | 63.9 µs | 154 B | 1 |
-| `GetParallel/redis` | 14.1 µs | 97 B | 1 |
-| `GetParallel/valkey` | 16.5 µs | 96 B | 1 |
-| `SetParallel/redis` | 15.5 µs | 105 B | 2 |
-| `SetParallel/valkey` | 14.3 µs | 103 B | 2 |
-| `SetIfAbsentParallel/redis` | 14.8 µs | 158 B | 4 |
-| `SetIfAbsentParallel/valkey` | 14.7 µs | 159 B | 4 |
-| `IncrementParallel/redis` | 15.9 µs | 44 B | 1 |
-| `IncrementParallel/valkey` | 15.9 µs | 58 B | 1 |
+| `Get/redis` | 61.2 µs | 207 B | 1 |
+| `Get/valkey` | 60.8 µs | 135 B | 1 |
+| `Set/redis` | 61.3 µs | 285 B | 2 |
+| `Set/valkey` | 62.0 µs | 228 B | 2 |
+| `SetIfAbsent/redis` | 63.8 µs | 303 B | 4 |
+| `SetIfAbsent/valkey` | 61.6 µs | 269 B | 4 |
+| `Increment/redis` | 62.6 µs | 156 B | 1 |
+| `Increment/valkey` | 62.9 µs | 152 B | 1 |
+| `GetParallel/redis` | 14.6 µs | 81 B | 1 |
+| `GetParallel/valkey` | 14.4 µs | 97 B | 1 |
+| `SetParallel/redis` | 14.8 µs | 104 B | 2 |
+| `SetParallel/valkey` | 14.7 µs | 104 B | 2 |
+| `SetIfAbsentParallel/redis` | 15.2 µs | 159 B | 4 |
+| `SetIfAbsentParallel/valkey` | 15.2 µs | 160 B | 4 |
+| `IncrementParallel/redis` | 15.6 µs | 41 B | 1 |
+| `IncrementParallel/valkey` | 15.8 µs | 42 B | 1 |
 
 #### kvstore/valkeygo
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Get/redis` | 61.9 µs | 211 B | 1 |
-| `Get/valkey` | 61.9 µs | 218 B | 1 |
-| `Set/redis` | 64.9 µs | 239 B | 2 |
-| `Set/valkey` | 68.0 µs | 232 B | 2 |
-| `SetIfAbsent/redis` | 70.3 µs | 331 B | 4 |
-| `SetIfAbsent/valkey` | 62.0 µs | 272 B | 4 |
-| `Increment/redis` | 62.8 µs | 153 B | 1 |
-| `Increment/valkey` | 62.8 µs | 152 B | 1 |
-| `GetParallel/redis` | 14.2 µs | 82 B | 1 |
-| `GetParallel/valkey` | 13.9 µs | 96 B | 1 |
-| `SetParallel/redis` | 14.2 µs | 103 B | 2 |
-| `SetParallel/valkey` | 14.3 µs | 103 B | 2 |
-| `SetIfAbsentParallel/redis` | 15.5 µs | 158 B | 4 |
-| `SetIfAbsentParallel/valkey` | 17.2 µs | 168 B | 4 |
-| `IncrementParallel/redis` | 22.5 µs | 45 B | 1 |
-| `IncrementParallel/valkey` | 15.6 µs | 41 B | 1 |
+| `Get/redis` | 61.2 µs | 140 B | 1 |
+| `Get/valkey` | 68.5 µs | 149 B | 1 |
+| `Set/redis` | 64.6 µs | 220 B | 2 |
+| `Set/valkey` | 61.6 µs | 214 B | 2 |
+| `SetIfAbsent/redis` | 66.2 µs | 281 B | 4 |
+| `SetIfAbsent/valkey` | 61.9 µs | 273 B | 4 |
+| `Increment/redis` | 64.7 µs | 157 B | 1 |
+| `Increment/valkey` | 65.1 µs | 158 B | 1 |
+| `GetParallel/redis` | 14.5 µs | 97 B | 1 |
+| `GetParallel/valkey` | 14.6 µs | 97 B | 1 |
+| `SetParallel/redis` | 14.6 µs | 104 B | 2 |
+| `SetParallel/valkey` | 14.7 µs | 103 B | 2 |
+| `SetIfAbsentParallel/redis` | 15.0 µs | 175 B | 4 |
+| `SetIfAbsentParallel/valkey` | 14.9 µs | 159 B | 4 |
+| `IncrementParallel/redis` | 15.5 µs | 41 B | 1 |
+| `IncrementParallel/valkey` | 15.8 µs | 60 B | 1 |
 
 </details>
 
 <details><summary><b>libsql</b> (5 benchmarks)</summary>
 
-The libSQL driver, `libsql-client-go`, against an `sqld` in Docker, measured on its own run (12th Gen Intel(R) Core(TM) i7-12700H, linux/amd64, go1.26.11, 2026-12-04); `just bench-readme` replaces this note with its own measurements. `Insert` and `Tx` are `sqld`'s commit time. The comparison with `go-libsql` is in the [design](docs/superpowers/specs/2026-12-03-libsql-design.md#driver).
-
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Driver/PointRead` | 2.37 ms | 44.3 KiB | 447 |
-| `Driver/PointReadParallel` | 1.21 ms | 92.0 KiB | 525 |
-| `Driver/Insert` | 21.7 ms | 45.0 KiB | 430 |
-| `Driver/Tx` | 26.0 ms | 138 KiB | 1407 |
-| `Driver/Migrate` | 77.3 ms | 80.2 KiB | 737 |
+| `Driver/PointRead` | 316 µs | 40.0 KiB | 396 |
+| `Driver/PointReadParallel` | 168 µs | 49.1 KiB | 401 |
+| `Driver/Insert` | 1.16 ms | 43.1 KiB | 394 |
+| `Driver/Tx` | 2.59 ms | 137 KiB | 1250 |
+| `Driver/Migrate` | 3.09 ms | 73.2 KiB | 596 |
 
 </details>
 
@@ -456,14 +465,14 @@ The libSQL driver, `libsql-client-go`, against an `sqld` in Docker, measured on 
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `New_JSON` | 51.9 ns | 176 B | 4 |
-| `New_Pretty` | 38.0 ns | 104 B | 3 |
-| `Info_JSON` | 533 ns | 32 B | 2 |
-| `Info_Pretty` | 408 ns | 288 B | 3 |
-| `Info_Pretty_With` | 314 ns | 272 B | 2 |
-| `Debug_Disabled` | 23.4 ns | 32 B | 2 |
-| `Error_JSON_Fault` | 603 ns | 240 B | 1 |
-| `Error_Pretty_Fault` | 716 ns | 500 B | 3 |
+| `New_JSON` | 37.9 ns | 176 B | 4 |
+| `New_Pretty` | 25.9 ns | 104 B | 3 |
+| `Info_JSON` | 484 ns | 32 B | 2 |
+| `Info_Pretty` | 379 ns | 288 B | 3 |
+| `Info_Pretty_With` | 295 ns | 272 B | 2 |
+| `Debug_Disabled` | 20.6 ns | 32 B | 2 |
+| `Error_JSON_Fault` | 572 ns | 240 B | 1 |
+| `Error_Pretty_Fault` | 668 ns | 500 B | 3 |
 
 </details>
 
@@ -471,12 +480,12 @@ The libSQL driver, `libsql-client-go`, against an `sqld` in Docker, measured on 
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Memory/Publish` | 941 ns | 744 B | 7 |
+| `Memory/Publish` | 889 ns | 744 B | 7 |
 | `Memory/RoundTrip` | 1.33 µs | 688 B | 8 |
-| `Memory/PublishParallel` | 787 ns | 872 B | 5 |
-| `RabbitMQ/Publish` | 797 µs | 4.71 KiB | 115 |
-| `RabbitMQ/RoundTrip` | 766 µs | 4.71 KiB | 116 |
-| `RabbitMQ/PublishParallel` | 73.3 µs | 4.11 KiB | 97 |
+| `Memory/PublishParallel` | 810 ns | 884 B | 5 |
+| `RabbitMQ/Publish` | 607 µs | 4.70 KiB | 116 |
+| `RabbitMQ/RoundTrip` | 588 µs | 4.70 KiB | 116 |
+| `RabbitMQ/PublishParallel` | 70.7 µs | 4.11 KiB | 97 |
 
 </details>
 
@@ -484,19 +493,19 @@ The libSQL driver, `libsql-client-go`, against an `sqld` in Docker, measured on 
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `SendEmail/none/small` | 194 µs | 26.0 KiB | 122 |
-| `SendEmail/none/64KiB` | 885 µs | 436 KiB | 200 |
-| `SendEmail/starttls/small` | 548 µs | 157 KiB | 984 |
-| `SendEmail/starttls/64KiB` | 1.21 ms | 585 KiB | 1088 |
-| `EmailValidate/small` | 96.2 ns | 0 B | 0 |
-| `EmailValidate/limits` | 1.44 ms | 0 B | 0 |
-| `TemplateValidate/small` | 61.7 ns | 0 B | 0 |
-| `TemplateValidate/limits` | 285 µs | 3.41 KiB | 3 |
-| `RecorderSendEmail` | 195 ns | 704 B | 3 |
-| `RecorderSendEmail_parallel` | 321 ns | 704 B | 3 |
-| `SendTemplate/1param` | 56.6 µs | 12.8 KiB | 122 |
-| `SendTemplate/10params` | 57.9 µs | 13.6 KiB | 123 |
-| `SendTemplate/parallel` | 22.4 µs | 13.0 KiB | 121 |
+| `SendEmail/none/small` | 198 µs | 26.0 KiB | 122 |
+| `SendEmail/none/64KiB` | 896 µs | 436 KiB | 200 |
+| `SendEmail/starttls/small` | 548 µs | 157 KiB | 967 |
+| `SendEmail/starttls/64KiB` | 1.30 ms | 584 KiB | 1059 |
+| `EmailValidate/small` | 95.0 ns | 0 B | 0 |
+| `EmailValidate/limits` | 1.35 ms | 0 B | 0 |
+| `TemplateValidate/small` | 63.5 ns | 0 B | 0 |
+| `TemplateValidate/limits` | 276 µs | 3.41 KiB | 3 |
+| `RecorderSendEmail` | 202 ns | 704 B | 3 |
+| `RecorderSendEmail_parallel` | 309 ns | 704 B | 3 |
+| `SendTemplate/1param` | 55.8 µs | 12.9 KiB | 115 |
+| `SendTemplate/10params` | 57.5 µs | 13.7 KiB | 115 |
+| `SendTemplate/parallel` | 21.2 µs | 13.3 KiB | 115 |
 
 </details>
 
@@ -508,83 +517,83 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | `awssdk` | `miniogo` |
 |---|---:|---:|
-| `S3/PutUnknown/1KiB` | **1.05 ms** | 1.21 ms |
-| `S3/PutKnown/1KiB` | 1.06 ms | **975 µs** |
-| `S3/Get/1KiB` | **208 µs** | 370 µs |
-| `S3/PutUnknown/1MiB` | 5.83 ms | **5.38 ms** |
-| `S3/PutKnown/1MiB` | 5.16 ms | **4.58 ms** |
-| `S3/Get/1MiB` | **911 µs** | 1.95 ms |
-| `S3/PutUnknown/32MiB` | 67.4 ms | **62.1 ms** |
-| `S3/PutKnown/32MiB` | 95.7 ms | **60.2 ms** |
-| `S3/Get/32MiB` | **10.7 ms** | 11.1 ms |
-| `S3/Stat` | 178 µs | **166 µs** |
-| `S3/List100` | **4.13 ms** | 5.10 ms |
+| `S3/PutUnknown/1KiB` | **1.02 ms** | 1.18 ms |
+| `S3/PutKnown/1KiB` | **1.03 ms** | 1.07 ms |
+| `S3/Get/1KiB` | **195 µs** | 375 µs |
+| `S3/PutUnknown/1MiB` | 6.84 ms | **5.42 ms** |
+| `S3/PutKnown/1MiB` | 5.47 ms | **4.79 ms** |
+| `S3/Get/1MiB` | **1.31 ms** | 2.46 ms |
+| `S3/PutUnknown/32MiB` | **62.1 ms** | 64.1 ms |
+| `S3/PutKnown/32MiB` | 90.7 ms | **65.8 ms** |
+| `S3/Get/32MiB` | **9.64 ms** | 12.2 ms |
+| `S3/Stat` | 175 µs | **169 µs** |
+| `S3/List100` | 4.18 ms | **3.99 ms** |
 
 #### objectstore/awssdk
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `S3/PutUnknown/1KiB` | 1.05 ms | 43.2 KiB | 536 |
-| `S3/PutKnown/1KiB` | 1.06 ms | 39.3 KiB | 508 |
-| `S3/Get/1KiB` | 208 µs | 32.2 KiB | 486 |
-| `S3/PutUnknown/1MiB` | 5.83 ms | 2.23 MiB | 571 |
-| `S3/PutKnown/1MiB` | 5.16 ms | 72.4 KiB | 509 |
-| `S3/Get/1MiB` | 911 µs | 32.3 KiB | 486 |
-| `S3/PutUnknown/32MiB` | 67.4 ms | 59.0 MiB | 3331 |
-| `S3/PutKnown/32MiB` | 95.7 ms | 76.3 KiB | 520 |
-| `S3/Get/32MiB` | 10.7 ms | 32.1 KiB | 485 |
-| `S3/Stat` | 178 µs | 34.8 KiB | 467 |
-| `S3/List100` | 4.13 ms | 251 KiB | 6041 |
+| `S3/PutUnknown/1KiB` | 1.02 ms | 43.0 KiB | 536 |
+| `S3/PutKnown/1KiB` | 1.03 ms | 39.1 KiB | 508 |
+| `S3/Get/1KiB` | 195 µs | 32.2 KiB | 487 |
+| `S3/PutUnknown/1MiB` | 6.84 ms | 2.23 MiB | 571 |
+| `S3/PutKnown/1MiB` | 5.47 ms | 72.0 KiB | 509 |
+| `S3/Get/1MiB` | 1.31 ms | 32.3 KiB | 487 |
+| `S3/PutUnknown/32MiB` | 62.1 ms | 59.0 MiB | 3334 |
+| `S3/PutKnown/32MiB` | 90.7 ms | 75.8 KiB | 520 |
+| `S3/Get/32MiB` | 9.64 ms | 32.1 KiB | 486 |
+| `S3/Stat` | 175 µs | 34.8 KiB | 467 |
+| `S3/List100` | 4.18 ms | 251 KiB | 6042 |
 
 #### objectstore/miniogo
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `S3/PutUnknown/1KiB` | 1.21 ms | 98.2 KiB | 323 |
-| `S3/PutKnown/1KiB` | 975 µs | 94.3 KiB | 316 |
-| `S3/Get/1KiB` | 370 µs | 31.5 KiB | 406 |
-| `S3/PutUnknown/1MiB` | 5.38 ms | 4.45 MiB | 1075 |
-| `S3/PutKnown/1MiB` | 4.58 ms | 415 KiB | 1043 |
-| `S3/Get/1MiB` | 1.95 ms | 32.5 KiB | 407 |
-| `S3/PutUnknown/32MiB` | 62.1 ms | 52.0 MiB | 26294 |
-| `S3/PutKnown/32MiB` | 60.2 ms | 20.0 MiB | 26251 |
-| `S3/Get/32MiB` | 11.1 ms | 30.4 KiB | 404 |
-| `S3/Stat` | 166 µs | 13.6 KiB | 185 |
-| `S3/List100` | 5.10 ms | 491 KiB | 8602 |
+| `S3/PutUnknown/1KiB` | 1.18 ms | 98.8 KiB | 323 |
+| `S3/PutKnown/1KiB` | 1.07 ms | 94.6 KiB | 316 |
+| `S3/Get/1KiB` | 375 µs | 31.5 KiB | 407 |
+| `S3/PutUnknown/1MiB` | 5.42 ms | 4.45 MiB | 1074 |
+| `S3/PutKnown/1MiB` | 4.79 ms | 411 KiB | 1042 |
+| `S3/Get/1MiB` | 2.46 ms | 32.7 KiB | 408 |
+| `S3/PutUnknown/32MiB` | 64.1 ms | 52.0 MiB | 26294 |
+| `S3/PutKnown/32MiB` | 65.8 ms | 20.0 MiB | 26254 |
+| `S3/Get/32MiB` | 12.2 ms | 30.3 KiB | 405 |
+| `S3/Stat` | 169 µs | 13.6 KiB | 185 |
+| `S3/List100` | 3.99 ms | 491 KiB | 8603 |
 
 #### objectstore/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `MemoryPut/1KiB` | 569 ns | 2.34 KiB | 9 |
-| `MemoryPut/1MiB` | 114 µs | 2.12 MiB | 29 |
-| `MemoryPut/32MiB` | 2.24 ms | 73.7 MiB | 38 |
-| `MemoryGet/1KiB` | 79.7 ns | 96 B | 2 |
-| `MemoryGet/1MiB` | 14.4 µs | 96 B | 2 |
-| `MemoryGet/32MiB` | 504 µs | 100 B | 2 |
-| `MemoryStat` | 27.7 ns | 0 B | 0 |
-| `MemoryList100` | 3.35 µs | 96 B | 3 |
-| `LocalPut/1KiB` | 8.00 ms | 33.1 KiB | 30 |
-| `LocalPut/1MiB` | 9.54 ms | 33.1 KiB | 30 |
-| `LocalPut/32MiB` | 42.4 ms | 33.1 KiB | 30 |
-| `LocalGet/1KiB` | 18.8 µs | 1.21 KiB | 18 |
-| `LocalGet/1MiB` | 88.2 µs | 1.21 KiB | 18 |
-| `LocalGet/32MiB` | 2.93 ms | 1.25 KiB | 18 |
-| `LocalStat` | 19.3 µs | 1.16 KiB | 17 |
-| `LocalList100` | 123 µs | 18.6 KiB | 529 |
+| `MemoryPut/1KiB` | 539 ns | 2.34 KiB | 9 |
+| `MemoryPut/1MiB` | 112 µs | 2.12 MiB | 29 |
+| `MemoryPut/32MiB` | 1.98 ms | 73.7 MiB | 38 |
+| `MemoryGet/1KiB` | 75.7 ns | 96 B | 2 |
+| `MemoryGet/1MiB` | 14.5 µs | 96 B | 2 |
+| `MemoryGet/32MiB` | 510 µs | 99 B | 2 |
+| `MemoryStat` | 32.8 ns | 0 B | 0 |
+| `MemoryList100` | 3.28 µs | 96 B | 3 |
+| `LocalPut/1KiB` | 7.93 ms | 33.1 KiB | 30 |
+| `LocalPut/1MiB` | 9.81 ms | 33.1 KiB | 30 |
+| `LocalPut/32MiB` | 41.1 ms | 33.1 KiB | 30 |
+| `LocalGet/1KiB` | 18.6 µs | 1.21 KiB | 18 |
+| `LocalGet/1MiB` | 86.4 µs | 1.21 KiB | 18 |
+| `LocalGet/32MiB` | 2.43 ms | 1.23 KiB | 18 |
+| `LocalStat` | 17.7 µs | 1.16 KiB | 17 |
+| `LocalList100` | 120 µs | 18.6 KiB | 529 |
 
 #### objectstore/s3driver
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `S3Driver/Put/1KiB` | 1.31 ms | 130 KiB | 321 |
-| `S3Driver/Put/1MiB` | 5.03 ms | 4.42 MiB | 1069 |
-| `S3Driver/Put/32MiB` | 123 ms | 36.0 MiB | 26290 |
-| `S3Driver/Get/1KiB` | 186 µs | 14.1 KiB | 195 |
-| `S3Driver/Get/1MiB` | 849 µs | 16.4 KiB | 324 |
-| `S3Driver/Get/32MiB` | 14.0 ms | 78.9 KiB | 4329 |
-| `S3Driver/Stat` | 196 µs | 13.6 KiB | 187 |
-| `S3Driver/List100` | 5.10 ms | 486 KiB | 8600 |
+| `S3Driver/Put/1KiB` | 1.10 ms | 131 KiB | 321 |
+| `S3Driver/Put/1MiB` | 5.64 ms | 4.42 MiB | 1068 |
+| `S3Driver/Put/32MiB` | 58.2 ms | 36.0 MiB | 26283 |
+| `S3Driver/Get/1KiB` | 189 µs | 14.2 KiB | 196 |
+| `S3Driver/Get/1MiB` | 894 µs | 16.5 KiB | 325 |
+| `S3Driver/Get/32MiB` | 9.61 ms | 78.8 KiB | 4320 |
+| `S3Driver/Stat` | 164 µs | 13.7 KiB | 187 |
+| `S3Driver/List100` | 5.58 ms | 487 KiB | 8601 |
 
 </details>
 
@@ -592,16 +601,16 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Hash` | 15.6 ms | 19.0 MiB | 33 |
-| `Hash_rfc9106LowMemory` | 26.1 ms | 64.0 MiB | 84 |
-| `Verify` | 15.4 ms | 19.0 MiB | 31 |
-| `Verify_wrongPassword` | 15.3 ms | 19.0 MiB | 32 |
-| `Verify_invalidHash` | 162 ns | 280 B | 6 |
-| `NeedsRehash_current` | 184 ns | 312 B | 7 |
-| `NeedsRehash_weaker` | 180 ns | 312 B | 7 |
-| `Hash_parallelCap1` | 15.4 ms | 19.0 MiB | 33 |
-| `Hash_parallelCap4` | 4.76 ms | 19.0 MiB | 33 |
-| `Hash_parallelCap16` | 3.53 ms | 19.0 MiB | 33 |
+| `Hash` | 14.6 ms | 19.0 MiB | 33 |
+| `Hash_rfc9106LowMemory` | 23.5 ms | 64.0 MiB | 84 |
+| `Verify` | 14.4 ms | 19.0 MiB | 31 |
+| `Verify_wrongPassword` | 14.4 ms | 19.0 MiB | 32 |
+| `Verify_invalidHash` | 146 ns | 280 B | 6 |
+| `NeedsRehash_current` | 166 ns | 312 B | 7 |
+| `NeedsRehash_weaker` | 164 ns | 312 B | 7 |
+| `Hash_parallelCap1` | 14.5 ms | 19.0 MiB | 33 |
+| `Hash_parallelCap4` | 4.44 ms | 19.0 MiB | 33 |
+| `Hash_parallelCap16` | 3.16 ms | 19.0 MiB | 33 |
 
 </details>
 
@@ -610,49 +619,49 @@ Time per operation of each candidate (fastest in bold; — not measured):
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
 | `Parse/15B` | 23.9 ns | 0 B | 0 |
-| `Parse/25B` | 36.6 ns | 0 B | 0 |
-| `Parse/127B` | 106 ns | 0 B | 0 |
-| `Parse/refused` | 50.6 ns | 128 B | 3 |
-| `ParseSet/10_grants` | 1.35 µs | 3.34 KiB | 37 |
-| `ParseSet/10_grants_encoding_json_floor` | 1.85 µs | 2.20 KiB | 60 |
-| `ParseSet/100_grants` | 13.0 µs | 30.6 KiB | 292 |
-| `ParseSet/100_grants_encoding_json_floor` | 16.3 µs | 19.6 KiB | 513 |
-| `ParseSet/100_grants_10_denials` | 16.7 µs | 34.4 KiB | 381 |
-| `ParseSet/1024_repeats` | 1.15 ms | 244 KiB | 6159 |
-| `MarshalJSON` | 6.35 µs | 15.7 KiB | 12 |
-| `Allows/unscoped_hit` | 6.82 ns | 0 B | 0 |
-| `Allows/unscoped_miss` | 5.71 ns | 0 B | 0 |
-| `Allows/all_hit` | 6.68 ns | 0 B | 0 |
-| `Allows/limited_hit_through_all` | 6.87 ns | 0 B | 0 |
-| `Allows/limited_hit_through_list` | 17.0 ns | 0 B | 0 |
-| `Allows/limited_miss` | 15.9 ns | 0 B | 0 |
-| `Allows/limited_miss_no_grant` | 9.38 ns | 0 B | 0 |
-| `Allows/own_hit` | 14.5 ns | 0 B | 0 |
-| `Allows/own_miss` | 13.2 ns | 0 B | 0 |
-| `Allows/denied_resource` | 14.4 ns | 0 B | 0 |
-| `Allows/denied_whole` | 6.26 ns | 0 B | 0 |
-| `Can/hit` | 24.2 ns | 0 B | 0 |
-| `Can/miss` | 25.7 ns | 0 B | 0 |
-| `Can/limited` | 31.8 ns | 0 B | 0 |
-| `Can/refused` | 4.94 ns | 0 B | 0 |
-| `NewRequirement` | 65.5 ns | 48 B | 1 |
-| `ParseCatalog` | 23.8 µs | 39.4 KiB | 1016 |
-| `Coverage/none` | 64.7 ns | 0 B | 0 |
-| `Coverage/some_of_10` | 98.5 ns | 160 B | 1 |
-| `Coverage/all` | 66.2 ns | 0 B | 0 |
-| `Coverage/own` | 68.9 ns | 0 B | 0 |
-| `Coverage/all_except_10` | 106 ns | 160 B | 1 |
-| `Admit/100_admitted` | 10.2 µs | 10.1 KiB | 5 |
-| `Admit/10_refused` | 9.78 µs | 11.0 KiB | 9 |
-| `NewSet/1024_distinct` | 23.8 µs | 107 KiB | 12 |
+| `Parse/25B` | 37.7 ns | 0 B | 0 |
+| `Parse/127B` | 104 ns | 0 B | 0 |
+| `Parse/refused` | 40.7 ns | 128 B | 3 |
+| `ParseSet/10_grants` | 1.18 µs | 3.34 KiB | 37 |
+| `ParseSet/10_grants_encoding_json_floor` | 2.08 µs | 2.31 KiB | 76 |
+| `ParseSet/100_grants` | 10.8 µs | 30.6 KiB | 292 |
+| `ParseSet/100_grants_encoding_json_floor` | 19.0 µs | 22.7 KiB | 722 |
+| `ParseSet/100_grants_10_denials` | 13.8 µs | 34.4 KiB | 381 |
+| `ParseSet/1024_repeats` | 1.10 ms | 244 KiB | 6159 |
+| `MarshalJSON` | 5.86 µs | 15.7 KiB | 12 |
+| `Allows/unscoped_hit` | 6.13 ns | 0 B | 0 |
+| `Allows/unscoped_miss` | 5.21 ns | 0 B | 0 |
+| `Allows/all_hit` | 6.39 ns | 0 B | 0 |
+| `Allows/limited_hit_through_all` | 6.29 ns | 0 B | 0 |
+| `Allows/limited_hit_through_list` | 15.9 ns | 0 B | 0 |
+| `Allows/limited_miss` | 15.3 ns | 0 B | 0 |
+| `Allows/limited_miss_no_grant` | 8.27 ns | 0 B | 0 |
+| `Allows/own_hit` | 11.9 ns | 0 B | 0 |
+| `Allows/own_miss` | 10.5 ns | 0 B | 0 |
+| `Allows/denied_resource` | 14.1 ns | 0 B | 0 |
+| `Allows/denied_whole` | 5.87 ns | 0 B | 0 |
+| `Can/hit` | 24.6 ns | 0 B | 0 |
+| `Can/miss` | 24.7 ns | 0 B | 0 |
+| `Can/limited` | 31.5 ns | 0 B | 0 |
+| `Can/refused` | 4.82 ns | 0 B | 0 |
+| `NewRequirement` | 60.4 ns | 48 B | 1 |
+| `ParseCatalog` | 19.6 µs | 39.4 KiB | 1016 |
+| `Coverage/none` | 66.2 ns | 0 B | 0 |
+| `Coverage/some_of_10` | 94.6 ns | 160 B | 1 |
+| `Coverage/all` | 67.5 ns | 0 B | 0 |
+| `Coverage/own` | 75.4 ns | 0 B | 0 |
+| `Coverage/all_except_10` | 104 ns | 160 B | 1 |
+| `Admit/100_admitted` | 9.10 µs | 10.1 KiB | 5 |
+| `Admit/10_refused` | 9.05 µs | 11.0 KiB | 9 |
+| `NewSet/1024_distinct` | 21.0 µs | 107 KiB | 12 |
 | `NewSet/1024_same` | 12.1 µs | 400 B | 2 |
-| `NewSet/1024_merging` | 976 µs | 37.0 KiB | 14 |
-| `Denies/hit` | 14.7 ns | 0 B | 0 |
+| `NewSet/1024_merging` | 1.08 ms | 37.0 KiB | 14 |
+| `Denies/hit` | 13.9 ns | 0 B | 0 |
 | `Denies/miss` | 11.2 ns | 0 B | 0 |
-| `Denies/no_denials` | 2.43 ns | 0 B | 0 |
-| `Denied/none` | 41.0 ns | 0 B | 0 |
-| `Denied/ten_ids` | 71.0 ns | 160 B | 1 |
-| `Denied/all` | 45.1 ns | 0 B | 0 |
+| `Denies/no_denials` | 2.45 ns | 0 B | 0 |
+| `Denied/none` | 40.9 ns | 0 B | 0 |
+| `Denied/ten_ids` | 72.3 ns | 160 B | 1 |
+| `Denied/all` | 42.8 ns | 0 B | 0 |
 
 </details>
 
@@ -660,11 +669,11 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Insert` | 142 µs | 960 B | 18 |
-| `PointRead` | 80.4 µs | 1.92 KiB | 45 |
-| `Select100` | 133 µs | 18.8 KiB | 810 |
-| `UpdateVersioned` | 148 µs | 991 B | 17 |
-| `InTx10Inserts` | 1.11 ms | 10.6 KiB | 209 |
+| `Insert` | 117 µs | 960 B | 18 |
+| `PointRead` | 75.6 µs | 1.84 KiB | 44 |
+| `Select100` | 138 µs | 18.7 KiB | 809 |
+| `UpdateVersioned` | 131 µs | 991 B | 17 |
+| `InTx10Inserts` | 928 µs | 10.6 KiB | 209 |
 
 </details>
 
@@ -676,34 +685,34 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | `bwmarrin` | `pkgs` |
 |---|---:|---:|
-| `Next` | **18.2 ns** | 21.7 ns |
-| `NextContended` | **78.5 ns** | 83.9 ns |
-| `NextSaturated` | **244 ns** | 245 ns |
-| `NextParallelSaturated` | **244 ns** | 251 ns |
-| `Parse` | **19.2 ns** | 25.8 ns |
-| `Format` | **16.9 ns** | 17.7 ns |
+| `Next` | 20.6 ns | **20.4 ns** |
+| `NextContended` | 89.0 ns | **88.3 ns** |
+| `NextSaturated` | **244 ns** | 244 ns |
+| `NextParallelSaturated` | **244 ns** | 245 ns |
+| `Parse` | **18.3 ns** | 21.6 ns |
+| `Format` | 12.8 ns | **12.6 ns** |
 
 #### snowflake/bwmarrin
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Next` | 18.2 ns | 0 B | 0 |
-| `NextContended` | 78.5 ns | 0 B | 0 |
+| `Next` | 20.6 ns | 0 B | 0 |
+| `NextContended` | 89.0 ns | 0 B | 0 |
 | `NextSaturated` | 244 ns | 0 B | 0 |
 | `NextParallelSaturated` | 244 ns | 0 B | 0 |
-| `Parse` | 19.2 ns | 0 B | 0 |
-| `Format` | 16.9 ns | 24 B | 1 |
+| `Parse` | 18.3 ns | 0 B | 0 |
+| `Format` | 12.8 ns | 24 B | 1 |
 
 #### snowflake/pkgs
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Next` | 21.7 ns | 0 B | 0 |
-| `NextContended` | 83.9 ns | 0 B | 0 |
-| `NextSaturated` | 245 ns | 0 B | 0 |
-| `NextParallelSaturated` | 251 ns | 0 B | 0 |
-| `Parse` | 25.8 ns | 0 B | 0 |
-| `Format` | 17.7 ns | 24 B | 1 |
+| `Next` | 20.4 ns | 0 B | 0 |
+| `NextContended` | 88.3 ns | 0 B | 0 |
+| `NextSaturated` | 244 ns | 0 B | 0 |
+| `NextParallelSaturated` | 245 ns | 0 B | 0 |
+| `Parse` | 21.6 ns | 0 B | 0 |
+| `Format` | 12.6 ns | 24 B | 1 |
 
 </details>
 
@@ -715,41 +724,41 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | `mattn` | `modernc` | `ncruces` |
 |---|---:|---:|---:|
-| `Driver/Insert` | **7.38 µs** | 8.71 µs | 8.26 µs |
-| `Driver/PointRead` | **2.32 µs** | 3.19 µs | 2.86 µs |
-| `Driver/PointReadParallel` | **1.86 µs** | 2.54 µs | 2.75 µs |
-| `Driver/Tx` | **18.8 µs** | 23.1 µs | 21.5 µs |
-| `Driver/Open` | **233 µs** | 251 µs | 266 µs |
+| `Driver/Insert` | **6.87 µs** | 8.36 µs | 8.01 µs |
+| `Driver/PointRead` | **2.31 µs** | 3.13 µs | 2.67 µs |
+| `Driver/PointReadParallel` | **1.87 µs** | 2.43 µs | 2.55 µs |
+| `Driver/Tx` | **18.1 µs** | 22.4 µs | 21.1 µs |
+| `Driver/Open` | **228 µs** | 241 µs | 255 µs |
 
 #### sqlite/mattn
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Driver/Insert` | 7.38 µs | 399 B | 10 |
-| `Driver/PointRead` | 2.32 µs | 831 B | 27 |
-| `Driver/PointReadParallel` | 1.86 µs | 875 B | 29 |
-| `Driver/Tx` | 18.8 µs | 2.19 KiB | 70 |
-| `Driver/Open` | 233 µs | 4.02 KiB | 92 |
+| `Driver/Insert` | 6.87 µs | 399 B | 10 |
+| `Driver/PointRead` | 2.31 µs | 847 B | 27 |
+| `Driver/PointReadParallel` | 1.87 µs | 895 B | 29 |
+| `Driver/Tx` | 18.1 µs | 2.22 KiB | 70 |
+| `Driver/Open` | 228 µs | 4.05 KiB | 92 |
 
 #### sqlite/modernc
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Driver/Insert` | 8.71 µs | 255 B | 9 |
-| `Driver/PointRead` | 3.19 µs | 647 B | 23 |
-| `Driver/PointReadParallel` | 2.54 µs | 699 B | 24 |
-| `Driver/Tx` | 23.1 µs | 1.69 KiB | 57 |
-| `Driver/Open` | 251 µs | 8.53 KiB | 158 |
+| `Driver/Insert` | 8.36 µs | 255 B | 9 |
+| `Driver/PointRead` | 3.13 µs | 663 B | 23 |
+| `Driver/PointReadParallel` | 2.43 µs | 713 B | 24 |
+| `Driver/Tx` | 22.4 µs | 1.72 KiB | 57 |
+| `Driver/Open` | 241 µs | 8.54 KiB | 158 |
 
 #### sqlite/ncruces
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Driver/Insert` | 8.26 µs | 463 B | 8 |
-| `Driver/PointRead` | 2.86 µs | 727 B | 23 |
-| `Driver/PointReadParallel` | 2.75 µs | 870 B | 26 |
-| `Driver/Tx` | 21.5 µs | 2.04 KiB | 52 |
-| `Driver/Open` | 266 µs | 31.9 KiB | 604 |
+| `Driver/Insert` | 8.01 µs | 463 B | 8 |
+| `Driver/PointRead` | 2.67 µs | 639 B | 15 |
+| `Driver/PointReadParallel` | 2.55 µs | 777 B | 18 |
+| `Driver/Tx` | 21.1 µs | 1.97 KiB | 44 |
+| `Driver/Open` | 255 µs | 32.0 KiB | 603 |
 
 </details>
 
@@ -757,15 +766,15 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Span_off` | 159 ns | 344 B | 6 |
-| `Span_sampledOut` | 309 ns | 568 B | 8 |
-| `Span_sampledIn` | 713 ns | 2.51 KiB | 16 |
-| `Span_sampledInParallel` | 340 ns | 1.83 KiB | 11 |
-| `SpanErr_sampledIn` | 1.08 µs | 3.31 KiB | 31 |
-| `CounterAdd_off` | 9.57 ns | 16 B | 1 |
-| `CounterAdd_on` | 69.8 ns | 16 B | 1 |
-| `Propagator_extract` | 86.4 ns | 128 B | 2 |
-| `Propagator_inject` | 57.1 ns | 64 B | 1 |
+| `Span_off` | 141 ns | 344 B | 6 |
+| `Span_sampledOut` | 280 ns | 568 B | 8 |
+| `Span_sampledIn` | 688 ns | 2.91 KiB | 18 |
+| `Span_sampledInParallel` | 320 ns | 1.89 KiB | 11 |
+| `SpanErr_sampledIn` | 1.03 µs | 3.74 KiB | 33 |
+| `CounterAdd_off` | 6.68 ns | 16 B | 1 |
+| `CounterAdd_on` | 63.5 ns | 16 B | 1 |
+| `Propagator_extract` | 82.0 ns | 128 B | 2 |
+| `Propagator_inject` | 51.7 ns | 64 B | 1 |
 
 </details>
 
@@ -773,11 +782,11 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
 |---|---:|---:|---:|
-| `Insert` | 17.9 µs | 2.06 KiB | 68 |
-| `PointRead` | 19.6 µs | 3.99 KiB | 169 |
-| `Select100` | 307 µs | 124 KiB | 5887 |
-| `UpdateVersioned` | 21.6 µs | 2.12 KiB | 67 |
-| `InTx10Inserts` | 136 µs | 22.1 KiB | 740 |
+| `Insert` | 17.1 µs | 2.06 KiB | 68 |
+| `PointRead` | 19.4 µs | 4.01 KiB | 169 |
+| `Select100` | 294 µs | 124 KiB | 5887 |
+| `UpdateVersioned` | 21.2 µs | 2.12 KiB | 67 |
+| `InTx10Inserts` | 133 µs | 22.2 KiB | 740 |
 
 </details>
 <!-- bench:end -->
@@ -786,10 +795,10 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 ```sh
 go get go.g3deon.com/pkgs/fault@v0.1.0
-go get go.g3deon.com/pkgs/httpserver@v0.1.0
+go get go.g3deon.com/pkgs/httpserver@v0.2.0
 ```
 
-Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step).
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), and `httpserver` and `messaging`, at `v0.2.0` (on Go 1.27's default json v2 a wrong type names no field).
 
 ## Usage
 
