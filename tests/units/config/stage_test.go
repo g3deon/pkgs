@@ -160,6 +160,29 @@ type stageHidden struct {
 	Stage config.Stage
 }
 
+type StagePtrBase struct {
+	Stage config.Stage
+}
+
+func TestLoad_Stage_EmbeddedPointer(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{"configs/api/prod.yml": ""})
+	var target struct {
+		*StagePtrBase // nil: made, as autoenv makes a *struct one of whose fields gets a value
+	}
+
+	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
+		"APP_ENV": "production",
+	}))
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if target.StagePtrBase == nil || target.Stage != config.Production {
+		t.Fatalf("embedded pointer = %+v, want Stage %q", target.StagePtrBase, config.Production)
+	}
+}
+
 func TestLoad_Stage_FieldShapes(t *testing.T) {
 	t.Parallel()
 	root := tree(t, map[string]string{"configs/api/prod.yml": ""})

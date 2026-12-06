@@ -97,8 +97,10 @@
 // value, and for a panic its value and the goroutine's stack. Turn it on from the development file,
 // never in production. It has no env tag, so config (which names variables by env tags only) reads no
 // variable for it; a program that fills Config with autoenv.Load directly gets one derived from the
-// field's name (HTTP_DEBUG_ERRORS under an HTTP section), which outranks the file. The
-// status and Retry-After do not depend on it, and logs always have the full error.
+// field's name (HTTP_DEBUG_ERRORS under an HTTP section), which outranks the file. Setting it from the
+// stage after config.Load (cfg.HTTP.DebugErrors = cfg.Stage.IsDevelopment()) keeps a production file
+// copied from the development one from turning it on. The status and Retry-After do not depend on it,
+// and logs always have the full error.
 //
 // # Update masks
 //

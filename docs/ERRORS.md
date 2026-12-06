@@ -77,7 +77,8 @@ Each package lists its codes here when it is designed.
 | `90112` | `ErrShutdownTimeout` | `DeadlineExceeded` | The server did not stop in time | pair `timeout` (the bound waited), or `reason` when the context had already ended |
 | `90113` | `ErrAlreadyAnswered` | `Internal` | The request is already answered | |
 
-`90101`-`90106` reach clients as they are; `90107`-`90109` reach them as `10` or `12`; `90110`-`90112`
+`90101`-`90106` reach clients as they are; `90107`-`90109` reach them as `10` or `12` (as themselves with
+`DebugErrors` on, as every code that reaches a client as its kind); `90110`-`90112`
 are startup and shutdown errors that never reach a client; `90113` is a handler bug (a second answer to one request) and reaches clients as `12`.
 
 ### 902 logger

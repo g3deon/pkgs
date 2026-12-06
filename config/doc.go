@@ -32,11 +32,14 @@
 // that chose the stage file, from the environment or else from .env, so a program never asks the
 // environment on its own and misses an APP_ENV written in .env. Load and LoadPart set every
 // exported top-level field of the target whose type is exactly config.Stage, and those of an
-// embedded struct, after autoenv has filled the target, so no variable, env or yaml tag or key in
+// embedded struct or exported embedded *struct (made when nil), after autoenv has filled the target, so no variable, env or yaml tag or key in
 // the file can change it. A named nested struct and a *config.Stage are not set. A Stage field
 // needs no tag: one it has is still checked by autoenv before the stage replaces the value
 // (options, required, a wrong type in the file), so a tag can make Load fail but never change the
 // stage. The stage is only ever one of the three: there is still no default.
+//
+// A program may tie development-only settings to it after Load, so a production file copied from
+// the development one cannot turn them on: cfg.HTTP.DebugErrors = cfg.Stage.IsDevelopment().
 //
 // # Sealed settings
 //
