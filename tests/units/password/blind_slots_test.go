@@ -66,9 +66,33 @@ func blindSlotsCalibrate(t *testing.T) (nsPerKiB float64, slot uint32) {
 			best = min(best, d)
 		}
 		c.nsPerKiB = float64(best.Nanoseconds()) / float64(m*iters)
-		s := uint64(math.Ceil(float64(blindSlotsHolderTarget.Nanoseconds()) / (64 * c.nsPerKiB)))
-		s = (s + 7) / 8 * 8
-		c.slot = uint32(min(max(s, 256), 8192))
+		// A small memory is cheaper per KiB than 8 MiB (it fits in the caches), so the slot size
+		// is measured again at the size it picks, until the size stops growing; otherwise a holder
+		// ends early on some CPUs (fixed by the lead, 2026-12-06, after CI's amd64 runners).
+		slot := uint64(0)
+		for range 6 {
+			s := uint64(math.Ceil(float64(blindSlotsHolderTarget.Nanoseconds()) / (64 * c.nsPerKiB)))
+			s = min(max((s+7)/8*8, 256), 8192)
+			if s <= slot {
+				break
+			}
+			slot = s
+			hs, err := password.New(password.Config{Memory: uint32(slot), Iterations: 1, MaxConcurrent: 1})
+			if err != nil {
+				c.err = err
+				return
+			}
+			const it = 8
+			encoded := blindSlotsForged(uint32(slot), it)
+			best := time.Duration(math.MaxInt64)
+			for range 3 {
+				start := time.Now()
+				_ = hs.Verify(context.Background(), "calibration", encoded)
+				best = min(best, time.Since(start))
+			}
+			c.nsPerKiB = float64(best.Nanoseconds()) / float64(slot*it)
+		}
+		c.slot = uint32(slot)
 	})
 	if c.err != nil {
 		t.Fatalf("calibration: %v", c.err)
