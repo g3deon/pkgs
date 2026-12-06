@@ -63,7 +63,7 @@ func LoadPart(service, section string, target any, opts ...Option) error {
 // stageInput is everything Load and LoadPart read before autoenv fills the target.
 type stageInput struct {
 	path string
-	// stage is what chose path; Load gives it to the target's Stage fields.
+	// stage is what chose path; Load and LoadPart give it to the target's Stage fields.
 	stage       Stage
 	environment map[string]string
 	dotenv      map[string]string

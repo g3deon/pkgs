@@ -31,9 +31,12 @@
 // Stage, with Development, Test and Production, is the stage Load resolved: the trimmed APP_ENV
 // that chose the stage file, from the environment or else from .env, so a program never asks the
 // environment on its own and misses an APP_ENV written in .env. Load and LoadPart set every
-// exported top-level field of the target whose type is exactly config.Stage, after autoenv has
-// filled the target, so no variable, env or yaml tag or key in the file can change it. Nested
-// structs are not searched. The stage is only ever one of the three: there is still no default.
+// exported top-level field of the target whose type is exactly config.Stage, and those of an
+// embedded struct, after autoenv has filled the target, so no variable, env or yaml tag or key in
+// the file can change it. A named nested struct and a *config.Stage are not set. A Stage field
+// needs no tag: one it has is still checked by autoenv before the stage replaces the value
+// (options, required, a wrong type in the file), so a tag can make Load fail but never change the
+// stage. The stage is only ever one of the three: there is still no default.
 //
 // # Sealed settings
 //

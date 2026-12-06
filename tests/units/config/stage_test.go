@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.g3deon.com/pkgs/config"
+	"go.g3deon.com/pkgs/fault"
 )
 
 func TestStage_Methods(t *testing.T) {
@@ -125,20 +126,67 @@ func TestLoad_Stage_Trimmed(t *testing.T) {
 
 func TestLoad_Stage_ConfigDir(t *testing.T) {
 	t.Parallel()
+	// Without CONFIG_DIR the walk would find configs/api and read the .env beside it, which says
+	// development; with it, no .env is read, so the stage comes from the environment or not at all.
 	root := tree(t, map[string]string{
-		"image/prod.yml": "",
-		".env":           "APP_ENV=development\n",
+		"configs/api/dev.yml": "",
+		"image/prod.yml":      "",
+		".env":                "APP_ENV=development\n",
 	})
 	dir := filepath.Join(root, "image")
 
-	// The working directory is the root, whose .env says development: CONFIG_DIR means no .env.
 	s, err := loadStage(t, root, map[string]string{"CONFIG_DIR": dir, "APP_ENV": "production"})
-
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
 	if s.Env != config.Production {
 		t.Errorf("Env = %q, want %q (the environment only)", s.Env, config.Production)
+	}
+
+	s, err = loadStage(t, root, map[string]string{"CONFIG_DIR": dir})
+	if !fault.Is(err, config.ErrStage) {
+		t.Fatalf("Load() without APP_ENV = %v, want ErrStage (the .env must not be read)", err)
+	}
+	if s.Env != "" {
+		t.Errorf("Env = %q after a failed load, want empty", s.Env)
+	}
+}
+
+type StageBase struct {
+	Stage config.Stage
+}
+
+type stageHidden struct {
+	Stage config.Stage
+}
+
+func TestLoad_Stage_FieldShapes(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{"configs/api/prod.yml": ""})
+	var target struct {
+		StageBase   // embedded: filled, as autoenv fills its fields
+		stageHidden // unexported embedded type: its exported field is filled too
+		Direct      config.Stage
+		env         config.Stage // unexported: left alone, and no panic
+		Pointer     *config.Stage
+		Section     struct{ Stage config.Stage }
+	}
+
+	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
+		"APP_ENV": "production",
+	}))
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if target.StageBase.Stage != config.Production || target.stageHidden.Stage != config.Production {
+		t.Errorf("embedded = %q, %q, want %q", target.StageBase.Stage, target.stageHidden.Stage, config.Production)
+	}
+	if target.Direct != config.Production {
+		t.Errorf("Direct = %q, want %q", target.Direct, config.Production)
+	}
+	if target.env != "" || target.Pointer != nil || target.Section.Stage != "" {
+		t.Errorf("unexported, pointer, section = %q, %v, %q, want all unset", target.env, target.Pointer, target.Section.Stage)
 	}
 }
 
