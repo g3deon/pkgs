@@ -50,6 +50,14 @@ pushed.
 - Bumping a skill is a commit of `skills-lock.json` of its own, never a side effect.
 - `g3 check` runs the checks of the technologies this project uses.
 
+## Worktrees (git-twig)
+
+- For a parallel checkout use `git twig new -b <branch> ../<folder> HEAD`, never `git worktree add`;
+  it takes the same arguments and makes an ordinary worktree.
+- `git twig list` lists them. Ask Daniel before cleaning one up with `git twig remove`.
+- A new worktree stays on the same disk as the repository. It copies neither local changes nor
+  ignored files (`.env`, `node_modules`, `.superpowers/`).
+
 ## Blind tests (2026-11-30)
 
 Each package has a `blind_test.go` (`TestBlind*`, every identifier prefixed `blind`, fault module
