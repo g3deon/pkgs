@@ -96,8 +96,9 @@
 // its kind's) and "debug", the whole err.Error(): pairs and causes, and for a panic its value and the
 // goroutine's stack. Anyone who reaches the server reads it, without credentials: a URL or DSN in a
 // cause with its password or key, a query, personal data in a pair, source paths in a stack. Turn it
-// on from the development file only, bind such a server to 127.0.0.1, and treat staging, preview and
-// tunnelled servers as production. New logs a warning (http.server.debug_errors) when it is on.
+// on from the development file only, keep such a server on the developer's machine (Address
+// 127.0.0.1:8080, or in a container the published port: docker run -p 127.0.0.1:8080:8080), and treat
+// staging, preview and tunnelled servers as production. New logs a warning (http.server.debug_errors) when it is on.
 //
 // It has no env tag, so config (which names variables by env tags only) reads no variable for it; a
 // program that fills Config with autoenv.Load directly gets one derived from the field's name

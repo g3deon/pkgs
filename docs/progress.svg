@@ -2,21 +2,21 @@
 <title>pkgs test progress</title>
 <rect width="960" height="1584" fill="#0d1117"/>
 <text x="24" y="40" font-size="22" font-weight="700" fill="#e6edf3">pkgs</text>
-<text x="24" y="64" font-size="14" fill="#8b949e">2350/2350 passing (100%), 0 pending, 0 failing</text>
-<rect x="24" y="84" width="226" height="20" rx="4" fill="#2da44e"/>
-<text x="32" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/internal/fixture 3/3</text>
-<rect x="258" y="84" width="212" height="20" rx="4" fill="#2da44e"/>
-<text x="266" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/internal/authn 4/4</text>
-<rect x="478" y="84" width="149" height="20" rx="4" fill="#2da44e"/>
-<text x="486" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/jcs 74/74</text>
-<rect x="635" y="84" width="184" height="20" rx="4" fill="#2da44e"/>
-<text x="643" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/webauthn 13/13</text>
+<text x="24" y="64" font-size="14" fill="#8b949e">2353/2353 passing (100%), 0 pending, 0 failing</text>
+<rect x="24" y="84" width="212" height="20" rx="4" fill="#2da44e"/>
+<text x="32" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/internal/authn 4/4</text>
+<rect x="244" y="84" width="226" height="20" rx="4" fill="#2da44e"/>
+<text x="252" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/internal/fixture 3/3</text>
+<rect x="478" y="84" width="184" height="20" rx="4" fill="#2da44e"/>
+<text x="486" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/webauthn 13/13</text>
+<rect x="670" y="84" width="149" height="20" rx="4" fill="#2da44e"/>
+<text x="678" y="98" font-size="12" font-weight="600" fill="#ffffff">approvals/jcs 74/74</text>
 <rect x="24" y="112" width="135" height="20" rx="4" fill="#2da44e"/>
 <text x="32" y="126" font-size="12" font-weight="600" fill="#ffffff">approvals 209/209</text>
 <rect x="167" y="112" width="107" height="20" rx="4" fill="#2da44e"/>
 <text x="175" y="126" font-size="12" font-weight="600" fill="#ffffff">autoenv 85/85</text>
 <rect x="282" y="112" width="100" height="20" rx="4" fill="#2da44e"/>
-<text x="290" y="126" font-size="12" font-weight="600" fill="#ffffff">config 84/84</text>
+<text x="290" y="126" font-size="12" font-weight="600" fill="#ffffff">config 87/87</text>
 <rect x="390" y="112" width="128" height="20" rx="4" fill="#2da44e"/>
 <text x="398" y="126" font-size="12" font-weight="600" fill="#ffffff">currency 130/130</text>
 <rect x="526" y="112" width="114" height="20" rx="4" fill="#2da44e"/>
@@ -43,10 +43,10 @@
 <text x="32" y="182" font-size="12" font-weight="600" fill="#ffffff">messaging 141/141</text>
 <rect x="167" y="168" width="100" height="20" rx="4" fill="#2da44e"/>
 <text x="175" y="182" font-size="12" font-weight="600" fill="#ffffff">notify 41/41</text>
-<rect x="275" y="168" width="135" height="20" rx="4" fill="#2da44e"/>
-<text x="283" y="182" font-size="12" font-weight="600" fill="#ffffff">objectstore 60/60</text>
-<rect x="418" y="168" width="177" height="20" rx="4" fill="#2da44e"/>
-<text x="426" y="182" font-size="12" font-weight="600" fill="#ffffff">objectstore/local 91/91</text>
+<rect x="275" y="168" width="177" height="20" rx="4" fill="#2da44e"/>
+<text x="283" y="182" font-size="12" font-weight="600" fill="#ffffff">objectstore/local 91/91</text>
+<rect x="460" y="168" width="135" height="20" rx="4" fill="#2da44e"/>
+<text x="468" y="182" font-size="12" font-weight="600" fill="#ffffff">objectstore 60/60</text>
 <rect x="603" y="168" width="156" height="20" rx="4" fill="#2da44e"/>
 <text x="611" y="182" font-size="12" font-weight="600" fill="#ffffff">objectstore/s3 62/62</text>
 <rect x="767" y="168" width="114" height="20" rx="4" fill="#2da44e"/>
@@ -73,108 +73,108 @@
 <text x="374" y="238" font-size="12" font-weight="600" fill="#ffffff">sqlite integration 41/41</text>
 <rect x="558" y="224" width="177" height="20" rx="4" fill="#2da44e"/>
 <text x="566" y="238" font-size="12" font-weight="600" fill="#ffffff">turso integration 52/52</text>
-<rect data-block="approvals/internal/fixture" x="24" y="268" width="245" height="106" rx="6" fill="none" stroke="#30363d"/>
-<text x="34" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/internal/fixture · 3/3</text>
-<rect x="34" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalSortsAndTightens (pass)</title></rect>
-<rect x="46" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestDigestsUseTheirOwnTags (pass)</title></rect>
-<rect x="58" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestKeyEntryHoldsThePublicKey (pass)</title></rect>
-<rect data-block="approvals/internal/authn" x="281" y="268" width="231" height="106" rx="6" fill="none" stroke="#30363d"/>
-<text x="291" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/internal/authn · 4/4</text>
-<rect x="291" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestAuthData (pass)</title></rect>
-<rect x="303" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestClientDataIsBrowserSerialization (pass)</title></rect>
-<rect x="315" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestKeysAreDistinctAndStable (pass)</title></rect>
-<rect x="327" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestTwinIsAnotherEncodingOfTheSameSignature (pass)</title></rect>
-<rect data-block="approvals/jcs" x="524" y="268" width="192" height="106" rx="6" fill="none" stroke="#30363d"/>
-<text x="534" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/jcs · 74/74</text>
+<rect data-block="approvals/internal/authn" x="24" y="268" width="231" height="106" rx="6" fill="none" stroke="#30363d"/>
+<text x="34" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/internal/authn · 4/4</text>
+<rect x="34" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestAuthData (pass)</title></rect>
+<rect x="46" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestClientDataIsBrowserSerialization (pass)</title></rect>
+<rect x="58" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestKeysAreDistinctAndStable (pass)</title></rect>
+<rect x="70" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestTwinIsAnotherEncodingOfTheSameSignature (pass)</title></rect>
+<rect data-block="approvals/internal/fixture" x="267" y="268" width="245" height="106" rx="6" fill="none" stroke="#30363d"/>
+<text x="277" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/internal/fixture · 3/3</text>
+<rect x="277" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalSortsAndTightens (pass)</title></rect>
+<rect x="289" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestDigestsUseTheirOwnTags (pass)</title></rect>
+<rect x="301" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestKeyEntryHoldsThePublicKey (pass)</title></rect>
+<rect data-block="approvals/webauthn" x="524" y="268" width="206" height="106" rx="6" fill="none" stroke="#30363d"/>
+<text x="534" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/webauthn · 13/13</text>
 <rect x="534" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
-<rect x="546" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzCanonicalize (pass)</title></rect>
-<rect x="558" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzCompareUTF16 (pass)</title></rect>
-<rect x="570" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzDecodeAgreement (pass)</title></rect>
-<rect x="582" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzDecodeExactNames (pass)</title></rect>
-<rect x="594" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzParse (pass)</title></rect>
-<rect x="606" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalizeArgs (pass)</title></rect>
-<rect x="618" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_AgreesWithEncodingJSONOnTheValue (pass)</title></rect>
-<rect x="630" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_IsAFixedPointAndOrderFree (pass)</title></rect>
-<rect x="642" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_NamesAreEscapedLikeStrings (pass)</title></rect>
-<rect x="654" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_RFC8785_Section3222_StringEscaping (pass)</title></rect>
-<rect x="666" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_RFC8785_Section322_StringsAndLiterals (pass)</title></rect>
-<rect x="678" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_RFC8785_Section323_SortOrder (pass)</title></rect>
-<rect x="690" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_Refusals (pass)</title></rect>
-<rect x="534" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_Shapes (pass)</title></rect>
-<rect x="546" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_UTF16Sort_SupplementaryBeforeE000 (pass)</title></rect>
-<rect x="558" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode (pass)</title></rect>
-<rect x="570" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_ACustomUnmarshalJSONReceivesTheCanonicalBytes (pass)</title></rect>
-<rect x="582" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_ATimeThatIsNotRFC3339IsRefusedOnEveryToolchain (pass)</title></rect>
-<rect x="594" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_RawMessageReceivesTheCanonicalBytes (pass)</title></rect>
-<rect x="606" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_TheSameValueInAnySpellingGivesTheSameBytes (pass)</title></rect>
-<rect x="618" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_TimeWithEscapedCharactersReadsAsItsPlainForm (pass)</title></rect>
-<rect x="630" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_APanicWhileDecodingIsACallBug (pass)</title></rect>
-<rect x="642" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_ArrayFieldTaggedDashIsNotLookedInto (pass)</title></rect>
-<rect x="654" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_StreamingDecoderOnATypeThatIsNotAStructIsRefused (pass)</title></rect>
-<rect x="666" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_TagsOnEmbeddedFieldsAreChecked (pass)</title></rect>
-<rect x="678" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbedWithATagNameIsRefused (pass)</title></rect>
-<rect x="690" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbeddedNonStructIsNoName (pass)</title></rect>
-<rect x="534" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbeddedPointerToAStructIsRefused (pass)</title></rect>
-<rect x="546" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbedsEncodingJSONReadsTheSameWayAreAccepted (pass)</title></rect>
-<rect x="558" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeGolden (pass)</title></rect>
-<rect x="570" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_ADifferentTagNameReplacesTheGoName (pass)</title></rect>
-<rect x="582" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_AMemberMatchingNoFieldStaysNotDecodable (pass)</title></rect>
-<rect x="594" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_CaseVariantBehindSeveralPointersIsRefused (pass)</title></rect>
-<rect x="606" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_CaseVariantOfAFieldIsRefused (pass)</title></rect>
-<rect x="618" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_ConcurrentUseOfOneTypeIsSafe (pass)</title></rect>
-<rect x="630" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_DifferentialAgainstEncodingJSON (pass)</title></rect>
-<rect x="642" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_DominanceFollowsEncodingJSON (pass)</title></rect>
-<rect x="654" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_EmbeddedStructPromotesExactNames (pass)</title></rect>
-<rect x="666" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_EveryNameEncodingJSONWritesIsAccepted (pass)</title></rect>
-<rect x="678" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_ExactNamesAreAccepted (pass)</title></rect>
-<rect x="690" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_KelvinSignIsRefused (pass)</title></rect>
-<rect x="534" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_MapTargetKeepsEveryKeyExactly (pass)</title></rect>
-<rect x="546" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_NestedValuesAreChecked (pass)</title></rect>
-<rect x="558" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_R1ArgsThatHashAreRefusedByTheExecutorsDecoder (pass)</title></rect>
-<rect x="570" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_TypeWithItsOwnDecoderIsNotLookedInto (pass)</title></rect>
-<rect x="582" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_UntaggedFieldKeepsItsGoName (pass)</title></rect>
-<rect x="594" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_DominanceDecidesWhichTypeIsWalked (pass)</title></rect>
-<rect x="606" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_EmbedOptionIsRefused (pass)</title></rect>
-<rect x="618" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_InvalidNameInAnEmbeddedTypeIsRefused (pass)</title></rect>
-<rect x="630" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_InvalidTagNameIsRefusedAtTheTypeLevel (pass)</title></rect>
-<rect x="642" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_NamesAreComparedAfterUnescaping (pass)</title></rect>
-<rect x="654" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_NamesV1RejectsAndV2ReadsAreRefused (pass)</title></rect>
-<rect x="666" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_OptionsOmitemptyAndOmitzeroAreAccepted (pass)</title></rect>
-<rect x="678" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_OtherOptionsAreRefused (pass)</title></rect>
-<rect x="690" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_ReasonsDoNotQuoteTheTag (pass)</title></rect>
-<rect x="534" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_RecursiveEmbeddedPointerTerminates (pass)</title></rect>
-<rect x="546" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_StreamingDecoderIsRefusedEverywhere (pass)</title></rect>
-<rect x="558" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_StringOptionKeepsItsOwnReason (pass)</title></rect>
-<rect x="570" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_TheSameTypeEmbeddedTwiceAtOneLevelIsAmbiguous (pass)</title></rect>
-<rect x="582" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_ValidNamesAreAccepted (pass)</title></rect>
-<rect x="594" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode_MapKeyTypeWithOnlyUnmarshalJSONIsRefused (pass)</title></rect>
-<rect x="606" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode_RawMessageBytesLoseTheGuaranteesWhenReadLater (pass)</title></rect>
-<rect x="618" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode_SeveralDocumentsGiveTheSameBytes (pass)</title></rect>
-<rect x="630" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Accepted (pass)</title></rect>
-<rect x="642" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Depth (pass)</title></rect>
-<rect x="654" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_ErrorNeverHoldsTheInput (pass)</title></rect>
-<rect x="666" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_NearNoncharactersAreAccepted (pass)</title></rect>
-<rect x="678" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_RFC8785_Section322_NumbersAreRefused (pass)</title></rect>
-<rect x="690" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Refusals (pass)</title></rect>
-<rect x="534" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Size (pass)</title></rect>
-<rect x="546" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_SizeIsCheckedFirst (pass)</title></rect>
-<rect x="558" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Value (pass)</title></rect>
-<rect x="570" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestUnicodeVersion (pass)</title></rect>
-<rect data-block="approvals/webauthn" x="728" y="268" width="208" height="106" rx="6" fill="none" stroke="#30363d"/>
-<text x="738" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/webauthn · 13/13</text>
-<rect x="738" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
-<rect x="750" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzAuthenticatorData (pass)</title></rect>
-<rect x="762" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzClientData (pass)</title></rect>
-<rect x="774" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_AuthenticatorDataChecks (pass)</title></rect>
-<rect x="786" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_ClientDataChecks (pass)</title></rect>
-<rect x="798" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_ClientDataRefusesFoldedMemberNames (pass)</title></rect>
-<rect x="810" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_ErrorsNeverHoldTheSecrets (pass)</title></rect>
-<rect x="822" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_InvalidCall (pass)</title></rect>
-<rect x="834" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_SignatureChecks (pass)</title></rect>
-<rect x="846" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Valid (pass)</title></rect>
-<rect x="858" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Vector162 (pass)</title></rect>
-<rect x="870" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Vector164_CrossOrigin (pass)</title></rect>
-<rect x="882" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Vector165_TopOrigin (pass)</title></rect>
+<rect x="546" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzAuthenticatorData (pass)</title></rect>
+<rect x="558" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzClientData (pass)</title></rect>
+<rect x="570" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_AuthenticatorDataChecks (pass)</title></rect>
+<rect x="582" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_ClientDataChecks (pass)</title></rect>
+<rect x="594" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_ClientDataRefusesFoldedMemberNames (pass)</title></rect>
+<rect x="606" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_ErrorsNeverHoldTheSecrets (pass)</title></rect>
+<rect x="618" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_InvalidCall (pass)</title></rect>
+<rect x="630" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_SignatureChecks (pass)</title></rect>
+<rect x="642" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Valid (pass)</title></rect>
+<rect x="654" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Vector162 (pass)</title></rect>
+<rect x="666" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Vector164_CrossOrigin (pass)</title></rect>
+<rect x="678" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestVerifyAssertion_Vector165_TopOrigin (pass)</title></rect>
+<rect data-block="approvals/jcs" x="742" y="268" width="194" height="106" rx="6" fill="none" stroke="#30363d"/>
+<text x="752" y="285" font-size="12" font-weight="700" fill="#e6edf3">approvals/jcs · 74/74</text>
+<rect x="752" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
+<rect x="764" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzCanonicalize (pass)</title></rect>
+<rect x="776" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzCompareUTF16 (pass)</title></rect>
+<rect x="788" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzDecodeAgreement (pass)</title></rect>
+<rect x="800" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzDecodeExactNames (pass)</title></rect>
+<rect x="812" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>FuzzParse (pass)</title></rect>
+<rect x="824" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalizeArgs (pass)</title></rect>
+<rect x="836" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_AgreesWithEncodingJSONOnTheValue (pass)</title></rect>
+<rect x="848" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_IsAFixedPointAndOrderFree (pass)</title></rect>
+<rect x="860" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_NamesAreEscapedLikeStrings (pass)</title></rect>
+<rect x="872" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_RFC8785_Section3222_StringEscaping (pass)</title></rect>
+<rect x="884" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_RFC8785_Section322_StringsAndLiterals (pass)</title></rect>
+<rect x="896" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_RFC8785_Section323_SortOrder (pass)</title></rect>
+<rect x="908" y="294" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_Refusals (pass)</title></rect>
+<rect x="752" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_Shapes (pass)</title></rect>
+<rect x="764" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestCanonicalize_UTF16Sort_SupplementaryBeforeE000 (pass)</title></rect>
+<rect x="776" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode (pass)</title></rect>
+<rect x="788" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_ACustomUnmarshalJSONReceivesTheCanonicalBytes (pass)</title></rect>
+<rect x="800" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_ATimeThatIsNotRFC3339IsRefusedOnEveryToolchain (pass)</title></rect>
+<rect x="812" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_RawMessageReceivesTheCanonicalBytes (pass)</title></rect>
+<rect x="824" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_TheSameValueInAnySpellingGivesTheSameBytes (pass)</title></rect>
+<rect x="836" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeCanonical_TimeWithEscapedCharactersReadsAsItsPlainForm (pass)</title></rect>
+<rect x="848" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_APanicWhileDecodingIsACallBug (pass)</title></rect>
+<rect x="860" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_ArrayFieldTaggedDashIsNotLookedInto (pass)</title></rect>
+<rect x="872" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_StreamingDecoderOnATypeThatIsNotAStructIsRefused (pass)</title></rect>
+<rect x="884" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_TagsOnEmbeddedFieldsAreChecked (pass)</title></rect>
+<rect x="896" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbedWithATagNameIsRefused (pass)</title></rect>
+<rect x="908" y="306" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbeddedNonStructIsNoName (pass)</title></rect>
+<rect x="752" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbeddedPointerToAStructIsRefused (pass)</title></rect>
+<rect x="764" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeEmbeds_UnexportedEmbedsEncodingJSONReadsTheSameWayAreAccepted (pass)</title></rect>
+<rect x="776" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeGolden (pass)</title></rect>
+<rect x="788" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_ADifferentTagNameReplacesTheGoName (pass)</title></rect>
+<rect x="800" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_AMemberMatchingNoFieldStaysNotDecodable (pass)</title></rect>
+<rect x="812" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_CaseVariantBehindSeveralPointersIsRefused (pass)</title></rect>
+<rect x="824" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_CaseVariantOfAFieldIsRefused (pass)</title></rect>
+<rect x="836" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_ConcurrentUseOfOneTypeIsSafe (pass)</title></rect>
+<rect x="848" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_DifferentialAgainstEncodingJSON (pass)</title></rect>
+<rect x="860" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_DominanceFollowsEncodingJSON (pass)</title></rect>
+<rect x="872" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_EmbeddedStructPromotesExactNames (pass)</title></rect>
+<rect x="884" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_EveryNameEncodingJSONWritesIsAccepted (pass)</title></rect>
+<rect x="896" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_ExactNamesAreAccepted (pass)</title></rect>
+<rect x="908" y="318" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_KelvinSignIsRefused (pass)</title></rect>
+<rect x="752" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_MapTargetKeepsEveryKeyExactly (pass)</title></rect>
+<rect x="764" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_NestedValuesAreChecked (pass)</title></rect>
+<rect x="776" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_R1ArgsThatHashAreRefusedByTheExecutorsDecoder (pass)</title></rect>
+<rect x="788" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_TypeWithItsOwnDecoderIsNotLookedInto (pass)</title></rect>
+<rect x="800" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeNames_UntaggedFieldKeepsItsGoName (pass)</title></rect>
+<rect x="812" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_DominanceDecidesWhichTypeIsWalked (pass)</title></rect>
+<rect x="824" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_EmbedOptionIsRefused (pass)</title></rect>
+<rect x="836" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_InvalidNameInAnEmbeddedTypeIsRefused (pass)</title></rect>
+<rect x="848" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_InvalidTagNameIsRefusedAtTheTypeLevel (pass)</title></rect>
+<rect x="860" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_NamesAreComparedAfterUnescaping (pass)</title></rect>
+<rect x="872" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_NamesV1RejectsAndV2ReadsAreRefused (pass)</title></rect>
+<rect x="884" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_OptionsOmitemptyAndOmitzeroAreAccepted (pass)</title></rect>
+<rect x="896" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_OtherOptionsAreRefused (pass)</title></rect>
+<rect x="908" y="330" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_ReasonsDoNotQuoteTheTag (pass)</title></rect>
+<rect x="752" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_RecursiveEmbeddedPointerTerminates (pass)</title></rect>
+<rect x="764" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_StreamingDecoderIsRefusedEverywhere (pass)</title></rect>
+<rect x="776" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_StringOptionKeepsItsOwnReason (pass)</title></rect>
+<rect x="788" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_TheSameTypeEmbeddedTwiceAtOneLevelIsAmbiguous (pass)</title></rect>
+<rect x="800" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecodeTags_ValidNamesAreAccepted (pass)</title></rect>
+<rect x="812" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode_MapKeyTypeWithOnlyUnmarshalJSONIsRefused (pass)</title></rect>
+<rect x="824" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode_RawMessageBytesLoseTheGuaranteesWhenReadLater (pass)</title></rect>
+<rect x="836" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestDecode_SeveralDocumentsGiveTheSameBytes (pass)</title></rect>
+<rect x="848" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Accepted (pass)</title></rect>
+<rect x="860" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Depth (pass)</title></rect>
+<rect x="872" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_ErrorNeverHoldsTheInput (pass)</title></rect>
+<rect x="884" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_NearNoncharactersAreAccepted (pass)</title></rect>
+<rect x="896" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_RFC8785_Section322_NumbersAreRefused (pass)</title></rect>
+<rect x="908" y="342" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Refusals (pass)</title></rect>
+<rect x="752" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Size (pass)</title></rect>
+<rect x="764" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_SizeIsCheckedFirst (pass)</title></rect>
+<rect x="776" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestParse_Value (pass)</title></rect>
+<rect x="788" y="354" width="10" height="10" rx="2" fill="#2da44e"><title>TestUnicodeVersion (pass)</title></rect>
 <rect data-block="approvals" x="24" y="386" width="182" height="238" rx="6" fill="none" stroke="#30363d"/>
 <text x="34" y="403" font-size="12" font-weight="700" fill="#e6edf3">approvals · 209/209</text>
 <rect x="34" y="412" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
@@ -474,7 +474,7 @@
 <rect x="360" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestReadFile_Missing_EmptyNoError (pass)</title></rect>
 <rect x="228" y="496" width="10" height="10" rx="2" fill="#2da44e"><title>TestReadFile_Values (pass)</title></rect>
 <rect data-block="config" x="399" y="386" width="169" height="238" rx="6" fill="none" stroke="#30363d"/>
-<text x="409" y="403" font-size="12" font-weight="700" fill="#e6edf3">config · 84/84</text>
+<text x="409" y="403" font-size="12" font-weight="700" fill="#e6edf3">config · 87/87</text>
 <rect x="409" y="412" width="10" height="10" rx="2" fill="#2da44e"><title>ExampleLoad (pass)</title></rect>
 <rect x="421" y="412" width="10" height="10" rx="2" fill="#2da44e"><title>ExampleLoadPart (pass)</title></rect>
 <rect x="433" y="412" width="10" height="10" rx="2" fill="#2da44e"><title>ExamplePurpose (pass)</title></rect>
@@ -527,38 +527,41 @@
 <rect x="421" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_StageFileUnreadable (pass)</title></rect>
 <rect x="433" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_StageInvalid (pass)</title></rect>
 <rect x="445" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_ConfigDir (pass)</title></rect>
-<rect x="457" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_EmbeddedPointer (pass)</title></rect>
-<rect x="469" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_FieldShapes (pass)</title></rect>
-<rect x="481" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_FromDotenv (pass)</title></rect>
-<rect x="493" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_FromEnvironment (pass)</title></rect>
-<rect x="505" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_NoStageField (pass)</title></rect>
-<rect x="517" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_Refused (pass)</title></rect>
-<rect x="529" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_Trimmed (pass)</title></rect>
-<rect x="541" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Syntax (pass)</title></rect>
-<rect x="409" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_WorkingDir_ResolvedOnlyWhenNeeded (pass)</title></rect>
-<rect x="421" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestPurpose (pass)</title></rect>
-<rect x="433" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestPurpose_IsTheYAMLPathFromTheFilesRoot (pass)</title></rect>
-<rect x="445" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_DocumentOrder_SecondFailureReported (pass)</title></rect>
-<rect x="457" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvalidKeys_EvenWithNothingSealed (pass)</title></rect>
-<rect x="469" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_Environment_Refused (pass)</title></rect>
-<rect x="481" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_FilePlain_NeverCiphertext (pass)</title></rect>
-<rect x="493" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_FileQuoted_Refused (pass)</title></rect>
-<rect x="505" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_Key_Refused (pass)</title></rect>
-<rect x="517" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_KeysInDotenv (pass)</title></rect>
-<rect x="529" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_KeysVariableRenamed (pass)</title></rect>
-<rect x="541" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Malformed_NoTextInTheError (pass)</title></rect>
-<rect x="409" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_MentionOfTheMarker_Refused (pass)</title></rect>
-<rect x="421" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_MovedValueRefused (pass)</title></rect>
-<rect x="433" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_NoKeys (pass)</title></rect>
-<rect x="445" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Opened (pass)</title></rect>
-<rect x="457" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_OpenedPlaintextNeverInAnError (pass)</title></rect>
-<rect x="469" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_SealedOutsideFile (pass)</title></rect>
-<rect x="481" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_SealedOutsideFile_Kinds (pass)</title></rect>
-<rect x="493" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_SpacesAndBlockLiteral_Opened (pass)</title></rect>
-<rect x="505" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Walk_CyclicPointer (pass)</title></rect>
-<rect x="517" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Walk_SkipsWhatAutoenvNeverFills (pass)</title></rect>
-<rect x="529" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestStage_Methods (pass)</title></rect>
-<rect x="541" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestStage_Values (pass)</title></rect>
+<rect x="457" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_DashTags (pass)</title></rect>
+<rect x="469" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_EmbeddedPointer (pass)</title></rect>
+<rect x="481" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_FieldShapes (pass)</title></rect>
+<rect x="493" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_FromDotenv (pass)</title></rect>
+<rect x="505" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_FromEnvironment (pass)</title></rect>
+<rect x="517" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_NoStageField (pass)</title></rect>
+<rect x="529" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_Refused (pass)</title></rect>
+<rect x="541" y="460" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_RefusedBeforeReading (pass)</title></rect>
+<rect x="409" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_SelfEmbeddingWithoutStage (pass)</title></rect>
+<rect x="421" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Stage_Trimmed (pass)</title></rect>
+<rect x="433" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_Syntax (pass)</title></rect>
+<rect x="445" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestLoad_WorkingDir_ResolvedOnlyWhenNeeded (pass)</title></rect>
+<rect x="457" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestPurpose (pass)</title></rect>
+<rect x="469" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestPurpose_IsTheYAMLPathFromTheFilesRoot (pass)</title></rect>
+<rect x="481" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_DocumentOrder_SecondFailureReported (pass)</title></rect>
+<rect x="493" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvalidKeys_EvenWithNothingSealed (pass)</title></rect>
+<rect x="505" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_Environment_Refused (pass)</title></rect>
+<rect x="517" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_FilePlain_NeverCiphertext (pass)</title></rect>
+<rect x="529" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_FileQuoted_Refused (pass)</title></rect>
+<rect x="541" y="472" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_InvisiblePrefix_Key_Refused (pass)</title></rect>
+<rect x="409" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_KeysInDotenv (pass)</title></rect>
+<rect x="421" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_KeysVariableRenamed (pass)</title></rect>
+<rect x="433" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Malformed_NoTextInTheError (pass)</title></rect>
+<rect x="445" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_MentionOfTheMarker_Refused (pass)</title></rect>
+<rect x="457" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_MovedValueRefused (pass)</title></rect>
+<rect x="469" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_NoKeys (pass)</title></rect>
+<rect x="481" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Opened (pass)</title></rect>
+<rect x="493" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_OpenedPlaintextNeverInAnError (pass)</title></rect>
+<rect x="505" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_SealedOutsideFile (pass)</title></rect>
+<rect x="517" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_SealedOutsideFile_Kinds (pass)</title></rect>
+<rect x="529" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_SpacesAndBlockLiteral_Opened (pass)</title></rect>
+<rect x="541" y="484" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Walk_CyclicPointer (pass)</title></rect>
+<rect x="409" y="496" width="10" height="10" rx="2" fill="#2da44e"><title>TestSecrets_Walk_SkipsWhatAutoenvNeverFills (pass)</title></rect>
+<rect x="421" y="496" width="10" height="10" rx="2" fill="#2da44e"><title>TestStage_Methods (pass)</title></rect>
+<rect x="433" y="496" width="10" height="10" rx="2" fill="#2da44e"><title>TestStage_Values (pass)</title></rect>
 <rect data-block="currency" x="580" y="386" width="174" height="238" rx="6" fill="none" stroke="#30363d"/>
 <text x="590" y="403" font-size="12" font-weight="700" fill="#e6edf3">currency · 130/130</text>
 <rect x="590" y="412" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
@@ -1566,161 +1569,161 @@
 <rect x="58" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestRecorder_ZeroValueHasNothing (pass)</title></rect>
 <rect x="70" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestTemplate_Validate (pass)</title></rect>
 <rect x="82" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidate_NeverHoldsTheValue (pass)</title></rect>
-<rect data-block="objectstore" x="198" y="1016" width="163" height="118" rx="6" fill="none" stroke="#30363d"/>
-<text x="208" y="1033" font-size="12" font-weight="700" fill="#e6edf3">objectstore · 60/60</text>
+<rect data-block="objectstore/local" x="198" y="1016" width="199" height="118" rx="6" fill="none" stroke="#30363d"/>
+<text x="208" y="1033" font-size="12" font-weight="700" fill="#e6edf3">objectstore/local · 91/91</text>
 <rect x="208" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
-<rect x="220" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindBodyRead (pass)</title></rect>
-<rect x="232" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindConcurrentReplace (pass)</title></rect>
-<rect x="244" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindContentTypeStoredAsGiven (pass)</title></rect>
-<rect x="256" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindContextAlreadyDone (pass)</title></rect>
-<rect x="268" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindDeleteIdempotent (pass)</title></rect>
-<rect x="280" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindETagFreshEachPut (pass)</title></rect>
-<rect x="292" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindFaultTable (pass)</title></rect>
-<rect x="304" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderBoundToContext (pass)</title></rect>
-<rect x="316" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderEnd (pass)</title></rect>
-<rect x="328" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderKeepsVersion (pass)</title></rect>
-<rect x="340" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindInfoFields (pass)</title></rect>
-<rect x="208" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeyConflict (pass)</title></rect>
-<rect x="220" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeyConflictOnlyForParents (pass)</title></rect>
-<rect x="232" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeysComparedAsBytes (pass)</title></rect>
-<rect x="244" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListBodyMayWrite (pass)</title></rect>
-<rect x="256" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListErrorThenStops (pass)</title></rect>
-<rect x="268" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListOrderAndPrefix (pass)</title></rect>
-<rect x="280" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindNotFound (pass)</title></rect>
-<rect x="292" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutContextDuringBody (pass)</title></rect>
-<rect x="304" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutDeadlineDuringBody (pass)</title></rect>
-<rect x="316" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutReadsToTheEnd (pass)</title></rect>
-<rect x="328" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindSlowPutDoesNotStopReaders (pass)</title></rect>
-<rect x="340" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateContentType (pass)</title></rect>
-<rect x="208" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateKeyAccepts (pass)</title></rect>
-<rect x="220" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateKeyLiteralText (pass)</title></rect>
-<rect x="232" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateKeyRefuses (pass)</title></rect>
-<rect x="244" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidatePrefix (pass)</title></rect>
-<rect x="256" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidationBeforeContext (pass)</title></rect>
-<rect x="268" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestCodes (pass)</title></rect>
-<rect x="280" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_BodyReadFails (pass)</title></rect>
-<rect x="292" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_CanceledContext (pass)</title></rect>
-<rect x="304" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_CanceledPutStoresNothing (pass)</title></rect>
-<rect x="316" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_Conformance (pass)</title></rect>
-<rect x="328" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ContextEndsDuringPut (pass)</title></rect>
-<rect x="340" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ContextWinsOverBodyError (pass)</title></rect>
-<rect x="208" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_DefaultContentType (pass)</title></rect>
-<rect x="220" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_DeleteWhileListing (pass)</title></rect>
-<rect x="232" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_EmptyBody (pass)</title></rect>
-<rect x="244" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_EndlessBodyHitsTheDeadline (pass)</title></rect>
-<rect x="256" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_InvalidArgumentsReachNoStorage (pass)</title></rect>
-<rect x="268" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_KeyConflict (pass)</title></rect>
-<rect x="280" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_KeyConflictClearsAfterDelete (pass)</title></rect>
-<rect x="292" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ListBreak (pass)</title></rect>
-<rect x="304" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ListInfo (pass)</title></rect>
-<rect x="316" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ListOrder (pass)</title></rect>
-<rect x="328" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_Missing (pass)</title></rect>
-<rect x="340" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_PutGetStat (pass)</title></rect>
-<rect x="208" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_PutWhileListing (pass)</title></rect>
-<rect x="220" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReadAfterContextEnds (pass)</title></rect>
-<rect x="232" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReaderKeepsItsVersion (pass)</title></rect>
-<rect x="244" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReaderReturnsEOFUnchanged (pass)</title></rect>
-<rect x="256" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReplaceChangesETag (pass)</title></rect>
-<rect x="268" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReplaceSameKeyIsNotAConflict (pass)</title></rect>
-<rect x="280" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ValidationComesBeforeContext (pass)</title></rect>
-<rect x="292" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateContentType (pass)</title></rect>
-<rect x="304" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateKey_Accepted (pass)</title></rect>
-<rect x="316" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateKey_NoAllocations (pass)</title></rect>
-<rect x="328" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateKey_Refused (pass)</title></rect>
-<rect x="340" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidatePrefix (pass)</title></rect>
-<rect data-block="objectstore/local" x="373" y="1016" width="199" height="118" rx="6" fill="none" stroke="#30363d"/>
-<text x="383" y="1033" font-size="12" font-weight="700" fill="#e6edf3">objectstore/local · 91/91</text>
-<rect x="383" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
-<rect x="395" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindAbsoluteLinkFurtherUpInsideTheRoot (pass)</title></rect>
-<rect x="407" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindCallsAfterClose (pass)</title></rect>
-<rect x="419" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindConcurrentPutsAreAtomic (pass)</title></rect>
-<rect x="431" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindCorruptObjectFiles (pass)</title></rect>
-<rect x="443" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindDeletePrunesEmptyDirectories (pass)</title></rect>
-<rect x="455" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindDoneContextEveryMethod (pass)</title></rect>
-<rect x="467" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindFIFOIsNotAnObject (pass)</title></rect>
-<rect x="479" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderBehaviour (pass)</title></rect>
-<rect x="491" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindInvalidKeyEveryMethod (pass)</title></rect>
-<rect x="503" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeyConflicts (pass)</title></rect>
-<rect x="515" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindLinkAsTheHoldingDirectory (pass)</title></rect>
-<rect x="527" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindLinkAsTheKeyFile (pass)</title></rect>
-<rect x="539" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindLinkFurtherUp (pass)</title></rect>
-<rect x="551" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListContextEndsDuringTheLoop (pass)</title></rect>
-<rect x="383" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListInvalidPrefix (pass)</title></rect>
-<rect x="395" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListOrderAndPrefix (pass)</title></rect>
-<rect x="407" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListSkipsNonCanonicalNames (pass)</title></rect>
-<rect x="419" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListSkipsWhatTheStoreDidNotMake (pass)</title></rect>
-<rect x="431" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListWhileTheStoreChanges (pass)</title></rect>
-<rect x="443" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindNamesOnDisk (pass)</title></rect>
-<rect x="455" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindNotFoundShapes (pass)</title></rect>
-<rect x="467" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOnDiskLayout (pass)</title></rect>
-<rect x="479" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenCleansOldTemporaryFiles (pass)</title></rect>
-<rect x="491" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenNilLoggerPanics (pass)</title></rect>
-<rect x="503" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenRefusesBadRoots (pass)</title></rect>
-<rect x="515" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenRefusesReadOnlyRoot (pass)</title></rect>
-<rect x="527" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenRelativeRoot (pass)</title></rect>
-<rect x="539" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenThroughSymlinkResolvesOnce (pass)</title></rect>
-<rect x="551" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPermissionRefused (pass)</title></rect>
-<rect x="383" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutBodyFailure (pass)</title></rect>
-<rect x="395" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutContextEndsDuringBody (pass)</title></rect>
-<rect x="407" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutGetStatInfo (pass)</title></rect>
-<rect x="419" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutInvalidContentType (pass)</title></rect>
-<rect x="431" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutReplacesALink (pass)</title></rect>
-<rect x="443" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutReplacesAndETagChanges (pass)</title></rect>
-<rect x="455" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutThroughLinkedDirectories (pass)</title></rect>
-<rect x="467" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutUnknownLengthBody (pass)</title></rect>
-<rect x="479" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindSegmentLimitThatFits (pass)</title></rect>
-<rect x="491" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestCalls_LogNothingPerCall (pass)</title></rect>
-<rect x="503" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestCalls_ValidateBeforeTheContext (pass)</title></rect>
-<rect x="515" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestClose_ThenCallsFail (pass)</title></rect>
-<rect x="527" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestDelete_DirectoryIsNotAnObject (pass)</title></rect>
-<rect x="539" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestDelete_RacesPutOfChild (pass)</title></rect>
-<rect x="551" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestDelete_RemovesEmptyParents (pass)</title></rect>
-<rect x="383" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestErrors_NeverHoldBodyBytes (pass)</title></rect>
-<rect x="395" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestFIFO_NeverBlocks (pass)</title></rect>
-<rect x="407" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestGet_LinkInsideTheRootIsNotAnObject (pass)</title></rect>
-<rect x="419" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestGet_ReaderReturnsEOFUnchanged (pass)</title></rect>
-<rect x="431" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestGet_ReaderStaysBoundToTheContext (pass)</title></rect>
-<rect x="443" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestHeader_Corrupt (pass)</title></rect>
-<rect x="455" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestHeader_Format (pass)</title></rect>
-<rect x="467" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestLinkToDirectory_IsNotADirectory (pass)</title></rect>
-<rect x="479" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_AfterCloseIsStorageFault (pass)</title></rect>
-<rect x="491" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_DeepChainHoldsOneDescriptor (pass)</title></rect>
-<rect x="503" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_EmptyDirectoryYieldsNothing (pass)</title></rect>
-<rect x="515" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_InfoHasSizeAndModifiedOnly (pass)</title></rect>
-<rect x="527" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_MissingPrefixDirectory (pass)</title></rect>
-<rect x="539" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_OrderIsByDecodedKey (pass)</title></rect>
-<rect x="551" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_PrefixMatchesBytesOfAPartialSegment (pass)</title></rect>
-<rect x="383" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_PrefixNeverFollowsALink (pass)</title></rect>
-<rect x="395" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_SkipsAFileTooShortForAHeader (pass)</title></rect>
-<rect x="407" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_SkipsForeignEntries (pass)</title></rect>
-<rect x="419" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_Conformance (pass)</title></rect>
-<rect x="431" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_DotDotNeverReachesDisk (pass)</title></rect>
-<rect x="443" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_RootIsSymlink (pass)</title></rect>
-<rect x="455" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_SymlinkLastComponent (pass)</title></rect>
-<rect x="467" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_SymlinkPlantedAfterOpen_NothingOutsideTouched (pass)</title></rect>
-<rect x="479" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMissing_IsNotFound (pass)</title></rect>
-<rect x="491" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestNames_OnDisk (pass)</title></rect>
-<rect x="503" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestNames_SegmentTooLongForADirectory (pass)</title></rect>
-<rect x="515" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_LogsOpened (pass)</title></rect>
-<rect x="527" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_NilLoggerPanics (pass)</title></rect>
-<rect x="539" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_Refusals (pass)</title></rect>
-<rect x="551" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_RemovesLeftoverProbes (pass)</title></rect>
-<rect x="383" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_RemovesStaleTempFiles (pass)</title></rect>
-<rect x="395" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_TempLinkIsNotFollowed (pass)</title></rect>
-<rect x="407" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPutGetStat_RoundTrip (pass)</title></rect>
-<rect x="419" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_ConcurrentWithDelete (pass)</title></rect>
-<rect x="431" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_ContextWinsOverTheBodyError (pass)</title></rect>
-<rect x="443" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_DeepKey (pass)</title></rect>
-<rect x="455" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_DefaultContentTypeAndReplace (pass)</title></rect>
-<rect x="467" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_EmptyBody (pass)</title></rect>
-<rect x="479" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_EndlessBodyHitsTheDeadline (pass)</title></rect>
-<rect x="491" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_FailureKeepsTheOldObject (pass)</title></rect>
-<rect x="503" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_KeyConflict (pass)</title></rect>
-<rect x="515" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_LinkInPath_Refused (pass)</title></rect>
-<rect x="527" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_NoTempLeftBehind (pass)</title></rect>
-<rect x="539" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_ParentRacesDeleteOfChild (pass)</title></rect>
-<rect x="551" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_Permissions (pass)</title></rect>
-<rect x="383" y="1114" width="10" height="10" rx="2" fill="#2da44e"><title>TestUnixSocket_IsNotAnObject (pass)</title></rect>
+<rect x="220" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindAbsoluteLinkFurtherUpInsideTheRoot (pass)</title></rect>
+<rect x="232" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindCallsAfterClose (pass)</title></rect>
+<rect x="244" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindConcurrentPutsAreAtomic (pass)</title></rect>
+<rect x="256" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindCorruptObjectFiles (pass)</title></rect>
+<rect x="268" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindDeletePrunesEmptyDirectories (pass)</title></rect>
+<rect x="280" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindDoneContextEveryMethod (pass)</title></rect>
+<rect x="292" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindFIFOIsNotAnObject (pass)</title></rect>
+<rect x="304" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderBehaviour (pass)</title></rect>
+<rect x="316" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindInvalidKeyEveryMethod (pass)</title></rect>
+<rect x="328" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeyConflicts (pass)</title></rect>
+<rect x="340" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindLinkAsTheHoldingDirectory (pass)</title></rect>
+<rect x="352" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindLinkAsTheKeyFile (pass)</title></rect>
+<rect x="364" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindLinkFurtherUp (pass)</title></rect>
+<rect x="376" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListContextEndsDuringTheLoop (pass)</title></rect>
+<rect x="208" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListInvalidPrefix (pass)</title></rect>
+<rect x="220" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListOrderAndPrefix (pass)</title></rect>
+<rect x="232" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListSkipsNonCanonicalNames (pass)</title></rect>
+<rect x="244" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListSkipsWhatTheStoreDidNotMake (pass)</title></rect>
+<rect x="256" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListWhileTheStoreChanges (pass)</title></rect>
+<rect x="268" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindNamesOnDisk (pass)</title></rect>
+<rect x="280" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindNotFoundShapes (pass)</title></rect>
+<rect x="292" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOnDiskLayout (pass)</title></rect>
+<rect x="304" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenCleansOldTemporaryFiles (pass)</title></rect>
+<rect x="316" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenNilLoggerPanics (pass)</title></rect>
+<rect x="328" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenRefusesBadRoots (pass)</title></rect>
+<rect x="340" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenRefusesReadOnlyRoot (pass)</title></rect>
+<rect x="352" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenRelativeRoot (pass)</title></rect>
+<rect x="364" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindOpenThroughSymlinkResolvesOnce (pass)</title></rect>
+<rect x="376" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPermissionRefused (pass)</title></rect>
+<rect x="208" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutBodyFailure (pass)</title></rect>
+<rect x="220" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutContextEndsDuringBody (pass)</title></rect>
+<rect x="232" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutGetStatInfo (pass)</title></rect>
+<rect x="244" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutInvalidContentType (pass)</title></rect>
+<rect x="256" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutReplacesALink (pass)</title></rect>
+<rect x="268" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutReplacesAndETagChanges (pass)</title></rect>
+<rect x="280" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutThroughLinkedDirectories (pass)</title></rect>
+<rect x="292" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutUnknownLengthBody (pass)</title></rect>
+<rect x="304" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindSegmentLimitThatFits (pass)</title></rect>
+<rect x="316" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestCalls_LogNothingPerCall (pass)</title></rect>
+<rect x="328" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestCalls_ValidateBeforeTheContext (pass)</title></rect>
+<rect x="340" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestClose_ThenCallsFail (pass)</title></rect>
+<rect x="352" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestDelete_DirectoryIsNotAnObject (pass)</title></rect>
+<rect x="364" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestDelete_RacesPutOfChild (pass)</title></rect>
+<rect x="376" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestDelete_RemovesEmptyParents (pass)</title></rect>
+<rect x="208" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestErrors_NeverHoldBodyBytes (pass)</title></rect>
+<rect x="220" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestFIFO_NeverBlocks (pass)</title></rect>
+<rect x="232" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestGet_LinkInsideTheRootIsNotAnObject (pass)</title></rect>
+<rect x="244" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestGet_ReaderReturnsEOFUnchanged (pass)</title></rect>
+<rect x="256" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestGet_ReaderStaysBoundToTheContext (pass)</title></rect>
+<rect x="268" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestHeader_Corrupt (pass)</title></rect>
+<rect x="280" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestHeader_Format (pass)</title></rect>
+<rect x="292" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestLinkToDirectory_IsNotADirectory (pass)</title></rect>
+<rect x="304" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_AfterCloseIsStorageFault (pass)</title></rect>
+<rect x="316" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_DeepChainHoldsOneDescriptor (pass)</title></rect>
+<rect x="328" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_EmptyDirectoryYieldsNothing (pass)</title></rect>
+<rect x="340" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_InfoHasSizeAndModifiedOnly (pass)</title></rect>
+<rect x="352" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_MissingPrefixDirectory (pass)</title></rect>
+<rect x="364" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_OrderIsByDecodedKey (pass)</title></rect>
+<rect x="376" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_PrefixMatchesBytesOfAPartialSegment (pass)</title></rect>
+<rect x="208" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_PrefixNeverFollowsALink (pass)</title></rect>
+<rect x="220" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_SkipsAFileTooShortForAHeader (pass)</title></rect>
+<rect x="232" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestList_SkipsForeignEntries (pass)</title></rect>
+<rect x="244" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_Conformance (pass)</title></rect>
+<rect x="256" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_DotDotNeverReachesDisk (pass)</title></rect>
+<rect x="268" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_RootIsSymlink (pass)</title></rect>
+<rect x="280" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_SymlinkLastComponent (pass)</title></rect>
+<rect x="292" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestLocal_SymlinkPlantedAfterOpen_NothingOutsideTouched (pass)</title></rect>
+<rect x="304" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMissing_IsNotFound (pass)</title></rect>
+<rect x="316" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestNames_OnDisk (pass)</title></rect>
+<rect x="328" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestNames_SegmentTooLongForADirectory (pass)</title></rect>
+<rect x="340" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_LogsOpened (pass)</title></rect>
+<rect x="352" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_NilLoggerPanics (pass)</title></rect>
+<rect x="364" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_Refusals (pass)</title></rect>
+<rect x="376" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_RemovesLeftoverProbes (pass)</title></rect>
+<rect x="208" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_RemovesStaleTempFiles (pass)</title></rect>
+<rect x="220" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestOpen_TempLinkIsNotFollowed (pass)</title></rect>
+<rect x="232" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPutGetStat_RoundTrip (pass)</title></rect>
+<rect x="244" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_ConcurrentWithDelete (pass)</title></rect>
+<rect x="256" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_ContextWinsOverTheBodyError (pass)</title></rect>
+<rect x="268" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_DeepKey (pass)</title></rect>
+<rect x="280" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_DefaultContentTypeAndReplace (pass)</title></rect>
+<rect x="292" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_EmptyBody (pass)</title></rect>
+<rect x="304" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_EndlessBodyHitsTheDeadline (pass)</title></rect>
+<rect x="316" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_FailureKeepsTheOldObject (pass)</title></rect>
+<rect x="328" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_KeyConflict (pass)</title></rect>
+<rect x="340" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_LinkInPath_Refused (pass)</title></rect>
+<rect x="352" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_NoTempLeftBehind (pass)</title></rect>
+<rect x="364" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_ParentRacesDeleteOfChild (pass)</title></rect>
+<rect x="376" y="1102" width="10" height="10" rx="2" fill="#2da44e"><title>TestPut_Permissions (pass)</title></rect>
+<rect x="208" y="1114" width="10" height="10" rx="2" fill="#2da44e"><title>TestUnixSocket_IsNotAnObject (pass)</title></rect>
+<rect data-block="objectstore" x="409" y="1016" width="163" height="118" rx="6" fill="none" stroke="#30363d"/>
+<text x="419" y="1033" font-size="12" font-weight="700" fill="#e6edf3">objectstore · 60/60</text>
+<rect x="419" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>Example (pass)</title></rect>
+<rect x="431" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindBodyRead (pass)</title></rect>
+<rect x="443" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindConcurrentReplace (pass)</title></rect>
+<rect x="455" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindContentTypeStoredAsGiven (pass)</title></rect>
+<rect x="467" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindContextAlreadyDone (pass)</title></rect>
+<rect x="479" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindDeleteIdempotent (pass)</title></rect>
+<rect x="491" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindETagFreshEachPut (pass)</title></rect>
+<rect x="503" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindFaultTable (pass)</title></rect>
+<rect x="515" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderBoundToContext (pass)</title></rect>
+<rect x="527" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderEnd (pass)</title></rect>
+<rect x="539" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindGetReaderKeepsVersion (pass)</title></rect>
+<rect x="551" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindInfoFields (pass)</title></rect>
+<rect x="419" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeyConflict (pass)</title></rect>
+<rect x="431" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeyConflictOnlyForParents (pass)</title></rect>
+<rect x="443" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindKeysComparedAsBytes (pass)</title></rect>
+<rect x="455" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListBodyMayWrite (pass)</title></rect>
+<rect x="467" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListErrorThenStops (pass)</title></rect>
+<rect x="479" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindListOrderAndPrefix (pass)</title></rect>
+<rect x="491" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindNotFound (pass)</title></rect>
+<rect x="503" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutContextDuringBody (pass)</title></rect>
+<rect x="515" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutDeadlineDuringBody (pass)</title></rect>
+<rect x="527" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindPutReadsToTheEnd (pass)</title></rect>
+<rect x="539" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindSlowPutDoesNotStopReaders (pass)</title></rect>
+<rect x="551" y="1054" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateContentType (pass)</title></rect>
+<rect x="419" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateKeyAccepts (pass)</title></rect>
+<rect x="431" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateKeyLiteralText (pass)</title></rect>
+<rect x="443" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidateKeyRefuses (pass)</title></rect>
+<rect x="455" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidatePrefix (pass)</title></rect>
+<rect x="467" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindValidationBeforeContext (pass)</title></rect>
+<rect x="479" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestCodes (pass)</title></rect>
+<rect x="491" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_BodyReadFails (pass)</title></rect>
+<rect x="503" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_CanceledContext (pass)</title></rect>
+<rect x="515" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_CanceledPutStoresNothing (pass)</title></rect>
+<rect x="527" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_Conformance (pass)</title></rect>
+<rect x="539" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ContextEndsDuringPut (pass)</title></rect>
+<rect x="551" y="1066" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ContextWinsOverBodyError (pass)</title></rect>
+<rect x="419" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_DefaultContentType (pass)</title></rect>
+<rect x="431" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_DeleteWhileListing (pass)</title></rect>
+<rect x="443" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_EmptyBody (pass)</title></rect>
+<rect x="455" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_EndlessBodyHitsTheDeadline (pass)</title></rect>
+<rect x="467" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_InvalidArgumentsReachNoStorage (pass)</title></rect>
+<rect x="479" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_KeyConflict (pass)</title></rect>
+<rect x="491" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_KeyConflictClearsAfterDelete (pass)</title></rect>
+<rect x="503" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ListBreak (pass)</title></rect>
+<rect x="515" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ListInfo (pass)</title></rect>
+<rect x="527" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ListOrder (pass)</title></rect>
+<rect x="539" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_Missing (pass)</title></rect>
+<rect x="551" y="1078" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_PutGetStat (pass)</title></rect>
+<rect x="419" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_PutWhileListing (pass)</title></rect>
+<rect x="431" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReadAfterContextEnds (pass)</title></rect>
+<rect x="443" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReaderKeepsItsVersion (pass)</title></rect>
+<rect x="455" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReaderReturnsEOFUnchanged (pass)</title></rect>
+<rect x="467" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReplaceChangesETag (pass)</title></rect>
+<rect x="479" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ReplaceSameKeyIsNotAConflict (pass)</title></rect>
+<rect x="491" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestMemory_ValidationComesBeforeContext (pass)</title></rect>
+<rect x="503" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateContentType (pass)</title></rect>
+<rect x="515" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateKey_Accepted (pass)</title></rect>
+<rect x="527" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateKey_NoAllocations (pass)</title></rect>
+<rect x="539" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidateKey_Refused (pass)</title></rect>
+<rect x="551" y="1090" width="10" height="10" rx="2" fill="#2da44e"><title>TestValidatePrefix (pass)</title></rect>
 <rect data-block="objectstore/s3" x="584" y="1016" width="177" height="118" rx="6" fill="none" stroke="#30363d"/>
 <text x="594" y="1033" font-size="12" font-weight="700" fill="#e6edf3">objectstore/s3 · 62/62</text>
 <rect x="594" y="1042" width="10" height="10" rx="2" fill="#2da44e"><title>TestBlindCloseNeverFailsAndCallsStillWork (pass)</title></rect>

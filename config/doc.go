@@ -33,13 +33,17 @@
 // Stage, with Development, Test and Production, is the stage Load resolved: the trimmed APP_ENV
 // that chose the stage file, from the environment or else from .env, so a program never asks the
 // environment on its own and misses an APP_ENV written in .env. Load and LoadPart set every
-// exported field of type config.Stage of the target, and of a struct it embeds (an exported
-// embedded *struct is made when nil), after autoenv has filled the target, so no variable or key in
-// the file can change it. A config.Stage anywhere else (a section, an unexported field, a pointer,
-// slice, array or map of them) and a Stage field with an env, yaml, default, required or options
-// tag are refused with ErrInvalidCall before anything is loaded: a Stage Load did not set would
-// read as empty, which is not production, and the program would not know. After a Load that
-// returned an error, the stage may be unset.
+// exported field of type config.Stage of the target, and of a struct it embeds, after autoenv has
+// filled the target, so no variable or key in the file can change it. An exported embedded *struct
+// that holds one is made when nil, even one tagged env:"-"; after a Load that returned an error it
+// may still be nil, so cfg.Stage would panic, and any Stage may be unset.
+//
+// Every other config.Stage the target's type can hold (in a section, unexported, behind a pointer,
+// in a slice, array, map or channel, or in a struct that embeds itself) and a Stage field with an
+// env, yaml, default, required or options tag (other than env:"-" or yaml:"-") are refused with
+// ErrInvalidCall before any file is read: a Stage Load did not set would read as empty, which is not
+// production, and the program would not know. A Stage inside an interface value cannot be seen from
+// the type and is not checked.
 //
 // The stage is operator input, not a security control: it says which file was read. Gate a
 // development-only behaviour on IsDevelopment(), never on !IsProduction() (an empty stage is not

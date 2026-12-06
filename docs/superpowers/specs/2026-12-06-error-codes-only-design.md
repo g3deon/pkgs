@@ -54,10 +54,11 @@ environment on its own.
 - `type Stage string` with `Development`, `Test` and `Production` (`"development"`, `"test"`,
   `"production"`, the values `APP_ENV` already accepts) and `IsDevelopment`, `IsTest`, `IsProduction`.
 - `Load` and `LoadPart` fill every top-level field of the target whose type is `config.Stage` with the
-  stage they resolved, and those of an embedded struct (as autoenv treats them), after autoenv, so no
-  variable, tag or file key can change it. Any other `config.Stage` (a section, unexported, a pointer,
-  slice or map of them) and a tagged one are refused with `ErrInvalidCall` (Fable's review, 2026-12-06:
-  an unset stage reads as "not production").
+  stage they resolved, and those of an embedded struct or exported embedded `*struct` (as autoenv treats
+  them), after autoenv, so no variable, tag or file key can change it. Any other `config.Stage` the
+  target's type can hold (a section, unexported, a pointer, slice, array, map or channel, a struct that
+  embeds itself) and a tagged one are refused with `ErrInvalidCall` before any file is read (Fable's
+  reviews, 2026-12-06: an unset stage reads as "not production").
 - Nothing else changes: still no default stage.
 
 ### `httpserver` (`v0.3.0`)
@@ -94,7 +95,8 @@ messages are for developers; `httpserver`'s doc and design updated.
 ## Constraints
 
 - `debug` may carry a credential in a URL or DSN, a query, personal data or a stack, for anyone who
-  reaches the server: the default keeps it off, the docs say to bind 127.0.0.1, and `New` warns when it
+  reaches the server: the default keeps it off, the docs say to keep it on the developer's machine (a
+  loopback address or published port), and `New` warns when it
   is on. Not limited to loopback peers: the founder needs it through Docker's port mapping (2026-12-06).
 - A client that reads `error.message` today loses it in production; Atta's frontend does not (founder,
   2026-12-06).

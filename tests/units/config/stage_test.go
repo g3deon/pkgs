@@ -208,6 +208,79 @@ func TestLoad_Stage_FieldShapes(t *testing.T) {
 	}
 }
 
+type StageTagged struct {
+	Stage config.Stage `env:"X"`
+}
+
+type StageNode struct {
+	Stage config.Stage
+	Next  *StageNode
+}
+
+type StageLoopA struct {
+	*StageLoopB `env:"-"`
+	Stage       config.Stage
+}
+
+type StageLoopB struct {
+	*StageLoopA
+}
+
+type StageSelf struct {
+	*StageSelf `env:"-"`
+	Name       string `yaml:"name"`
+}
+
+// A target that embeds a pointer to its own type, with no Stage, loads as before: the walks end.
+func TestLoad_Stage_SelfEmbeddingWithoutStage(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{"configs/api/prod.yml": "name: api\n"})
+	var target StageSelf
+
+	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
+		"APP_ENV": "production",
+	}))
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if target.Name != "api" || target.StageSelf != nil {
+		t.Errorf("target = %+v, want Name api and no allocation", target)
+	}
+}
+
+// The refusal is the program's bug, so it comes first, whatever the deployment holds.
+func TestLoad_Stage_RefusedBeforeReading(t *testing.T) {
+	t.Parallel()
+	var target struct{ Env *config.Stage }
+
+	err := config.Load("api", &target, config.WithWorkingDir(t.TempDir()), config.WithEnvironment(nil))
+
+	if !fault.Is(err, config.ErrInvalidCall) {
+		t.Fatalf("Load() = %v, want ErrInvalidCall before ErrNoConfigDir", err)
+	}
+}
+
+// A "-" only tells autoenv to skip the field, which Load sets anyway, so it is allowed.
+func TestLoad_Stage_DashTags(t *testing.T) {
+	t.Parallel()
+	root := tree(t, map[string]string{"configs/api/test.yml": ""})
+	var target struct {
+		Env config.Stage `env:"-" yaml:"-"`
+	}
+
+	err := config.Load("api", &target, config.WithWorkingDir(root), config.WithEnvironment(map[string]string{
+		"APP_ENV": "test",
+	}))
+
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if target.Env != config.Test {
+		t.Errorf("Env = %q, want %q", target.Env, config.Test)
+	}
+}
+
 // A Stage field Load would not set, or one a tag could feed, is refused: left empty it reads as
 // "not production", and a gate written as !IsProduction() would open (fail closed).
 func TestLoad_Stage_Refused(t *testing.T) {
@@ -242,10 +315,23 @@ func TestLoad_Stage_Refused(t *testing.T) {
 			App *struct{ Stage config.Stage }
 		}{}, "App.Stage"},
 		{"tag inside embedded", &struct {
-			Base struct {
-				Stage config.Stage `env:"X"`
-			}
-		}{}, "Base.Stage"},
+			StageTagged
+		}{}, "StageTagged.Stage"},
+		{"array of sections", &struct {
+			Tenants [2]struct{ Stage config.Stage }
+		}{}, "Tenants"},
+		{"slice of sections", &struct {
+			Tenants []struct{ Stage config.Stage }
+		}{}, "Tenants"},
+		{"map of sections", &struct {
+			Tenants map[string]struct{ Stage config.Stage }
+		}{}, "Tenants"},
+		{"pointer to pointer", &struct{ Env **config.Stage }{}, "Env"},
+		{"slice of pointers", &struct{ Envs []*config.Stage }{}, "Envs"},
+		{"map key", &struct{ Envs map[config.Stage]string }{}, "Envs"},
+		{"channel", &struct{ Envs chan config.Stage }{}, "Envs"},
+		{"same type behind a field", &StageNode{}, "Next.Stage"},
+		{"embedded cycle with a stage", &StageLoopA{}, "StageLoopB.StageLoopA"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
