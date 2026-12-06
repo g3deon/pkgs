@@ -74,6 +74,7 @@ type apiError struct {
 	Message  string
 	Fields   map[string]string
 	Metadata map[string]string
+	Debug    string
 }
 
 type envelope struct {

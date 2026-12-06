@@ -1,5 +1,12 @@
 # Conventions
 
+## Errors and texts
+
+> A client gets fault codes, never a server-written text: the frontend owns every text and maps each
+> code to it (i18n). A fault's `Message` is for developers, in logs and, in development only, in the
+> answer through `httpserver`'s `DebugErrors`. Reasons in `fields` are fixed English tokens the
+> frontend may use as keys.
+
 ## Examples
 
 > Runnable examples live in `tests/units/<package>/example_test.go` (`Example`,

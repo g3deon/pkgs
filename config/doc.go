@@ -22,9 +22,35 @@
 // directory is the process's, or the one WithWorkingDir gives.
 //
 // The stage is APP_ENV, from the environment or else from .env: development reads dev.yml, test
-// reads test.yml and production reads prod.yml. There is no default stage, so a production
-// process that lost its APP_ENV never loads dev.yml. The stage file must exist, and it may be
+// reads test.yml and production reads prod.yml. There is no default stage. An APP_ENV that is
+// empty or only spaces counts as unset, so the .env's is used: a production process that lost its
+// APP_ENV loads dev.yml if a .env saying development sits beside configs/<service>. Deploy with
+// CONFIG_DIR set (no .env is read) or without a .env. The stage file must exist, and it may be
 // empty. CONFIG_DIR and the keyring's variable are read from the environment only.
+//
+// # The stage
+//
+// Stage, with Development, Test and Production, is the stage Load resolved: the trimmed APP_ENV
+// that chose the stage file, from the environment or else from .env, so a program never asks the
+// environment on its own and misses an APP_ENV written in .env. Load and LoadPart set every
+// exported field of type config.Stage of the target, and of a struct it embeds, after autoenv has
+// filled the target, so no variable or key in the file can change it. An exported embedded *struct
+// that holds one is made when nil, even one tagged env:"-"; after a Load that returned an error it
+// may still be nil, so cfg.Stage would panic, and any Stage may be unset.
+//
+// Every other config.Stage the target's type can hold (in a section, unexported, behind a pointer,
+// in a slice, array, map or channel, or in a struct that embeds itself) and a Stage field with an
+// env, yaml, default, required or options tag (other than env:"-" or yaml:"-") are refused with
+// ErrInvalidCall before any file is read: a Stage Load did not set would read as empty, which is not
+// production, and the program would not know. A Stage inside an interface value cannot be seen from
+// the type and is not checked.
+//
+// The stage is operator input, not a security control: it says which file was read. Gate a
+// development-only behaviour on IsDevelopment(), never on !IsProduction() (an empty stage is not
+// production), and prefer a setting of its own in dev.yml (twoFactor.simulate: true) that the
+// program refuses at start outside development: if cfg.TwoFactor.Simulate && !cfg.Stage.IsDevelopment()
+// { stop }. The same line keeps a production file copied from the development one from turning on
+// development settings: cfg.HTTP.DebugErrors = cfg.HTTP.DebugErrors && cfg.Stage.IsDevelopment().
 //
 // # Sealed settings
 //

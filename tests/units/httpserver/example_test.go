@@ -60,12 +60,12 @@ func Example() {
 		fmt.Println(res.StatusCode, string(body))
 	}
 	// Output:
-	// 401 {"data":null,"error":{"code":90104,"message":"Authentication required"}}
+	// 401 {"data":null,"error":{"code":90104}}
 	// 201 {"data":{"item":"tea","qty":2},"error":null}
 }
 
-// A fault of the caller's own making is answered with its code and message; anything else leaves
-// only its kind's number and message, so what went wrong inside never reaches a client.
+// A fault of the caller's own making is answered with its code; anything else leaves only its kind's
+// number, so what went wrong inside never reaches a client. The frontend owns the texts.
 func Example_error() {
 	log, err := logger.New(io.Discard, logger.Config{})
 	if err != nil {
@@ -93,8 +93,8 @@ func Example_error() {
 		fmt.Println(res.StatusCode, string(body))
 	}
 	// Output:
-	// 404 {"data":null,"error":{"code":30101,"message":"Order not found"}}
-	// 503 {"data":null,"error":{"code":10,"message":"Unavailable"}}
+	// 404 {"data":null,"error":{"code":30101}}
+	// 503 {"data":null,"error":{"code":10}}
 }
 
 type patchAddress struct {

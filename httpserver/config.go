@@ -21,6 +21,11 @@ type Config struct {
 	WriteTimeout    time.Duration `env:"HTTP_WRITE_TIMEOUT" yaml:"writeTimeout" default:"30s"`
 	IdleTimeout     time.Duration `env:"HTTP_IDLE_TIMEOUT" yaml:"idleTimeout" default:"60s"`
 	ShutdownTimeout time.Duration `env:"HTTP_SHUTDOWN_TIMEOUT" yaml:"shutdownTimeout" default:"10s"`
+	// DebugErrors adds the message to every error answer and, for an unexpected fault, its own code
+	// and a debug text with the whole chain, which may hold a credential in a URL, a query, personal
+	// data or a panic's stack, for anyone who reaches the server. For development only, and yaml only (dev.yml): it has no env tag, so when config fills it
+	// no environment variable can turn it on by accident (autoenv.Load called directly would derive one).
+	DebugErrors bool `yaml:"debugErrors"`
 }
 
 // withDefaults fills what is zero. It runs after validate, so a negative value is never mistaken for

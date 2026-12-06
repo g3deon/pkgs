@@ -111,19 +111,21 @@ func workingDir(service string, o *options) (string, error) {
 	return abs, nil
 }
 
-// stageFile is the path of the file APP_ENV names. There is no default stage: a production process
-// that lost its APP_ENV must not load dev.yml. The value is never named in the error, since it is
-// whatever the operator typed.
-func stageFile(dir string, environment, dotenv map[string]string) (string, error) {
-	stage := strings.TrimSpace(environment[stageVariable])
-	if stage == "" {
-		stage = strings.TrimSpace(dotenv[stageVariable])
+// stageFile is the path of the file APP_ENV names, and the stage that chose it, so the program
+// reads the same answer the file did. There is no default stage, so a process that lost its APP_ENV
+// fails unless a .env beside configs/<service> names one (the package doc says how to deploy
+// without one). The value is never named in the error, since it is whatever
+// the operator typed.
+func stageFile(dir string, environment, dotenv map[string]string) (path string, stage Stage, err error) {
+	name := strings.TrimSpace(environment[stageVariable])
+	if name == "" {
+		name = strings.TrimSpace(dotenv[stageVariable])
 	}
-	name, ok := stageFiles[stage]
+	file, ok := stageFiles[name]
 	if !ok {
-		return "", fault.New(ErrStage, "variable", stageVariable, "options", stageOptions)
+		return "", "", fault.New(ErrStage, "variable", stageVariable, "options", stageOptions)
 	}
-	return filepath.Join(dir, name), nil
+	return filepath.Join(dir, file), Stage(name), nil
 }
 
 // readStageFile reads a file that must exist: a wrong working directory or a forgotten file would

@@ -52,6 +52,11 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*Server, error) {
 		opt(&s.opts)
 	}
 	s.mountHealth()
+	if s.cfg.DebugErrors {
+		// Once, at the start of the log: a setting turned on by a copied file or a derived variable
+		// must be seen before the first answer sends a cause to whoever asks.
+		s.log.Warn("http.server.debug_errors", "reason", "error answers carry messages and causes; development only")
+	}
 	return s, nil
 }
 

@@ -225,8 +225,11 @@ func TestMIME_Headers(t *testing.T) {
 	if got := headerNames(head); strings.Join(got, ",") != strings.Join(wantOrder, ",") {
 		t.Errorf("headers = %v, want %v", got, wantOrder)
 	}
-	if strings.Contains(strings.ToLower(head), "bcc") {
-		t.Errorf("a Bcc header is there:\n%s", head)
+	// By name, not by text: a random Message-ID such as <a1bcc2...> holds the letters "bcc".
+	for _, name := range headerNames(head) {
+		if strings.EqualFold(name, "Bcc") {
+			t.Errorf("a Bcc header is there:\n%s", head)
+		}
 	}
 
 	parsed := parse(t, raw)

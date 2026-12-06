@@ -3,7 +3,8 @@ package httpserver
 import "go.g3deon.com/pkgs/fault"
 
 // Module 901. 90101-90106 reach clients as they are; 90107-90109 reach them as the kind's code (10 or
-// 12); 90110-90112 are startup and shutdown errors that never reach a client, and 90113 is a handler bug.
+// 12) unless Config.DebugErrors is on; 90110-90112 are startup and shutdown errors that never reach a
+// client, and 90113 is a handler bug.
 var (
 	ErrRouteNotFound    = fault.Define(90101, fault.NotFound, "Route not found")
 	ErrInvalidBody      = fault.Define(90102, fault.InvalidArgument, "The request body is invalid")

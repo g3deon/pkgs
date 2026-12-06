@@ -215,6 +215,10 @@ Fixed, in this order, for every request, matched or not:
 
 ### Answers
 
+> 2026-12-06: error answers no longer carry `message` in production, only the code (`DebugErrors` adds
+> it in development); the bodies below are the original design. See
+> `docs/superpowers/specs/2026-12-06-error-codes-only-design.md`.
+
 Every body is JSON, `Content-Type: application/json`, written once with its `Content-Length`. Keys
 are always in this order and `fields`/`metadata` are left out when empty:
 

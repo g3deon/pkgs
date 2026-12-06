@@ -148,7 +148,7 @@ func TestError_ExpectedFault(t *testing.T) {
 
 	res := do(t, srv, "GET", "/x", "")
 
-	want := `{"data":null,"error":{"code":30104,"message":"The order is invalid","fields":{"items":"At least one item"}}}`
+	want := `{"data":null,"error":{"code":30104,"fields":{"items":"At least one item"}}}`
 	if res.Status != 400 || res.Body != want {
 		t.Errorf("answer = %d %q, want 400 %q", res.Status, res.Body, want)
 	}
@@ -190,7 +190,7 @@ func TestError_Failure_SendsOnlyKind(t *testing.T) {
 
 	res := do(t, srv, "GET", "/x", "")
 
-	want := `{"data":null,"error":{"code":10,"message":"Unavailable"}}`
+	want := `{"data":null,"error":{"code":10}}`
 	if res.Status != 503 || res.Body != want {
 		t.Errorf("answer = %d %q, want 503 %q", res.Status, res.Body, want)
 	}
@@ -207,7 +207,7 @@ func TestError_PlainError_Internal(t *testing.T) {
 
 	res := do(t, srv, "GET", "/x", "")
 
-	want := `{"data":null,"error":{"code":12,"message":"Internal server error"}}`
+	want := `{"data":null,"error":{"code":12}}`
 	if res.Status != 500 || res.Body != want {
 		t.Errorf("answer = %d %q, want 500 %q", res.Status, res.Body, want)
 	}

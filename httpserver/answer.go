@@ -22,10 +22,12 @@ type pageMeta struct {
 }
 
 type errorBody struct {
-	Code     int               `json:"code"`
-	Message  string            `json:"message"`
+	Code int `json:"code"`
+	// Message and Debug are developer text: both are empty, and so left out, unless Config.DebugErrors is on.
+	Message  string            `json:"message,omitempty"`
 	Fields   map[string]string `json:"fields,omitempty"`
 	Metadata map[string]string `json:"metadata,omitempty"`
+	Debug    string            `json:"debug,omitempty"`
 }
 
 // JSON answers with data in the envelope. A failure's status comes from its fault, never from a
@@ -77,23 +79,31 @@ func (c *Ctx) write(status int, body []byte) {
 }
 
 // answerError is the only place a status is chosen for an error, and it sends the least the error
-// allows: an expected fault is the caller's own mistake, so its code, message, fields and metadata
-// help; anything else is ours, and only its kind's number and message leave.
+// allows. The client owns the texts a person reads and maps the code to them, so by default only the
+// code leaves: an expected fault is the caller's own mistake, so its code, fields and metadata help;
+// anything else is ours, and only its kind's number leaves. With Config.DebugErrors the message joins
+// them, and an unexpected fault shows its own code and message and, in debug, the whole chain (pairs
+// and cause), which may hold a query, a host or a value: development only.
 func answerError(c *Ctx, err error) {
 	if c.status != 0 {
 		return
 	}
 	code := fault.CodeOf(err)
 	kind := code.Kind()
-	body := errorBody{Code: kind.Number(), Message: kind.Message()}
-	if code.Expected() {
-		body = errorBody{
-			Code: code.Number(), Message: code.Message(),
-			Fields: fault.FieldsOf(err), Metadata: fault.MetadataOf(err),
+	var body errorBody
+	switch {
+	case code.Expected():
+		body = errorBody{Code: code.Number(), Fields: fault.FieldsOf(err), Metadata: fault.MetadataOf(err)}
+		if c.debugErrors {
+			body.Message = code.Message()
 		}
 		if after := body.Metadata["retryAfter"]; after != "" {
 			c.x.setHeader("Retry-After", after)
 		}
+	case c.debugErrors:
+		body = errorBody{Code: code.Number(), Message: code.Message(), Debug: err.Error()}
+	default:
+		body = errorBody{Code: kind.Number()}
 	}
 	// Strings and numbers only: encoding cannot fail.
 	data, _ := json.Marshal(envelope{Error: &body})

@@ -6,9 +6,14 @@
 //
 // # Every answer is an envelope
 //
-// A body is {"data": ..., "error": null} or {"data": null, "error": {"code", "message", ...}}, and
+// A body is {"data": ..., "error": null} or {"data": null, "error": {"code", "fields", ...}}, and
 // a page adds "meta": {"nextPageToken"}. A handler never picks a failure's status: it returns an
 // error, and the kind of its fault picks it.
+//
+// An error carries the code (the fault's own number when it is expected, its kind's otherwise), plus
+// "fields" and "metadata" when there are any, and no text: the frontend owns what a person reads and
+// maps each code to it, so a message here would be a second source of truth. "message" and "debug"
+// appear only with Config.DebugErrors, see "Debug errors".
 //
 // # The chain
 //
@@ -21,7 +26,8 @@
 // # Status by kind
 //
 // The body's code is the fault's own number when its kind is the caller's doing (an expected
-// fault), and the kind's number otherwise, so nothing from the inside leaves the server:
+// fault), and the kind's number otherwise, so nothing from the inside leaves the server (with
+// Config.DebugErrors off, its default; see Debug errors):
 //
 //	NotFound                      404
 //	InvalidArgument               400
@@ -82,6 +88,24 @@
 // An expected fault sends the Fields of the error it wraps too, because fault.FieldsOf walks the whole
 // chain: wrapping an error that holds Fields in an expected fault of your own sends those fields to
 // the client, so wrap only what may be seen.
+//
+// # Debug errors
+//
+// Config.DebugErrors (yaml "debugErrors", off by default) is for development. With it on, an expected
+// fault's answer also carries "message", and an unexpected one carries its own code and message (not
+// its kind's) and "debug", the whole err.Error(): pairs and causes, and for a panic its value and the
+// goroutine's stack. Anyone who reaches the server reads it, without credentials: a URL or DSN in a
+// cause with its password or key, a query, personal data in a pair, source paths in a stack. Turn it
+// on from the development file only, keep such a server on the developer's machine (Address
+// 127.0.0.1:8080, or in a container the published port: docker run -p 127.0.0.1:8080:8080), and treat
+// staging, preview and tunnelled servers as production. New logs a warning (http.server.debug_errors) when it is on.
+//
+// It has no env tag, so config (which names variables by env tags only) reads no variable for it; a
+// program that fills Config with autoenv.Load directly gets one derived from the field's name
+// (HTTP_DEBUG_ERRORS under an HTTP section), which outranks the file. Requiring the stage too after
+// config.Load keeps a production file copied from the development one from turning it on:
+// cfg.HTTP.DebugErrors = cfg.HTTP.DebugErrors && cfg.Stage.IsDevelopment(). The status and
+// Retry-After do not depend on it, and logs always have the full error.
 //
 // # Update masks
 //

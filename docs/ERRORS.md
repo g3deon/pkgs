@@ -2,6 +2,11 @@
 
 Every error of `pkgs` is a `fault` code. A published code is never renumbered or reused.
 
+Clients get codes, not texts: an error answer carries the code (and `fields` and `metadata` when there
+are any). The frontend owns every text a person reads and maps each code to it, which is what makes it
+i18n. A `Message` is for developers: logs, `err.Error()` and, in development only,
+`httpserver.Config.DebugErrors`, which adds `message` (and `debug`, for an unexpected fault) to the answer.
+
 ## The `MMMEE` rule
 
 A code has five digits: a three-digit module and a two-digit error, so `10801` is error `01` of
@@ -72,7 +77,8 @@ Each package lists its codes here when it is designed.
 | `90112` | `ErrShutdownTimeout` | `DeadlineExceeded` | The server did not stop in time | pair `timeout` (the bound waited), or `reason` when the context had already ended |
 | `90113` | `ErrAlreadyAnswered` | `Internal` | The request is already answered | |
 
-`90101`-`90106` reach clients as they are; `90107`-`90109` reach them as `10` or `12`; `90110`-`90112`
+`90101`-`90106` reach clients as they are; `90107`-`90109` reach them as `10` or `12` (as themselves with
+`DebugErrors` on, as every code that reaches a client as its kind); `90110`-`90112`
 are startup and shutdown errors that never reach a client; `90113` is a handler bug (a second answer to one request) and reaches clients as `12`.
 
 ### 902 logger
@@ -203,7 +209,7 @@ returned as they are, not wrapped in a `911` code.
 
 | Code | Var | Kind | Message | Pairs |
 |---|---|---|---|---|
-| `91101` | `ErrInvalidCall` | `Internal` | Invalid call to config | `service`, `section`, or `option` (`WithKeysVariable`, given an empty name) |
+| `91101` | `ErrInvalidCall` | `Internal` | Invalid call to config | `service`, `section`, or `option` (`WithKeysVariable`, given an empty name), or `field` and `reason` for a `config.Stage` field `Load` would not set or one with a tag |
 | `91102` | `ErrStage` | `InvalidArgument` | APP_ENV does not name a stage | `variable` (`APP_ENV`), `options` (`development,test,production`) |
 | `91103` | `ErrNoConfigDir` | `FailedPrecondition` | No configuration directory for the service | `service`, `from` (the working directory: the one the search started from, or the one `WithWorkingDir` gave when it cannot be made absolute; absent when the process's own cannot be read). The working directory is resolved only when `CONFIG_DIR` is relative or empty; when it cannot be, the fault wraps the `os` error |
 | `91104` | `ErrMissingFile` | `FailedPrecondition` | The stage's settings file is missing | `path` |

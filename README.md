@@ -795,10 +795,10 @@ Time per operation of each candidate (fastest in bold; — not measured):
 
 ```sh
 go get go.g3deon.com/pkgs/fault@v0.1.0
-go get go.g3deon.com/pkgs/httpserver@v0.2.0
+go get go.g3deon.com/pkgs/httpserver@v0.3.0
 ```
 
-Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), and `httpserver` and `messaging`, at `v0.2.0` (on Go 1.27's default json v2 a wrong type names no field).
+Versions are tagged per package (`fault/v0.1.0`, `httpserver/v0.1.0`); every module is at `v0.1.0` today except `messaging/rabbitmq`, at `v0.1.1` (its delay queues are named by step), `messaging`, at `v0.2.0` (on Go 1.27's default json v2 a wrong type names no field), `config`, at `v0.2.0` (`Stage`), and `httpserver`, at `v0.3.0` (error answers carry codes; `DebugErrors` adds the message in development).
 
 ## Usage
 
@@ -817,7 +817,7 @@ srv, _ := httpserver.New(httpserver.Config{}, log)
 srv.Group("").Get("/orders/{id}", func(c *httpserver.Ctx) error {
 	return fault.New(errOrderNotFound, "id", c.Param("id"))
 })
-// GET /orders/7 -> 404 {"data":null,"error":{"code":30101,"message":"Order not found"}}
+// GET /orders/7 -> 404 {"data":null,"error":{"code":30101}}
 ```
 
 **Configuration** from the environment, `.env` and the stage's YAML (`config`):
