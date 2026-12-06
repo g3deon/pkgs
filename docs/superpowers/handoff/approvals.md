@@ -2,8 +2,9 @@
 
 **Closed 2026-12-05:** merged to `main` (PR #10, `da6c36f`, then PR #11, `6a4e7f9`) and tagged
 `approvals/v0.1.0`; sections 1, 4 and 6 are pasted (`approvals` is row **23**: `database/libsql` took 22),
-sections 2 and 3 are redrawn (`just bench-readme` on 2026-12-05). Enmanuel's review is still to come: the
-package must not protect anything before it. The rest of this file is the record as it was written.
+sections 2 and 3 are redrawn (`just bench-readme` on 2026-12-05). Enmanuel's review (DEVOPS-504) was replaced
+by a Fable review on 2026-12-06 (founder's decision; section "Gate review (Fable, 2026-12-06)" at the end): fit to
+protect production once its five conditions hold, which are the callers' and the procedure's. The rest of this file is the record as it was written.
 
 What the founder (or the lead) does after `feat/approvals` is reviewed and merged. The branch touches
 none of the shared files (`README.md`, `docs/progress.svg`, `docs/bench/`, `docs/ERRORS.md`,
@@ -1239,3 +1240,48 @@ the value (documented). Its test gaps (no test of `slog.Group`, `With`, the docu
 
 `docs/progress.svg` is not redrawn on this branch (a shared file): the new tests change its counts, so `just
 progress` runs on `main` after the merge (section 2).
+
+## Gate review (Fable, 2026-12-06), in place of DEVOPS-504
+
+The founder replaced Enmanuel's review with a Fable review on 2026-12-06. Read-only, on `approvals/`
+byte-identical to `approvals/v0.1.0`, against the design's "Security review" checklist. The reviewer notes
+that both earlier audits ran on the same model, so this is not the independent read a human review would be.
+
+**Verdict:** no Critical or High defect in the package; fit to protect production once these five
+conditions hold:
+
+1. The callers' records in Host and Atta are built and reviewed: nonce set-if-absent, counter
+   compare-and-set and the decision to act in one transaction; the head persisted, `Next` never on an
+   older manifest; the verifier's own authenticated clock. Nothing imports the package yet.
+2. A head checkpoint is enforced (M-1) before any Host is installed or replays after an admin key is
+   revoked.
+3. The TypeScript twin (`pkgs-ts/approvals`) is reviewed and passes the vectors, on the dedicated RP ID.
+4. The manifest tool and the enrollment procedure are reviewed to this standard before the first genesis.
+5. Each `FactorCheck` is reviewed wherever a capability requires `otp`.
+
+**What ran:** `go test -race` on json v2 and `nojsonv2`; 13 fuzz targets 45 s each and three unguided
+for 60 s per json setting (12 to 64 million executions each), no finding; 94 mutants of the security
+checks, 93 killed (the survivor is equivalent, I-3); probes of the factor matrix, every flag byte, time
+and head-age boundaries, 19 manifest attacks and 30 `jcs.Decode` cases. The checklist: 14 of 15 pass, item
+12 (residual risks) is partial because 8 and 9 rest on caller code that does not exist yet.
+
+**Findings** (none fixed yet; the next round, `approvals/v0.2.0`):
+
+- **M-1. No API for the head checkpoint.** Administrators whose keys were revoked, holding `threshold`
+  old admin keys, can sign a fork on the genesis dated today; a Host pinned only to the genesis takes it
+  and then refuses the real chain. Fix: an optional `Config` checkpoint (version and digest) that `Next`,
+  `Verify` and `CheckFresh` enforce, and "update it on every Host when an admin key is revoked" in the
+  procedure.
+- **L-1.** Work that depends on `want` runs before the receipt is read: a 2-byte junk receipt costs 29 ms
+  and 64 MiB against 64 MiB of evidence (`EvidenceHash` copies it). Fix: hash the evidence with
+  `sha256.New()`, canonicalize after the signature, document the cost.
+- **L-2.** `webauthn.Options.RequireUV` defaults to false in the exported sub-package (`approvals` always
+  sets it). Fix: invert the field or make the package internal.
+- **L-3.** The exact 919 code reaches a client through `httpserver` (kinds 2, 5, 6 are expected), telling
+  which key IDs are listed, revoked or admin. Fix: callers map every 919 fault to one outward code, or the
+  package exports a helper; correct ERRORS.md's sentence.
+- **Info:** I-1 an expired receipt still answers the field comparison (closed with L-3); I-2 docs call Go
+  1.26 the module's directive (`go.mod` says 1.27); I-3 the proof/type agreement is untested until a
+  second factor type; I-4 zero values fail closed by accident, nil `*Manifest` methods panic; I-5
+  `ParseReceipt`'s doc overstates (a non-positive lifetime parses); I-6 a chain holds 1024 keys for life;
+  I-7 the one-hour fuzz runs predate round 2: rerun an hour per target on the tag.
