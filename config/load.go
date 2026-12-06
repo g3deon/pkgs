@@ -62,7 +62,9 @@ func LoadPart(service, section string, target any, opts ...Option) error {
 
 // stageInput is everything Load and LoadPart read before autoenv fills the target.
 type stageInput struct {
-	path        string
+	path string
+	// stage is what chose path; Load gives it to the target's Stage fields.
+	stage       Stage
 	environment map[string]string
 	dotenv      map[string]string
 	doc         document
@@ -87,7 +89,7 @@ func readStage(service string, opts []Option) (stageInput, error) {
 	if err != nil {
 		return stageInput{}, err
 	}
-	path, err := stageFile(dir, environment, dotenv)
+	path, stage, err := stageFile(dir, environment, dotenv)
 	if err != nil {
 		return stageInput{}, err
 	}
@@ -100,7 +102,7 @@ func readStage(service string, opts []Option) (stageInput, error) {
 		return stageInput{}, err
 	}
 	return stageInput{
-		path: path, environment: environment, dotenv: dotenv, doc: doc,
+		path: path, stage: stage, environment: environment, dotenv: dotenv, doc: doc,
 		ring: ring, keysVariable: o.keysVariable,
 	}, nil
 }
@@ -120,5 +122,6 @@ func (in stageInput) fill(target any, values map[string]any) error {
 	if err != nil {
 		return err
 	}
+	setStage(target, in.stage)
 	return refuseSealed(target)
 }

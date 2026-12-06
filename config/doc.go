@@ -26,6 +26,15 @@
 // process that lost its APP_ENV never loads dev.yml. The stage file must exist, and it may be
 // empty. CONFIG_DIR and the keyring's variable are read from the environment only.
 //
+// # The stage
+//
+// Stage, with Development, Test and Production, is the stage Load resolved: the trimmed APP_ENV
+// that chose the stage file, from the environment or else from .env, so a program never asks the
+// environment on its own and misses an APP_ENV written in .env. Load and LoadPart set every
+// exported top-level field of the target whose type is exactly config.Stage, after autoenv has
+// filled the target, so no variable, env or yaml tag or key in the file can change it. Nested
+// structs are not searched. The stage is only ever one of the three: there is still no default.
+//
 // # Sealed settings
 //
 // A scalar in the stage file that starts with enc: is opened with the keyring in the
