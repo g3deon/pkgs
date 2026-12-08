@@ -3,6 +3,7 @@ package httpserver
 import (
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,8 +14,15 @@ import (
 // Config is the server's section of a program's configuration; config fills it. A zero field takes
 // the default its tag names, so the zero Config is a working server.
 type Config struct {
-	Address         string        `env:"HTTP_ADDRESS" yaml:"address" default:":8080"`
-	Origins         []string      `env:"WEB_ORIGINS" yaml:"origins"`
+	Address string   `env:"HTTP_ADDRESS" yaml:"address" default:":8080"`
+	Origins []string `env:"WEB_ORIGINS" yaml:"origins"`
+	// Credentials lets a browser on a listed origin send and read cookies (fetch with credentials
+	// "include"): every answer to a listed origin then carries Access-Control-Allow-Credentials. It
+	// needs Origins, which are exact and never "*", the only form a browser accepts with credentials.
+	Credentials bool `env:"HTTP_CORS_CREDENTIALS" yaml:"credentials"`
+	// AllowHeaders are request headers, beyond Authorization and Content-Type, that a preflight
+	// allows, such as the one a CSRF check reads.
+	AllowHeaders    []string      `env:"HTTP_CORS_HEADERS" yaml:"allowHeaders"`
 	TrustedProxies  []string      `env:"HTTP_TRUSTED_PROXIES" yaml:"trustedProxies"`
 	BodyLimit       int64         `env:"HTTP_BODY_LIMIT" yaml:"bodyLimit" default:"1048576"`
 	ReadTimeout     time.Duration `env:"HTTP_READ_TIMEOUT" yaml:"readTimeout" default:"15s"`
@@ -60,6 +68,17 @@ func (c Config) validate() error {
 			return invalidSetting("origins", reason)
 		}
 	}
+	if c.Credentials && len(c.Origins) == 0 {
+		return invalidSetting("credentials", "needs origins")
+	}
+	for _, name := range c.AllowHeaders {
+		if name == "*" {
+			return invalidSetting("allowHeaders", "wildcard")
+		}
+		if !fieldName(name) {
+			return invalidSetting("allowHeaders", "not a header name")
+		}
+	}
 	for _, proxy := range c.TrustedProxies {
 		if _, err := netip.ParsePrefix(proxy); err == nil {
 			continue
@@ -88,6 +107,36 @@ func (c Config) validate() error {
 
 func invalidSetting(setting, reason string) error {
 	return fault.New(ErrInvalidConfig, "setting", setting, "reason", reason)
+}
+
+// fieldName is RFC 9110's token: a name that cannot smuggle a comma, a space or a line break into
+// the preflight's list.
+func fieldName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", ch) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// allowHeaders is the preflight's Access-Control-Allow-Headers: the built-ins, then extra in order,
+// leaving out a name already there in any case, since a repeat means nothing to a browser.
+func allowHeaders(extra []string) string {
+	list := []string{"Authorization", "Content-Type"}
+	for _, name := range extra {
+		if !slices.ContainsFunc(list, func(have string) bool { return strings.EqualFold(have, name) }) {
+			list = append(list, name)
+		}
+	}
+	return strings.Join(list, ", ")
 }
 
 // originReason is "" for an origin that is exactly scheme://host[:port], in lowercase: the form a

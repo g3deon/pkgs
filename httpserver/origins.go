@@ -32,13 +32,16 @@ func (s *Server) checkOrigin(c *Ctx) (handled bool, err error) {
 	if allowed {
 		c.x.setHeader("Access-Control-Allow-Origin", origin)
 		c.x.setHeader("Access-Control-Expose-Headers", "X-Request-ID, Retry-After, Location")
+		if s.cfg.Credentials {
+			c.x.setHeader("Access-Control-Allow-Credentials", "true")
+		}
 	}
 	if c.x.method() == "OPTIONS" && origin != "" && c.x.header("Access-Control-Request-Method") != "" {
 		if !allowed {
 			return false, crossOrigin(origin)
 		}
 		c.x.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
-		c.x.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		c.x.setHeader("Access-Control-Allow-Headers", s.preflightHeaders)
 		c.x.setHeader("Access-Control-Max-Age", "600")
 		c.write(204, nil)
 		return true, nil

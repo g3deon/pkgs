@@ -23,6 +23,23 @@
 // (matched project routes only), the middleware of the route's groups (the first given runs
 // outermost), the handler. The request's one log line is written after the answer, whatever happened.
 //
+// # Origins and credentials
+//
+// Config.Origins (env WEB_ORIGINS) is the exact list of browser origins allowed to read answers; a
+// preflight from any other is refused (403, 90106) and a cross-site write from one is too. A preflight
+// allows the headers Authorization and Content-Type, plus those named in Config.AllowHeaders (env
+// HTTP_CORS_HEADERS, yaml allowHeaders), such as the X-CSRF-Token a single-page app sends: each must
+// be a header name (RFC 9110's token), never "*", and a name already in the list is left out.
+//
+// Config.Credentials (env HTTP_CORS_CREDENTIALS, yaml credentials, off by default) is for a browser app
+// on another origin that calls with cookies (fetch with credentials "include"). Every answer to a
+// listed origin, preflight and error answers included, then carries Access-Control-Allow-Credentials:
+// true, next to the origin itself in Access-Control-Allow-Origin, never "*". An origin not listed, and
+// a request with no Origin, get neither. It needs Origins: New refuses it without any (setting
+// credentials). A cookie crosses origins only inside one site, so keep the app and the API on
+// subdomains of the same domain, set the cookie HttpOnly, Secure and SameSite=Lax or Strict, and have
+// a CSRF check, with its header in AllowHeaders, on every cookie-authenticated write.
+//
 // # Status by kind
 //
 // The body's code is the fault's own number when its kind is the caller's doing (an expected
