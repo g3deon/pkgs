@@ -17,6 +17,8 @@ type Server struct {
 	opts options
 	// origins is Config.Origins as a set, built once.
 	origins map[string]struct{}
+	// preflightHeaders is Access-Control-Allow-Headers, built once.
+	preflightHeaders string
 	// trusted is Config.TrustedProxies, parsed once.
 	trusted []netip.Prefix
 
@@ -47,7 +49,7 @@ func New(cfg Config, logger *slog.Logger, opts ...Option) (*Server, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg.withDefaults(), log: logger, origins: originSet(cfg.Origins), trusted: proxyPrefixes(cfg.TrustedProxies)}
+	s := &Server{cfg: cfg.withDefaults(), log: logger, origins: originSet(cfg.Origins), preflightHeaders: allowHeaders(cfg.AllowHeaders), trusted: proxyPrefixes(cfg.TrustedProxies)}
 	for _, opt := range opts {
 		opt(&s.opts)
 	}
