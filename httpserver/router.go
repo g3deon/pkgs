@@ -21,6 +21,8 @@ type Router struct {
 	s      *Server
 	prefix string
 	mws    []Middleware
+	// limit is the body limit of the routes mounted here, 0 for Config.BodyLimit.
+	limit int64
 }
 
 // Group returns a router under prefix (one of the pattern rules, or "") whose routes run mw first.
@@ -31,7 +33,19 @@ func (r *Router) Group(prefix string, mw ...Middleware) *Router {
 			panic(fmt.Sprintf("httpserver: invalid group prefix %q: %s", prefix, reason))
 		}
 	}
-	return &Router{s: r.s, prefix: join(r.prefix, prefix), mws: slices.Concat(r.mws, mw)}
+	return &Router{s: r.s, prefix: join(r.prefix, prefix), mws: slices.Concat(r.mws, mw), limit: r.limit}
+}
+
+// BodyLimit returns a router whose routes, and those of the groups made from it, accept a request body
+// of up to limit bytes instead of Config.BodyLimit: the opt-in of a route that takes an upload. The
+// body is held in memory up to the limit, so keep it as small as the route needs. It applies to the
+// routes mounted afterwards, to Decode as well as Body, and a body over it is answered 413 (see Status
+// and ErrBodyTooLarge). A limit under 1 panics, as a bad pattern does.
+func (r *Router) BodyLimit(limit int64) *Router {
+	if limit < 1 || limit > maxRouteLimit {
+		panic(fmt.Sprintf("httpserver: invalid body limit %d: must be from 1 to %d", limit, int64(maxRouteLimit)))
+	}
+	return &Router{s: r.s, prefix: r.prefix, mws: r.mws, limit: limit}
 }
 
 func (r *Router) Get(pattern string, h Handler, mw ...Middleware)  { r.handle("GET", pattern, h, mw) }
@@ -48,7 +62,7 @@ func (r *Router) handle(method, pattern string, h Handler, mw []Middleware) {
 	if _, reason := parsePattern(pattern); reason != "" {
 		panic(fmt.Sprintf("httpserver: invalid pattern %q: %s", pattern, reason))
 	}
-	r.s.register(method, join(r.prefix, pattern), wrap(h, slices.Concat(r.mws, mw)), false)
+	r.s.register(method, join(r.prefix, pattern), wrap(h, slices.Concat(r.mws, mw)), false, r.limit)
 }
 
 // wrap puts the first middleware outermost.
@@ -77,6 +91,8 @@ type route struct {
 	segments        []segment
 	handler         Handler
 	builtin         bool
+	// bodyLimit is the route's own body limit; 0 is Config.BodyLimit.
+	bodyLimit int64
 }
 
 type segment struct {

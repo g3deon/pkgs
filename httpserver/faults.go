@@ -19,4 +19,5 @@ var (
 	ErrListen           = fault.Define(90111, fault.Internal, "Cannot listen on the address")
 	ErrShutdownTimeout  = fault.Define(90112, fault.DeadlineExceeded, "The server did not stop in time")
 	ErrAlreadyAnswered  = fault.Define(90113, fault.Internal, "The request is already answered")
+	ErrBodyTooLarge     = fault.Define(90114, fault.InvalidArgument, "The request body is over the route's limit")
 )

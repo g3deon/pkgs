@@ -29,6 +29,9 @@ type exchange interface {
 	// param is the percent-decoded value of a path parameter of the matched route.
 	param(name string) string
 	context() context.Context
+	// sendStream writes the status, the headers set so far and a body read from r, with a length of size
+	// (chunked when negative), once, after the handler returns.
+	sendStream(status int, r io.Reader, size int64)
 	// body is the request body, which fails once more than limit bytes are read; bodyExceeded then
 	// reports it. A flag, not the error's type: how an error is wrapped is the decoder's business.
 	body(limit int64) io.Reader
@@ -49,7 +52,7 @@ type Ctx struct {
 	ctx   context.Context
 	id    string
 	route *route
-	// bodyLimit is Config.BodyLimit, after defaults: the most Decode reads.
+	// bodyLimit is Config.BodyLimit, after defaults, or the matched route's own: the most Decode and Body read.
 	bodyLimit int64
 	// debugErrors is Config.DebugErrors: answerError adds the message and the debug text.
 	debugErrors bool

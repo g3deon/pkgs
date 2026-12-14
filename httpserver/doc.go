@@ -60,7 +60,8 @@
 //	anything else, and a panic    500
 //
 // A wrong method, an unclean path and an oversized body are answered by the same rule: 404, 404
-// and 400, never 405, a redirect or 413.
+// and 400, never 405 or a redirect, and never 413 unless a route asked for its own limit (below);
+// Status is the one way a handler picks 413 or 415, for the fault it returns.
 //
 // The one exception is a request the engine refuses before the chain sees it: a malformed request
 // line or header is answered by Fiber itself with a plain-text 400, headers over 64 KiB with a
@@ -72,6 +73,35 @@
 // the rest of the body unread, so a client that is still sending may get a reset and lose the answer.
 // A body inside that margin is always answered. The refusal comes before routing: a huge body sent to
 // a path that does not exist gets that 400, not a 404.
+//
+// # Bodies that are not JSON
+//
+// A route that takes bytes (a file upload) opts in to a limit of its own with Router.BodyLimit (and
+// Group, which passes it on): the route's limit replaces Config.BodyLimit for it, and no other route
+// changes. The engine's cap is raised for those routes alone (by the same 256 KiB margin), so every
+// other route keeps Config.BodyLimit and its 400 with 90102. The body is BUFFERED, not streamed: up to
+// the route's limit it is held in memory before the chain runs, so it is read before the guards of the
+// route have said yes. Size the limit for that, and rely on Config.ReadTimeout to bound a slow sender.
+// A limit is 1 to math.MaxInt32 minus the margin; anything else panics at registration.
+//
+// Ctx.Body is the raw body as an io.Reader bounded by the route's limit (Config.BodyLimit on a route
+// that asked for none); a read past the limit fails with ErrBodyTooLarge (90114) already marked 413,
+// and Ctx.BodyExceeded says whether the body was over the limit. Ctx.Decode on such a route uses the
+// route's limit too. The Content-Type is Ctx.Header("Content-Type"). A body past the limit and the
+// margin is refused by the engine before it is read: that is the route's 413, with the caveat above
+// that a client still sending may get a reset.
+//
+// Ctx.Stream answers a 2xx (not 204) with the bytes of a reader of a known size, with the headers the
+// chain adds to every answer (security headers, request ID, CORS) and the one log line. The headers
+// the handler wants (Content-Type, Content-Disposition) are set with Ctx.SetHeader before. The reader
+// is read after the handler returns and closed if it is an io.Closer, so it must not depend on
+// Ctx.Context, which ends with the handler. A failure while it is read cuts the connection: nothing
+// can be answered by then.
+//
+// Status(err, 413) and Status(err, 415) mark a fault so that it is answered with that status instead
+// of the one of its kind, in the normal envelope with the fault's own code. Only those two statuses are
+// accepted (anything else panics), and only an expected fault honours the mark; an Internal one stays
+// 500. Fault 90114, ErrBodyTooLarge, is the 413 of a route over its limit.
 //
 // # Time
 //

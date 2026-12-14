@@ -29,6 +29,6 @@ func (s *Server) mountHealth() {
 		}
 		return ok(c)
 	}
-	s.register("GET", "/health", ok, true)
-	s.register("GET", "/ready", ready, true)
+	s.register("GET", "/health", ok, true, 0)
+	s.register("GET", "/ready", ready, true, 0)
 }
