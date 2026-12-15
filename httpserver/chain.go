@@ -83,10 +83,14 @@ func (s *Server) guarded(c *Ctx) (err error) {
 // engine refused for the size of its body has no route: it is answered as Decode answers one over the
 // limit, after the origins step and with no authentication.
 func (s *Server) dispatch(c *Ctx) error {
+	method, path := c.x.method(), c.x.path()
 	if c.x.oversized() {
+		// The route is not known to the engine here, but its own limit is: a route that opted in answers 413.
+		if rt := s.limitedRoute(method, path); rt != nil {
+			return bodyTooLarge(rt.bodyLimit)
+		}
 		return c.tooLarge()
 	}
-	method, path := c.x.method(), c.x.path()
 	var rt *route
 	if servedMethod(method) && !unclean(path) {
 		rt = c.x.match()
@@ -95,6 +99,9 @@ func (s *Server) dispatch(c *Ctx) error {
 		return fault.New(ErrRouteNotFound, "method", cut(method, maxMethodBytes), "path", cut(path, maxPathBytes))
 	}
 	c.route = rt
+	if rt.bodyLimit > 0 {
+		c.bodyLimit = rt.bodyLimit
+	}
 	if err := s.authenticate(c); err != nil {
 		return err
 	}

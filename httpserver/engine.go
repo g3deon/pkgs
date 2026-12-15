@@ -87,8 +87,12 @@ func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
 		UnescapePath: false,
 		// Clamped: Fiber reads the sum as an int and replaces one that is not positive with its own
 		// 4 MiB, so a huge limit must not wrap around into that.
-		BodyLimit:      int(min(cfg.BodyLimit, int64(math.MaxInt-bodySlack))) + bodySlack,
-		ReadBufferSize: maxHeaderBytes,
+		BodyLimit: int(min(cfg.BodyLimit, int64(math.MaxInt-bodySlack))) + bodySlack,
+		// fasthttp parses a multipart body before the handler runs, spilling large files to temporary
+		// files, and then rebuilds Body() from the parsed form with the fields before the files: the
+		// body Ctx.Body returns must be the bytes the client sent, in the order it sent them.
+		DisablePreParseMultipartForm: true,
+		ReadBufferSize:               maxHeaderBytes,
 		// fasthttp reads the headers under its ReadTimeout and the body under the one HeaderReceived
 		// answers with, so the headers get the short bound and the body the whole of Config.ReadTimeout.
 		ReadTimeout:  min(readHeaderTimeout, cfg.ReadTimeout),
@@ -99,11 +103,18 @@ func newEngine(routes []*route, serve func(exchange), cfg Config) *engine {
 	// fasthttp's own messages quote the request it could not read; nothing it logs or answers may.
 	e.app.Server().SecureErrorLogMessage = true
 	// Fiber wraps this callback with its own when the server starts, and keeps ours.
+	limited := limitedRoutes(routes)
 	e.app.Server().HeaderReceived = func(h *fasthttp.RequestHeader) fasthttp.RequestConfig {
 		if h.ContentLength() == -1 {
 			e.keepChunked(h)
 		}
-		return fasthttp.RequestConfig{ReadTimeout: cfg.ReadTimeout}
+		conf := fasthttp.RequestConfig{ReadTimeout: cfg.ReadTimeout}
+		// A route that opted into a larger body gets a larger cap, for its own requests only: every
+		// other request keeps the engine's cap, Config.BodyLimit and its margin.
+		if limit := limited.limitOf(string(h.Method()), string(h.RequestURI())); limit > 0 {
+			conf.MaxRequestBodySize = int(limit) + bodySlack
+		}
+		return conf
 	}
 	ordered := slices.Clone(routes)
 	slices.SortStableFunc(ordered, func(a, b *route) int {
@@ -409,6 +420,13 @@ func (x *fiberExchange) body(limit int64) io.Reader {
 func (x *fiberExchange) bodyExceeded() bool { return x.exceeded }
 func (x *fiberExchange) oversized() bool    { return x.tooLarge }
 
+func (x *fiberExchange) sendStream(status int, r io.Reader, size int64) {
+	x.sent = true
+	x.c.Status(status)
+	// SendStream only records the reader; fasthttp reads it, and closes it when it can, as it writes.
+	_ = x.c.SendStream(r, int(size))
+}
+
 func (x *fiberExchange) send(status int, body []byte) {
 	x.sent = true
 	x.c.Status(status)
@@ -488,4 +506,29 @@ func (c *trackedConn) Close() error {
 	delete(c.l.conns, c)
 	c.l.mu.Unlock()
 	return c.Conn.Close()
+}
+
+// limitedSet is the routes that opted into a body limit of their own, for the header callback, which runs
+// before any route is matched.
+type limitedSet []*route
+
+func limitedRoutes(routes []*route) limitedSet {
+	var out limitedSet
+	for _, rt := range routes {
+		if rt.bodyLimit > 0 {
+			out = append(out, rt)
+		}
+	}
+	return out
+}
+
+// limitOf is the largest limit among the routes the request can be: 0 when it is none of them.
+func (l limitedSet) limitOf(method, target string) int64 {
+	var limit int64
+	for _, rt := range l {
+		if rt.method == method && matches(rt.segments, target) {
+			limit = max(limit, rt.bodyLimit)
+		}
+	}
+	return limit
 }

@@ -68,7 +68,7 @@ func (s *Server) Group(prefix string, mw ...Middleware) *Router {
 }
 
 // register adds a route, panicking on a conflict (see conflicts) or after the routes were frozen.
-func (s *Server) register(method, pattern string, h Handler, builtin bool) {
+func (s *Server) register(method, pattern string, h Handler, builtin bool, limit int64) {
 	// The router validated each part; the whole can still repeat a parameter across prefix and pattern.
 	segments, reason := parsePattern(pattern)
 	if reason != "" {
@@ -84,7 +84,7 @@ func (s *Server) register(method, pattern string, h Handler, builtin bool) {
 			panic(fmt.Sprintf("httpserver: route %s %q conflicts with %s %q", method, pattern, rt.method, rt.pattern))
 		}
 	}
-	s.routes = append(s.routes, &route{method: method, pattern: pattern, segments: segments, handler: h, builtin: builtin})
+	s.routes = append(s.routes, &route{method: method, pattern: pattern, segments: segments, handler: h, builtin: builtin, bodyLimit: limit})
 }
 
 // Routes lists every mounted route, sorted by pattern then method.
