@@ -11,9 +11,21 @@ set windows-shell := ["C:/Program Files/Git/bin/bash.exe", "-euc"]
 default:
     @just --list
 
+# Download the dependencies of every Go module.
+install:
+    find . -name go.mod -not -path './.claude/*' -not -path './.agents/*' | xargs -n1 dirname | xargs -P8 -I{} go -C {} mod download
+
 # Install the agents' skills: those skills-lock.json pins, and G3deon's private ones (g3, from g3deon/tools).
 skills:
     g3 skills add base go
+
+# Run the unit tests of every package, without the race detector: the quick ones.
+test:
+    ls -d tests/units/* | xargs -P4 -I{} go -C {} test ./...
+
+# Apply gofmt. Git also lists the files deleted but not staged yet, which gofmt cannot open.
+format:
+    git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 sh -c 'for f do shift; [ ! -f "$f" ] || set -- "$@" "$f"; done; [ $# -eq 0 ] || gofmt -w "$@"' sh
 
 # Format, vet and test every Go module present, with the race detector.
 check:

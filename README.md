@@ -871,7 +871,9 @@ id := snowflake.ID(gen.Next())
 | [Conventions](docs/CONVENTIONS.md) | The rules every package follows |
 | [Error codes](docs/ERRORS.md) | Every fault code, the `MMMEE` rule and the module registry |
 | [Designs](docs/superpowers/) | A design and a plan for each package |
+| `just install` | Download the dependencies of every module |
 | `just check` | Format, vet and test every module with `-race` |
+| `just test` | The unit tests alone, without `-race` |
 | `just progress` | Redraw the test picture above |
 | `just integration` | Integration tests (PostgreSQL's only with `POSTGRES_TEST_URL`, libSQL's only with `LIBSQL_TEST_URL`, S3's only with `OBJECTSTORE_S3_TEST_URL`) |
 | `just integration-libsql` | The libSQL integration tests against a throwaway `sqld` in Docker |
