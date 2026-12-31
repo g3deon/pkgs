@@ -23,9 +23,9 @@ skills:
 test:
     ls -d tests/units/* | xargs -P4 -I{} go -C {} test ./...
 
-# Apply gofmt.
+# Apply gofmt. Git also lists the files deleted but not staged yet, which gofmt cannot open.
 format:
-    git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 gofmt -w
+    git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 sh -c 'for f do shift; [ ! -f "$f" ] || set -- "$@" "$f"; done; [ $# -eq 0 ] || gofmt -w "$@"' sh
 
 # Format, vet and test every Go module present, with the race detector.
 check:
